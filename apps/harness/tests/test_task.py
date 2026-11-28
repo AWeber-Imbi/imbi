@@ -1137,8 +1137,20 @@ class WorkspaceTestCase(TaskTestCase):
         (self.tmp / 'chain' / 'repos' / 'app').mkdir(parents=True)
         await self.run_task.clone_repositories(missing=True)
         self.assertEqual(len(self.clone_calls()), 2)
-        (self.tmp / 'chain' / 'repos' / 'app' / '.git').mkdir()
+        git = self.tmp / 'chain' / 'repos' / 'app' / '.git'
+        git.mkdir()
+        (git / 'config').write_text(
+            '[remote "origin"]\n\turl = https://github.com/acme/app\n'
+        )
         await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
+        # An other repository with the same name holds the directory.
+        (git / 'config').write_text(
+            '[remote "origin"]\n\turl = https://github.com/other/app\n'
+        )
+        with self.assertRaises(task.Failed) as ctx:
+            await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(ctx.exception.reason, 'workspace_checkout_conflict')
         self.assertEqual(len(self.clone_calls()), 2)
 
     async def test_checkout_token_with_binding(self) -> None:

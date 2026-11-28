@@ -15,6 +15,7 @@ proxy refuses model calls when the remaining budget is zero.
 
 import asyncio
 import bisect
+import configparser
 import contextlib
 import dataclasses
 import datetime
@@ -908,6 +909,18 @@ def _used_variables(config: typing.Any) -> set[str]:
     }
 
 
+def _origin(checkout: pathlib.Path) -> str | None:
+    """The ``origin`` URL of ``checkout``, or ``None`` when it is not a
+    clone. The executor clones from the bare URL, with no credentials."""
+    parser = configparser.ConfigParser(strict=False, interpolation=None)
+    try:
+        if not parser.read(checkout / '.git' / 'config'):
+            return None
+    except configparser.Error:
+        return None
+    return parser.get('remote "origin"', 'url', fallback=None)
+
+
 def _relative(value: typing.Any) -> pathlib.PurePosixPath:
     """A plugin path in a marketplace: relative, with no ``..``."""
     path = pathlib.PurePosixPath(str(value or '.'))
@@ -1491,8 +1504,19 @@ class TaskRun:
         ):
             if missing:
                 with privilege.effective(privilege.AGENT):
-                    if (dest / '.git').is_dir():
-                        continue
+                    origin = _origin(dest)
+                if origin == str(repo['url']):
+                    continue
+                if origin is not None:
+                    # A child of a projectless parent shares the repos
+                    # directory: an other repository with the same name
+                    # can be there.
+                    # ponytail: fail on the collision; a chain-wide
+                    # directory map if children often need two of them.
+                    self.recorder.notice(
+                        f'{dest.name} holds {origin}, not {repo["url"]}'
+                    )
+                    raise Failed('workspace_checkout_conflict')
             secret = None
             if binding:
                 secret = await self.setup_secret(
