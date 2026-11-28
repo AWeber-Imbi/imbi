@@ -302,7 +302,7 @@ async def catalog_model(
     resolved = await llm_resolve.resolve_model(
         db,
         await _org_ids(db, email, org_id),
-        model=ai_model_id,
+        ai_model_id=ai_model_id,
         email=email,
         admin=admin,
         drivers=_DRIVERS,

@@ -449,7 +449,7 @@ class RequestModelTestCase(unittest.IsolatedAsyncioTestCase):
         resolver.assert_awaited_once_with(
             mock.ANY,
             ['org-1'],
-            model='aim-1',
+            ai_model_id='aim-1',
             email='dev@example.com',
             admin=False,
             drivers=('anthropic',),

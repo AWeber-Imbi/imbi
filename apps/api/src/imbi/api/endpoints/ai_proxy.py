@@ -221,7 +221,7 @@ async def _catalog_model(
         resolved = await llm_resolve.resolve_model(
             db,
             [org_id],
-            model=ai_model_id,
+            ai_model_id=ai_model_id,
             model_id=None if ai_model_id else model_id,
             email=user,
             admin=admin,
@@ -494,6 +494,15 @@ async def create_message(
         )
     try:
         content = await response.aread()
+    except Exception as exc:
+        # The provider got the request; it can have used the tokens.
+        await calls.finish(
+            row['id'], 'outcome_unknown', error=type(exc).__name__
+        )
+        failure = _failure(exc)
+        if failure is None:
+            raise
+        return failure
     finally:
         await response.aclose()
         if owned is not None:
@@ -542,7 +551,6 @@ async def _relay(
     pending = b''
     try:
         async for chunk in response.aiter_bytes():
-            yield chunk
             pending += chunk
             *lines, pending = pending.split(b'\n')
             for line in lines:
@@ -574,6 +582,8 @@ async def _relay(
                         ).items()
                         if v is not None
                     )
+            # Parse first: a disconnect at the yield keeps this usage.
+            yield chunk
     finally:
         await response.aclose()
         if owned is not None:

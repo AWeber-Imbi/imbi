@@ -1413,6 +1413,24 @@ class SendMessageEndpointTestCase(
         )
         client_for.assert_called_once_with('test@example.com', 'acme', 'aim-1')
 
+    async def test_send_message_uses_the_current_vendor_id(self) -> None:
+        # The catalog row changed its vendor id after the conversation
+        # started: the turn uses the new id, not the stored one.
+        with (
+            mock.patch.object(
+                endpoints, '_prompt_params', return_value=(10, None)
+            ) as params,
+            mock.patch.object(
+                endpoints, '_stream_response', mock.Mock()
+            ) as stream,
+        ):
+            _, _add, _client_for, result = await self._send_stored(
+                prompt_system.ConsumerModel('claude-new', 'aim-1')
+            )
+        self.assertNotIsInstance(result, fastapi.HTTPException)
+        self.assertEqual(params.call_args.args[1], 'claude-new')
+        self.assertEqual(stream.call_args.kwargs['model'], 'claude-new')
+
     async def test_send_message_refuses_an_unusable_stored_row(self) -> None:
         # The stored row reached its spend cap, or was deleted: no other
         # row is used in its place.

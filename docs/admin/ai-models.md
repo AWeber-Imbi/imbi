@@ -221,9 +221,11 @@ its own `ANTHROPIC_API_KEY`:
 | `IMBI_AI_PROVIDER_ASSISTANT` | The environment level of imbi-assistant |
 | `IMBI_AI_PROVIDER_SLACKBOT` | The environment level of imbi-slackbot |
 
-Set them on imbi-api. With none of the two, the call fails
-(`provider_credentials_unavailable`): the assistant shows the error, and
-the Slack bot replies with an error.
+Set them on imbi-api. When the variable of the calling service is not
+set, imbi-api uses its `ANTHROPIC_API_KEY`. The call fails
+(`provider_credentials_unavailable`) only when the variable of the calling
+service is not set and `ANTHROPIC_API_KEY` on imbi-api is empty: the
+assistant shows the error, and the Slack bot replies with an error.
 
 ## Add a model manually
 

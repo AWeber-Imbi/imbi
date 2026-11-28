@@ -392,10 +392,30 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - The assistant and the Slack bot no longer use `ANTHROPIC_API_KEY`.
       Each needs the API key of its service account:
       `IMBI_ASSISTANT_API_TOKEN` and `IMBI_SLACKBOT_API_TOKEN`. Without
-      it, the service stays off. In the `all` mode of the image, the
-      entrypoint makes both keys when they are not set. In other modes,
-      run `imbi-api setup-service-accounts` and set the keys that it
-      gives on the two services (with Helm, use `extraEnv` or
+      it, the assistant stays off, unless you set
+      `IMBI_ASSISTANT_ENABLED=true`. Then the assistant starts, but it
+      logs `AI assistant enabled but IMBI_ASSISTANT_API_TOKEN is not set`
+      and each new conversation and message gets `503` (`AI assistant is
+      not available`). The Slack bot cannot call a model without its
+      key, and the `all` mode of the image does not start it.
+    - In the `all` mode of the image, the entrypoint makes both keys when
+      they are not set, and writes them on the accounts. Run
+      `imbi-api setup-permissions` first: when a key is set and the role
+      of its account is not found, the seed fails. The entrypoint then
+      removes the keys that it made, and does not start imbi-scheduler,
+      imbi-workflows, or imbi-slackbot.
+    - In other modes, run `imbi-api setup-permissions`, then
+      `imbi-api setup-service-accounts`. For an account that has no
+      credential, the command prints its key one time. For an account
+      that already has a credential, the command keeps it and prints no
+      key. Then get a key in one of these ways:
+        - In the UI, open **Admin > Global Admin > Service Accounts**, open
+          `imbi-assistant` (or `imbi-slackbot`), and click **Create API
+          Key** under **API Keys**. Imbi shows the key one time only.
+        - Set the variable to a key of the form `ik_<key id>_<secret>` (no `_` in the key id)
+          that you make, and run `imbi-api setup-service-accounts` with it
+          in the environment. The command writes that key on the account.
+    - Set the keys on the two services (with Helm, use `extraEnv` or
       `extraEnvFrom`). You can remove `ANTHROPIC_API_KEY` from them.
     - A configured model (`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`)
       that is not in the catalog now uses the `ANTHROPIC_API_KEY` of

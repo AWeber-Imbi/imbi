@@ -1028,8 +1028,10 @@ async def send_message(
 
     is_first_exchange = len(all_msgs) <= 2
     auth_token = credentials.credentials if credentials else None
+    # The current vendor id of the catalog row: the row can change it.
+    turn_model = conv.model if found is None else found.model_id
     max_tokens, temperature = _prompt_params(
-        prompt, conv.model, assistant_settings.max_tokens
+        prompt, turn_model, assistant_settings.max_tokens
     )
 
     return responses.StreamingResponse(
@@ -1040,7 +1042,7 @@ async def send_message(
             auth_ctx=auth_ctx,
             api_messages=api_messages,
             system=prompt.text,
-            model=conv.model,
+            model=turn_model,
             max_tokens=max_tokens,
             is_first_exchange=is_first_exchange,
             user_message_content=body.content,

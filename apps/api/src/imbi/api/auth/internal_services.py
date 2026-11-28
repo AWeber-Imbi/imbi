@@ -173,6 +173,14 @@ async def seed_internal_services(
     results: list[SeededService] = []
     for service in INTERNAL_SERVICES:
         if service.optional and not await _role_exists(db, service):
+            if env.get(service.secret_var):
+                # The deployment gives this key to its service. Skipped,
+                # the key authenticates nobody and each call gets a 401.
+                raise SeedError(
+                    f'{service.secret_var} is set but the role '
+                    f'{service.role_slug!r} is not found: run '
+                    f'imbi-api setup-permissions first'
+                )
             LOGGER.warning(
                 'Skipping service account %s: role %s not found. '
                 'Run imbi-api setup-permissions to seed it.',

@@ -179,6 +179,18 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
             ['imbi-scheduler', 'imbi-gateway', 'imbi-workflows'],
         )
 
+    async def test_optional_service_with_a_key_needs_its_role(self) -> None:
+        """A key that the environment gives is not left unseeded."""
+        db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
+
+        with self.assertRaises(internal_services.SeedError) as ctx:
+            await internal_services.seed_internal_services(
+                db, 'aweber', {'IMBI_ASSISTANT_API_TOKEN': 'ik_a_b'}
+            )
+
+        self.assertIn('IMBI_ASSISTANT_API_TOKEN', str(ctx.exception))
+        self.assertIn('setup-permissions', str(ctx.exception))
+
     async def test_existing_account_is_not_recreated(self) -> None:
         """An account already present is not written again."""
         db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})

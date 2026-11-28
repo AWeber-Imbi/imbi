@@ -1,10 +1,12 @@
 """``POST /ai/v1/messages``: model calls of the assistant and the Slack
 bot through imbi-api (#1046)."""
 
+import collections.abc
 import decimal
 import json
 import os
 import typing
+import unittest
 from unittest import mock
 
 import httpx
@@ -222,7 +224,7 @@ class ModelTestCase(ProxyTestCase):
         self.resolver.assert_awaited_once_with(
             mock.ANY,
             [ORG_ID],
-            model='aim-1',
+            ai_model_id='aim-1',
             model_id=None,
             email='ada@example.com',
             admin=False,
@@ -255,7 +257,7 @@ class ModelTestCase(ProxyTestCase):
         self.assertEqual(
             self.resolver.await_args.kwargs,
             {
-                'model': None,
+                'ai_model_id': None,
                 'model_id': 'claude-opus-5-5',
                 'email': 'ada@example.com',
                 'admin': False,
@@ -446,6 +448,15 @@ class RelayTestCase(ProxyTestCase):
                 _call_id, status = self.calls.finish.await_args.args
                 self.assertEqual(status, 'failed')
 
+    def test_a_failed_body_read_finishes_the_call(self) -> None:
+        # The provider sent the headers, then the body read failed: the
+        # call is not left running.
+        self.answer = httpx.Response(200, stream=_BrokenStream())
+        response = self.post()
+        self.assertEqual(response.status_code, 502)
+        _call_id, status = self.calls.finish.await_args.args
+        self.assertEqual(status, 'outcome_unknown')
+
     def test_an_unreachable_provider_is_502(self) -> None:
         def down(request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError('down', request=request)
@@ -454,6 +465,28 @@ class RelayTestCase(ProxyTestCase):
         response = self.post()
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()['type'], 'error')
+
+
+class _BrokenStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> collections.abc.AsyncIterator[bytes]:
+        raise httpx.ReadTimeout('slow')
+        yield b''  # pragma: no cover
+
+
+class RelayDisconnectTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_usage_of_the_last_chunk_counts(self) -> None:
+        # The client disconnects after it gets the only chunk; the usage
+        # of that chunk is read before it is sent.
+        finish = mock.AsyncMock()
+        relay = ai_proxy._relay(
+            httpx.Response(200, content=STREAM), None, finish
+        )
+        self.assertEqual(await anext(relay), STREAM)
+        await relay.aclose()
+        usage, status = finish.await_args.args
+        self.assertEqual(status, 'succeeded')
+        self.assertEqual(usage['input_tokens'], 1000)
+        self.assertEqual(usage['output_tokens'], 100)
 
 
 class WorkloadIdentityTestCase(ProxyTestCase):
