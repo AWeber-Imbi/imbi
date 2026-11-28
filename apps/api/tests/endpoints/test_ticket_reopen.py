@@ -367,6 +367,10 @@ class ReopenedChildClaimTests(test_harness.RunnerTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         child = response.json()
+        # The runner claims the child in attempt 1 of the root's chain;
+        # the new chain of the reopen also starts at attempt 1.
+        response = await self.runner_post(runner, 'chain/claim')
+        self.assertEqual(response.status_code, 200, response.text)
         actor = tickets.Actor('agent', 'triage', 'harness')
         for short_id in (child['short_id'], 'T-1'):
             await self.store.set_outcome(

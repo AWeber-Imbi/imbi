@@ -3579,6 +3579,12 @@ class TicketStore:
             # makes a claim of the chain wait for this change.
             if await _chain_state(write.conn, task) in PINNED_CHAIN_STATES:
                 raise ReopenRefused(short_id, 'chain_pinned')
+            # The ticket starts a new chain at attempt 1, so a claim of
+            # it in its old chain has the key of its next claim.
+            await write.conn.execute(
+                'DELETE FROM harness.claims WHERE ticket_id = %s',
+                (task['id'],),
+            )
             changes: Row = {
                 'outcome': None,
                 'outcome_reason': None,
