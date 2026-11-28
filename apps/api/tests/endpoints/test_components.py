@@ -8,9 +8,11 @@ import fastapi.testclient
 
 from apps.api.tests import support
 from imbi.api import models
+from imbi.api.auth import organizations
 from imbi.common import graph
 
 ORG = 'engineering'
+ORG_ID = 'org-engineering-id'
 COMPONENT_ID = 'cmp123nanoid'
 RELEASE_A = 'crel4x0nanoid'
 RELEASE_B = 'crel5x0nanoid'
@@ -126,8 +128,23 @@ class _ComponentsTestBase(support.SharedAppTestCase):
             _current_user
         )
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
+
+        # A locked write runs its queries through the same execute.
+        async def _locked(_key: str, work: typing.Any) -> typing.Any:
+            return await work(self.mock_db.execute)
+
+        self.mock_db.locked.side_effect = _locked
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
+        )
+        # Membership is its own dependency: marks, notes, and advisories
+        # are keyed by the organization id it returns.
+        self.test_app.dependency_overrides[organizations.member_org_id] = (
+            lambda: ORG_ID
+        )
+        self.addCleanup(
+            self.test_app.dependency_overrides.pop,
+            organizations.member_org_id,
         )
         patcher = mock.patch(
             'imbi.common.graph.parse_agtype', side_effect=lambda x: x
@@ -694,12 +711,12 @@ class ComponentStatusTestCase(_ComponentsTestBase):
         params = self._params(1)
         self.assertEqual(params['status'], 'forbidden')
         self.assertEqual(params['status_by'], 'alice@example.com')
+        # The mark is the organization's own MARKS edge (#1044).
+        self.assertEqual(params['org_id'], ORG_ID)
+        self.assertIn('MERGE (o)-[m:MARKS]->(x)', self._query(1))
 
-    def test_clear_nulls_the_triple(self) -> None:
-        self.mock_db.execute.side_effect = [
-            self._projects('proj-1'),
-            [{'id': COMPONENT_ID}],
-        ]
+    def test_clear_deletes_the_organizations_mark(self) -> None:
+        self.mock_db.execute.side_effect = [self._projects('proj-1'), []]
         response = self.client.delete(
             self._components(f'/{COMPONENT_ID}/status')
         )
@@ -708,10 +725,10 @@ class ComponentStatusTestCase(_ComponentsTestBase):
         self.assertIsNone(body['status'])
         self.assertIsNone(body['status_at'])
         self.assertIsNone(body['status_by'])
-        params = self._params(1)
-        self.assertIsNone(params['status'])
-        self.assertIsNone(params['status_at'])
-        self.assertIsNone(params['status_by'])
+        self.assertIn('DELETE m', self._query(1))
+        self.assertEqual(
+            self._params(1), {'org_id': ORG_ID, 'target_id': COMPONENT_ID}
+        )
 
     def test_rejects_unknown_status(self) -> None:
         response = self.client.put(
@@ -892,10 +909,12 @@ class ComponentAdvisoriesTestCase(_ComponentsTestBase):
             )
         for index in (2, 5):
             self.assertIn('MERGE (a:Advisory', self._query(index))
+            # The author and URL are on the organization's own edge.
             self.assertIn(
-                'a.created_by = COALESCE(a.created_by', self._query(index)
+                'e.created_by = COALESCE(e.created_by', self._query(index)
             )
             self.assertEqual(self._params(index)['cve_id'], 'CVE-2025-1234')
+            self.assertEqual(self._params(index)['org_id'], ORG_ID)
 
     def test_upsert_rejects_a_non_http_url(self) -> None:
         response = self.client.put(
@@ -1135,8 +1154,13 @@ class ProblemPackagesTestCase(_ComponentsTestBase):
                 'component_release_id': row['component_release_id'],
                 'version': row['version'],
             }
+        # The three governed anchors (component marks, version marks,
+        # advisory edges) run before the pointer read; the first one
+        # returns every governed row here.
         self.mock_db.execute.side_effect = [
             list(governed.values()),
+            [],
+            [],
             pointers,
             advisories or [],
             note_counts or [],
@@ -1200,6 +1224,8 @@ class ProblemPackagesTestCase(_ComponentsTestBase):
             [],
             [],
             [],
+            [],
+            [],
         ]
         self._ch_results([])
         self.assertEqual(self.client.get(self._url()).json()['rows'], [])
@@ -1245,7 +1271,7 @@ class ComponentPermissionsTestCase(_ComponentsTestBase):
     permissions_granted: typing.ClassVar[set[str]] = {'component:read'}
 
     def test_read_only_may_read_the_report(self) -> None:
-        self.mock_db.execute.side_effect = [[], [], []]
+        self.mock_db.execute.side_effect = [[], [], [], []]
         response = self.client.get(
             f'/organizations/{ORG}/reports/problem-packages'
         )

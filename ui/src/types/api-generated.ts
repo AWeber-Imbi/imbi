@@ -9330,8 +9330,7 @@ export interface paths {
          * @description Mark every version of a package deprecated or forbidden.
          *
          *     Re-marking overwrites the mark and re-stamps the actor. The mark is
-         *     global — components are shared identities, so every organization
-         *     depending on this package sees it.
+         *     the organization's own: another organization does not see it.
          */
         put: operations["set_component_status_api_organizations__org_slug__components__component_id__status_put"];
         post?: never;
@@ -9339,9 +9338,8 @@ export interface paths {
          * Clear Component Status
          * @description Return a package to current.
          *
-         *     Clearing an unmarked package is a no-op, not an error. The clear is
-         *     as global as the mark was — every organization depending on this
-         *     package stops seeing it.
+         *     Clearing an unmarked package is a no-op, not an error. The clear
+         *     removes only this organization's mark.
          */
         delete: operations["clear_component_status_api_organizations__org_slug__components__component_id__status_delete"];
         options?: never;
@@ -9397,8 +9395,9 @@ export interface paths {
          * Create Component Note
          * @description Append a note to a package version.
          *
-         *     Notes are append-only and visible to every team; the author is the
-         *     calling principal, never a body field.
+         *     Notes are append-only and visible to every team of the
+         *     organization; the author is the calling principal, never a body
+         *     field.
          */
         post: operations["create_component_note_api_organizations__org_slug__component_releases__component_release_id__notes_post"];
         delete?: never;
@@ -9440,7 +9439,8 @@ export interface paths {
          * @description Record an advisory against a package version.
          *
          *     The identifier is upper-cased and MERGEd, so the same CVE affecting
-         *     several versions is one node with several edges. Re-recording it
+         *     several versions is one node with several edges. The URL, title,
+         *     and author are on the organization's own edge. Re-recording it
          *     updates the URL and title but keeps the original author and
          *     creation time.
          *

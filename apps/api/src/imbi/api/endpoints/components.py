@@ -9,12 +9,12 @@ Three routers, all mounted under ``/organizations/{org_slug}``:
 - ``component_reports_router`` — the Problem Packages report.
 
 Components are *shared* identities: the same ``pkg:npm/express`` node is
-reachable from every organization whose projects depend on it, and a
-governance mark on it is global by design. The ``org_slug`` in the path
-is therefore an access check, not a namespace — it scopes *which*
-components a caller may see and mark to those the org actually depends
-on, using the same traversal the org-scoped search uses
-(:mod:`imbi.api.endpoints.search`).
+reachable from every organization whose projects depend on it. The
+governance on it is not shared: a mark is a ``MARKS`` edge from the
+organization, a note carries its ``org_id``, and an advisory's URL,
+title, and author are on the organization's own ``HAS_ADVISORY`` edge.
+The ``org_slug`` in the path also scopes *which* components a caller
+may see and mark to those the org actually depends on.
 
 Paths address a component by its nanoid, never by purl: purls carry
 ``:``, ``/`` and ``@`` and cannot survive as a path segment. Search is
@@ -39,7 +39,7 @@ import nanoid
 import pydantic
 
 from imbi.api import component_facts, cves
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.common import clickhouse, graph, models
 
 LOGGER = logging.getLogger(__name__)
@@ -47,6 +47,10 @@ LOGGER = logging.getLogger(__name__)
 components_router = fastapi.APIRouter(tags=['Components'])
 component_releases_router = fastapi.APIRouter(tags=['Components'])
 component_reports_router = fastapi.APIRouter(tags=['Reports'])
+
+#: The organization's id, for a member of it. Marks, notes, and
+#: advisories are an organization's own (#1044).
+OrgId = typing.Annotated[str, fastapi.Depends(organizations.member_org_id)]
 
 #: Default and ceiling for the number of components a search returns.
 DEFAULT_SEARCH_LIMIT: typing.Final = 25
@@ -311,24 +315,26 @@ _SEARCH_COMPONENTS: typing.LiteralString = """
 MATCH (c:Component)
 WHERE (toLower(c.purl_name) CONTAINS {q} OR toLower(c.name) CONTAINS {q})
   AND ({ecosystem} = '' OR c.ecosystem = {ecosystem})
+OPTIONAL MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->(c)
 RETURN c.id AS id,
        c.purl_name AS purl_name,
        c.name AS name,
        c.ecosystem AS ecosystem,
-       c.status AS status
+       m.status AS status
 """
 
 _GET_COMPONENT: typing.LiteralString = """
 MATCH (c:Component {{id: {component_id}}})
+OPTIONAL MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->(c)
 OPTIONAL MATCH (c)-[:HAS_RELEASE]->(cr:ComponentRelease)
 RETURN c.id AS id,
        c.purl_name AS purl_name,
        c.name AS name,
        c.ecosystem AS ecosystem,
        c.description AS description,
-       c.status AS status,
-       c.status_at AS status_at,
-       c.status_by AS status_by,
+       m.status AS status,
+       m.status_at AS status_at,
+       m.status_by AS status_by,
        count(cr) AS version_count
 """
 
@@ -337,85 +343,115 @@ RETURN c.id AS id,
 _COMPONENT_VERSIONS: typing.LiteralString = """
 MATCH (:Component {{id: {component_id}}})-[:HAS_RELEASE]->
       (cr:ComponentRelease)
+OPTIONAL MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->(cr)
 RETURN cr.id AS component_release_id,
        cr.version AS version,
-       cr.status AS version_status,
-       cr.status_at AS version_status_at,
-       cr.status_by AS version_status_by,
+       m.status AS version_status,
+       m.status_at AS version_status_at,
+       m.status_by AS version_status_by,
        cr.created_at AS first_seen
 """
 
-# Problem Packages, graph half: every governed component version, with
-# the display attributes the report renders. Anchored on a non-null
-# status or an advisory edge so it starts from the (indexed, small)
-# governed set rather than from every component in the catalog, and
-# followed outward only -- the deployment half is a separate, bounded
-# read, and ClickHouse intersects the two.
-_GOVERNED_VERSIONS: typing.LiteralString = """
-MATCH (c:Component)-[:HAS_RELEASE]->(cr:ComponentRelease)
-WHERE cr.status IS NOT NULL
-   OR c.status IS NOT NULL
-   OR EXISTS((cr)-[:HAS_ADVISORY]->(:Advisory))
+# Problem Packages, graph half: every version the organization governs,
+# with the display attributes the report renders. The caller runs one
+# query per anchor -- the organization's marks on components, its marks
+# on versions, its advisory edges -- and merges them by version. The
+# marks start from the organization; the advisory query scans the
+# ``HAS_ADVISORY`` edges (AGE has no edge-property index), which people
+# record by hand and so stay few.
+# The deployment half is a separate, bounded read, and ClickHouse
+# intersects the two.
+_GOVERNED_RETURN: typing.LiteralString = """
+OPTIONAL MATCH (:Organization {{id: {org_id}}})-[cm:MARKS]->(c)
+OPTIONAL MATCH (:Organization {{id: {org_id}}})-[vm:MARKS]->(cr)
 RETURN c.id AS component_id,
        c.purl_name AS purl_name,
        c.name AS component_name,
        c.ecosystem AS ecosystem,
-       c.status AS component_status,
+       cm.status AS component_status,
        cr.id AS component_release_id,
        cr.version AS version,
-       cr.status AS version_status
+       vm.status AS version_status
 """
+_GOVERNED_VERSIONS: tuple[typing.LiteralString, ...] = (
+    """
+MATCH (:Organization {{id: {org_id}}})-[:MARKS]->(c:Component)
+      -[:HAS_RELEASE]->(cr:ComponentRelease)
+"""
+    + _GOVERNED_RETURN,
+    """
+MATCH (:Organization {{id: {org_id}}})-[:MARKS]->(cr:ComponentRelease)
+      <-[:HAS_RELEASE]-(c:Component)
+"""
+    + _GOVERNED_RETURN,
+    """
+MATCH (c:Component)-[:HAS_RELEASE]->(cr:ComponentRelease)
+      -[e:HAS_ADVISORY]->(:Advisory)
+WHERE e.org_id = {org_id}
+"""
+    + _GOVERNED_RETURN,
+)
 
 _ADVISORIES_FOR_RELEASES: typing.LiteralString = """
-MATCH (cr:ComponentRelease)-[:HAS_ADVISORY]->(a:Advisory)
-WHERE cr.id IN {ids}
+MATCH (cr:ComponentRelease)-[e:HAS_ADVISORY]->(a:Advisory)
+WHERE cr.id IN {ids} AND e.org_id = {org_id}
 RETURN cr.id AS component_release_id,
        a.cve_id AS cve_id,
-       a.url AS url,
-       a.title AS title,
-       a.created_by AS created_by,
-       a.created_at AS created_at
+       e.url AS url,
+       e.title AS title,
+       e.created_by AS created_by,
+       e.created_at AS created_at
 """
 
 _NOTE_COUNTS_FOR_RELEASES: typing.LiteralString = """
 MATCH (cr:ComponentRelease)-[:HAS_NOTE]->(n:ComponentNote)
-WHERE cr.id IN {ids}
+WHERE cr.id IN {ids} AND n.org_id = {org_id}
 RETURN cr.id AS component_release_id, count(n) AS note_count
 """
 
-# AGE stores a null assignment as property removal, so the same
-# statement both sets and clears the triple -- mirroring
-# ``project_deployments._set_release_block``.
-_SET_COMPONENT_STATUS: typing.LiteralString = """
-MATCH (c:Component {{id: {component_id}}})
-SET c.status = {status},
-    c.status_at = {status_at},
-    c.status_by = {status_by},
-    c.updated_at = {now}
-RETURN c.id AS id
+# A mark is an organization's own: a ``MARKS`` edge from the
+# organization to the component or version, which a clear deletes.
+SET_COMPONENT_MARK: typing.LiteralString = """
+MATCH (o:Organization {{id: {org_id}}}), (x:Component {{id: {target_id}}})
+MERGE (o)-[m:MARKS]->(x)
+SET m.status = {status}, m.status_at = {status_at}, m.status_by = {status_by}
+RETURN x.id AS id
 """
 
-_SET_RELEASE_STATUS: typing.LiteralString = """
-MATCH (cr:ComponentRelease {{id: {component_release_id}}})
-SET cr.status = {status},
-    cr.status_at = {status_at},
-    cr.status_by = {status_by},
-    cr.updated_at = {now}
-RETURN cr.id AS id
+SET_RELEASE_MARK: typing.LiteralString = """
+MATCH (o:Organization {{id: {org_id}}}),
+      (x:ComponentRelease {{id: {target_id}}})
+MERGE (o)-[m:MARKS]->(x)
+SET m.status = {status}, m.status_at = {status_at}, m.status_by = {status_by}
+RETURN x.id AS id
+"""
+
+_CLEAR_COMPONENT_MARK: typing.LiteralString = """
+MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->
+      (:Component {{id: {target_id}}})
+DELETE m
+"""
+
+_CLEAR_RELEASE_MARK: typing.LiteralString = """
+MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->
+      (:ComponentRelease {{id: {target_id}}})
+DELETE m
 """
 
 _LIST_NOTES: typing.LiteralString = """
 MATCH (:ComponentRelease {{id: {component_release_id}}})-[:HAS_NOTE]->
       (n:ComponentNote)
+WHERE n.org_id = {org_id}
 RETURN n.id AS id,
        n.author AS author,
        n.body AS body,
        n.created_at AS created_at
 """
 
-_CREATE_NOTE: typing.LiteralString = """
+CREATE_NOTE: typing.LiteralString = """
 MATCH (cr:ComponentRelease {{id: {component_release_id}}})
 CREATE (n:ComponentNote {{id: {note_id},
+                          org_id: {org_id},
                           author: {author},
                           body: {body},
                           created_at: {now}}})
@@ -424,35 +460,39 @@ RETURN n.id AS id
 """
 
 _LIST_ADVISORIES: typing.LiteralString = """
-MATCH (:ComponentRelease {{id: {component_release_id}}})-[:HAS_ADVISORY]->
+MATCH (:ComponentRelease {{id: {component_release_id}}})-[e:HAS_ADVISORY]->
       (a:Advisory)
+WHERE e.org_id = {org_id}
 RETURN a.cve_id AS cve_id,
-       a.url AS url,
-       a.title AS title,
-       a.created_by AS created_by,
-       a.created_at AS created_at
+       e.url AS url,
+       e.title AS title,
+       e.created_by AS created_by,
+       e.created_at AS created_at
 """
 
-# One Advisory node per CVE, shared across every affected version --
-# ``COALESCE`` stands in for the ``ON CREATE SET`` AGE does not have.
-_UPSERT_ADVISORY: typing.LiteralString = """
+# One Advisory node per CVE, shared across every affected version and
+# organization; what an organization records (URL, title, author) is on
+# its own edge. ``COALESCE`` stands in for the ``ON CREATE SET`` AGE
+# does not have.
+UPSERT_ADVISORY: typing.LiteralString = """
 MATCH (cr:ComponentRelease {{id: {component_release_id}}})
 MERGE (a:Advisory {{cve_id: {cve_id}}})
-SET a.id = COALESCE(a.id, {advisory_id}),
-    a.url = {url},
-    a.title = {title},
-    a.created_by = COALESCE(a.created_by, {created_by}),
-    a.created_at = COALESCE(a.created_at, {now}),
-    a.updated_at = {now}
-MERGE (cr)-[:HAS_ADVISORY]->(a)
+SET a.id = COALESCE(a.id, {advisory_id})
+MERGE (cr)-[e:HAS_ADVISORY {{org_id: {org_id}}}]->(a)
+SET e.url = {url},
+    e.title = {title},
+    e.created_by = COALESCE(e.created_by, {created_by}),
+    e.created_at = COALESCE(e.created_at, {now}),
+    e.updated_at = {now}
 RETURN a.cve_id AS cve_id
 """
 
-# Detaching leaves the Advisory node behind when other versions still
-# reference it; the DELETE only fires once nothing does.
+# Detaching leaves the Advisory node behind when other versions or
+# organizations still reference it; the DELETE only fires once nothing
+# does.
 _DELETE_ADVISORY_EDGE: typing.LiteralString = """
-MATCH (:ComponentRelease {{id: {component_release_id}}})-[e:HAS_ADVISORY]->
-      (:Advisory {{cve_id: {cve_id}}})
+MATCH (:ComponentRelease {{id: {component_release_id}}})
+      -[e:HAS_ADVISORY {{org_id: {org_id}}}]->(:Advisory {{cve_id: {cve_id}}})
 DELETE e
 RETURN 1 AS deleted
 """
@@ -571,14 +611,16 @@ async def _enrich(advisories: abc.Iterable[AdvisoryResponse]) -> None:
 
 async def _advisories_by_release(
     db: graph.Graph,
+    org_id: str,
     release_ids: list[str],
 ) -> dict[str, list[AdvisoryResponse]]:
-    """Return advisories keyed by component-release id."""
+    """Return the organization's advisories keyed by component-release
+    id."""
     if not release_ids:
         return {}
     rows = await db.execute(
         _ADVISORIES_FOR_RELEASES,
-        {'ids': release_ids},
+        {'ids': release_ids, 'org_id': org_id},
         [
             'component_release_id',
             'cve_id',
@@ -607,14 +649,16 @@ async def _advisories_by_release(
 
 async def _note_counts_by_release(
     db: graph.Graph,
+    org_id: str,
     release_ids: list[str],
 ) -> dict[str, int]:
-    """Return note counts keyed by component-release id."""
+    """Return the organization's note counts keyed by component-release
+    id."""
     if not release_ids:
         return {}
     rows = await db.execute(
         _NOTE_COUNTS_FOR_RELEASES,
-        {'ids': release_ids},
+        {'ids': release_ids, 'org_id': org_id},
         ['component_release_id', 'note_count'],
     )
     return {
@@ -679,6 +723,7 @@ async def _assert_release_in_org(
 async def search_components(
     org_slug: str,
     db: graph.Pool,
+    org_id: OrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:read')),
@@ -716,7 +761,7 @@ async def search_components(
         # may see rather than what the catalog holds.
         matches = await db.execute(
             _SEARCH_COMPONENTS,
-            {'q': query, 'ecosystem': selected_ecosystem},
+            {'q': query, 'ecosystem': selected_ecosystem, 'org_id': org_id},
             ['id', 'purl_name', 'name', 'ecosystem', 'status'],
         )
         in_org = await component_facts.component_ids_in_org(
@@ -946,6 +991,7 @@ async def get_component_usage(
     org_slug: str,
     component_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:read')),
@@ -965,7 +1011,7 @@ async def get_component_usage(
         _assert_component_in_org(db, org_slug, component_id),
         db.execute(
             _GET_COMPONENT,
-            {'component_id': component_id},
+            {'component_id': component_id, 'org_id': org_id},
             [
                 'id',
                 'purl_name',
@@ -980,7 +1026,7 @@ async def get_component_usage(
         ),
         db.execute(
             _COMPONENT_VERSIONS,
-            {'component_id': component_id},
+            {'component_id': component_id, 'org_id': org_id},
             [
                 'component_release_id',
                 'version',
@@ -1014,8 +1060,8 @@ async def get_component_usage(
 
     release_ids = [v.id for v in versions]
     advisories, note_counts = await asyncio.gather(
-        _advisories_by_release(db, release_ids),
-        _note_counts_by_release(db, release_ids),
+        _advisories_by_release(db, org_id, release_ids),
+        _note_counts_by_release(db, org_id, release_ids),
     )
     for version in versions:
         version.advisories = advisories.get(version.id, [])
@@ -1054,67 +1100,74 @@ async def get_component_usage(
 # ----- Governance marks ----------------------------------------------
 
 
-async def _write_component_status(
+class _Mark(typing.NamedTuple):
+    """The queries of a mark on one label, and its noun for a 404."""
+
+    set_query: typing.LiteralString
+    clear_query: typing.LiteralString
+    noun: str
+
+
+def mark_lock(org_id: str, target_id: str) -> str:
+    """The lock key of an organization's mark on one target. The
+    governance backfill takes it too."""
+    return f'imbi.api.component_mark:{org_id}:{target_id}'
+
+
+def advisory_lock(org_id: str, release_id: str, cve_id: str) -> str:
+    """The lock key of an organization's advisory edge on one version.
+    The governance backfill takes it too."""
+    return f'imbi.api.component_advisory:{org_id}:{release_id}:{cve_id}'
+
+
+_COMPONENT_MARK = _Mark(SET_COMPONENT_MARK, _CLEAR_COMPONENT_MARK, 'component')
+_RELEASE_MARK = _Mark(
+    SET_RELEASE_MARK, _CLEAR_RELEASE_MARK, 'component version'
+)
+
+
+async def _write_mark(
     db: graph.Graph,
-    component_id: str,
+    mark: _Mark,
+    org_id: str,
+    target_id: str,
     status: models.ComponentStatus | None,
     actor: str | None,
 ) -> ComponentStatusResponse:
-    """Set or clear the triple on a ``Component``."""
-    status_at = (
-        datetime.datetime.now(datetime.UTC) if status is not None else None
-    )
-    rows = await db.execute(
-        _SET_COMPONENT_STATUS,
-        {
-            'component_id': component_id,
-            'status': status,
-            'status_at': status_at.isoformat() if status_at else None,
-            'status_by': actor if status is not None else None,
-            'now': datetime.datetime.now(datetime.UTC).isoformat(),
-        },
-        ['id'],
-    )
-    if not rows:
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'No component {component_id!r}'
-        )
-    return ComponentStatusResponse(
-        id=component_id,
-        status=status,
-        status_at=status_at,
-        status_by=actor if status is not None else None,
-    )
+    """Set or clear the organization's mark on a component or version.
+    The caller checked that the target is in the organization.
 
+    Raises:
+        404: The set found no such target in the graph.
 
-async def _write_release_status(
-    db: graph.Graph,
-    component_release_id: str,
-    status: models.ComponentStatus | None,
-    actor: str | None,
-) -> ComponentStatusResponse:
-    """Set or clear the triple on a ``ComponentRelease``."""
-    status_at = (
-        datetime.datetime.now(datetime.UTC) if status is not None else None
-    )
-    rows = await db.execute(
-        _SET_RELEASE_STATUS,
-        {
-            'component_release_id': component_release_id,
-            'status': status,
-            'status_at': status_at.isoformat() if status_at else None,
-            'status_by': actor if status is not None else None,
-            'now': datetime.datetime.now(datetime.UTC).isoformat(),
-        },
-        ['id'],
-    )
-    if not rows:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'No component version {component_release_id!r}',
+    """
+    status_at = None
+    if status is None:
+        await db.execute(
+            mark.clear_query, {'org_id': org_id, 'target_id': target_id}
         )
+    else:
+        status_at = datetime.datetime.now(datetime.UTC)
+        params = {
+            'org_id': org_id,
+            'target_id': target_id,
+            'status': status,
+            'status_at': status_at.isoformat(),
+            'status_by': actor,
+        }
+        # MERGE takes no lock, so two first writes could each create
+        # a MARKS edge. The lock makes one organization's writes to one
+        # target run one at a time.
+        rows = await db.locked(
+            mark_lock(org_id, target_id),
+            lambda execute: execute(mark.set_query, params, ['id']),
+        )
+        if not rows:
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'No {mark.noun} {target_id!r}'
+            )
     return ComponentStatusResponse(
-        id=component_release_id,
+        id=target_id,
         status=status,
         status_at=status_at,
         status_by=actor if status is not None else None,
@@ -1127,6 +1180,7 @@ async def set_component_status(
     component_id: str,
     body: ComponentStatusRequest,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1135,12 +1189,16 @@ async def set_component_status(
     """Mark every version of a package deprecated or forbidden.
 
     Re-marking overwrites the mark and re-stamps the actor. The mark is
-    global — components are shared identities, so every organization
-    depending on this package sees it.
+    the organization's own: another organization does not see it.
     """
     await _assert_component_in_org(db, org_slug, component_id)
-    result = await _write_component_status(
-        db, component_id, body.status, auth.principal_name
+    result = await _write_mark(
+        db,
+        _COMPONENT_MARK,
+        org_id,
+        component_id,
+        body.status,
+        auth.principal_name,
     )
     LOGGER.info(
         'Component marked: component=%s status=%s actor=%s',
@@ -1156,6 +1214,7 @@ async def clear_component_status(
     org_slug: str,
     component_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1163,12 +1222,13 @@ async def clear_component_status(
 ) -> ComponentStatusResponse:
     """Return a package to current.
 
-    Clearing an unmarked package is a no-op, not an error. The clear is
-    as global as the mark was — every organization depending on this
-    package stops seeing it.
+    Clearing an unmarked package is a no-op, not an error. The clear
+    removes only this organization's mark.
     """
     await _assert_component_in_org(db, org_slug, component_id)
-    result = await _write_component_status(db, component_id, None, None)
+    result = await _write_mark(
+        db, _COMPONENT_MARK, org_id, component_id, None, None
+    )
     LOGGER.info(
         'Component mark cleared: component=%s actor=%s',
         component_id,
@@ -1183,6 +1243,7 @@ async def set_component_release_status(
     component_release_id: str,
     body: ComponentStatusRequest,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1194,8 +1255,13 @@ async def set_component_release_status(
     status reports are built from is the stricter of the two.
     """
     await _assert_release_in_org(db, org_slug, component_release_id)
-    result = await _write_release_status(
-        db, component_release_id, body.status, auth.principal_name
+    result = await _write_mark(
+        db,
+        _RELEASE_MARK,
+        org_id,
+        component_release_id,
+        body.status,
+        auth.principal_name,
     )
     LOGGER.info(
         'Component version marked: version=%s status=%s actor=%s',
@@ -1211,6 +1277,7 @@ async def clear_component_release_status(
     org_slug: str,
     component_release_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1223,7 +1290,9 @@ async def clear_component_release_status(
     version's own.
     """
     await _assert_release_in_org(db, org_slug, component_release_id)
-    result = await _write_release_status(db, component_release_id, None, None)
+    result = await _write_mark(
+        db, _RELEASE_MARK, org_id, component_release_id, None, None
+    )
     LOGGER.info(
         'Component version mark cleared: version=%s actor=%s',
         component_release_id,
@@ -1240,6 +1309,7 @@ async def list_component_notes(
     org_slug: str,
     component_release_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:read')),
@@ -1249,7 +1319,7 @@ async def list_component_notes(
     await _assert_release_in_org(db, org_slug, component_release_id)
     rows = await db.execute(
         _LIST_NOTES,
-        {'component_release_id': component_release_id},
+        {'component_release_id': component_release_id, 'org_id': org_id},
         ['id', 'author', 'body', 'created_at'],
     )
     notes = [
@@ -1273,6 +1343,7 @@ async def create_component_note(
     component_release_id: str,
     body: ComponentNoteRequest,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1280,17 +1351,19 @@ async def create_component_note(
 ) -> ComponentNoteResponse:
     """Append a note to a package version.
 
-    Notes are append-only and visible to every team; the author is the
-    calling principal, never a body field.
+    Notes are append-only and visible to every team of the
+    organization; the author is the calling principal, never a body
+    field.
     """
     await _assert_release_in_org(db, org_slug, component_release_id)
     now = datetime.datetime.now(datetime.UTC)
     note_id = nanoid.generate()
     rows = await db.execute(
-        _CREATE_NOTE,
+        CREATE_NOTE,
         {
             'component_release_id': component_release_id,
             'note_id': note_id,
+            'org_id': org_id,
             'author': auth.principal_name,
             'body': body.body,
             'now': now.isoformat(),
@@ -1318,6 +1391,7 @@ async def list_component_advisories(
     org_slug: str,
     component_release_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:read')),
@@ -1327,7 +1401,7 @@ async def list_component_advisories(
     await _assert_release_in_org(db, org_slug, component_release_id)
     rows = await db.execute(
         _LIST_ADVISORIES,
-        {'component_release_id': component_release_id},
+        {'component_release_id': component_release_id, 'org_id': org_id},
         ['cve_id', 'url', 'title', 'created_by', 'created_at'],
     )
     advisories = [
@@ -1352,6 +1426,7 @@ async def upsert_component_advisory(
     cve_id: str,
     body: AdvisoryRequest,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1360,7 +1435,8 @@ async def upsert_component_advisory(
     """Record an advisory against a package version.
 
     The identifier is upper-cased and MERGEd, so the same CVE affecting
-    several versions is one node with several edges. Re-recording it
+    several versions is one node with several edges. The URL, title,
+    and author are on the organization's own edge. Re-recording it
     updates the URL and title but keeps the original author and
     creation time.
 
@@ -1380,18 +1456,21 @@ async def upsert_component_advisory(
         created_at=now,
     )
     await _enrich([response])
-    rows = await db.execute(
-        _UPSERT_ADVISORY,
-        {
-            'component_release_id': component_release_id,
-            'cve_id': normalized,
-            'advisory_id': nanoid.generate(),
-            'url': response.url,
-            'title': response.title,
-            'created_by': auth.principal_name,
-            'now': now.isoformat(),
-        },
-        ['cve_id'],
+    params = {
+        'component_release_id': component_release_id,
+        'cve_id': normalized,
+        'advisory_id': nanoid.generate(),
+        'org_id': org_id,
+        'url': response.url,
+        'title': response.title,
+        'created_by': auth.principal_name,
+        'now': now.isoformat(),
+    }
+    # MERGE takes no lock, so two first writes could each create an
+    # edge. The lock makes them run one at a time.
+    rows = await db.locked(
+        advisory_lock(org_id, component_release_id, normalized),
+        lambda execute: execute(UPSERT_ADVISORY, params, ['cve_id']),
     )
     if not rows:
         raise fastapi.HTTPException(
@@ -1415,6 +1494,7 @@ async def delete_component_advisory(
     component_release_id: str,
     cve_id: str,
     db: graph.Pool,
+    org_id: OrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:write')),
@@ -1433,6 +1513,7 @@ async def delete_component_advisory(
         {
             'component_release_id': component_release_id,
             'cve_id': normalized,
+            'org_id': org_id,
         },
         ['deleted'],
     )
@@ -1506,6 +1587,7 @@ def _problem_rows(
 async def get_problem_packages(
     org_slug: str,
     db: graph.Pool,
+    org_id: OrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('component:read')),
@@ -1524,25 +1606,32 @@ async def get_problem_packages(
     # which of those versions the deployed releases actually carry.
     # Both bounds are small, so the scan the traversal could not avoid
     # never happens.
-    governed_rows, pointer_rows = await asyncio.gather(
-        db.execute(
-            _GOVERNED_VERSIONS,
-            {},
-            [
-                'component_id',
-                'purl_name',
-                'component_name',
-                'ecosystem',
-                'component_status',
-                'component_release_id',
-                'version',
-                'version_status',
-            ],
+    governed_sets, pointer_rows = await asyncio.gather(
+        asyncio.gather(
+            *(
+                db.execute(
+                    query,
+                    {'org_id': org_id},
+                    [
+                        'component_id',
+                        'purl_name',
+                        'component_name',
+                        'ecosystem',
+                        'component_status',
+                        'component_release_id',
+                        'version',
+                        'version_status',
+                    ],
+                )
+                for query in _GOVERNED_VERSIONS
+            )
         ),
         _deployment_pointers(db, org_slug),
     )
     governed = {
-        _required(row, 'component_release_id'): row for row in governed_rows
+        _required(row, 'component_release_id'): row
+        for rows in governed_sets
+        for row in rows
     }
     usages = await component_facts.governed_usage(
         list(pointer_rows), list(governed)
@@ -1555,8 +1644,10 @@ async def get_problem_packages(
     ]
     findings = _problem_rows(rows)
     release_ids = sorted({f.component_release_id for f in findings.values()})
-    advisories = await _advisories_by_release(db, release_ids)
-    note_counts = await _note_counts_by_release(db, release_ids)
+    advisories, note_counts = await asyncio.gather(
+        _advisories_by_release(db, org_id, release_ids),
+        _note_counts_by_release(db, org_id, release_ids),
+    )
     for finding in findings.values():
         finding.advisories = advisories.get(finding.component_release_id, [])
         finding.note_count = note_counts.get(finding.component_release_id, 0)
