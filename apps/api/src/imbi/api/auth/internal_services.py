@@ -170,7 +170,10 @@ async def seed_internal_services(
 
     """
     env = os.environ if environ is None else environ
-    results: list[SeededService] = []
+    # Check every optional role before any write. A failure after an
+    # earlier service got a generated credential would keep that
+    # credential but lose its secret, and a retry reports it unchanged.
+    skipped: set[str] = set()
     for service in INTERNAL_SERVICES:
         if service.optional and not await _role_exists(db, service):
             if env.get(service.secret_var):
@@ -187,6 +190,10 @@ async def seed_internal_services(
                 service.slug,
                 service.role_slug,
             )
+            skipped.add(service.slug)
+    results: list[SeededService] = []
+    for service in INTERNAL_SERVICES:
+        if service.slug in skipped:
             continue
         created = await _ensure_account(db, service, org_slug)
         if service.credential == 'client_credential':

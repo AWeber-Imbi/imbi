@@ -408,6 +408,21 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       (`imbi-assistant disabled: could not seed its service account;
       run 'imbi-api setup' first`, and the same for `imbi-slackbot`).
       imbi-scheduler, imbi-workflows, and imbi-gateway are not affected.
+      To recover, run `imbi-api setup` (or `imbi-api setup-permissions`,
+      then `imbi-api setup-service-accounts`), then restart the
+      container. The entrypoint seeds the keys only at start, so the
+      assistant and the Slack bot stay off until the restart. To prevent
+      this, run `imbi-api setup-permissions` of the new release before
+      its first start.
+    - This applies only to a key that the entrypoint made. If you set
+      `IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN` yourself and
+      its role is missing, the seed fails for all accounts: imbi-scheduler
+      and imbi-workflows stay off. The entrypoint keeps the key that you
+      set, so the assistant starts, and the Slack bot starts when
+      `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN` are set. Each of their
+      model calls then gets `401`, because the key is not on an account.
+      Recover in the same way: run `imbi-api setup`, then restart the
+      container.
     - In other modes, run `imbi-api setup-permissions`, then
       `imbi-api setup-service-accounts`. For an account that has no
       credential, the command prints its key one time. For an account

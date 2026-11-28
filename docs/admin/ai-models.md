@@ -223,9 +223,16 @@ its own `ANTHROPIC_API_KEY`:
 
 Set them on imbi-api. When the variable of the calling service is not
 set, imbi-api uses its `ANTHROPIC_API_KEY`. The call fails
-(`provider_credentials_unavailable`) only when the variable of the calling
-service is not set and `ANTHROPIC_API_KEY` on imbi-api is empty: the
-assistant shows the error, and the Slack bot replies with an error.
+(`provider_credentials_unavailable`) in these cases:
+
+- The variable of the calling service is not set, and `ANTHROPIC_API_KEY`
+  on imbi-api is empty.
+- The variable of the calling service names a provider that has no stored
+  key and no workload identity. imbi-api does not use its
+  `ANTHROPIC_API_KEY` then, because the provider that the variable names
+  has priority.
+
+The assistant shows the error, and the Slack bot replies with an error.
 
 ## Add a model manually
 
