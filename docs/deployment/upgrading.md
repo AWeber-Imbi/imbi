@@ -329,7 +329,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 11. **After you deploy imbi-api**, change each client that creates
     operations log entries with `POST /operations-log/` to use
     `POST /organizations/{org_slug}/operations-log/`. No release serves
-    both routes: an older imbi-api returns `404` for the new route, and
+    both routes: an older imbi-api returns `405` for the new route, and
     this release returns `404` for the old route. Change the clients
     immediately after the deploy. Between the deploy and the change, the
     API rejects each entry that a client creates. The project of the
