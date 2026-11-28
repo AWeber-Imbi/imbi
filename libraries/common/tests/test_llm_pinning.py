@@ -56,8 +56,9 @@ class PinningTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
 
     async def get(self) -> None:
-        async with drivers.http_client() as client:
-            await client.get(f'https://{HOST}/v1/models')
+        url = f'https://{HOST}/v1/models'
+        async with drivers.http_client(url=url) as client:
+            await client.get(url)
 
     async def test_connects_to_the_checked_address(self) -> None:
         with (
@@ -162,15 +163,73 @@ class TlsTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_the_certificate_of_the_host_name_is_accepted(
         self,
     ) -> None:
-        async with drivers.http_client(verify=self.trust) as client:
+        async with drivers.http_client(
+            url=f'https://{HOST}:{self.port}/', verify=self.trust
+        ) as client:
             response = await client.get(f'https://{HOST}:{self.port}/')
         self.assertEqual(response.status_code, 200)
         # The request keeps its Host header.
         self.assertEqual(response.text, f'{HOST}:{self.port}')
 
     async def test_a_certificate_of_another_name_is_refused(self) -> None:
-        async with drivers.http_client(verify=self.trust) as client:
+        async with drivers.http_client(
+            url=f'https://{HOST}:{self.port}/', verify=self.trust
+        ) as client:
             with self.assertRaisesRegex(
                 httpx.ConnectError, 'CERTIFICATE_VERIFY_FAILED'
             ):
                 await client.get(f'https://other.example.test:{self.port}/')
+
+
+class VendorHostTestCase(unittest.TestCase):
+    """A vendor host keeps the environment proxy; any other host is
+    pinned and uses no proxy."""
+
+    def pinned(self, url: str | None) -> bool:
+        client = drivers.http_client(url=url)
+        transport = client._transport  # pyright: ignore[reportPrivateUsage]
+        return isinstance(
+            transport,
+            drivers._PinnedTransport,  # pyright: ignore[reportPrivateUsage]
+        )
+
+    def test_vendor_hosts_are_not_pinned(self) -> None:
+        for url in (
+            None,
+            'https://api.anthropic.com',
+            'https://api.openai.com/v1/models',
+            'https://bedrock.us-east-1.amazonaws.com/foundation-models',
+            'https://bedrock-runtime.eu-west-2.amazonaws.com/model/x',
+            'https://aiplatform.googleapis.com/v1beta1/publishers',
+            'https://us-central1-aiplatform.googleapis.com/v1/projects',
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(self.pinned(url))
+
+    def test_other_hosts_are_pinned(self) -> None:
+        for url in (
+            'https://gateway.example.com/v1',
+            'https://internal-lb.us-east-1.elb.amazonaws.com',
+            'https://bedrock.us-east-1.amazonaws.com.evil.example',
+            'https://api.anthropic.com.evil.example',
+            'https://evil-aiplatform.googleapis.com.example',
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(self.pinned(url))
+
+    def test_a_vendor_client_uses_the_environment_proxy(self) -> None:
+        with mock.patch.dict(
+            'os.environ', {'HTTPS_PROXY': 'http://proxy.example:3128'}
+        ):
+            client = drivers.http_client(url='https://api.anthropic.com')
+        self.assertTrue(client._mounts)  # pyright: ignore[reportPrivateUsage]
+
+    def test_the_pinned_transport_holds_the_pinned_backend(self) -> None:
+        """An httpx upgrade that drops the pool override must fail here,
+        not silently stop the pinning."""
+        transport = drivers._PinnedTransport()  # pyright: ignore[reportPrivateUsage]
+        pool = transport._pool  # pyright: ignore[reportPrivateUsage]
+        self.assertIsInstance(
+            pool._network_backend,  # pyright: ignore[reportPrivateUsage]
+            drivers._PinnedBackend,  # pyright: ignore[reportPrivateUsage]
+        )

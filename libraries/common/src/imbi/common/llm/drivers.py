@@ -8,7 +8,6 @@ not support.
 """
 
 import asyncio
-import ipaddress
 import os
 import re
 import socket
@@ -20,6 +19,8 @@ from collections import abc
 import httpcore
 import httpx
 import pydantic
+
+from imbi.common import addresses
 
 __all__ = [
     'ALLOW_PRIVATE_ENV',
@@ -194,30 +195,18 @@ def check_location(
 ALLOW_PRIVATE_ENV = 'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS'
 
 
-#: IPv6 prefixes that carry an IPv4 address to a translator or a
-#: tunnel (NAT64, 6to4, Teredo). The IPv4 address inside can be
-#: private, so they are refused whatever it is.
-_TRANSLATED = tuple(
-    ipaddress.IPv6Network(prefix)
-    for prefix in ('64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '2001::/32')
-)
+#: Raised for an address that :mod:`imbi.common.addresses` refuses.
+UnsafeEndpoint = addresses.UnsafeEndpoint
 
 
-class UnsafeEndpoint(ValueError):
-    """Imbi does not call this base URL. The message is safe to show."""
-
-
-def _allow_private() -> bool:
+def allow_private() -> bool:
+    """:data:`ALLOW_PRIVATE_ENV` is ``true``."""
     return os.environ.get(ALLOW_PRIVATE_ENV, '').lower() == 'true'
 
 
 async def checked_addresses(host: str) -> list[str]:
     """Resolve ``host`` one time and return its addresses, after the
-    SSRF check of each one.
-
-    An address that is private, loopback, link-local (cloud metadata),
-    unique-local, multicast, or not global for another reason, or that
-    is in an IPv6 prefix that carries an IPv4 address, is refused.
+    SSRF check of each one (:func:`imbi.common.addresses.checked`).
 
     Raises:
         UnsafeEndpoint: An address is refused, or the host does not
@@ -230,26 +219,7 @@ async def checked_addresses(host: str) -> list[str]:
         )
     except OSError:
         raise UnsafeEndpoint(f'Cannot resolve {host}') from None
-    addresses: list[str] = []
-    for *_, sockaddr in found:
-        text = str(sockaddr[0]).partition('%')[0]
-        address = ipaddress.ip_address(text)
-        if isinstance(address, ipaddress.IPv6Address):
-            if any(address in prefix for prefix in _TRANSLATED):
-                raise UnsafeEndpoint(
-                    f'{host} is an IPv6 address that carries an IPv4 '
-                    'address (NAT64, 6to4, or Teredo)'
-                )
-            if address.ipv4_mapped:
-                address = address.ipv4_mapped
-        if not address.is_global or address.is_multicast:
-            raise UnsafeEndpoint(
-                f'{host} is not a public address. Set {ALLOW_PRIVATE_ENV}='
-                'true to call private addresses'
-            )
-        if text not in addresses:
-            addresses.append(text)
-    return addresses
+    return addresses.checked(host, found)
 
 
 class _PinnedBackend(httpcore.AsyncNetworkBackend):
@@ -272,11 +242,9 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: abc.Iterable[typing.Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        addresses = (
-            [host] if _allow_private() else await checked_addresses(host)
-        )
+        targets = [host] if allow_private() else await checked_addresses(host)
         error: Exception | None = None
-        for address in addresses:
+        for address in targets:
             try:
                 return await self._backend.connect_tcp(
                     address, port, timeout, local_address, socket_options
@@ -313,20 +281,47 @@ class _PinnedTransport(httpx.AsyncHTTPTransport):
         )
 
 
+#: Vendor hosts: a driver default, or a Bedrock or Vertex host built
+#: from a checked region. An admin does not choose these hosts, so they
+#: need no pinning and keep the environment proxy (``HTTPS_PROXY``).
+_VENDOR_HOST = re.compile(
+    '|'.join(
+        [
+            *(
+                re.escape(urllib.parse.urlsplit(url).hostname or '')
+                for url in _DEFAULT_URLS
+            ),
+            rf'bedrock(-runtime)?\.{_AWS_REGION.pattern}\.amazonaws\.com',
+            rf'({_GCP_REGION.pattern}-)?aiplatform\.googleapis\.com',
+        ]
+    )
+)
+
+
 def http_client(
     *,
+    url: str | None,
     transport: httpx.AsyncBaseTransport | None = None,
     verify: ssl.SSLContext | bool = True,
     **kwargs: typing.Any,
 ) -> httpx.AsyncClient:
-    """The HTTP client of a call to a provider.
+    """The HTTP client of a call to a provider at ``url`` (``None`` is
+    the driver default). It follows no redirect.
 
-    Each connection resolves its host one time, checks each address
-    (:func:`checked_addresses`), and connects to a checked address. It
-    follows no redirect. It uses no proxy from the environment: a proxy
-    would resolve the host itself. ``transport`` replaces all of this
-    (a test seam).
+    A vendor host (:data:`_VENDOR_HOST`) gets an ordinary client that
+    uses the environment proxy. Any other host, such as an admin's
+    ``base_url``, is pinned: each connection resolves its host one time,
+    checks each address (:func:`checked_addresses`), and connects to a
+    checked address, with no proxy, because a proxy would resolve the
+    host itself. ``transport`` replaces all of this (a test seam).
     """
+    host = urllib.parse.urlsplit(url).hostname if url else None
+    if transport is None and (
+        host is None or _VENDOR_HOST.fullmatch(host) is not None
+    ):
+        return httpx.AsyncClient(
+            follow_redirects=False, verify=verify, **kwargs
+        )
     return httpx.AsyncClient(
         follow_redirects=False,
         trust_env=False,
@@ -351,7 +346,7 @@ async def check_endpoint(base_url: str | None) -> None:
     """
     if not base_url or base_url.rstrip('/') in _DEFAULT_URLS:
         return
-    if _allow_private():
+    if allow_private():
         return
     host = urllib.parse.urlsplit(base_url).hostname
     if not host:

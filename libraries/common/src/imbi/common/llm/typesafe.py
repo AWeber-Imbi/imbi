@@ -64,7 +64,7 @@ async def decide(
     body = {'model': model, 'state': state, 'questions': questions}
     try:
         async with drivers.http_client(
-            timeout=TIMEOUT, transport=transport
+            url=url, timeout=TIMEOUT, transport=transport
         ) as client:
             async with client.stream(
                 'POST',

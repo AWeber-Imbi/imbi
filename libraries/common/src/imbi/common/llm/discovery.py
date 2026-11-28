@@ -157,7 +157,7 @@ async def _list_anthropic(
             timeout=TIMEOUT,
             max_retries=1,
             # The SDK's own client follows redirects.
-            http_client=drivers.http_client(timeout=TIMEOUT),
+            http_client=drivers.http_client(url=base_url, timeout=TIMEOUT),
         ) as client:
             async for model in client.models.list(limit=100):
                 found.append(
@@ -422,7 +422,7 @@ async def _get_json(
 
     """
     try:
-        async with drivers.http_client(timeout=TIMEOUT) as client:
+        async with drivers.http_client(url=url, timeout=TIMEOUT) as client:
             response = await client.get(
                 url, headers=headers, auth=auth or httpx.USE_CLIENT_DEFAULT
             )

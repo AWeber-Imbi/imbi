@@ -1,11 +1,13 @@
 import asyncio
 import concurrent.futures
+import contextlib
 import datetime
 import http.client
 import http.server
 import json
 import pathlib
 import secrets
+import socket
 import tempfile
 import threading
 import time
@@ -58,6 +60,103 @@ class _Upstream(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class PinningTestCase(unittest.TestCase):
+    """Each upstream connection goes only to a checked address of the
+    host, from one lookup (DNS rebinding), unless private addresses are
+    allowed."""
+
+    HOST = 'gw.example.test'
+
+    def setUp(self) -> None:
+        _Upstream.seen = []
+        upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Upstream)
+        threading.Thread(target=upstream.serve_forever, daemon=True).start()
+        self.addCleanup(upstream.shutdown)
+        self.port = upstream.server_address[1]
+        self.answers: list[str] = []
+        real = socket.getaddrinfo
+
+        def resolve(
+            host: str, *args: typing.Any, **kwargs: typing.Any
+        ) -> typing.Any:
+            if host != self.HOST:
+                return real(host, *args, **kwargs)
+            address = (
+                self.answers.pop(0)
+                if len(self.answers) > 1
+                else self.answers[0]
+            )
+            return [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    6,
+                    '',
+                    (address, self.port),
+                )
+            ]
+
+        patcher = unittest.mock.patch('socket.getaddrinfo', resolve)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def post(self, allow_private: bool) -> int:
+        url = proxy.start(
+            f'http://{self.HOST}:{self.port}',
+            lambda: REAL,
+            allow_private=allow_private,
+        )
+        request = urllib.request.Request(f'{url}/v1/messages', data=b'{}')
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.status
+        except urllib.error.HTTPError as err:
+            with err:
+                return err.code
+
+    def test_a_private_address_is_refused(self) -> None:
+        self.answers = ['127.0.0.1']
+        self.assertEqual(self.post(allow_private=False), 502)
+        self.assertEqual(_Upstream.seen, [])
+
+    def test_a_rebound_answer_does_not_reach_the_private_address(
+        self,
+    ) -> None:
+        """The check sees a public address; a second lookup would see a
+        private one. The connection uses the checked address only, so it
+        never opens a connection to the private address."""
+        self.answers = ['203.0.113.0', '127.0.0.1']
+        connected: list[tuple[str, int]] = []
+        real = socket.create_connection
+
+        def create_connection(
+            address: tuple[str, int], *args: typing.Any
+        ) -> socket.socket:
+            # Fake only the proxy's upstream connection; the test client
+            # still connects to the proxy itself.
+            if address[1] != self.port:
+                return real(address, *args)
+            connected.append(address)
+            raise OSError('test: no connection')
+
+        with (
+            unittest.mock.patch(
+                'imbi.harness.addresses.checked',
+                lambda _host, found: [found[0][4][0]],
+            ),
+            unittest.mock.patch('socket.create_connection', create_connection),
+            contextlib.suppress(OSError),
+        ):
+            self.post(allow_private=False)
+        self.assertEqual(connected, [('203.0.113.0', self.port)])
+        self.assertEqual(_Upstream.seen, [])
+
+    def test_the_setting_allows_a_private_address(self) -> None:
+        self.answers = ['127.0.0.1']
+        self.assertEqual(self.post(allow_private=True), 200)
+        self.assertEqual(_Upstream.seen, ['POST /v1/messages'])
+
+
 class ProxyTestCase(unittest.TestCase):
     def setUp(self) -> None:
         _Upstream.seen = []
@@ -66,7 +165,10 @@ class ProxyTestCase(unittest.TestCase):
         threading.Thread(target=upstream.serve_forever, daemon=True).start()
         self.addCleanup(upstream.shutdown)
         host, port = upstream.server_address[:2]
-        self.url = proxy.start(f'http://{host!s}:{port}', lambda: REAL)
+        # The test upstream is on loopback.
+        self.url = proxy.start(
+            f'http://{host!s}:{port}', lambda: REAL, allow_private=True
+        )
         self.host, self.port = self.url.removeprefix('http://').split(':')
 
     def raw(
@@ -252,6 +354,7 @@ class MeterTestCase(unittest.TestCase):
         self.budget = True
 
     def start(self, **kwargs: typing.Any) -> str:
+        kwargs.setdefault('allow_private', True)
         return proxy.start(
             self.upstream,
             kwargs.pop('key', lambda: REAL),
@@ -306,6 +409,7 @@ class MeterTestCase(unittest.TestCase):
             lambda: REAL,
             meter=meter,
             allowed=lambda: self.budget,
+            allow_private=True,
         )
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             statuses = sorted(
@@ -507,6 +611,7 @@ class MessageIdTestCase(unittest.IsolatedAsyncioTestCase):
             meter=lambda _model, _usage, message_id: metered.append(
                 message_id
             ),
+            allow_private=True,
         )
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)

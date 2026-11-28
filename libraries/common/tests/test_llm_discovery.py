@@ -269,7 +269,7 @@ def _real_sdk(api: AnthropicAPI) -> tuple[typing.Any, list[dict[str, object]]]:
             **kwargs
             | {
                 'http_client': drivers.http_client(
-                    transport=httpx.MockTransport(api)
+                    url=None, transport=httpx.MockTransport(api)
                 )
             },
         )

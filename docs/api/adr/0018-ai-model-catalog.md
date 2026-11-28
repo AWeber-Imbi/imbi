@@ -439,8 +439,13 @@ were real and are fixed. One was not a gap.
   prefix that carries an IPv4 address (NAT64 `64:ff9b::/96` and
   `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`), and a host that
   does not resolve. The client follows no redirect (the Anthropic SDK
-  client follows them by default), and uses no proxy from the environment
-  (a proxy would resolve the host itself). `drivers.check_endpoint` runs the
+  client follows them by default). A pinned call uses no proxy from the
+  environment (a proxy would resolve the host itself). A call to a vendor
+  host (a driver default URL, or the Bedrock or Vertex host of a checked
+  region) is not pinned and keeps the environment proxy: an admin does
+  not choose that host. The runner's model proxy applies the same rules
+  to each connection, from a byte-identical copy of the address rules in
+  imbi-harness, which does not depend on imbi-common. `drivers.check_endpoint` runs the
   same check without a call, for a call that imbi-api does not make (the
   agent runner, below); it does not check a driver default URL.
   `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` turns the check off for an

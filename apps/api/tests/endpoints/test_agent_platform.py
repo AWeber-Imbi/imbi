@@ -619,6 +619,7 @@ class BundleTests(PlatformTestCase):
                 'kind': 'anthropic',
                 'base_url': 'https://api.anthropic.com',
                 'allow_insecure_http': False,
+                'allow_private_endpoints': False,
                 'key_ref': 'secret://imbi/model',
             },
         )

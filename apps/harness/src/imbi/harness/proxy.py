@@ -33,9 +33,12 @@ import datetime  # noqa: TC003 - NamedTuple reads its annotations
 import http.client
 import http.server
 import json
+import socket
 import threading
 import typing
 import urllib.parse
+
+from imbi.harness import addresses
 
 #: ``meter(model, usage, message_id)``: the model id, the ``usage``
 #: fields, and the message id of one call. ``usage`` is empty and
@@ -182,8 +185,10 @@ class _Server(http.server.ThreadingHTTPServer):
         meter: Meter | None,
         allowed: typing.Callable[[], bool] | None,
         refresh: typing.Callable[[str], None] | None,
+        allow_private: bool,
     ) -> None:
         super().__init__(('127.0.0.1', 0), _Handler)
+        self.allow_private = allow_private
         self.upstream = urllib.parse.urlsplit(upstream)
         self.key = key
         self.refresh = refresh
@@ -271,7 +276,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if name.lower() not in drop
         }
         key = server.key()
-        upstream, response = self._send(target, body, headers, key)
+        try:
+            upstream, response = self._send(target, body, headers, key)
+        except addresses.UnsafeEndpoint:
+            # No connection was made, so the key went nowhere.
+            self._refuse(502)
+            return
         try:
             if (
                 response.status == http.client.UNAUTHORIZED
@@ -337,6 +347,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             else http.client.HTTPConnection
         )
         upstream = connection_class(server.upstream.netloc, timeout=600)
+        if not server.allow_private:
+            _pin(upstream, server.upstream.hostname or '')
         try:
             upstream.request(
                 self.command,
@@ -350,6 +362,36 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             raise
 
 
+def _pin(connection: http.client.HTTPConnection, host: str) -> None:
+    """Make ``connection`` connect only to a checked address of ``host``
+    (:func:`imbi.harness.addresses.resolve`), from one lookup, so that
+    a DNS answer that changes after the check (DNS rebinding) cannot
+    send the key to a private address. The connection keeps the host
+    name: the ``Host`` header, and the TLS server name and certificate
+    check of ``HTTPSConnection``.
+
+    Raises:
+        addresses.UnsafeEndpoint: An address is refused, or the host
+            does not resolve.
+
+    """
+    targets = addresses.resolve(host, connection.port)
+
+    def create_connection(
+        address: tuple[str, int], *args: typing.Any
+    ) -> socket.socket:
+        error: OSError | None = None
+        for target in targets:
+            try:
+                return socket.create_connection((target, address[1]), *args)
+            except OSError as exc:
+                error = exc
+        raise error or OSError(f'No address for {host}')
+
+    # The connection opens its socket with this function (http.client).
+    connection._create_connection = create_connection  # type: ignore[attr-defined]  # pyright: ignore[reportAttributeAccessIssue]
+
+
 def start(  # noqa: PLR0913 - keyword-only inputs
     upstream: str,
     key: typing.Callable[[], Credential],
@@ -358,6 +400,7 @@ def start(  # noqa: PLR0913 - keyword-only inputs
     meter: Meter | None = None,
     allowed: typing.Callable[[], bool] | None = None,
     refresh: typing.Callable[[str], None] | None = None,
+    allow_private: bool = False,
 ) -> str:
     """Start the proxy in a daemon thread. Return its base URL.
 
@@ -365,7 +408,8 @@ def start(  # noqa: PLR0913 - keyword-only inputs
     is a LiteLLM gateway, which also takes the key as a bearer token.
     ``refresh(failed)`` (proxy thread) replaces the credential after a
     ``401``; it returns when the new credential is in place or the
-    refresh failed.
+    refresh failed. Without ``allow_private``, each upstream connection
+    goes only to a checked public address (:func:`_pin`).
     """
     server = _Server(
         upstream,
@@ -374,6 +418,7 @@ def start(  # noqa: PLR0913 - keyword-only inputs
         meter=meter,
         allowed=allowed,
         refresh=refresh,
+        allow_private=allow_private,
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]

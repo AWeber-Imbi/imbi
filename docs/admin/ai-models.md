@@ -81,21 +81,26 @@ embed a username or a password. Imbi rejects any other URL. Imbi stores
 the driver default as no base URL, and the provider row shows it with
 `(default)`.
 
-For each connection to a provider (model discovery, prompt runs, and
-decision steps), imbi-api and imbi-workflows resolve the host one time and
-connect only to an address that they checked. If an address of the host is
-not public (private, loopback, link-local such as the cloud metadata address,
-unique-local, multicast, or an IPv6 NAT64, 6to4, or Teredo address), or the
-host does not resolve, Imbi refuses the call. TLS still checks the
-certificate against the host name. Imbi does not follow a redirect from a
-provider, and does not send these calls through a proxy from
-`HTTPS_PROXY`. This stops an organization admin from using a
-provider to reach internal services. For a gateway in your own network, such
+For each connection to a provider with a custom base URL (model
+discovery, prompt runs, and decision steps), imbi-api and imbi-workflows
+resolve the host one time and connect only to an address that they
+checked. If an address of the host is not public (private, loopback,
+link-local such as the cloud metadata address, unique-local, multicast, or
+an IPv6 NAT64, 6to4, or Teredo address), or the host does not resolve, Imbi
+refuses the call. TLS still checks the certificate against the host name.
+These calls do not go through a proxy from `HTTPS_PROXY`, because a proxy
+would resolve the host itself. Calls to a vendor host (the driver default,
+or the Bedrock or Vertex host of a checked region) are not checked and still
+use `HTTPS_PROXY`. Imbi does not follow a redirect from any provider. This
+stops an organization admin from using a provider to reach internal
+services. For a gateway in your own network, such
 as LiteLLM in the cluster, set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on
 imbi-api and imbi-workflows. For an agent runner, imbi-api checks the base
-URL when the runner claims a task (`model_endpoint_refused`); the runner then
-connects itself, and the egress allowlist of the runner pod controls where it
-can connect.
+URL when the runner claims a task (`model_endpoint_refused`). The runner's
+model proxy then applies the same address rules to each connection and
+connects only to a checked address, unless imbi-api has
+`IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` (it sends the setting with the task).
+A `networkPolicy` on the runner pods is still recommended.
 
 Configure one provider for each credential. To run two Anthropic keys, create
 two Anthropic providers, such as "Anthropic Production" and "Anthropic

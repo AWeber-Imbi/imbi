@@ -375,7 +375,10 @@ async def _post(
 ) -> httpx.Response:
     try:
         async with drivers.http_client(
-            timeout=request.timeout, auth=request.auth, transport=transport
+            url=url,
+            timeout=request.timeout,
+            auth=request.auth,
+            transport=transport,
         ) as client:
             response = await client.post(url, json=body, headers=headers)
     except httpx.HTTPError as exc:
@@ -499,7 +502,9 @@ async def _anthropic(
             max_retries=0,
             # The SDK's own client follows redirects.
             http_client=drivers.http_client(
-                timeout=request.timeout, transport=transport
+                url=request.base_url,
+                timeout=request.timeout,
+                transport=transport,
             ),
         ) as client:
             response = await client.messages.create(**kwargs)

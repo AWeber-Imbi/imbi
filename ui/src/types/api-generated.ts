@@ -18149,6 +18149,11 @@ export interface components {
              * @default false
              */
             allow_insecure_http: boolean;
+            /**
+             * Allow Private Endpoints
+             * @default false
+             */
+            allow_private_endpoints: boolean;
             /** Key Ref */
             key_ref?: string | null;
         };
