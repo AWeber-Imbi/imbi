@@ -605,9 +605,13 @@ async def _relay(
         if owned is not None:
             await owned.aclose()
         # A disconnect can cancel the relay; the spend still counts.
-        await asyncio.shield(
-            finish(usage, 'succeeded' if complete else 'outcome_unknown')
-        )
+        # A failed write is logged only: the client has the stream.
+        try:
+            await asyncio.shield(
+                finish(usage, 'succeeded' if complete else 'outcome_unknown')
+            )
+        except Exception:
+            LOGGER.exception('Cannot record the AI model call')
 
 
 __all__ = ['ai_proxy_router']

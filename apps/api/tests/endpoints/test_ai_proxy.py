@@ -458,6 +458,17 @@ class RelayTestCase(ProxyTestCase):
         self.assertEqual(response.json(), MESSAGE)
         self.assertEqual(len(self.sent), 1)
 
+    def test_a_failed_spend_write_completes_the_stream(self) -> None:
+        self.answer = httpx.Response(
+            200, content=STREAM, headers={'content-type': 'text/event-stream'}
+        )
+        self.calls.finish.side_effect = RuntimeError('database down')
+        with self.assertLogs(ai_proxy.LOGGER, 'ERROR'):
+            response = self.post({**BODY, 'stream': True})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, STREAM)
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_failed_body_read_finishes_the_call(self) -> None:
         # The provider sent the headers, then the body read failed: the
         # call is not left running.
