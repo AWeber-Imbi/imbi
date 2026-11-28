@@ -468,9 +468,20 @@ class ExternalMCPManager:
     async def _open_session(
         self,
         server: common_models.MCPServer,
+        generation: int | None = None,
     ) -> mcp.ClientSession:
-        """Open and initialize a streamable-HTTP session."""
-        generation = self._generation
+        """Open and initialize a streamable-HTTP session.
+
+        Args:
+            server: The server to connect to.
+            generation: The configuration generation that ``server`` comes
+                from. If it is not the current generation after the auth
+                lookup, the connect stops. The default is the current
+                generation.
+
+        """
+        if generation is None:
+            generation = self._generation
         auth_headers, http_auth = await _build_auth(server)
         # After this check, the session task is in self._tasks before the
         # next await, so a later aclose() cancels it.
@@ -827,10 +838,13 @@ class ExternalMCPManager:
                 return session
             if time.monotonic() < self._reconnect_after.get(server_slug, 0.0):
                 return None
+            # Get the generation together with the server check above, so
+            # the connect stops if a reload occurs before it starts.
+            generation = self._generation
             LOGGER.info('Reconnecting to MCP server %r', server_slug)
             try:
                 return await asyncio.wait_for(
-                    self._open_session(server),
+                    self._open_session(server, generation),
                     timeout=float(server.timeout),
                 )
             except asyncio.CancelledError:

@@ -964,6 +964,62 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
             await manager._open_session(_make_server(slug='old'))
         self.assertEqual({}, manager._sessions)
 
+    async def test_connect_during_aclose_teardown_publishes_nothing(
+        self,
+    ) -> None:
+        """A connect in _build_auth while aclose() waits for its session
+        tasks must not keep a session."""
+        manager = external_mcp.ExternalMCPManager('org-1')
+        in_auth = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def build_auth(
+            server: common_models.MCPServer,
+        ) -> tuple[None, None]:
+            in_auth.set()
+            await resume.wait()
+            return None, None
+
+        async def session_task() -> None:
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                # The connect continues while aclose() waits here.
+                resume.set()
+                await asyncio.gather(connect, return_exceptions=True)
+
+        with mock.patch.object(external_mcp, '_build_auth', build_auth):
+            connect = asyncio.create_task(
+                manager._open_session(_make_server(slug='old'))
+            )
+            await in_auth.wait()
+            manager._tasks.append(asyncio.create_task(session_task()))
+            await asyncio.sleep(0)
+            await manager.aclose()
+            with self.assertRaises(RuntimeError):
+                await connect
+        self.assertEqual({}, manager._sessions)
+        self.assertEqual([], manager._tasks)
+
+    async def test_connect_with_stale_generation_publishes_nothing(
+        self,
+    ) -> None:
+        """A reconnect scheduled before a reload uses the generation from
+        when it was scheduled."""
+        manager = external_mcp.ExternalMCPManager('org-1')
+        generation = manager._generation
+        await manager.aclose()
+        with (
+            mock.patch.object(
+                external_mcp,
+                '_build_auth',
+                mock.AsyncMock(return_value=(None, None)),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await manager._open_session(_make_server(slug='old'), generation)
+        self.assertEqual({}, manager._sessions)
+
     async def test_replaced_manager_does_not_reload(self) -> None:
         manager = self._manager()
         manager._retired = True
