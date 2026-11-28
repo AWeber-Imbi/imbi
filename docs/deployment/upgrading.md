@@ -404,6 +404,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       you use such a model. If you set `IMBI_ASSISTANT_MODEL` or
       `IMBI_SLACKBOT_MODEL` on a service, set the same value on imbi-api:
       imbi-api calls only that model at this level, else `403`.
+    - `POST /ai-providers/token` is deprecated. The assistant and the
+      Slack bot of the previous release use it until they are replaced.
+      The next release removes it.
     - A new assistant conversation stores its AI model; each message uses
       that model. Conversations from before the upgrade need no step:
       they find the model by its model id, as before.

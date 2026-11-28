@@ -72,13 +72,13 @@ class RequireAssistantTestCase(unittest.TestCase):
     """Test cases for _require_assistant."""
 
     def setUp(self) -> None:
-        self._original = client._http
+        self._original = client._clients
 
     def tearDown(self) -> None:
-        client._http = self._original
+        client._clients = self._original
 
     def test_raises_503_when_unavailable(self) -> None:
-        client._http = None
+        client._clients = None
         with self.assertRaises(
             fastapi.HTTPException,
         ) as ctx:
@@ -86,7 +86,7 @@ class RequireAssistantTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 503)
 
     def test_no_error_when_available(self) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         endpoints._require_assistant()
 
 
@@ -411,11 +411,11 @@ class CreateConversationEndpointTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._http
+        self._original_client = client._clients
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._http = self._original_client
+        client._clients = self._original_client
         settings._assistant_settings = None
 
     @mock.patch(
@@ -425,7 +425,7 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         conv = _make_conversation()
         mock_create.return_value = conv
@@ -475,7 +475,7 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         with (
             mock.patch.dict('os.environ', {}, clear=True),
@@ -519,7 +519,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # The prompt version, then the organization default, then the
         # configured model (ADR 0018).
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         prompt, default_ = (
             _consumer_model('claude-opus-5-5'),
@@ -567,7 +567,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # An override replaces the CMS prompt and its model, so an
         # unusable CMS model does not stop the conversation.
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         error = llm_resolve.ModelUnusable('disabled', 'opus', 'no')
         with (
@@ -604,7 +604,7 @@ class CreateConversationEndpointTestCase(
         mock_create: mock.AsyncMock,
     ) -> None:
         # No other model is used in its place (ADR 0018).
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         for reason, status in (
             ('disabled', 422),
             ('spend_cap', 422),
@@ -639,7 +639,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # A request model is a vendor model id. The conversation stores
         # the catalog row with that id.
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         body = models.CreateConversationRequest(model='claude-opus-4-20250514')
         with (
@@ -679,7 +679,7 @@ class CreateConversationEndpointTestCase(
         mock_create: mock.AsyncMock,
     ) -> None:
         # Only the configured model can be outside the catalog.
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         for requested, refused in (
             ('claude-unknown', True),
@@ -719,7 +719,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # The resolver refuses a model at its spend cap (P2); the request
         # model gets the same refusal, and no other model is used.
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         error = llm_resolve.ModelUnusable(
             typing.cast('llm_resolve.Reason', 'spend_cap'), 'opus', 'cap'
         )
@@ -1072,14 +1072,14 @@ class SendMessageEndpointTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._http
+        self._original_client = client._clients
         self._original_manager = mcp._manager
         mcp._manager = _make_mock_mcp_manager()
         external_mcp._managers['org-1'] = _make_mock_external_manager()
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._http = self._original_client
+        client._clients = self._original_client
         mcp._manager = self._original_manager
         external_mcp._managers.clear()
         settings._assistant_settings = None
@@ -1087,7 +1087,7 @@ class SendMessageEndpointTestCase(
     async def test_send_message_assistant_unavailable(
         self,
     ) -> None:
-        client._http = None
+        client._clients = None
         auth_ctx = _make_auth_context()
         body = models.SendMessageRequest(content='Hello')
         db = mock.AsyncMock()
@@ -1111,7 +1111,7 @@ class SendMessageEndpointTestCase(
         self,
         mock_get: mock.AsyncMock,
     ) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         mock_get.return_value = None
         body = models.SendMessageRequest(content='Hello')
@@ -1141,7 +1141,7 @@ class SendMessageEndpointTestCase(
         mock_get: mock.AsyncMock,
         mock_count: mock.AsyncMock,
     ) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         mock_get.return_value = _make_conversation()
         mock_count.return_value = 100
@@ -1181,7 +1181,7 @@ class SendMessageEndpointTestCase(
         mock_add: mock.AsyncMock,
         mock_get_msgs: mock.AsyncMock,
     ) -> None:
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         # An admin skips the model check (see the test below).
         auth_ctx = _make_auth_context(is_admin=True)
         mock_get_conv.return_value = _make_conversation()
@@ -1238,7 +1238,7 @@ class SendMessageEndpointTestCase(
         """Send a message whose conversation model is checked by the
         resolver of the vendor id with the result ``found``. With no
         ``vendor_id``, that resolver is not called."""
-        client._http = mock.MagicMock()
+        client._clients = mock.MagicMock()
         kwargs: dict[str, typing.Any] = (
             {'side_effect': found}
             if isinstance(found, BaseException)
@@ -1463,14 +1463,14 @@ class StreamResponseTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._http
+        self._original_client = client._clients
         self._original_manager = mcp._manager
         mcp._manager = _make_mock_mcp_manager()
         external_mcp._managers['org-1'] = _make_mock_external_manager()
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._http = self._original_client
+        client._clients = self._original_client
         mcp._manager = self._original_manager
         external_mcp._managers.clear()
         settings._assistant_settings = None

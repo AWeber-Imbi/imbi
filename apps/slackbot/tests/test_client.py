@@ -81,8 +81,9 @@ class ClientTests(helpers.TestCase):
 
         with self.override_environment(**_ENV):
             await client.initialize()
-            await client.aclose()
-            client._http = httpx.AsyncClient(
+            assert client._clients is not None
+            await client._clients.aclose()
+            client._clients._http = httpx.AsyncClient(
                 transport=httpx.MockTransport(handle)
             )
             api = client.client_for('ada@example.com', 'acme', 'aim-1')

@@ -144,13 +144,14 @@ class BearerAuth(httpx.Auth):
         self, request: httpx.Request
     ) -> collections.abc.AsyncGenerator[httpx.Request, httpx.Response]:
         token = await self._source.get()
-        response = yield _sign(request, token)
+        response = yield sign(request, token)
         if response.status_code == httpx.codes.UNAUTHORIZED:
             self._source.invalidate(token)
-            yield _sign(request, await self._source.get())
+            yield sign(request, await self._source.get())
 
 
-def _sign(request: httpx.Request, token: str) -> httpx.Request:
+def sign(request: httpx.Request, token: str) -> httpx.Request:
+    """Set the bearer ``token`` (Anthropic OAuth) on ``request``."""
     request.headers['Authorization'] = f'Bearer {token}'
     # An SDK that read ANTHROPIC_API_KEY must not send it with a token.
     request.headers.pop('x-api-key', None)

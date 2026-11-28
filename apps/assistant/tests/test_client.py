@@ -82,8 +82,11 @@ class ClientTestCase(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json=_MESSAGE)
 
         await client.initialize()
-        await client.aclose()
-        client._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        assert client._clients is not None
+        await client._clients.aclose()
+        client._clients._http = httpx.AsyncClient(
+            transport=httpx.MockTransport(handle)
+        )
         for ai_model_id in ('aim-1', None):
             with self.subTest(ai_model_id=ai_model_id):
                 seen.clear()

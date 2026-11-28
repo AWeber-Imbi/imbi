@@ -41,6 +41,7 @@ counts it.
 
 import asyncio
 import collections.abc
+import contextlib
 import decimal
 import json
 import logging
@@ -54,12 +55,10 @@ from imbi.api import model_calls, secret_broker, settings
 from imbi.api.auth import permissions
 from imbi.api.endpoints import ai_providers
 from imbi.api.llm import generate as model_generate
-from imbi.api.tickets import store as task_store
-from imbi.common import graph, models
+from imbi.common import graph, lifespan, models
 from imbi.common.auth import permissions as common_permissions
-from imbi.common.llm import AnthropicSettings, drivers
+from imbi.common.llm import drivers, prices, proxy, spend, tokens
 from imbi.common.llm import resolve as llm_resolve
-from imbi.common.llm.discovery import OAUTH_BETA
 from imbi.common.plugins.identity import IdentityError
 from imbi.common.prompts import resolve as prompt_resolve
 
@@ -76,9 +75,9 @@ SERVICES = frozenset(
     }
 )
 
-USER_HEADER = 'X-Imbi-User'
-ORG_HEADER = 'X-Imbi-Org'
-MODEL_HEADER = 'X-Imbi-AI-Model'
+USER_HEADER = proxy.USER_HEADER
+ORG_HEADER = proxy.ORG_HEADER
+MODEL_HEADER = proxy.MODEL_HEADER
 
 #: The request headers that go to the provider. No other header does:
 #: the credential is always the one of imbi-api.
@@ -95,6 +94,28 @@ MATCH (u:User {{email: {email}}})
       -[:MEMBER_OF]->(o:Organization {{slug: {org}}})
 RETURN o.id AS id, o.slack_team_id IS NOT NULL AS slack, u.is_admin AS admin
 """
+
+
+@contextlib.asynccontextmanager
+async def vendor_client_lifespan() -> collections.abc.AsyncGenerator[
+    httpx.AsyncClient
+]:
+    """One client for the vendor hosts (``api.anthropic.com``), so that
+    calls reuse connections. A custom base URL gets a pinned client for
+    each call (:func:`drivers.http_client`)."""
+    async with drivers.http_client(url=None, timeout=TIMEOUT) as client:
+        yield client
+
+
+async def _inject_vendor_client(
+    context: lifespan.InjectLifespan,
+) -> httpx.AsyncClient:
+    return context.get_state(vendor_client_lifespan)
+
+
+VendorClient = typing.Annotated[
+    httpx.AsyncClient, fastapi.Depends(_inject_vendor_client)
+]
 
 
 class _Unauthorized(Exception):
@@ -126,7 +147,7 @@ def _cost(
     creation: object = usage.get('cache_creation')
     if not isinstance(creation, dict):
         creation = {}
-    return task_store.usage_cost(
+    return spend.usage_cost(
         {
             'tokens_in': tokens_in,
             'tokens_out': tokens_out,
@@ -140,15 +161,7 @@ def _cost(
                 )
             ),
         },
-        {
-            'input_cost_per_million': model.input_cost_per_million,
-            'output_cost_per_million': model.output_cost_per_million,
-            'cache_read_cost_per_million': model.cache_read_cost_per_million,
-            'cache_write_cost_per_million': model.cache_write_cost_per_million,
-            'cache_write_1h_cost_per_million': (
-                model.cache_write_1h_cost_per_million
-            ),
-        },
+        {field: getattr(model, field) for field in prices.FIELDS},
     )
 
 
@@ -239,27 +252,23 @@ async def _send(
     """
 
     async def send(credential: model_generate.Credential) -> httpx.Response:
-        headers = dict(request.headers)
+        outgoing = client.build_request(
+            'POST',
+            request.url,
+            content=request.content,
+            headers=request.headers,
+        )
         if credential.bearer:
-            headers['authorization'] = f'Bearer {credential.key}'
-            beta = headers.get('anthropic-beta')
-            headers['anthropic-beta'] = (
-                f'{beta},{OAUTH_BETA}' if beta else OAUTH_BETA
-            )
+            tokens.sign(outgoing, credential.key)
         elif credential.key:
-            headers['x-api-key'] = credential.key
+            outgoing.headers['x-api-key'] = credential.key
         else:
             raise fastapi.HTTPException(
                 status_code=422,
                 detail='provider_credentials_unavailable: the AI provider '
                 'has no credential',
             )
-        response = await client.send(
-            client.build_request(
-                'POST', request.url, content=request.content, headers=headers
-            ),
-            stream=True,
-        )
+        response = await client.send(outgoing, stream=True)
         if credential.bearer and response.status_code == 401:
             await response.aclose()
             raise _Unauthorized
@@ -299,7 +308,7 @@ async def _target(
         )
     if ref := configured.for_service(service):
         return await ai_providers.fetch_service_provider(db, ref), None
-    key = AnthropicSettings().api_key
+    key = settings.get_anthropic_settings().api_key
     if key is None or not key.get_secret_value():
         raise fastapi.HTTPException(
             status_code=422,
@@ -365,6 +374,7 @@ async def create_message(
     db: graph.Pool,
     secrets: secret_broker.Store,
     calls: model_calls.Store,
+    vendor_client: VendorClient,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
@@ -442,11 +452,18 @@ async def create_message(
         TIMEOUT.read or 600.0,
     )
 
-    client = drivers.http_client(url=base_url, timeout=TIMEOUT)
+    # A pinned client of this call, closed with it; else the shared one.
+    owned = (
+        None
+        if drivers.is_vendor_url(base_url)
+        else drivers.http_client(url=base_url, timeout=TIMEOUT)
+    )
+    client = owned or vendor_client
     try:
         response = await _send(client, secrets, provider, env_key, outgoing)
     except Exception as exc:
-        await client.aclose()
+        if owned is not None:
+            await owned.aclose()
         await calls.finish(row['id'], 'failed', error=type(exc).__name__)
         failure = _failure(exc)
         if failure is None:
@@ -470,7 +487,7 @@ async def create_message(
     }
     if response.status_code < 400 and payload.get('stream'):
         return responses.StreamingResponse(
-            _relay(response, client, finish),
+            _relay(response, owned, finish),
             status_code=response.status_code,
             headers=returned,
             media_type='text/event-stream',
@@ -479,7 +496,8 @@ async def create_message(
         content = await response.aread()
     finally:
         await response.aclose()
-        await client.aclose()
+        if owned is not None:
+            await owned.aclose()
     if response.status_code >= 400:
         await finish({}, 'failed')
     else:
@@ -512,7 +530,7 @@ def _json_usage(content: bytes) -> dict[str, typing.Any]:
 
 async def _relay(
     response: httpx.Response,
-    client: httpx.AsyncClient,
+    owned: httpx.AsyncClient | None,
     finish: collections.abc.Callable[
         [dict[str, typing.Any], str], collections.abc.Awaitable[None]
     ],
@@ -558,7 +576,8 @@ async def _relay(
                     )
     finally:
         await response.aclose()
-        await client.aclose()
+        if owned is not None:
+            await owned.aclose()
         # A disconnect can cancel the relay; the spend still counts.
         await asyncio.shield(
             finish(usage, 'succeeded' if complete else 'outcome_unknown')

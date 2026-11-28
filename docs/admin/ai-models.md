@@ -566,7 +566,9 @@ names the organizations and teams. Select another default first.
 Administrators hold all six. The Developer, Default, and Read Only roles hold
 `ai_model:read`.
 
-`POST /ai-providers/token` needs a service account with a configured
+`POST /ai-providers/token` is deprecated: the assistant and the Slack bot of
+the previous release use it during a rolling deploy, and the next release
+removes it. It needs a service account with a configured
 provider, and `POST /ai/v1/messages` is for the `imbi-assistant` and
 `imbi-slackbot` service accounts only. A human administrator gets `404`
 from both. This is expected, not a fault.

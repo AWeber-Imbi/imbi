@@ -538,9 +538,11 @@ another spend cap) than the row that the conversation started with.
   conversation without it (from before the change) finds the row by the
   vendor id on each turn, as before. The `Conversation` graph node takes
   the new property with no migration.
-- Removed: `imbi.common.llm.clients.ProviderClients`, the `ServiceToken`
-  client of `imbi.common.llm.tokens`, and the `{provider, user, org}` form
-  of `POST /ai-providers/token`. The form without a body stays. The
+- Removed: `imbi.common.llm.clients.ProviderClients` and the
+  `ServiceToken` client of `imbi.common.llm.tokens`.
+  `POST /ai-providers/token` (both forms) is deprecated: it stays for one
+  release, for the containers of the previous release during a rolling
+  deploy, and the next release removes it. The
   assistant and the Slack bot no longer read `ANTHROPIC_API_KEY`; they need
   `IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN`.
 

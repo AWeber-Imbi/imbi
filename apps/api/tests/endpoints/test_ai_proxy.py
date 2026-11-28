@@ -124,21 +124,18 @@ class ProxyTestCase(provider_tests.AIProviderTestBase):
         # The provider: each request it gets, and its answer.
         self.sent: list[httpx.Request] = []
         self.answer = httpx.Response(200, json=MESSAGE)
-        self.http_urls: list[str | None] = []
-
-        def http_client(
-            *, url: str | None, **kwargs: typing.Any
-        ) -> typing.Any:
-            self.http_urls.append(url)
-            return httpx.AsyncClient(
-                transport=httpx.MockTransport(self._provider), **kwargs
+        # The shared client of the vendor hosts (the app lifespan does
+        # not run in a test).
+        self.test_app.dependency_overrides[ai_proxy._inject_vendor_client] = (
+            lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda request: self._provider(request)
+                )
             )
-
-        patcher = mock.patch.object(
-            ai_proxy.drivers, 'http_client', http_client
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # ANTHROPIC_API_KEY is read again in each test.
+        settings.clear_caches()
+        self.addCleanup(settings.clear_caches)
 
     def _provider(self, request: httpx.Request) -> httpx.Response:
         self.sent.append(request)
