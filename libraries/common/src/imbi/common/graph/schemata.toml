@@ -1,10 +1,14 @@
 # Indexes that the initializer drops, because a later schema replaced
 # them. ``mcpserver_slug_unique_idx``, ``aimodel_slug_unique_idx``,
 # ``aiprovider_slug_unique_idx``: these slugs are now unique per
-# organization.
+# organization. ``component_status_idx``,
+# ``componentrelease_status_idx``: a package mark is an organization's
+# ``MARKS`` edge now, not a node property (#1044).
 retired_indexes = [
   "aimodel_slug_unique_idx",
   "aiprovider_slug_unique_idx",
+  "component_status_idx",
+  "componentrelease_status_idx",
   "mcpserver_slug_unique_idx",
 ]
 
@@ -272,11 +276,6 @@ vlabel = "Component"
 attributes = ["id"]
 unique = true
 
-# The problem-packages report anchors on a non-null status.
-[[vlabel_indexes]]
-vlabel = "Component"
-attributes = ["status"]
-
 # Per-component uniqueness of ComponentRelease.version is enforced
 # at the application layer via MERGE on the
 # (Component)-[:HAS_RELEASE]->(ComponentRelease) pattern — two
@@ -286,16 +285,11 @@ attributes = ["status"]
 vlabel = "ComponentRelease"
 attributes = ["version"]
 
-# Version governance addresses a ComponentRelease by nanoid, and the
-# problem-packages report anchors on a non-null status.
+# Version governance addresses a ComponentRelease by nanoid.
 [[vlabel_indexes]]
 vlabel = "ComponentRelease"
 attributes = ["id"]
 unique = true
-
-[[vlabel_indexes]]
-vlabel = "ComponentRelease"
-attributes = ["status"]
 
 # A ComponentIdentifier is globally unique by (kind, value) — a
 # given purl or CPE points at exactly one Component.

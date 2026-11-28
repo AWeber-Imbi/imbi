@@ -42,6 +42,7 @@ MaintenanceSlug = typing.Literal[
     'mcp-server-org-backfill',
     'conversation-org-backfill',
     'ai-catalog-org-copy',
+    'component-governance-org-copy',
     'deployment-array-drop',
 ]
 
@@ -388,6 +389,23 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_ai_catalog_org_copy,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='component-governance-org-copy',
+            label='Copy Package Governance to Each Organization',
+            description=(
+                'Copy each package mark, note, and advisory that has no '
+                'organization (one made before they were per '
+                'organization) to every organization whose projects use '
+                'that package or version, then remove the old one. Until '
+                'it runs, no organization sees them. One that no '
+                'organization uses stays and is logged. Run it one time '
+                'after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_component_governance_org_copy,
             items_are_projects=False,
         ),
         OperationDefinition(

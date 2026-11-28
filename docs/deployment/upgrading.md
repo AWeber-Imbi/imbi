@@ -305,6 +305,20 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
      and this operation discards those entries.
    - That operation did not copy the entries of a release that no project
      owns. This operation discards them.
+10. **After you deploy imbi-api**, run **Copy Package Governance to Each
+    Organization** (`component-governance-org-copy`) one time. A package
+    mark (deprecated or forbidden), note, and advisory is now the data of
+    one organization; before, every organization that used the package
+    saw it. Until the operation runs, no organization sees the marks,
+    notes, and advisories made before the upgrade, and the Problem
+    Packages report does not show them.
+    - The operation copies each one to every organization whose projects
+      use that package (a package mark) or version (the others), then
+      removes the old one. It is safe to run again.
+    - A mark, note, or advisory that no organization uses stays as it
+      is, and the operation logs it. No organization sees it.
+    - imbi-api drops the indexes `component_status_idx` and
+      `componentrelease_status_idx` at start.
 
 ## 2.65.0
 

@@ -1170,6 +1170,28 @@ async def execute_ai_catalog_org_copy(
     return 'succeeded'
 
 
+async def execute_component_governance_org_copy(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Copy the component marks, notes, and advisories that have no
+    organization to the organizations that use them."""
+    from imbi.api import component_governance_orgs
+
+    copied = await component_governance_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'component-governance-org-copy',
+        f'Copied {copied} component marks, notes, and advisories to the '
+        'organizations that use them',
+        copied=copied,
+    )
+    return 'succeeded'
+
+
 async def enumerate_ai_model_calls_prune(db: graph.Graph) -> list[str]:
     """One item per run: the delete of the old AI model call rows."""
     return ['older-than-retention']
