@@ -647,6 +647,10 @@ class PullRequestActivityTestCase(_PullRequestsTestBase):
         self.assertEqual(rows[1]['login'], 'ghost')
         self.assertIsNone(rows[1]['display_name'])
         self.assertIsNone(rows[1]['email'])
+        # #1044: only the GitHub connections of this org's integration.
+        query, params, _ = self.mock_db.execute.await_args_list[1].args
+        self.assertIn('-[:BELONGS_TO]->(:Organization', query)
+        self.assertEqual(params, {'org_slug': ORG})
 
     def test_activity_skips_drafts_and_archived_projects(self) -> None:
         self.mock_db.execute.side_effect = [[{'id': PROJECT_ID}], []]
