@@ -1144,6 +1144,13 @@ class WorkspaceTestCase(TaskTestCase):
         )
         await self.run_task.clone_repositories(missing=True)
         self.assertEqual(len(self.clone_calls()), 2)
+        # Git reads a quoted value, with a comment, as the bare URL.
+        (git / 'config').write_text(
+            '[remote "origin"]\n'
+            '\turl = "https://github.com/acme/app" # origin\n'
+        )
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
         # An other repository with the same name holds the directory.
         (git / 'config').write_text(
             '[remote "origin"]\n\turl = https://github.com/other/app\n'

@@ -933,7 +933,27 @@ def _origin(checkout: pathlib.Path) -> str | None:
         parser.read_string(text)
     except configparser.Error:
         return None
-    return parser.get('remote "origin"', 'url', fallback=None)
+    raw = parser.get('remote "origin"', 'url', fallback=None)
+    return None if raw is None else _git_value(raw)
+
+
+def _git_value(raw: str) -> str:
+    """A Git config value as Git reads it: quotes removed, escapes
+    decoded, and a ``#`` or ``;`` comment outside quotes dropped."""
+    out: list[str] = []
+    quoted = False
+    chars = iter(raw)
+    for char in chars:
+        if char == '"':
+            quoted = not quoted
+        elif char == '\\':
+            escaped = next(chars, '')
+            out.append({'n': '\n', 't': '\t', 'b': '\b'}.get(escaped, escaped))
+        elif char in '#;' and not quoted:
+            break
+        else:
+            out.append(char)
+    return ''.join(out).strip()
 
 
 def _relative(value: typing.Any) -> pathlib.PurePosixPath:
