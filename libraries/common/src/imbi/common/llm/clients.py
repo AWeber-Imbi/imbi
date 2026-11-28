@@ -12,7 +12,10 @@ credential of a provider is, in this order:
    provider also uses the default base URL, so a provider with a custom
    base URL cannot be used here.
 
-With neither, the provider cannot be used.
+With neither, the provider cannot be used. Only the default base URL of
+the driver is called, for both credentials, so the SSRF check of an
+admin's base URL (:func:`drivers.check_endpoint`) has nothing to check
+here. The clients follow no redirect.
 """
 
 import asyncio
@@ -86,14 +89,18 @@ class ProviderClients:
         # never ANTHROPIC_BASE_URL from the environment of the service.
         base_url = drivers.resolve_base_url(provider.driver, provider.base_url)
         default_url = drivers.resolve_base_url(provider.driver, None)
-        if not token and base_url != default_url:
+        if base_url != default_url:
             # An organization admin sets the base URL. The key of the
             # service is for all organizations, so it never goes there.
+            # A workload identity provider has no custom base URL (the
+            # model refuses one), so no token goes there either, and
+            # this service makes no call to an address that an admin
+            # chose (SSRF).
             raise resolve.ModelUnusable(
                 'provider_credentials_unavailable',
                 ref,
-                f'AI provider {ref!r} has a custom base URL and no workload '
-                'identity this service can use. The service API key is '
+                f'AI provider {ref!r} has a custom base URL. This service '
+                'calls only the default base URL: the service API key is '
                 'never sent to a custom base URL',
             )
         settings = (ref, token, base_url)
@@ -118,7 +125,12 @@ class ProviderClients:
             )
         elif self._api_key:
             client = self._client_class(
-                api_key=self._api_key, base_url=base_url
+                api_key=self._api_key,
+                base_url=base_url,
+                # The default client of the SDK follows redirects.
+                http_client=anthropic.DefaultAsyncHttpxClient(
+                    follow_redirects=False
+                ),
             )
         else:
             raise resolve.ModelUnusable(

@@ -82,6 +82,32 @@ class ProviderClientsTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertIn('never sent', str(raised.exception))
             client_class.assert_not_called()
 
+    def test_a_custom_base_url_is_refused_also_with_a_token(self) -> None:
+        """No token goes to an address that an admin chose (SSRF). The
+        model refuses such a provider; a stale node must not pass."""
+        client_class = mock.Mock()
+        found = clients.ProviderClients(
+            api_url='http://imbi-api:8000',
+            api_token='ik_1_s',
+            api_key=None,
+            client_class=client_class,
+        )
+        provider = _provider(workload_identity=WIF).model_copy(
+            update={'base_url': 'http://169.254.169.254/latest'}
+        )
+        with self.assertRaises(resolve.ModelUnusable):
+            found.get(provider, 'ada@x')
+        client_class.assert_not_called()
+
+    async def test_the_clients_follow_no_redirect(self) -> None:
+        for client in (
+            _clients('', 'sk-env').get(_provider(), 'ada@x'),
+            _clients('ik_1_s').get(_provider(workload_identity=WIF), 'ada@x'),
+        ):
+            with self.subTest(client=client):
+                self.assertFalse(client._client.follow_redirects)
+                await client.close()
+
     def test_the_key_of_the_service_with_the_default_base_url(self) -> None:
         for base_url in (None, 'https://api.anthropic.com/'):
             with self.subTest(base_url=base_url):
