@@ -399,11 +399,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       not available`). The Slack bot cannot call a model without its
       key, and the `all` mode of the image does not start it.
     - In the `all` mode of the image, the entrypoint makes both keys when
-      they are not set, and writes them on the accounts. Run
-      `imbi-api setup-permissions` first: when a key is set and the role
-      of its account is not found, the seed fails. The entrypoint then
-      removes the keys that it made, and does not start imbi-scheduler,
-      imbi-workflows, or imbi-slackbot.
+      they are not set, and writes them on the accounts. Each account
+      needs its role, so run `imbi-api setup` (permissions and service
+      accounts) first. Until you do, the container starts, but the
+      assistant and the Slack bot stay off: the entrypoint removes the
+      two keys that it made, seeds the other service accounts again,
+      and logs a warning that tells you to run `imbi-api setup` first
+      (`imbi-assistant disabled: could not seed its service account;
+      run 'imbi-api setup' first`, and the same for `imbi-slackbot`).
+      imbi-scheduler, imbi-workflows, and imbi-gateway are not affected.
     - In other modes, run `imbi-api setup-permissions`, then
       `imbi-api setup-service-accounts`. For an account that has no
       credential, the command prints its key one time. For an account

@@ -420,6 +420,27 @@ provision_internal_credentials() {
     if imbi-api setup-service-accounts; then
         return 0
     fi
+    # The assistant and Slack bot accounts are newer than the others. An
+    # upgrade that has not run `setup-permissions` has no role for them,
+    # and a key minted above then fails the whole seed. Drop those keys
+    # and seed again: only these two services stay off, not the others.
+    # Without its key the assistant stays off and the Slack bot does not
+    # start.
+    if [ "$minted_assistant" = 1 ] || [ "$minted_slackbot" = 1 ]; then
+        if [ "$minted_assistant" = 1 ]; then
+            unset IMBI_ASSISTANT_API_TOKEN
+            minted_assistant=0
+            echo "WARNING: imbi-assistant disabled: could not seed its service account; run 'imbi-api setup' first" >&2
+        fi
+        if [ "$minted_slackbot" = 1 ]; then
+            unset IMBI_SLACKBOT_API_TOKEN
+            minted_slackbot=0
+            echo "WARNING: imbi-slackbot disabled: could not seed its service account; run 'imbi-api setup' first" >&2
+        fi
+        if imbi-api setup-service-accounts; then
+            return 0
+        fi
+    fi
     # Seeding failed, so anything minted above authenticates nobody. Drop
     # it rather than hand a service a credential the database has never
     # heard of: "not configured" names the real problem, a 401 does not.
