@@ -313,12 +313,16 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     but did not acknowledge its entry before it stopped, the entry is
     added again, and the new bot can post that form a second time. The
     first bot that starts adds the pending entries of the old group to
-    the stream again and keeps the position of the old group in
+    the stream again, at most 1000 entries. If the old group has more
+    pending entries than that, the other entries are not posted. The
+    first bot also keeps the position of the old group in
     `imbi:ticket-requests:migrated` for the other bots. The old group
     stays, so an old bot that still runs during a rolling update keeps
     its position. While an old and a new bot run at the same time, both
-    post each new request. To prevent that, scale imbi-slackbot to zero
-    before you deploy. A form that the bot posted before the upgrade
+    post each new request. To prevent that (optional), scale
+    imbi-slackbot to zero before you deploy, then scale it back to its
+    earlier replica count after the deploy
+    (`kubectl scale deployment/imbi-slackbot --replicas=<count>`). A form that the bot posted before the upgrade
     does not change to show the decision when its request is resolved.
     An answer in that form still works, or tells the person that the
     request is resolved.
