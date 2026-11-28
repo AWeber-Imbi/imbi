@@ -65,12 +65,17 @@ AI model of the organization of the conversation, with the same checks as the ot
 levels, or `IMBI_ASSISTANT_MODEL`. Another id gets `403`
 (`model_not_allowed`).
 
-A catalog model uses the credential of its provider: a workload identity
-token from imbi-api, else `ANTHROPIC_API_KEY` (see
+The assistant calls each model through imbi-api, which uses the
+credential of the provider of the model (see
 [Imbi services](../admin/ai-models.md#imbi-services)). This includes
-`IMBI_ASSISTANT_MODEL` when a catalog model has its model id.
-`IMBI_ASSISTANT_MODEL` uses the credential of the assistant only when no
-catalog model has its model id.
+`IMBI_ASSISTANT_MODEL` when a catalog model has its model id. When no
+catalog model has its model id, imbi-api calls it at the environment level.
+
+A new conversation stores the AI model (the catalog row) that it starts
+with. Each message uses that row, with its checks: the teams, the provider,
+and the monthly spend cap. Another AI model with the same vendor model id
+is never used in its place. A conversation from before this change has no
+stored row: each message finds the row by the vendor model id.
 
 The first of these that names a model wins. When the model of the prompt
 version or the default model cannot be used (it is disabled, its provider is
@@ -117,9 +122,8 @@ The full list is in [Configuration](../api/configuration.md).
 
 | Variable | Default | What it is |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | The Anthropic API key. When it is set, the assistant turns on |
-| `IMBI_ASSISTANT_API_TOKEN` | none | The API key of the `imbi-assistant` service account. When it is set, the assistant uses the token of its AI provider ([workload identity](../admin/ai-models.md#imbi-services)) instead of `ANTHROPIC_API_KEY`, and turns on |
-| `IMBI_ASSISTANT_ENABLED` | `false` | Turns the assistant on. A set `ANTHROPIC_API_KEY` also turns it on |
+| `IMBI_ASSISTANT_API_TOKEN` | none | The API key of the `imbi-assistant` service account. The assistant calls each model through imbi-api with it ([Imbi services](../admin/ai-models.md#imbi-services)). When it is set, the assistant turns on |
+| `IMBI_ASSISTANT_ENABLED` | `false` | Turns the assistant on. A set `IMBI_ASSISTANT_API_TOKEN` also turns it on |
 | `IMBI_ASSISTANT_MODEL` | `claude-sonnet-4-6` | The model when the prompt names none |
 | `IMBI_ASSISTANT_MAX_TOKENS` | `16384` | The maximum output tokens of one answer |
 | `IMBI_ASSISTANT_MAX_CONVERSATION_TURNS` | `100` | The maximum messages in one conversation |

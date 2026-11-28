@@ -16,7 +16,7 @@ import anthropic
 
 from imbi.common import external_mcp
 from imbi.common.prompts import skills
-from imbi.slackbot import client, identity, mcp
+from imbi.slackbot import identity, mcp
 
 if typing.TYPE_CHECKING:
     import collections.abc
@@ -161,7 +161,7 @@ async def run_turn(
     tracking: dict[str, typing.Any] | None = None,
     toolkit: slackwright.Toolkit | None = None,
     external: external_mcp.ExternalMCPManager,
-    api_client: anthropic.AsyncAnthropic | None = None,
+    api_client: anthropic.AsyncAnthropic,
 ) -> str:
     """Run one user turn through Claude and the tool loop.
 
@@ -190,14 +190,12 @@ async def run_turn(
         toolkit: Optional slackwright toolkit for the current thread. Its
             tools are added to ``tools``, and calls to them run in the
             toolkit instead of the MCP manager.
-        api_client: The client of the provider of ``model``; the client
-            of the service when ``None``.
+        api_client: The client of the call (:func:`client.client_for`).
 
     Returns:
         The assistant's final text (concatenated across rounds).
 
     """
-    api_client = api_client or client.get_client()
     manager = mcp.get_manager()
     accumulated: list[str] = []
     # Work on a copy so appending assistant/tool-result turns does not

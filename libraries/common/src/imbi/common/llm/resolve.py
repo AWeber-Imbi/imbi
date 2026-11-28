@@ -58,6 +58,16 @@ RETURN m, p, o, m.enabled AS enabled
 ORDER BY o.slug
 """
 
+#: The model by its row id only, in the organizations ``org_ids``. A
+#: stored id never resolves to another row by its slug.
+ID_QUERY: typing.LiteralString = """
+MATCH (m:AIModel)-[:BELONGS_TO]->(o:Organization)
+WHERE o.id IN {org_ids} AND m.id = {model}
+OPTIONAL MATCH (m)-[:SERVED_BY]->(p:AIProvider)
+RETURN m, p, o, m.enabled AS enabled
+ORDER BY o.slug
+"""
+
 #: The model by its vendor ``model_id``, in the organizations
 #: ``org_ids``, in the order of :data:`EXPLICIT_QUERY`.
 MODEL_ID_QUERY: typing.LiteralString = """
@@ -143,6 +153,7 @@ async def resolve_model(
     *,
     model: str | None = None,
     model_id: str | None = None,
+    ai_model_id: str | None = None,
     team_id: str | None = None,
     email: str | None = None,
     admin: bool = False,
@@ -158,6 +169,8 @@ async def resolve_model(
         model: The explicit model, by id or slug.
         model_id: The explicit model, by its vendor model id (a caller
             that names a model as the provider does).
+        ai_model_id: The explicit model, by its row id only (an id that
+            a consumer stored).
         team_id: The team of the call. Its default is the second level,
             and a ``restricted`` model must allow it.
         email: The user of the call. A ``restricted`` model must allow
@@ -173,10 +186,12 @@ async def resolve_model(
 
     """
     source: Source = 'explicit'
-    if model is not None or model_id is not None:
-        name = str(model or model_id)
+    if ai_model_id is not None or model is not None or model_id is not None:
+        name = str(ai_model_id or model or model_id)
         query, key = (
-            (EXPLICIT_QUERY, 'model')
+            (ID_QUERY, 'model')
+            if ai_model_id is not None
+            else (EXPLICIT_QUERY, 'model')
             if model is not None
             else (MODEL_ID_QUERY, 'model_id')
         )

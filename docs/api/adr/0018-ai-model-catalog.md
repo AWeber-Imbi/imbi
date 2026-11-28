@@ -329,7 +329,9 @@ The consumers today:
   of its Slack workspace, and an API helper those of all the organizations
   of the user. When the version names no model, the assistant and the
   Slack bot use the organization default. Without a user, there is no
-  catalog model and the configured model is used. They call a catalog model with the
+  catalog model and the configured model is used. (Superseded by the
+  amendment "the assistant and the Slack bot call models through imbi-api"
+  below.) They call a catalog model with the
   credential of its provider: a workload identity token from
   `POST /ai-providers/token` with `{provider, user}` (imbi-api checks that
   the provider is an Anthropic provider in an organization of the user; the
@@ -455,9 +457,8 @@ were real and are fixed. One was not a gap.
   `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` turns the check off for an
   installation with an in-cluster gateway. No setting of this kind existed
   to reuse. The
-  assistant and the Slack bot call only the default base URL of the driver:
-  they refuse a provider with a custom base URL, also with a workload
-  identity token, and follow no redirect. An agent runner sends the model
+  assistant and the Slack bot now call models through imbi-api, which
+  applies these rules (see the next amendment). An agent runner sends the model
   key to the base URL of the pinned provider, and its pod can be without a
   network policy, so the claim runs the same check on that base URL. A
   refused one closes the task `failed_external` (`model_endpoint_refused`). Agent runners are outside this check; the egress allowlist of
@@ -470,6 +471,94 @@ were real and are fixed. One was not a gap.
   file descriptor, only the executor credential materializes it, and the
   executor gives `model_inference` material to the runner (`fetch`), never
   to a command of the model (`run`). A regression test pins this.
+
+## Amendment: the assistant and the Slack bot call models through imbi-api (2026-11-28)
+
+Issues: #1046, #1063.
+
+### Context
+
+The assistant and the Slack bot called the provider of a catalog model
+themselves. Their credential was a workload identity token from
+`POST /ai-providers/token` (with `{provider, user, org}`), else their own
+`ANTHROPIC_API_KEY`. A provider whose only credential is a stored key could
+not be used: the key is encrypted in imbi-api. With the environment key, the
+call was billed to another key than the one of the catalog model. Also, an
+assistant conversation stored only the vendor model id. Each turn found the
+row by that id again, and two providers of one organization can serve the
+same id, so a turn could use another row (another provider, other teams,
+another spend cap) than the row that the conversation started with.
+
+### Decision
+
+- imbi-api serves `POST /ai/v1/messages`, the Anthropic Messages API, for
+  the `imbi-assistant` and `imbi-slackbot` service accounts only (`404` for
+  all other callers; the route is not in the OpenAPI document, and an agent
+  API token is refused on it). The service sets the base URL of its
+  Anthropic SDK client to `<imbi-api>/ai` and sends its service account API
+  key as the bearer token, with the headers `X-Imbi-User` (the email of the
+  user), `X-Imbi-Org` (the slug of the organization of the call), and
+  `X-Imbi-AI-Model` (the AIModel node id, when the model is a catalog
+  model). Its tool loop and its stream code do not change.
+- imbi-api checks that the user is a member of the organization (`403`).
+  The Slack bot must name an organization with a Slack workspace (`403`),
+  as its user tokens do (#1027).
+- The model is the named AIModel, else the catalog model with the vendor id
+  in `model` of the body, else the environment level. Each catalog model
+  gets every check of the resolver (enabled, provider enabled, `anthropic`
+  driver, teams, spend cap) on each call, with the errors of
+  `prompts/run`: `403` for `not_allowed`, else `422`. A named AIModel that
+  cannot be used is an error; the vendor id and the environment level are
+  not tried.
+- The environment level (no catalog model has the vendor id) is for the
+  configured model of the service only: imbi-api reads
+  `IMBI_ASSISTANT_MODEL` and `IMBI_SLACKBOT_MODEL` too, and refuses another
+  model id with `403` (`model_not_allowed`). So the key of imbi-api never
+  pays for a model that a service names freely. It uses the provider
+  `IMBI_AI_PROVIDER_<SERVICE>`, else the `ANTHROPIC_API_KEY` of imbi-api.
+- The credential is the stored key, else a workload identity token (one
+  retry with a new token after a `401`), from
+  `imbi.api.llm.generate.with_credentials`, as for a prompt run. The call
+  uses `drivers.http_client`: a custom base URL is pinned, a vendor URL
+  keeps the environment proxy, and no redirect is followed. Only
+  `anthropic-version` and `anthropic-beta` of the request go to the
+  provider; a credential or a base URL from the client is never used. The
+  `model` of the body is replaced with the vendor id of the catalog model.
+- The response of the provider goes back with no change: server-sent events
+  for `stream: true`, else JSON. An error of the provider keeps its status
+  and body (Anthropic error shapes, which the SDK reads).
+- Each call is a row of `ai_runtime.ai_model_calls` with `ai_model_id`,
+  origin `imbi-assistant` or `imbi-slackbot`, the user as principal, and the
+  usage from `message_start` and `message_delta` (or the JSON `usage`), with
+  its cost. So the spend cap counts it. The row does not copy the
+  conversation. A stream that stops before `message_stop` is
+  `outcome_unknown`, and its cost still counts.
+- An assistant conversation stores `ai_model_id`, the AIModel that it
+  starts with (#1063). Each turn checks that row, and sends its id. A
+  conversation without it (from before the change) finds the row by the
+  vendor id on each turn, as before. The `Conversation` graph node takes
+  the new property with no migration.
+- Removed: `imbi.common.llm.clients.ProviderClients` and the
+  `ServiceToken` client of `imbi.common.llm.tokens`.
+  `POST /ai-providers/token` (both forms) is deprecated: it stays for one
+  release, for the containers of the previous release during a rolling
+  deploy, and the next release removes it. The
+  assistant and the Slack bot no longer read `ANTHROPIC_API_KEY`; they need
+  `IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN`.
+
+### Consequences
+
+- A catalog provider with only a stored key works from the assistant and the
+  Slack bot, and the key of the catalog model pays for the call.
+- Credentials, the SSRF rules, spend recording, and the spend cap are in one
+  place for the assistant, the Slack bot, prompt runs, and workflow steps.
+- Each model call of the assistant and the Slack bot goes through imbi-api:
+  imbi-api must be up for them to answer, and imbi-api holds a connection
+  for the length of each stream. Deploy imbi-api before the assistant and
+  the Slack bot.
+- The assistant still checks the model of a conversation before it starts a
+  stream, so a refused model is an HTTP error and not an error event in the
+  stream. imbi-api checks it again on each call of the tool loop.
 
 ## References
 

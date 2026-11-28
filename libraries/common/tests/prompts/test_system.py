@@ -180,9 +180,9 @@ class LoadSystemPromptTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             result = await self.load(email='dev@example.com')
         self.assertEqual(result.model_id, 'claude-opus-5-5')
-        # The provider comes with the model, for its credential.
+        # The catalog row comes with the model; imbi-api calls it.
         assert resolved.model is not None
-        self.assertIs(result.provider, resolved.model.provider)
+        self.assertEqual(result.ai_model_id, resolved.model.id)
         # The resolver refuses a driver other than Anthropic.
         resolver.assert_awaited_once_with(
             mock.ANY,
@@ -295,7 +295,7 @@ class LoadSystemPromptTestCase(unittest.IsolatedAsyncioTestCase):
             result = await self.load(email='dev@example.com')
         self.assertEqual(result.model_id, 'claude-opus-5-5')
         assert resolved.model is not None
-        self.assertIs(result.provider, resolved.model.provider)
+        self.assertEqual(result.ai_model_id, resolved.model.id)
         resolver.assert_awaited_once()
 
     async def test_graph_error_in_the_model_check_is_raised(self) -> None:
@@ -356,7 +356,7 @@ class DefaultModelIdTestCase(unittest.IsolatedAsyncioTestCase):
         found = await self.default(resolved)
         assert found is not None and resolved.model is not None
         self.assertEqual(found.model_id, 'claude-chat')
-        self.assertIs(found.provider, resolved.model.provider)
+        self.assertEqual(found.ai_model_id, resolved.model.id)
 
     async def test_one_named_organization(self) -> None:
         # The organization of the call (an assistant conversation, a
@@ -422,8 +422,48 @@ class RequestModelTestCase(unittest.IsolatedAsyncioTestCase):
         return found
 
     async def test_catalog_model(self) -> None:
-        found = await self.request(_model('x', 'claude-x'))
+        resolved = _model('x', 'claude-x')
+        found = await self.request(resolved)
         self.assertEqual(found.model_id, 'claude-x')
+        assert resolved.model is not None
+        self.assertEqual(found.ai_model_id, resolved.model.id)
+
+    async def test_catalog_model_by_id(self) -> None:
+        # A stored catalog row is resolved by its id, with every check,
+        # and an error is raised: no other row is used (#1063).
+        resolved = _model('x', 'claude-x')
+        assert resolved.model is not None
+        with (
+            mock.patch.object(
+                llm_resolve,
+                'resolve_model',
+                mock.AsyncMock(return_value=resolved),
+            ) as resolver,
+        ):
+            found = await system.catalog_model(
+                mock.AsyncMock(), 'dev@example.com', 'aim-1', org_id='org-1'
+            )
+        self.assertEqual(
+            found, system.ConsumerModel('claude-x', resolved.model.id)
+        )
+        resolver.assert_awaited_once_with(
+            mock.ANY,
+            ['org-1'],
+            ai_model_id='aim-1',
+            email='dev@example.com',
+            admin=False,
+            drivers=('anthropic',),
+        )
+        error = llm_resolve.ModelUnusable('not_found', 'aim-1', 'no')
+        with (
+            mock.patch.object(
+                llm_resolve, 'resolve_model', mock.AsyncMock(side_effect=error)
+            ),
+            self.assertRaises(llm_resolve.ModelUnusable),
+        ):
+            await system.catalog_model(
+                mock.AsyncMock(), 'dev@example.com', 'aim-1', org_id='org-1'
+            )
 
     async def test_not_in_the_catalog_is_none(self) -> None:
         error = llm_resolve.ModelUnusable('not_found', 'claude-x', 'no')

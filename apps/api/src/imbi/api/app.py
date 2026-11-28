@@ -24,6 +24,7 @@ from imbi.api import (
     workflows,
 )
 from imbi.api.auth import agent_api
+from imbi.api.endpoints import ai_proxy
 from imbi.api.middleware import rate_limit
 from imbi.common import (
     access_log,
@@ -68,6 +69,7 @@ def create_app() -> fastapi.FastAPI:
             harness.store_lifespan,
             workflows.store_lifespan,
             model_calls.store_lifespan,
+            ai_proxy.vendor_client_lifespan,
             preferences.schema_lifespan,
             prompt_pool.pool_lifespan,
             lifespans.script_preview_hook,

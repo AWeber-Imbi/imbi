@@ -280,9 +280,9 @@ async def _process(
         )
         # The prompt version model, else the default model of the user's
         # organization, else the configured model (ADR 0018). A configured
-        # model in the catalog gets the checks and provider of the catalog;
-        # one absent from the catalog uses the service client.
-        model, provider = prompt.model_id, prompt.provider
+        # model in the catalog gets the checks of the catalog; one absent
+        # from the catalog is the environment level of imbi-api.
+        model, ai_model_id = prompt.model_id, prompt.ai_model_id
         if model is None and db is not None:
             chosen = await system.default_model(
                 db, user.email, admin=user.is_admin, org_id=user.org_id
@@ -294,12 +294,9 @@ async def _process(
                 org_id=user.org_id,
             )
             if chosen is not None:
-                model, provider = chosen
-        api_client = (
-            None
-            if provider is None
-            else client.client_for(provider, user.email, user.org_slug)
-        )
+                model, ai_model_id = chosen
+        # imbi-api checks the model again on each call (#1046).
+        api_client = client.client_for(user.email, user.org_slug, ai_model_id)
         answer = await agent.run_turn(
             messages=convo,
             system=prompt.text,

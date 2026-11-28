@@ -261,8 +261,10 @@ unset.
 | `IMBI_INTERNAL_SLACKBOT_URL` | str | `''` | Internal URL of imbi-slackbot, for the status dashboard |
 | `IMBI_INTERNAL_WORKFLOWS_URL` | str | `''` | Internal URL of imbi-workflows, for the status dashboard |
 | `IMBI_AI_PROVIDER_API` | str | `''` | The Anthropic AI provider (workload identity) of the imbi-api client, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
-| `IMBI_AI_PROVIDER_ASSISTANT` | str | `''` | The AI provider whose token imbi-assistant gets, as `<org-slug>/<provider-slug>` |
-| `IMBI_AI_PROVIDER_SLACKBOT` | str | `''` | The AI provider whose token imbi-slackbot gets, as `<org-slug>/<provider-slug>` |
+| `IMBI_AI_PROVIDER_ASSISTANT` | str | `''` | The AI provider of the environment level of imbi-assistant model calls, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
+| `IMBI_AI_PROVIDER_SLACKBOT` | str | `''` | The AI provider of the environment level of imbi-slackbot model calls, as `<org-slug>/<provider-slug>`. Empty: `ANTHROPIC_API_KEY`. |
+| `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
+| `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
 | `IMBI_HARNESS_EGRESS_PROXY_SECRET` | SecretStr | `''` | HS256 key that signs the proxy token of a runner claim. The egress proxy has the same key. Unset: no claim gets a proxy token, so host name egress destinations do not work. See [Agent runners](../deployment/agent-runners.md#host-name-destinations). |
 | `IMBI_GATEWAY_API_TOKEN` | str | none | `imbi-api setup` and `setup-service-accounts` store this value as the API key of the `imbi-gateway` service account. Unset, they generate one and print it. |
 | `IMBI_SCHEDULER_SA_CLIENT_ID` | str | none | `setup` stores this pair as the client credential of the `imbi-scheduler` service account. Unset, it generates a pair and prints it. |
@@ -287,7 +289,7 @@ unset.
 |---|---|---|---|
 | `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api |
 | `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
-| `IMBI_ASSISTANT_ENABLED` | bool | `false` | Turn the assistant on. `ANTHROPIC_API_KEY` turns it on too. |
+| `IMBI_ASSISTANT_ENABLED` | bool | `false` | Turn the assistant on. `IMBI_ASSISTANT_API_TOKEN` turns it on too. |
 | `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
 | `IMBI_ASSISTANT_MAX_TOKENS` | int | `16384` | Maximum response tokens |
 | `IMBI_ASSISTANT_MAX_CONVERSATION_TURNS` | int | `100` | Maximum turns in one conversation |
@@ -295,7 +297,7 @@ unset.
 | `IMBI_ASSISTANT_MAX_TOOL_RESULT_CHARS` | int | `120000` | Longer tool results are cut |
 | `IMBI_ASSISTANT_SYSTEM_PROMPT` | str | none | Jinja system prompt that replaces the CMS and packaged prompts |
 | `IMBI_ASSISTANT_PROMPT_REF` | str | `imbi-assistant/system@stable` | Prompt CMS reference of the system prompt |
-| `IMBI_ASSISTANT_API_TOKEN` | str | `''` | API key of the `imbi-assistant` service account. Set: the assistant uses the token of its AI provider from imbi-api instead of `ANTHROPIC_API_KEY`. |
+| `IMBI_ASSISTANT_API_TOKEN` | str | `''` | API key of the `imbi-assistant` service account. The assistant calls its models through imbi-api with it. Required. |
 | `IMBI_ASSISTANT_URL` | str | `''` | Public assistant URL. Its path is the route prefix. |
 | `IMBI_UI_URL` | str | `''` | Public UI URL, no path. Used for deep links. |
 | `IMBI_INTERNAL_UI_URL` | str | `''` | In-cluster UI URL for `llms.txt`. Unset: `IMBI_UI_URL`. |
@@ -340,7 +342,7 @@ unset.
 |---|---|---|---|
 | `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api |
 | `IMBI_API_URL` | str | `''` | Public imbi-api URL with its path prefix, for example `https://imbi.example.com/api`. The path is the API route prefix. |
-| `IMBI_SLACKBOT_ENABLED` | bool | `false` | Turn the bot on. `ANTHROPIC_API_KEY` and both Slack tokens turn it on too. |
+| `IMBI_SLACKBOT_ENABLED` | bool | `false` | Turn the bot on. `IMBI_SLACKBOT_API_TOKEN` and both Slack tokens turn it on too. |
 | `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
 | `IMBI_SLACKBOT_MAX_TOKENS` | int | `16384` | Maximum response tokens |
 | `IMBI_SLACKBOT_MAX_TOOL_ROUNDS` | int | `10` | Maximum tool rounds for one message |
@@ -351,7 +353,7 @@ unset.
 | `IMBI_SLACKBOT_IDENTITY_CACHE_TTL` | int | `900` | Seconds to cache a Slack user to Imbi user match |
 | `IMBI_SLACKBOT_SYSTEM_PROMPT` | str | none | Jinja system prompt that replaces the CMS and packaged prompts |
 | `IMBI_SLACKBOT_PROMPT_REF` | str | `imbi-slackbot/system@stable` | Prompt CMS reference of the system prompt |
-| `IMBI_SLACKBOT_API_TOKEN` | str | `''` | API key of the `imbi-slackbot` service account. Set: the bot uses the token of its AI provider from imbi-api instead of `ANTHROPIC_API_KEY`. |
+| `IMBI_SLACKBOT_API_TOKEN` | str | `''` | API key of the `imbi-slackbot` service account. The bot calls its models through imbi-api with it. Required. |
 | `SLACK_BOT_TOKEN` | str | `''` | Slack bot token (`xoxb-`). imbi-api posts the messages of workflow `slack` steps with it; without it those steps fail with `slack_not_configured`. |
 | `SLACK_APP_TOKEN` | str | `''` | Slack app-level token for Socket Mode (`xapp-`) |
 | `IMBI_UI_URL` | str | `''` | Public UI URL, no path. Used for deep links. |

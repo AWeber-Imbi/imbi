@@ -26,7 +26,10 @@ short-lived token with the identity source of that organization
 token of their fixed provider, or of a catalog provider in an
 organization of the user they call the model for. That route is not in
 an organization: ``IMBI_AI_PROVIDER_<SERVICE>`` names the fixed provider
-as ``<org-slug>/<provider-slug>``.
+as ``<org-slug>/<provider-slug>``. It is deprecated: the assistant and
+the slackbot now call models through ``POST /ai/v1/messages`` (#1046).
+It stays for one release, for the containers of the previous release
+during a rolling deploy, and is removed in the next release.
 """
 
 import datetime
@@ -1082,6 +1085,11 @@ async def service_token(
     ],
 ) -> ServiceToken:
     """The access token of an AI Provider, for a calling service.
+
+    Deprecated: the assistant and the slackbot of this release call
+    models through ``POST /ai/v1/messages`` (#1046). This route stays
+    for one release, for the containers of the previous release during a
+    rolling deploy. It is removed in the next release.
 
     For the assistant and the slackbot (WIF plan 4.6). Without
     ``provider``, the provider comes from ``IMBI_AI_PROVIDER_<SERVICE>``

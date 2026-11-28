@@ -1,7 +1,6 @@
 """Settings for the AI assistant."""
 
 import logging
-import os
 import urllib.parse
 
 import pydantic
@@ -38,9 +37,8 @@ class Assistant(common_settings.InternalApi):
     system_prompt: str | None = None
     #: The prompt CMS reference the assistant reads its prompt from.
     prompt_ref: str = 'imbi-assistant/system@stable'
-    #: The API key of the ``imbi-assistant`` service account. When set,
-    #: the assistant uses the token of its AI Provider from imbi-api
-    #: (WIF plan 4.6) instead of ``ANTHROPIC_API_KEY``.
+    #: The API key of the ``imbi-assistant`` service account. The
+    #: assistant calls each model through imbi-api with it (#1046).
     api_token: str = ''
     # Public URL where the assistant is reachable (e.g.
     # ``https://imbi.example.com/assistant``). The path component is used
@@ -95,15 +93,10 @@ class Assistant(common_settings.InternalApi):
             raise ValueError(msg)
         return path
 
-    @property
-    def api_key(self) -> str | None:
-        """Read the API key from ANTHROPIC_API_KEY."""
-        return os.environ.get('ANTHROPIC_API_KEY')
-
     @pydantic.model_validator(mode='after')
     def auto_enable(self) -> 'Assistant':
-        """Auto-enable when an API key or an API token is available."""
-        if (self.api_key or self.api_token) and not self.enabled:
+        """Auto-enable when the API token is set."""
+        if self.api_token and not self.enabled:
             self.enabled = True
         return self
 

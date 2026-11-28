@@ -99,7 +99,7 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
     InternalService(
         slug=common_permissions.ASSISTANT_ACCOUNT,
         display_name='Imbi Assistant',
-        description='Gets the token of its AI provider (WIF plan 4.6)',
+        description='Calls its AI models through imbi-api (#1046)',
         role_slug=common_permissions.ASSISTANT_ACCOUNT,
         credential='api_key',
         client_id_var=None,
@@ -109,7 +109,7 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
     InternalService(
         slug=common_permissions.SLACKBOT_ACCOUNT,
         display_name='Imbi Slackbot',
-        description='Gets the token of its AI provider (WIF plan 4.6)',
+        description='Calls its AI models through imbi-api (#1046)',
         role_slug=common_permissions.SLACKBOT_ACCOUNT,
         credential='api_key',
         client_id_var=None,
@@ -170,15 +170,30 @@ async def seed_internal_services(
 
     """
     env = os.environ if environ is None else environ
-    results: list[SeededService] = []
+    # Check every optional role before any write. A failure after an
+    # earlier service got a generated credential would keep that
+    # credential but lose its secret, and a retry reports it unchanged.
+    skipped: set[str] = set()
     for service in INTERNAL_SERVICES:
         if service.optional and not await _role_exists(db, service):
+            if env.get(service.secret_var):
+                # The deployment gives this key to its service. Skipped,
+                # the key authenticates nobody and each call gets a 401.
+                raise SeedError(
+                    f'{service.secret_var} is set but the role '
+                    f'{service.role_slug!r} is not found: run '
+                    f'imbi-api setup-permissions first'
+                )
             LOGGER.warning(
                 'Skipping service account %s: role %s not found. '
                 'Run imbi-api setup-permissions to seed it.',
                 service.slug,
                 service.role_slug,
             )
+            skipped.add(service.slug)
+    results: list[SeededService] = []
+    for service in INTERNAL_SERVICES:
+        if service.slug in skipped:
             continue
         created = await _ensure_account(db, service, org_slug)
         if service.credential == 'client_credential':

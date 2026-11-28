@@ -19,7 +19,6 @@ from imbi.assistant import (
     settings,
 )
 from imbi.common import external_mcp
-from imbi.common import models as common_models
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import resolve
 from imbi.common.prompts import system as prompt_system
@@ -35,17 +34,8 @@ def _make_user() -> auth.User:
 
 
 def _consumer_model(model_id: str) -> prompt_system.ConsumerModel:
-    """A catalog model of the provider ``acme/anthropic``."""
-    org = common_models.Organization(id='org-1', name='Acme', slug='acme')
-    return prompt_system.ConsumerModel(
-        model_id,
-        common_models.AIProvider(
-            name='Anthropic',
-            slug='anthropic',
-            driver='anthropic',
-            organization=org,
-        ),
-    )
+    """A catalog model whose AIModel id is ``aim-<model_id>``."""
+    return prompt_system.ConsumerModel(model_id, f'aim-{model_id}')
 
 
 def _make_auth_context(
@@ -82,13 +72,13 @@ class RequireAssistantTestCase(unittest.TestCase):
     """Test cases for _require_assistant."""
 
     def setUp(self) -> None:
-        self._original = client._client
+        self._original = client._clients
 
     def tearDown(self) -> None:
-        client._client = self._original
+        client._clients = self._original
 
     def test_raises_503_when_unavailable(self) -> None:
-        client._client = None
+        client._clients = None
         with self.assertRaises(
             fastapi.HTTPException,
         ) as ctx:
@@ -96,7 +86,7 @@ class RequireAssistantTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 503)
 
     def test_no_error_when_available(self) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         endpoints._require_assistant()
 
 
@@ -421,11 +411,11 @@ class CreateConversationEndpointTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._client
+        self._original_client = client._clients
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._client = self._original_client
+        client._clients = self._original_client
         settings._assistant_settings = None
 
     @mock.patch(
@@ -435,7 +425,7 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         conv = _make_conversation()
         mock_create.return_value = conv
@@ -475,6 +465,7 @@ class CreateConversationEndpointTestCase(
             user_email='test@example.com',
             org_id='org-1',
             model='claude-sonnet-4-6',
+            ai_model_id=None,
         )
 
     @mock.patch(
@@ -484,7 +475,7 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         with (
             mock.patch.dict('os.environ', {}, clear=True),
@@ -495,7 +486,6 @@ class CreateConversationEndpointTestCase(
                     return_value=_consumer_model('claude-opus-5-5')
                 ),
             ) as load,
-            mock.patch.object(client, 'client_for') as client_for,
         ):
             await endpoints.create_conversation(
                 org_id='org-1',
@@ -516,9 +506,9 @@ class CreateConversationEndpointTestCase(
             user_email='test@example.com',
             org_id='org-1',
             model='claude-opus-5-5',
+            # The catalog row of each turn (#1063).
+            ai_model_id='aim-claude-opus-5-5',
         )
-        # The credential of the provider is checked when it starts.
-        client_for.assert_called_once()
 
     @mock.patch(
         'imbi.assistant.age_ops.create_conversation',
@@ -529,7 +519,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # The prompt version, then the organization default, then the
         # configured model (ADR 0018).
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         prompt, default_ = (
             _consumer_model('claude-opus-5-5'),
@@ -544,7 +534,6 @@ class CreateConversationEndpointTestCase(
             with (
                 self.subTest(expected=expected),
                 mock.patch.dict('os.environ', {}, clear=True),
-                mock.patch.object(client, 'client_for'),
                 mock.patch.object(
                     prompt_system,
                     'load_model',
@@ -578,7 +567,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # An override replaces the CMS prompt and its model, so an
         # unusable CMS model does not stop the conversation.
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         error = llm_resolve.ModelUnusable('disabled', 'opus', 'no')
         with (
@@ -587,7 +576,6 @@ class CreateConversationEndpointTestCase(
                 {'IMBI_ASSISTANT_SYSTEM_PROMPT': 'Be brief.'},
                 clear=True,
             ),
-            mock.patch.object(client, 'client_for'),
             mock.patch.object(
                 prompt_system,
                 'load_model',
@@ -616,7 +604,7 @@ class CreateConversationEndpointTestCase(
         mock_create: mock.AsyncMock,
     ) -> None:
         # No other model is used in its place (ADR 0018).
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         for reason, status in (
             ('disabled', 422),
             ('spend_cap', 422),
@@ -649,9 +637,9 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        # A request model is a vendor model id. A catalog model with that
-        # id is used with the client of its provider.
-        client._client = mock.MagicMock()
+        # A request model is a vendor model id. The conversation stores
+        # the catalog row with that id.
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         body = models.CreateConversationRequest(model='claude-opus-4-20250514')
         with (
@@ -663,7 +651,6 @@ class CreateConversationEndpointTestCase(
                     return_value=_consumer_model('claude-opus-4-20250514')
                 ),
             ) as request_model,
-            mock.patch.object(client, 'client_for') as client_for,
         ):
             await endpoints.create_conversation(
                 org_id='org-1',
@@ -678,12 +665,12 @@ class CreateConversationEndpointTestCase(
             admin=True,
             org_id='org-1',
         )
-        client_for.assert_called_once()
         mock_create.assert_called_once_with(
             mock.ANY,
             user_email='test@example.com',
             org_id='org-1',
             model='claude-opus-4-20250514',
+            ai_model_id='aim-claude-opus-4-20250514',
         )
 
     @mock.patch('imbi.assistant.age_ops.create_conversation')
@@ -692,7 +679,7 @@ class CreateConversationEndpointTestCase(
         mock_create: mock.AsyncMock,
     ) -> None:
         # Only the configured model can be outside the catalog.
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         for requested, refused in (
             ('claude-unknown', True),
@@ -732,7 +719,7 @@ class CreateConversationEndpointTestCase(
     ) -> None:
         # The resolver refuses a model at its spend cap (P2); the request
         # model gets the same refusal, and no other model is used.
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         error = llm_resolve.ModelUnusable(
             typing.cast('llm_resolve.Reason', 'spend_cap'), 'opus', 'cap'
         )
@@ -1085,14 +1072,14 @@ class SendMessageEndpointTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._client
+        self._original_client = client._clients
         self._original_manager = mcp._manager
         mcp._manager = _make_mock_mcp_manager()
         external_mcp._managers['org-1'] = _make_mock_external_manager()
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._client = self._original_client
+        client._clients = self._original_client
         mcp._manager = self._original_manager
         external_mcp._managers.clear()
         settings._assistant_settings = None
@@ -1100,7 +1087,7 @@ class SendMessageEndpointTestCase(
     async def test_send_message_assistant_unavailable(
         self,
     ) -> None:
-        client._client = None
+        client._clients = None
         auth_ctx = _make_auth_context()
         body = models.SendMessageRequest(content='Hello')
         db = mock.AsyncMock()
@@ -1108,6 +1095,7 @@ class SendMessageEndpointTestCase(
             fastapi.HTTPException,
         ) as ctx:
             await endpoints.send_message(
+                org_slug='acme',
                 org_id='org-1',
                 conversation_id='conv-123',
                 body=body,
@@ -1123,7 +1111,7 @@ class SendMessageEndpointTestCase(
         self,
         mock_get: mock.AsyncMock,
     ) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         mock_get.return_value = None
         body = models.SendMessageRequest(content='Hello')
@@ -1132,6 +1120,7 @@ class SendMessageEndpointTestCase(
             fastapi.HTTPException,
         ) as ctx:
             await endpoints.send_message(
+                org_slug='acme',
                 org_id='org-1',
                 conversation_id='missing',
                 body=body,
@@ -1152,7 +1141,7 @@ class SendMessageEndpointTestCase(
         mock_get: mock.AsyncMock,
         mock_count: mock.AsyncMock,
     ) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         auth_ctx = _make_auth_context()
         mock_get.return_value = _make_conversation()
         mock_count.return_value = 100
@@ -1162,6 +1151,7 @@ class SendMessageEndpointTestCase(
             fastapi.HTTPException,
         ) as ctx:
             await endpoints.send_message(
+                org_slug='acme',
                 org_id='org-1',
                 conversation_id='conv-123',
                 body=body,
@@ -1191,7 +1181,7 @@ class SendMessageEndpointTestCase(
         mock_add: mock.AsyncMock,
         mock_get_msgs: mock.AsyncMock,
     ) -> None:
-        client._client = mock.MagicMock()
+        client._clients = mock.MagicMock()
         # An admin skips the model check (see the test below).
         auth_ctx = _make_auth_context(is_admin=True)
         mock_get_conv.return_value = _make_conversation()
@@ -1219,12 +1209,16 @@ class SendMessageEndpointTestCase(
         from fastapi import responses
 
         db = mock.AsyncMock()
-        with mock.patch.object(
-            endpoints,
-            '_catalog_model',
-            mock.AsyncMock(return_value=None),
+        with (
+            mock.patch.object(
+                endpoints,
+                '_catalog_model',
+                mock.AsyncMock(return_value=None),
+            ),
+            mock.patch.object(client, 'client_for'),
         ):
             result = await endpoints.send_message(
+                org_slug='acme',
                 org_id='org-1',
                 conversation_id='conv-123',
                 body=body,
@@ -1236,11 +1230,15 @@ class SendMessageEndpointTestCase(
         self.assertEqual(result.media_type, 'text/event-stream')
 
     async def _send(
-        self, found: object, client_for: object = None
-    ) -> tuple[mock.AsyncMock, mock.AsyncMock, typing.Any]:
+        self,
+        found: object,
+        conversation: models.Conversation | None = None,
+        vendor_id: str | None = 'claude-sonnet-4-20250514',
+    ) -> tuple[mock.AsyncMock, mock.Mock, typing.Any]:
         """Send a message whose conversation model is checked by the
-        resolver with the result ``found``."""
-        client._client = mock.MagicMock()
+        resolver of the vendor id with the result ``found``. With no
+        ``vendor_id``, that resolver is not called."""
+        client._clients = mock.MagicMock()
         kwargs: dict[str, typing.Any] = (
             {'side_effect': found}
             if isinstance(found, BaseException)
@@ -1251,7 +1249,9 @@ class SendMessageEndpointTestCase(
             mock.patch.object(
                 endpoints.age_ops,
                 'get_conversation',
-                mock.AsyncMock(return_value=_make_conversation()),
+                mock.AsyncMock(
+                    return_value=conversation or _make_conversation()
+                ),
             ),
             mock.patch.object(
                 endpoints.age_ops,
@@ -1262,12 +1262,11 @@ class SendMessageEndpointTestCase(
             mock.patch.object(
                 prompt_system, 'request_model', mock.AsyncMock(**kwargs)
             ) as request_model,
-            mock.patch.object(
-                client, 'client_for', mock.Mock(side_effect=client_for)
-            ) as provider_client,
+            mock.patch.object(client, 'client_for') as provider_client,
         ):
             try:
                 result: typing.Any = await endpoints.send_message(
+                    org_slug='acme',
                     org_id='org-1',
                     conversation_id='conv-123',
                     body=models.SendMessageRequest(content='Hello'),
@@ -1277,62 +1276,83 @@ class SendMessageEndpointTestCase(
                 )
             except fastapi.HTTPException as e:
                 result = e
-        request_model.assert_awaited_once_with(
-            mock.ANY,
-            'test@example.com',
-            'claude-sonnet-4-20250514',
-            admin=False,
-            org_id='org-1',
-        )
+        if vendor_id is None:
+            request_model.assert_not_awaited()
+        else:
+            request_model.assert_awaited_once_with(
+                mock.ANY,
+                'test@example.com',
+                vendor_id,
+                admin=False,
+                org_id='org-1',
+            )
         return add, provider_client, result
 
     async def test_send_message_checks_the_model_on_each_turn(
         self,
     ) -> None:
         # The resolver refuses the model of the conversation after it
-        # started: the user left the allowed team, the model reached its
-        # spend cap, or the provider lost its credential. No other model
-        # is used.
-        cases: list[tuple[llm_resolve.Reason, object, int]] = [
-            ('not_allowed', None, 403),
-            ('spend_cap', None, 422),
-            (
-                'provider_credentials_unavailable',
-                llm_resolve.ModelUnusable(
-                    'provider_credentials_unavailable', 'x', 'no'
-                ),
-                422,
-            ),
+        # started: the user left the allowed team, or the model reached
+        # its spend cap. No other model is used.
+        cases: list[tuple[llm_resolve.Reason, int]] = [
+            ('not_allowed', 403),
+            ('spend_cap', 422),
         ]
-        for reason, client_error, status in cases:
+        for reason, status in cases:
             with self.subTest(reason=reason):
-                found: object = (
-                    _consumer_model('claude-sonnet-4-20250514')
-                    if client_error is not None
-                    else llm_resolve.ModelUnusable(reason, 'x', 'no')
-                )
-                add, _client_for, result = await self._send(
-                    found, client_error
+                add, client_for, result = await self._send(
+                    llm_resolve.ModelUnusable(reason, 'x', 'no')
                 )
                 self.assertIsInstance(result, fastapi.HTTPException)
                 self.assertEqual(result.status_code, status)
                 add.assert_not_called()
+                client_for.assert_not_called()
 
-    async def test_send_message_uses_the_client_of_the_provider(
+    async def test_send_message_legacy_conversation_uses_the_vendor_id(
         self,
     ) -> None:
+        # A conversation from before #1063 has no catalog row: the turn
+        # finds the row by the vendor id, and sends that row to imbi-api.
         found = _consumer_model('claude-sonnet-4-20250514')
-        with mock.patch.object(
-            endpoints, '_build_tools_and_system', mock.AsyncMock()
-        ) as build:
-            build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
-            with mock.patch.object(
+        with (
+            mock.patch.object(
+                endpoints, '_build_tools_and_system', mock.AsyncMock()
+            ) as build,
+            mock.patch.object(
                 endpoints.age_ops,
                 'get_messages',
                 mock.AsyncMock(return_value=[]),
-            ):
-                _add, client_for, result = await self._send(found)
-        client_for.assert_called_once_with(found.provider, 'test@example.com')
+            ),
+        ):
+            build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
+            _add, client_for, result = await self._send(found)
+        client_for.assert_called_once_with(
+            'test@example.com', 'acme', 'aim-claude-sonnet-4-20250514'
+        )
+        self.assertNotIsInstance(result, fastapi.HTTPException)
+
+    async def test_send_message_configured_model_outside_the_catalog(
+        self,
+    ) -> None:
+        # The configured model, not in the catalog: the environment level
+        # of imbi-api (no AIModel id).
+        conv = _make_conversation()
+        conv.model = 'claude-sonnet-4-6'
+        with (
+            mock.patch.object(
+                endpoints, '_build_tools_and_system', mock.AsyncMock()
+            ) as build,
+            mock.patch.object(
+                endpoints.age_ops,
+                'get_messages',
+                mock.AsyncMock(return_value=[]),
+            ),
+        ):
+            build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
+            _add, client_for, result = await self._send(
+                None, conversation=conv, vendor_id='claude-sonnet-4-6'
+            )
+        client_for.assert_called_once_with('test@example.com', 'acme', None)
         self.assertNotIsInstance(result, fastapi.HTTPException)
 
     async def test_send_message_refuses_an_id_outside_the_catalog(
@@ -1345,6 +1365,85 @@ class SendMessageEndpointTestCase(
         self.assertEqual(result.status_code, 403)
         client_for.assert_not_called()
         add.assert_not_called()
+
+    async def _send_stored(
+        self, found: object
+    ) -> tuple[mock.AsyncMock, mock.Mock, mock.Mock, typing.Any]:
+        """Send a message in a conversation that stores its catalog row
+        ``aim-1``; the resolver of that row gives ``found``."""
+        conv = _make_conversation()
+        conv.ai_model_id = 'aim-1'
+        kwargs: dict[str, typing.Any] = (
+            {'side_effect': found}
+            if isinstance(found, BaseException)
+            else {'return_value': found}
+        )
+        with (
+            mock.patch.object(
+                prompt_system, 'catalog_model', mock.AsyncMock(**kwargs)
+            ) as catalog_model,
+            mock.patch.object(
+                endpoints, '_build_tools_and_system', mock.AsyncMock()
+            ) as build,
+            mock.patch.object(
+                endpoints.age_ops,
+                'get_messages',
+                mock.AsyncMock(return_value=[]),
+            ),
+        ):
+            build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
+            add, client_for, result = await self._send(
+                None, conversation=conv, vendor_id=None
+            )
+        return catalog_model, add, client_for, result
+
+    async def test_send_message_uses_the_stored_catalog_row(self) -> None:
+        # The row chosen at creation, not another row with the same
+        # vendor id (#1063).
+        catalog_model, _add, client_for, result = await self._send_stored(
+            prompt_system.ConsumerModel('claude-sonnet-4-20250514', 'aim-1')
+        )
+        self.assertNotIsInstance(result, fastapi.HTTPException)
+        catalog_model.assert_awaited_once_with(
+            mock.ANY,
+            'test@example.com',
+            'aim-1',
+            admin=False,
+            org_id='org-1',
+        )
+        client_for.assert_called_once_with('test@example.com', 'acme', 'aim-1')
+
+    async def test_send_message_uses_the_current_vendor_id(self) -> None:
+        # The catalog row changed its vendor id after the conversation
+        # started: the turn uses the new id, not the stored one.
+        with (
+            mock.patch.object(
+                endpoints, '_prompt_params', return_value=(10, None)
+            ) as params,
+            mock.patch.object(
+                endpoints, '_stream_response', mock.Mock()
+            ) as stream,
+        ):
+            _, _add, _client_for, result = await self._send_stored(
+                prompt_system.ConsumerModel('claude-new', 'aim-1')
+            )
+        self.assertNotIsInstance(result, fastapi.HTTPException)
+        self.assertEqual(params.call_args.args[1], 'claude-new')
+        self.assertEqual(stream.call_args.kwargs['model'], 'claude-new')
+
+    async def test_send_message_refuses_an_unusable_stored_row(self) -> None:
+        # The stored row reached its spend cap, or was deleted: no other
+        # row is used in its place.
+        for reason, status in (('spend_cap', 422), ('not_found', 422)):
+            with self.subTest(reason=reason):
+                reason = typing.cast('llm_resolve.Reason', reason)
+                _, add, client_for, result = await self._send_stored(
+                    llm_resolve.ModelUnusable(reason, 'aim-1', 'no')
+                )
+                self.assertIsInstance(result, fastapi.HTTPException)
+                self.assertEqual(result.status_code, status)
+                add.assert_not_called()
+                client_for.assert_not_called()
 
 
 class PromptParamsTestCase(unittest.TestCase):
@@ -1382,14 +1481,14 @@ class StreamResponseTestCase(
     unittest.IsolatedAsyncioTestCase,
 ):
     def setUp(self) -> None:
-        self._original_client = client._client
+        self._original_client = client._clients
         self._original_manager = mcp._manager
         mcp._manager = _make_mock_mcp_manager()
         external_mcp._managers['org-1'] = _make_mock_external_manager()
         settings._assistant_settings = None
 
     def tearDown(self) -> None:
-        client._client = self._original_client
+        client._clients = self._original_client
         mcp._manager = self._original_manager
         external_mcp._managers.clear()
         settings._assistant_settings = None
@@ -1431,7 +1530,6 @@ class StreamResponseTestCase(
 
         stream_ctx = self._make_stream_ctx([text_event, done_event])
         mock_api_client.messages.stream.return_value = stream_ctx
-        client._client = mock_api_client
 
         auth_ctx = _make_auth_context()
         msg = models.Message(
@@ -1450,6 +1548,7 @@ class StreamResponseTestCase(
             chunks = []
             async for chunk in endpoints._stream_response(
                 org_id='org-1',
+                api_client=mock_api_client,
                 db=db,
                 conversation_id='conv-123',
                 auth_ctx=auth_ctx,
@@ -1485,7 +1584,6 @@ class StreamResponseTestCase(
 
         stream_ctx = self._make_stream_ctx([text_event, done_event])
         mock_api_client.messages.stream.return_value = stream_ctx
-        client._client = mock_api_client
 
         auth_ctx = _make_auth_context()
         msg = models.Message(
@@ -1513,6 +1611,7 @@ class StreamResponseTestCase(
             chunks = []
             async for chunk in endpoints._stream_response(
                 org_id='org-1',
+                api_client=mock_api_client,
                 db=db,
                 conversation_id='conv-123',
                 auth_ctx=auth_ctx,
@@ -1649,13 +1748,13 @@ class StreamResponseTestCase(
             return_value=None,
         )
         mock_api_client.messages.stream.return_value = mock_stream_ctx
-        client._client = mock_api_client
 
         auth_ctx = _make_auth_context()
         db = mock.AsyncMock()
         chunks = []
         async for chunk in endpoints._stream_response(
             org_id='org-1',
+            api_client=mock_api_client,
             db=db,
             conversation_id='conv-123',
             auth_ctx=auth_ctx,

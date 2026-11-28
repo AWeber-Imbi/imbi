@@ -416,10 +416,12 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_AI_PROVIDER_API': 'The Anthropic AI provider (workload '
     'identity) of the imbi-api client, as `<org-slug>/<provider-slug>`. '
     'Empty: `ANTHROPIC_API_KEY`.',
-    'IMBI_AI_PROVIDER_ASSISTANT': 'The AI provider whose token '
-    'imbi-assistant gets, as `<org-slug>/<provider-slug>`',
-    'IMBI_AI_PROVIDER_SLACKBOT': 'The AI provider whose token '
-    'imbi-slackbot gets, as `<org-slug>/<provider-slug>`',
+    'IMBI_AI_PROVIDER_ASSISTANT': 'The AI provider of the environment '
+    'level of imbi-assistant model calls, as `<org-slug>/<provider-slug>`. '
+    'Empty: `ANTHROPIC_API_KEY`.',
+    'IMBI_AI_PROVIDER_SLACKBOT': 'The AI provider of the environment '
+    'level of imbi-slackbot model calls, as `<org-slug>/<provider-slug>`. '
+    'Empty: `ANTHROPIC_API_KEY`.',
     'IMBI_AI_CATALOG_OWNER_ORG': 'The slug of the organization whose '
     'copy of each AI provider keeps the stored key when '
     '`ai-catalog-org-copy` runs. Needed with more than one organization.',
@@ -434,8 +436,8 @@ DESCRIPTIONS: dict[str, str] = {
     '`IMBI_UI_URL`.',
     'IMBI_ASSISTANT_URL': 'Public assistant URL. Its path is the route '
     'prefix.',
-    'IMBI_ASSISTANT_ENABLED': 'Turn the assistant on. `ANTHROPIC_API_KEY` '
-    'turns it on too.',
+    'IMBI_ASSISTANT_ENABLED': 'Turn the assistant on. '
+    '`IMBI_ASSISTANT_API_TOKEN` turns it on too.',
     'IMBI_ASSISTANT_MODEL': 'Claude model',
     'IMBI_ASSISTANT_MAX_TOKENS': 'Maximum response tokens',
     'IMBI_ASSISTANT_MAX_CONVERSATION_TURNS': 'Maximum turns in one '
@@ -446,8 +448,8 @@ DESCRIPTIONS: dict[str, str] = {
     'CMS and packaged prompts',
     'IMBI_ASSISTANT_PROMPT_REF': 'Prompt CMS reference of the system prompt',
     'IMBI_ASSISTANT_API_TOKEN': 'API key of the `imbi-assistant` service '
-    'account. Set: the assistant uses the token of its AI provider from '
-    'imbi-api instead of `ANTHROPIC_API_KEY`.',
+    'account. The assistant calls its models through imbi-api with it. '
+    'Required.',
     'IMBI_GATEWAY_API_TOKEN': 'API key of the `imbi-gateway` service '
     'account. Required.',
     'IMBI_GATEWAY_MAX_REQUEST_BODY_BYTES': 'Largest request body in bytes; '
@@ -465,8 +467,8 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_SCHEDULER_CONSECUTIVE_NO_EFFECT_LIMIT': 'No-effect runs in a row '
     'before a warning',
     'IMBI_SCHEDULER_POLL_INTERVAL': 'Maximum seconds between polls',
-    'IMBI_SLACKBOT_ENABLED': 'Turn the bot on. `ANTHROPIC_API_KEY` and both '
-    'Slack tokens turn it on too.',
+    'IMBI_SLACKBOT_ENABLED': 'Turn the bot on. `IMBI_SLACKBOT_API_TOKEN` '
+    'and both Slack tokens turn it on too.',
     'IMBI_SLACKBOT_MODEL': 'Claude model',
     'IMBI_SLACKBOT_MAX_TOKENS': 'Maximum response tokens',
     'IMBI_SLACKBOT_MAX_TOOL_ROUNDS': 'Maximum tool rounds for one message',
@@ -483,8 +485,7 @@ DESCRIPTIONS: dict[str, str] = {
     'CMS and packaged prompts',
     'IMBI_SLACKBOT_PROMPT_REF': 'Prompt CMS reference of the system prompt',
     'IMBI_SLACKBOT_API_TOKEN': 'API key of the `imbi-slackbot` service '
-    'account. Set: the bot uses the token of its AI provider from imbi-api '
-    'instead of `ANTHROPIC_API_KEY`.',
+    'account. The bot calls its models through imbi-api with it. Required.',
     'SLACK_BOT_TOKEN': 'Slack bot token (`xoxb-`). imbi-api posts the '
     'messages of workflow `slack` steps with it; without it those steps '
     'fail with `slack_not_configured`.',

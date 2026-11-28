@@ -15,7 +15,7 @@ import limits
 import pydantic
 import pydantic_settings
 
-from imbi.common import settings
+from imbi.common import llm, settings
 
 
 def _parse_k8s_port(value: typing.Any) -> typing.Any:
@@ -302,10 +302,18 @@ class AIProviders(pydantic_settings.BaseSettings):
 
     An Anthropic AI Provider that uses workload identity, as
     ``<org-slug>/<provider-slug>``: providers belong to an organization.
-    ``api`` is the client of imbi-api itself. imbi-api gives the token
-    of ``assistant`` or ``slackbot`` only to the service account of that
-    service (``POST /ai-providers/token``). Empty: the service uses
-    ``ANTHROPIC_API_KEY``.
+    ``api`` is the client of imbi-api itself. ``assistant`` and
+    ``slackbot`` are the providers of the environment level of the model
+    calls of those services (``POST /ai/v1/messages``, #1046). Empty:
+    imbi-api uses ``ANTHROPIC_API_KEY``. The deprecated
+    ``POST /ai-providers/token`` also gives their tokens, to the
+    containers of the previous release.
+
+    ``assistant_model`` and ``slackbot_model`` are the configured models
+    of the two services (``IMBI_ASSISTANT_MODEL``,
+    ``IMBI_SLACKBOT_MODEL``). At the environment level, imbi-api calls
+    only that model for each service. The defaults are the defaults of
+    the services.
     """
 
     model_config = settings.base_settings_config(
@@ -315,12 +323,26 @@ class AIProviders(pydantic_settings.BaseSettings):
     api: str = ''
     assistant: str = ''
     slackbot: str = ''
+    assistant_model: str = pydantic.Field(
+        default='claude-sonnet-4-6', validation_alias='IMBI_ASSISTANT_MODEL'
+    )
+    slackbot_model: str = pydantic.Field(
+        default='claude-sonnet-4-6', validation_alias='IMBI_SLACKBOT_MODEL'
+    )
 
     def for_service(self, slug: str) -> str:
         """The provider of the service account ``slug``, or ``''``."""
         return {
             'imbi-assistant': self.assistant,
             'imbi-slackbot': self.slackbot,
+        }.get(slug, '')
+
+    def model_for_service(self, slug: str) -> str:
+        """The configured model of the service account ``slug``, or
+        ``''``."""
+        return {
+            'imbi-assistant': self.assistant_model,
+            'imbi-slackbot': self.slackbot_model,
         }.get(slug, '')
 
 
@@ -346,6 +368,7 @@ _storage_settings: Storage | None = None
 _internal_services: InternalServices | None = None
 _iggy_connectors: IggyConnectors | None = None
 _ai_providers: AIProviders | None = None
+_anthropic_settings: llm.AnthropicSettings | None = None
 _harness_egress_proxy: HarnessEgressProxy | None = None
 _slack_settings: Slack | None = None
 
@@ -418,6 +441,14 @@ def get_ai_providers() -> AIProviders:
     return _ai_providers
 
 
+def get_anthropic_settings() -> llm.AnthropicSettings:
+    """Get the singleton AnthropicSettings instance."""
+    global _anthropic_settings
+    if _anthropic_settings is None:
+        _anthropic_settings = llm.AnthropicSettings()
+    return _anthropic_settings
+
+
 def get_harness_egress_proxy() -> HarnessEgressProxy:
     """Get the singleton HarnessEgressProxy settings instance."""
     global _harness_egress_proxy
@@ -434,7 +465,7 @@ def clear_caches() -> None:
     """
     global _auth_settings, _server_config, _storage_settings
     global _internal_services, _iggy_connectors, _ai_providers
-    global _harness_egress_proxy, _slack_settings
+    global _harness_egress_proxy, _slack_settings, _anthropic_settings
     _auth_settings = None
     _server_config = None
     _storage_settings = None
@@ -443,6 +474,7 @@ def clear_caches() -> None:
     _ai_providers = None
     _harness_egress_proxy = None
     _slack_settings = None
+    _anthropic_settings = None
 
 
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:

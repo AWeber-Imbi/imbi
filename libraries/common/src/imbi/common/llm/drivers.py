@@ -325,6 +325,13 @@ _VENDOR_HOST = re.compile(
 )
 
 
+def is_vendor_url(url: str | None) -> bool:
+    """``url`` is a vendor host (:data:`_VENDOR_HOST`), or ``None`` (the
+    driver default)."""
+    host = urllib.parse.urlsplit(url).hostname if url else None
+    return host is None or _VENDOR_HOST.fullmatch(host) is not None
+
+
 def http_client(
     *,
     url: str | None,
@@ -342,10 +349,7 @@ def http_client(
     checked address, with no proxy, because a proxy would resolve the
     host itself. ``transport`` replaces all of this (a test seam).
     """
-    host = urllib.parse.urlsplit(url).hostname if url else None
-    if transport is None and (
-        host is None or _VENDOR_HOST.fullmatch(host) is not None
-    ):
+    if transport is None and is_vendor_url(url):
         return httpx.AsyncClient(
             follow_redirects=False, verify=verify, **kwargs
         )

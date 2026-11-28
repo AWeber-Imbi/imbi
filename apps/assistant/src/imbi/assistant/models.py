@@ -24,6 +24,11 @@ class Conversation(pydantic.BaseModel):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     model: str
+    #: The AIModel node (catalog row) chosen at creation (#1063). Each
+    #: turn uses this row. ``None``: the model is not in the catalog,
+    #: or the conversation is older than the field; a turn then finds
+    #: the row by the vendor id ``model``.
+    ai_model_id: str | None = None
     is_archived: bool = False
 
 

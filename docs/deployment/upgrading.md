@@ -382,6 +382,73 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     at start. The spend cap check reads it. Until imbi-api creates it, a call to a model that has
     a **Monthly spend cap** fails in the other services, and the cost of
     a Model decision step is not recorded.
+14. **Deploy imbi-api before imbi-assistant and imbi-slackbot.** The
+    assistant and the Slack bot now call each AI model through imbi-api
+    (`POST /ai/v1/messages`), which uses the credential of the provider of
+    the model: a stored key now works for them too (see
+    [Imbi services](../admin/ai-models.md#imbi-services)). An older
+    imbi-api does not have the route, so each model call of a new
+    assistant or Slack bot fails until imbi-api is updated.
+    - The assistant and the Slack bot no longer use `ANTHROPIC_API_KEY`.
+      Each needs the API key of its service account:
+      `IMBI_ASSISTANT_API_TOKEN` and `IMBI_SLACKBOT_API_TOKEN`. Without
+      it, the assistant stays off, unless you set
+      `IMBI_ASSISTANT_ENABLED=true`. Then the assistant starts, but it
+      logs `AI assistant enabled but IMBI_ASSISTANT_API_TOKEN is not set`
+      and each new conversation and message gets `503` (`AI assistant is
+      not available`). The Slack bot cannot call a model without its
+      key, and the `all` mode of the image does not start it.
+    - In the `all` mode of the image, the entrypoint makes both keys when
+      they are not set, and writes them on the accounts. Each account
+      needs its role, so run `imbi-api setup` (permissions and service
+      accounts) first. Until you do, the container starts, but the
+      assistant and the Slack bot stay off: the entrypoint removes the
+      two keys that it made, seeds the other service accounts again,
+      and logs a warning that tells you to run `imbi-api setup` first
+      (`imbi-assistant disabled: could not seed its service account;
+      run 'imbi-api setup' first`, and the same for `imbi-slackbot`).
+      imbi-scheduler, imbi-workflows, and imbi-gateway are not affected.
+      To recover, run `imbi-api setup` (or `imbi-api setup-permissions`,
+      then `imbi-api setup-service-accounts`), then restart the
+      container. The entrypoint seeds the keys only at start, so the
+      assistant and the Slack bot stay off until the restart. To prevent
+      this, run `imbi-api setup-permissions` of the new release before
+      its first start.
+    - This applies only to a key that the entrypoint made. If you set
+      `IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN` yourself and
+      its role is missing, the seed fails for all accounts: imbi-scheduler
+      and imbi-workflows stay off. The entrypoint keeps the key that you
+      set, so the assistant starts, and the Slack bot starts when
+      `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN` are set. Each of their
+      model calls then gets `401`, because the key is not on an account.
+      Recover in the same way: run `imbi-api setup`, then restart the
+      container.
+    - In other modes, run `imbi-api setup-permissions`, then
+      `imbi-api setup-service-accounts`. For an account that has no
+      credential, the command prints its key one time. For an account
+      that already has a credential, the command keeps it and prints no
+      key. Then get a key in one of these ways:
+        - In the UI, open **Admin > Global Admin > Service Accounts**, open
+          `imbi-assistant` (or `imbi-slackbot`), and click **Create API
+          Key** under **API Keys**. Imbi shows the key one time only.
+        - Set the variable to a key of the form `ik_<key id>_<secret>` (no `_` in the key id)
+          that you make, and run `imbi-api setup-service-accounts` with it
+          in the environment. The command writes that key on the account.
+    - Set the keys on the two services (with Helm, use `extraEnv` or
+      `extraEnvFrom`). You can remove `ANTHROPIC_API_KEY` from them.
+    - A configured model (`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`)
+      that is not in the catalog now uses the `ANTHROPIC_API_KEY` of
+      imbi-api, or the provider in `IMBI_AI_PROVIDER_ASSISTANT` and
+      `IMBI_AI_PROVIDER_SLACKBOT`. Keep `ANTHROPIC_API_KEY` on imbi-api if
+      you use such a model. If you set `IMBI_ASSISTANT_MODEL` or
+      `IMBI_SLACKBOT_MODEL` on a service, set the same value on imbi-api:
+      imbi-api calls only that model at this level, else `403`.
+    - `POST /ai-providers/token` is deprecated. The assistant and the
+      Slack bot of the previous release use it until they are replaced.
+      The next release removes it.
+    - A new assistant conversation stores its AI model; each message uses
+      that model. Conversations from before the upgrade need no step:
+      they find the model by its model id, as before.
 
 ## 2.65.0
 

@@ -179,6 +179,31 @@ class InternalServiceSeedTestCase(unittest.IsolatedAsyncioTestCase):
             ['imbi-scheduler', 'imbi-gateway', 'imbi-workflows'],
         )
 
+    async def test_optional_service_with_a_key_needs_its_role(self) -> None:
+        """A key that the environment gives is not left unseeded."""
+        db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
+
+        with self.assertRaises(internal_services.SeedError) as ctx:
+            await internal_services.seed_internal_services(
+                db, 'aweber', {'IMBI_ASSISTANT_API_TOKEN': 'ik_a_b'}
+            )
+
+        self.assertIn('IMBI_ASSISTANT_API_TOKEN', str(ctx.exception))
+        self.assertIn('setup-permissions', str(ctx.exception))
+
+    async def test_missing_optional_role_fails_before_any_write(self) -> None:
+        """No credential is generated when a later role check fails."""
+        db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})
+
+        with self.assertRaises(internal_services.SeedError):
+            await internal_services.seed_internal_services(
+                db, 'aweber', {'IMBI_SLACKBOT_API_TOKEN': 'ik_a_b'}
+            )
+
+        self.assertEqual(db.created, [])
+        self.assertEqual(db.issued('CREATE (n:'), [])
+        self.assertEqual(db.issued('MERGE (s)-[m:MEMBER_OF]->(o)'), [])
+
     async def test_existing_account_is_not_recreated(self) -> None:
         """An account already present is not written again."""
         db = FakeGraph({'MERGE (s)-[m:MEMBER_OF]->(o)': [{'m': 'edge'}]})

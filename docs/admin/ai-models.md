@@ -172,54 +172,67 @@ You need `ai_model:credentials`, membership of the organization, and
 
 ### Imbi services
 
-imbi-api, the assistant, and the Slack bot can use an Anthropic provider
-with workload identity instead of `ANTHROPIC_API_KEY`. Set these
-variables on imbi-api to the provider, as `<org-slug>/<provider-slug>`
-(for example `acme/anthropic`):
+The assistant and the Slack bot call each model through imbi-api
+(`POST /ai/v1/messages`, the Anthropic Messages API). imbi-api finds the
+model and the credential of its provider, and sends the request to the
+provider. So the assistant and the Slack bot can use a catalog provider
+whose only credential is a stored key, and a provider credential never
+leaves imbi-api. The services do not need `ANTHROPIC_API_KEY`.
+
+Each service calls imbi-api as its own service account (`imbi-assistant`,
+`imbi-slackbot`). Set `IMBI_ASSISTANT_API_TOKEN` or
+`IMBI_SLACKBOT_API_TOKEN` on the service to the API key of that account; see
+[Imbi service accounts](service-accounts.md#imbi-service-accounts). Without
+the API key, the service stays off. In the `all` mode of the container
+image, the entrypoint makes both keys when they are not set.
+
+Each call names the user and the organization of the call, and the AIModel
+of the call when the model comes from the catalog. imbi-api then:
+
+1. Refuses every other caller (`404`), a user who is not a member of the
+   organization (`403`), and for the Slack bot, an organization without a
+   Slack workspace (`403`).
+2. Finds the model, in this order: the named AIModel (an assistant
+   conversation stores the AIModel that it starts with, and each turn uses
+   that row); else the catalog model with the vendor model id of the
+   request; else the environment level. Each catalog model gets every check
+   of the resolver on each call: enabled, provider enabled, an Anthropic
+   provider, teams, and the monthly spend cap. A refused model is `403`
+   (`not_allowed`) or `422`; no other model is used in its place.
+3. Gets the credential of the provider: the stored key, else a workload
+   identity token. A custom base URL gets the same address checks as a
+   prompt run, and imbi-api does not follow a redirect.
+4. Records the call, with its usage and cost, in the AI model call record.
+   The monthly spend cap of the model counts it.
+
+The environment level is the configured model of the service
+(`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`) when its model id is not in
+the catalog. imbi-api reads these two variables too, and at the
+environment level it calls only the configured model of the calling
+service: another model id that is not in the catalog gets `403`
+(`model_not_allowed`). Set the same values on imbi-api as on the
+services. imbi-api calls the model with the provider that these variables name,
+as `<org-slug>/<provider-slug>` (for example `acme/anthropic`), else with
+its own `ANTHROPIC_API_KEY`:
 
 | Variable | Service |
 |---|---|
 | `IMBI_AI_PROVIDER_API` | imbi-api (release notes and other completions) |
-| `IMBI_AI_PROVIDER_ASSISTANT` | imbi-assistant |
-| `IMBI_AI_PROVIDER_SLACKBOT` | imbi-slackbot |
+| `IMBI_AI_PROVIDER_ASSISTANT` | The environment level of imbi-assistant |
+| `IMBI_AI_PROVIDER_SLACKBOT` | The environment level of imbi-slackbot |
 
-The assistant and the Slack bot get the token from imbi-api as their own
-service account (`imbi-assistant`, `imbi-slackbot`). Set
-`IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN` on the service to
-the API key of that account; see
-[Imbi service accounts](service-accounts.md#imbi-service-accounts). With
-the API key set, the configured model does not use `ANTHROPIC_API_KEY`.
-Without it, the configured model uses `ANTHROPIC_API_KEY` as before. A
-catalog provider can still use `ANTHROPIC_API_KEY` (item 2 below).
+Set them on imbi-api. When the variable of the calling service is not
+set, imbi-api uses its `ANTHROPIC_API_KEY`. The call fails
+(`provider_credentials_unavailable`) in these cases:
 
-These variables set the credential of the configured model of the service
-(`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`) when its model id is not in
-the catalog. When the model comes from the catalog (a prompt version model,
-a default model, or a configured model whose id is in the catalog), the
-service uses the credential of the provider of that model, in this order:
+- The variable of the calling service is not set, and `ANTHROPIC_API_KEY`
+  on imbi-api is empty.
+- The variable of the calling service names a provider that has no stored
+  key and no workload identity. imbi-api does not use its
+  `ANTHROPIC_API_KEY` then, because the provider that the variable names
+  has priority.
 
-1. The provider has a workload identity: the service asks imbi-api for a
-   token of that provider, for the user of the call. This needs
-   `IMBI_ASSISTANT_API_TOKEN` or `IMBI_SLACKBOT_API_TOKEN`. imbi-api gives
-   the token only when the provider is an Anthropic provider in an
-   organization of that user (else `403`). The Slack bot also names the
-   organization of its Slack workspace: the provider must be in that
-   organization, and the organization must have a Slack workspace.
-2. Else `ANTHROPIC_API_KEY` of the service, but only when the provider
-   has no custom base URL. The service sends the key to the driver default
-   URL only. An organization admin sets the base URL, and the key is for
-   all organizations, so the service key is never sent to a custom base
-   URL. A workload identity provider must also use the default base URL,
-   so the assistant and the Slack bot cannot use a provider with a custom
-   base URL.
-3. Else the call fails (`provider_credentials_unavailable`): the assistant
-   returns `422`, and the Slack bot replies with an error.
-
-A stored provider key never leaves imbi-api.
-
-The assistant and the Slack bot call only the default base URL of the
-driver, with each credential. They refuse a provider with a custom base URL
-(`provider_credentials_unavailable`), and they do not follow a redirect.
+The assistant shows the error, and the Slack bot replies with an error.
 
 ## Add a model manually
 
@@ -488,8 +501,8 @@ bot (the organization of its Slack workspace) use the organization default;
 they have no team. A decision
 prompt and a Model decision step must name their model.
 
-The assistant and the Slack bot call a catalog model with the credential of
-its provider (see [Imbi services](#imbi-services)).
+The assistant and the Slack bot call a catalog model through imbi-api, with
+the credential of its provider (see [Imbi services](#imbi-services)).
 
 The API routes are `GET` and `PUT`
 `/organizations/{org_slug}/default-ai-model` (`ai_model:read`,
@@ -557,14 +570,17 @@ names the organizations and teams. Select another default first.
 | `ai_model:update` | Change a provider or a model, including the enabled flag. Sync prices from LiteLLM. |
 | `ai_model:delete` | Delete providers and models. |
 | `ai_model:credentials` | Set and remove provider credentials. Set or change the base URL, the driver, or **Allow http:// for agents** of a provider. |
-| `ai_provider:token` | Get the token of the AI provider of the calling service. The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
+| `ai_provider:token` | Get the token of the AI provider of the calling service, and call models through imbi-api. The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
 
 Administrators hold all six. The Developer, Default, and Read Only roles hold
 `ai_model:read`.
 
-`POST /ai-providers/token` needs a service account with a configured
-provider. A human administrator passes the permission check but gets `404`.
-This is expected, not a fault.
+`POST /ai-providers/token` is deprecated: the assistant and the Slack bot of
+the previous release use it during a rolling deploy, and the next release
+removes it. It needs a service account with a configured
+provider, and `POST /ai/v1/messages` is for the `imbi-assistant` and
+`imbi-slackbot` service accounts only. A human administrator gets `404`
+from both. This is expected, not a fault.
 
 `ai_model:credentials` is deliberately separate from `ai_model:update`.
 Changing a model's temperature must not imply the right to replace the

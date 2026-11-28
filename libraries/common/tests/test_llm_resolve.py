@@ -151,6 +151,40 @@ class ResolveModelTestCase(unittest.IsolatedAsyncioTestCase):
         # A model of another organization is not found.
         await self.assert_unusable('not_found', org='org-b', model='chat')
 
+    async def test_explicit_by_row_id_only(self) -> None:
+        # A stored row id never resolves to another row by its slug.
+        self.ids['extra'] = f'extra-{self.sfx}'
+        gone = f'gone-{self.sfx}'
+        await self.graph.execute(
+            """
+            MATCH (a:Organization {{id: {org}}})
+            MATCH (p:AIProvider {{id: {p}}})
+            CREATE (m:AIModel {{id: {id}, slug: {slug}, name: 'E',
+                                model_id: 'claude-extra', enabled: true,
+                                access_scope: 'organization'}})
+            CREATE (m)-[:SERVED_BY]->(p)
+            CREATE (m)-[:BELONGS_TO]->(a)
+            """,
+            {
+                'org': self.ids['org-a'],
+                'p': self.ids['p'],
+                'id': self.ids['extra'],
+                'slug': gone,
+            },
+        )
+        org_ids = [self.ids['org-a']]
+        found = await resolve.resolve_model(
+            self.graph, org_ids, ai_model_id=self.ids['chat']
+        )
+        assert found.model is not None
+        self.assertEqual(found.model.id, self.ids['chat'])
+        found = await resolve.resolve_model(self.graph, org_ids, model=gone)
+        assert found.model is not None
+        self.assertEqual(found.model.id, self.ids['extra'])
+        with self.assertRaises(resolve.ModelUnusable) as raised:
+            await resolve.resolve_model(self.graph, org_ids, ai_model_id=gone)
+        self.assertEqual(raised.exception.reason, 'not_found')
+
     async def test_explicit_by_vendor_model_id(self) -> None:
         found = await resolve.resolve_model(
             self.graph, [self.ids['org-a']], model_id='claude-chat'

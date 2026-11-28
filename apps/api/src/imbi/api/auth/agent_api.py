@@ -58,6 +58,8 @@ REFUSED_MODULES = frozenset(
         'imbi.api.endpoints.admin_plugins',
         'imbi.api.endpoints.ticket_harness',
         'imbi.api.endpoints.ai_providers',
+        # Model calls with the credentials of AI providers (#1046).
+        'imbi.api.endpoints.ai_proxy',
         'imbi.api.endpoints.api_keys',
         'imbi.api.endpoints.auth',
         'imbi.api.endpoints.auth_providers',

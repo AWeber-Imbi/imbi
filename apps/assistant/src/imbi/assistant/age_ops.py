@@ -17,8 +17,10 @@ async def create_conversation(
     user_email: str,
     org_id: str,
     model: str,
+    ai_model_id: str | None = None,
 ) -> models.Conversation:
-    """Create a new conversation in an organization."""
+    """Create a new conversation in an organization. ``ai_model_id`` is
+    the AIModel node of ``model``, when it is a catalog model."""
     now = datetime.datetime.now(datetime.UTC)
     conversation = models.Conversation(
         id=str(uuid.uuid4()),
@@ -27,6 +29,7 @@ async def create_conversation(
         created_at=now,
         updated_at=now,
         model=model,
+        ai_model_id=ai_model_id,
     )
     create_query = """
     CREATE (c:Conversation {{
@@ -37,6 +40,7 @@ async def create_conversation(
         created_at: {created_at},
         updated_at: {updated_at},
         model: {model},
+        ai_model_id: {ai_model_id},
         is_archived: {is_archived}
     }})
     RETURN c
@@ -49,6 +53,7 @@ async def create_conversation(
         'created_at': now.isoformat(),
         'updated_at': now.isoformat(),
         'model': model,
+        'ai_model_id': ai_model_id,
         'is_archived': False,
     }
     await db.execute(create_query, params, ['c'])

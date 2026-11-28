@@ -161,7 +161,9 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'ai_provider:token',
         'ai_provider',
         'token',
-        'Get the AI provider token of the calling service',
+        'Get the AI provider token of the calling service, and call '
+        'AI models through imbi-api (only the imbi-assistant and '
+        'imbi-slackbot service accounts can call them)',
     ),
     # Prompt CMS. ``promote`` is separate from ``update``: moving a
     # label changes what every consumer of that label runs, without
@@ -1157,8 +1159,8 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
     (
         common_permissions.ASSISTANT_ACCOUNT,
         'Imbi Assistant',
-        'Service role for imbi-assistant: get the token of its AI '
-        'provider (WIF plan 4.6) and the credentials of MCP servers',
+        'Service role for imbi-assistant: call its AI models through '
+        'imbi-api (#1046) and get the credentials of MCP servers',
         900,
         ['ai_provider:token', 'mcp_server:credential'],
         False,
@@ -1166,8 +1168,8 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
     (
         common_permissions.SLACKBOT_ACCOUNT,
         'Imbi Slackbot',
-        'Service role for imbi-slackbot: get the token of its AI '
-        'provider (WIF plan 4.6) and the credentials of MCP servers',
+        'Service role for imbi-slackbot: call its AI models through '
+        'imbi-api (#1046) and get the credentials of MCP servers',
         900,
         ['ai_provider:token', 'mcp_server:credential'],
         False,
