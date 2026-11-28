@@ -1741,14 +1741,19 @@ function StarButton({
       await queryClient.cancelQueries({ queryKey })
       setStarred(starred)
     },
-    // When the last queued toggle settles, refetch the list so the cache
-    // shows the server state: rollbacks of several failed toggles, or a
-    // fetch that started during a request, can leave a wrong value.
+    // When the last star toggle in the organization settles, refetch the
+    // list so the cache shows the server state: rollbacks of several
+    // failed toggles, or a fetch that started during a request, can leave
+    // a wrong value. Count all rows, because the shared list response can
+    // undo a flip on a different row that is still pending.
     // This mutation is still pending here, so a count of 1 means last.
     onSettled: () => {
       if (
         queryClient.isMutating({
-          predicate: (m) => m.options.scope?.id === scopeId,
+          predicate: (m) =>
+            String(m.options.scope?.id ?? '').startsWith(
+              `project-star:${orgSlug}:`,
+            ),
         }) === 1
       ) {
         void queryClient.invalidateQueries({ queryKey })
