@@ -762,6 +762,7 @@ class ConfigTestCase(TaskTestCase):
         self.assertEqual(env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1')
         self.assertEqual(env['CLAUDE_CODE_ENABLE_TASKS'], '0')
         self.assertEqual(env['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'], '1')
+        self.assertEqual(env['ENABLE_TOOL_SEARCH'], 'false')
         self.assertEqual(
             options.thinking, {'type': 'adaptive', 'display': 'summarized'}
         )
