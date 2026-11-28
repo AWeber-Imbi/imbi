@@ -510,9 +510,12 @@ another spend cap) than the row that the conversation started with.
   `prompts/run`: `403` for `not_allowed`, else `422`. A named AIModel that
   cannot be used is an error; the vendor id and the environment level are
   not tried.
-- The environment level (no catalog model has the vendor id) uses the
-  provider `IMBI_AI_PROVIDER_<SERVICE>`, else the `ANTHROPIC_API_KEY` of
-  imbi-api, with the model of the request.
+- The environment level (no catalog model has the vendor id) is for the
+  configured model of the service only: imbi-api reads
+  `IMBI_ASSISTANT_MODEL` and `IMBI_SLACKBOT_MODEL` too, and refuses another
+  model id with `403` (`model_not_allowed`). So the key of imbi-api never
+  pays for a model that a service names freely. It uses the provider
+  `IMBI_AI_PROVIDER_<SERVICE>`, else the `ANTHROPIC_API_KEY` of imbi-api.
 - The credential is the stored key, else a workload identity token (one
   retry with a new token after a `401`), from
   `imbi.api.llm.generate.with_credentials`, as for a prompt run. The call

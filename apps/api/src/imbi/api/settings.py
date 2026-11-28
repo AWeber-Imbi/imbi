@@ -302,10 +302,16 @@ class AIProviders(pydantic_settings.BaseSettings):
 
     An Anthropic AI Provider that uses workload identity, as
     ``<org-slug>/<provider-slug>``: providers belong to an organization.
-    ``api`` is the client of imbi-api itself. imbi-api gives the token
-    of ``assistant`` or ``slackbot`` only to the service account of that
-    service (``POST /ai-providers/token``). Empty: the service uses
-    ``ANTHROPIC_API_KEY``.
+    ``api`` is the client of imbi-api itself. ``assistant`` and
+    ``slackbot`` are the providers of the environment level of the model
+    calls of those services (``POST /ai/v1/messages``, #1046). Empty:
+    imbi-api uses ``ANTHROPIC_API_KEY``.
+
+    ``assistant_model`` and ``slackbot_model`` are the configured models
+    of the two services (``IMBI_ASSISTANT_MODEL``,
+    ``IMBI_SLACKBOT_MODEL``). At the environment level, imbi-api calls
+    only that model for each service. The defaults are the defaults of
+    the services.
     """
 
     model_config = settings.base_settings_config(
@@ -315,12 +321,26 @@ class AIProviders(pydantic_settings.BaseSettings):
     api: str = ''
     assistant: str = ''
     slackbot: str = ''
+    assistant_model: str = pydantic.Field(
+        default='claude-sonnet-4-6', validation_alias='IMBI_ASSISTANT_MODEL'
+    )
+    slackbot_model: str = pydantic.Field(
+        default='claude-sonnet-4-6', validation_alias='IMBI_SLACKBOT_MODEL'
+    )
 
     def for_service(self, slug: str) -> str:
         """The provider of the service account ``slug``, or ``''``."""
         return {
             'imbi-assistant': self.assistant,
             'imbi-slackbot': self.slackbot,
+        }.get(slug, '')
+
+    def model_for_service(self, slug: str) -> str:
+        """The configured model of the service account ``slug``, or
+        ``''``."""
+        return {
+            'imbi-assistant': self.assistant_model,
+            'imbi-slackbot': self.slackbot_model,
         }.get(slug, '')
 
 

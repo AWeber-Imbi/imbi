@@ -207,7 +207,11 @@ of the call when the model comes from the catalog. imbi-api then:
 
 The environment level is the configured model of the service
 (`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`) when its model id is not in
-the catalog. imbi-api calls it with the provider that these variables name,
+the catalog. imbi-api reads these two variables too, and at the
+environment level it calls only the configured model of the calling
+service: another model id that is not in the catalog gets `403`
+(`model_not_allowed`). Set the same values on imbi-api as on the
+services. imbi-api calls the model with the provider that these variables name,
 as `<org-slug>/<provider-slug>` (for example `acme/anthropic`), else with
 its own `ANTHROPIC_API_KEY`:
 

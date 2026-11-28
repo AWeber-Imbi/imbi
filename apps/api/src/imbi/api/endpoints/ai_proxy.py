@@ -23,8 +23,11 @@ The model is, in this order:
 2. The catalog model with the vendor id in ``model`` of the body (a
    conversation from before #1063).
 3. The environment level, when no catalog model has that vendor id: the
-   ``model`` of the body, with the provider ``IMBI_AI_PROVIDER_<SERVICE>``
-   when it is set, else with the ``ANTHROPIC_API_KEY`` of imbi-api.
+   ``model`` of the body must be the configured model of the service
+   (``IMBI_ASSISTANT_MODEL``, ``IMBI_SLACKBOT_MODEL``, which imbi-api
+   reads too), else ``403``. It is called with the provider
+   ``IMBI_AI_PROVIDER_<SERVICE>`` when it is set, else with the
+   ``ANTHROPIC_API_KEY`` of imbi-api.
 
 A catalog model gets each check of the resolver on each request
 (enabled, provider, teams, spend cap, ``anthropic`` driver). The
@@ -58,6 +61,7 @@ from imbi.common.llm import AnthropicSettings, drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.llm.discovery import OAUTH_BETA
 from imbi.common.plugins.identity import IdentityError
+from imbi.common.prompts import resolve as prompt_resolve
 
 LOGGER = logging.getLogger(__name__)
 
@@ -278,18 +282,22 @@ async def _target(
     vendor id of a catalog ``model`` in ``payload``.
 
     Raises:
-        422: The request names no model, or there is no credential for
-            the environment level.
+        403: No catalog model, and the model is not the configured model
+            of the service (``model_not_allowed``).
+        422: There is no credential for the environment level.
 
     """
     if model is not None:
         payload['model'] = model.model_id
         return model.provider, None
-    if not isinstance(payload.get('model'), str) or not payload['model']:
-        raise fastapi.HTTPException(
-            status_code=422, detail='The request names no model'
+    configured = settings.get_ai_providers()
+    if payload.get('model') != configured.model_for_service(service):
+        # The environment level is for the configured model of the
+        # service only, as the assistant does (ADR 0018).
+        raise prompt_resolve.ModelNotAllowed(
+            f'The model {payload.get("model")!r} is not in the catalog'
         )
-    if ref := settings.get_ai_providers().for_service(service):
+    if ref := configured.for_service(service):
         return await ai_providers.fetch_service_provider(db, ref), None
     key = AnthropicSettings().api_key
     if key is None or not key.get_secret_value():

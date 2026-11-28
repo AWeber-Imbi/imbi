@@ -10,7 +10,7 @@ from unittest import mock
 import httpx
 
 from apps.api.tests.endpoints import test_ai_providers as provider_tests
-from imbi.api import model_calls, models
+from imbi.api import model_calls, models, settings
 from imbi.api.auth import permissions
 from imbi.api.endpoints import ai_proxy
 from imbi.api.secret_broker import identity
@@ -87,6 +87,20 @@ class ProxyTestCase(provider_tests.AIProviderTestBase):
             permissions={'ai_provider:token'},
         )
         self.caller = {'id': ORG_ID, 'slack': False, 'admin': False}
+        # The configured models of the services, as imbi-api reads them.
+        configured = mock.patch.object(
+            settings,
+            'get_ai_providers',
+            return_value=settings.AIProviders.model_construct(
+                api='',
+                assistant='',
+                slackbot='',
+                assistant_model='claude-from-the-client',
+                slackbot_model='claude-slack',
+            ),
+        )
+        configured.start()
+        self.addCleanup(configured.stop)
         self.route((ai_proxy._CALLER_QUERY, [self.caller]))
         self.calls = mock.AsyncMock()
         self.calls.start.return_value = ({'id': 'call-1'}, True)
@@ -267,6 +281,39 @@ class ModelTestCase(ProxyTestCase):
         row = self.calls.start.await_args.args[0]
         self.assertIsNone(row['ai_model_id'])
         self.assertIsNone(self.calls.finish.await_args.kwargs['cost_usd'])
+
+    @mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'sk-env'})
+    def test_environment_level_is_the_configured_model_only(self) -> None:
+        # imbi-api's key never pays for another model that a service
+        # names (ADR 0018).
+        self._with('not_found')
+        response = self.post(
+            {**BODY, 'model': 'claude-other'}, ai_model_id=None
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertIn('model_not_allowed', response.text)
+        self.assertEqual(self.sent, [])
+
+    @mock.patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'sk-env'})
+    def test_environment_level_of_the_slack_bot(self) -> None:
+        # The Slack bot gets its own configured model only.
+        self.auth_context.service_account = models.ServiceAccount(
+            slug='imbi-slackbot', display_name='Imbi Slackbot'
+        )
+        self.caller['slack'] = True
+        self._with('not_found')
+        for model, status in (
+            ('claude-from-the-client', 403),
+            ('claude-slack', 200),
+        ):
+            with self.subTest(model=model):
+                response = self.post(
+                    {**BODY, 'model': model}, ai_model_id=None
+                )
+                self.assertEqual(response.status_code, status)
+        (request,) = self.sent
+        self.assertEqual(json.loads(request.content)['model'], 'claude-slack')
+        self.assertEqual(request.headers['x-api-key'], 'sk-env')
 
     @mock.patch.dict(os.environ, {}, clear=True)
     def test_environment_level_without_a_key(self) -> None:
