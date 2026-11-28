@@ -1146,32 +1146,32 @@ class InsecureHttpTestCase(AIProviderTestBase):
         )
         self.assertEqual(response.status_code, 200, response.text)
 
-    def test_patch_writes_only_while_the_flag_is_unchanged(self) -> None:
+    def assert_guarded(self, router: QueryRouter) -> None:
+        """The write matched on the ``updated_at`` that was read."""
+        update, params = next((q, p) for q, p in router.calls if UPDATE in q)
+        self.assertIn('WHERE p.updated_at = {was_updated_at}', update)
+        self.assertEqual(params['was_updated_at'], '2026-09-01T12:00:00Z')
+
+    def test_a_concurrent_change_is_409(self) -> None:
+        """Another write (here: of base_url) came between the read and
+        the write. The guarded write matches nothing, so the stale
+        read cannot put back the old value or skip the key target
+        check."""
         self.auth_context.permissions = {'ai_model:update'}
         stored = provider_props(**self.GATEWAY, allow_insecure_http=True)
         router = self.route((GET_PROVIDER, [{'p': stored}]))
         rename = [{'op': 'replace', 'path': '/name', 'value': 'LiteLLM'}]
-        # The guarded write matches nothing: the flag changed after
-        # the read.
         response = self.client.patch(f'{BASE}/prv-1', json=rename)
         self.assertEqual(response.status_code, 409, response.text)
-        update = next(q for q, _ in router.calls if UPDATE in q)
-        self.assertIn(
-            'WHERE coalesce(p.allow_insecure_http, false) = true', update
-        )
+        self.assert_guarded(router)
 
-    def test_credential_writes_only_while_the_flag_is_unchanged(
-        self,
-    ) -> None:
+    def test_credential_writes_only_while_unchanged(self) -> None:
         self.auth_context.permissions = {'ai_model:credentials'}
         stored = provider_props(**self.GATEWAY, allow_insecure_http=True)
         router = self.route((GET_PROVIDER, [{'p': stored}]))
         response = self.client.delete(f'{BASE}/prv-1/credentials')
         self.assertEqual(response.status_code, 409, response.text)
-        update = next(q for q, _ in router.calls if UPDATE in q)
-        self.assertIn(
-            'WHERE coalesce(p.allow_insecure_http, false) = true', update
-        )
+        self.assert_guarded(router)
 
 
 class PlatformCredentialsTestCase(AIProviderTestBase):
@@ -1253,9 +1253,7 @@ class PlatformCredentialsTestCase(AIProviderTestBase):
         response, router = self.patch(True, rename)
         self.assertEqual(response.status_code, 200, response.text)
         update = next(q for q, _ in router.calls if UPDATE in q)
-        self.assertIn(
-            'AND coalesce(p.use_platform_credentials, false) = true', update
-        )
+        self.assertIn('WHERE p.updated_at = {was_updated_at}', update)
         self.set_platform_admin(True)
         response, _ = self.patch(False, turn_on)
         self.assertEqual(response.status_code, 200, response.text)

@@ -397,7 +397,10 @@ were real and are fixed. One was not a gap.
   with a stored key, and so send the key to an endpoint of their choice.
   Now a create with a `base_url`, and a patch that changes `base_url`,
   `driver`, or `allow_insecure_http`, needs `ai_model:credentials` (else
-  `403`).
+  `403`). Each provider write is an optimistic-concurrency write: it
+  applies only while the stored `updated_at` is the one that the check
+  read, else `409`. A concurrent change between the check and the write
+  cannot then be lost or put back.
 - **The migration copied each stored key to every organization.**
   `ai-catalog-org-copy` gave the encrypted key and the hint of each global
   provider to the copy in each organization, so each organization admin
@@ -419,9 +422,9 @@ were real and are fixed. One was not a gap.
   these credentials: the broker gives only a stored key or a workload
   identity token. `ai-catalog-org-copy` sets the flag on the copy of a
   provider that used them (Bedrock, no key, no workload identity) in the
-  owner organization only. The provider write is guarded on the flag, as on
-  `allow_insecure_http`, so a stale read cannot put back a flag that a
-  platform administrator changed.
+  owner organization only. The `updated_at` guard of the provider write
+  also stops a stale read from putting back a flag that a platform
+  administrator changed.
 - **SSRF through a custom base URL.** An organization admin sets
   `base_url`, and imbi-api (discovery, prompt runs, decision prompts) and
   imbi-workflows (decision steps) call it. Now

@@ -650,9 +650,8 @@ async def patch_ai_provider(
             platform administrator.
         404: No such provider.
         409: The new slug is taken, the new driver does not serve
-            the model type of a model of this provider, or
-            ``allow_insecure_http`` or ``use_platform_credentials``
-            changed after the read.
+            the model type of a model of this provider, or another
+            write changed the provider after the read.
         422: The patched configuration is invalid.
 
     """
@@ -784,7 +783,7 @@ async def set_ai_provider_credentials(
 
     Raises:
         404: No such provider.
-        409: A flag of the provider changed after the read.
+        409: Another write changed the provider after the read.
 
     """
     _ = auth
@@ -832,7 +831,7 @@ async def delete_ai_provider_credentials(
 
     Raises:
         404: No such provider.
-        409: A flag of the provider changed after the read.
+        409: Another write changed the provider after the read.
 
     """
     _ = auth
@@ -984,7 +983,7 @@ async def set_ai_provider_workload_identity(
         403: No ``secret_provider:write`` in the organization.
         404: No such provider.
         409: The provider has a stored key, or
-            a flag of the provider changed after the read.
+            another write changed the provider after the read.
         422: The driver cannot use workload identity, the provider has a
             ``base_url``, no exchanger is installed for the vendor, or
             the target is not valid.
@@ -1053,7 +1052,7 @@ async def delete_ai_provider_workload_identity(
 
     Raises:
         404: No such provider.
-        409: A flag of the provider changed after the read.
+        409: Another write changed the provider after the read.
 
     """
     _ = auth
@@ -1239,37 +1238,32 @@ async def _configured_model_ids(db: graph.Graph, provider_id: str) -> set[str]:
     return found
 
 
-def _flag(value: bool) -> typing.LiteralString:
-    return 'true' if value else 'false'
-
-
 async def persist(
-    db: graph.Graph,
-    node: models.AIProvider,
-    *,
-    read: models.AIProvider | None = None,
+    db: graph.Graph, node: models.AIProvider, *, read: models.AIProvider
 ) -> models.AIProvider:
-    """Write a mutated provider back.
+    """Write a mutated provider back, if no other write came first.
 
-    With ``read`` (the provider as the caller read it), the write
-    applies only while the stored ``allow_insecure_http`` and
-    ``use_platform_credentials`` have the values of ``read``. A write
-    that a stale read authorized cannot then put back a flag that a
-    caller with more rights changed after the read.
+    ``read`` is the provider as the caller read it. The write applies
+    only while the stored ``updated_at`` is the one of ``read``: each
+    write sets it. A write that a stale read authorized cannot then
+    put back a value (a key target field, or a flag) that another
+    caller changed after the read.
+
+    Raises:
+        409: Another write changed or deleted the provider after the
+            read.
+
     """
+    was = read.model_dump(mode='json', include={'updated_at'})['updated_at']
     node.updated_at = datetime.datetime.now(datetime.UTC)
     props = node.model_dump(
         mode='json', exclude={'id', 'created_at', 'organization'}
     )
     set_stmt = set_clause('p', props)
     guard: typing.LiteralString = (
-        ''
-        if read is None
-        else 'WHERE coalesce(p.allow_insecure_http, false) = '
-        + _flag(read.allow_insecure_http)
-        + ' AND coalesce(p.use_platform_credentials, false) = '
-        + _flag(read.use_platform_credentials)
-        + ' '
+        'WHERE p.updated_at IS NULL '
+        if was is None
+        else 'WHERE p.updated_at = {was_updated_at} '
     )
     query = (
         f'MATCH (p:AIProvider {{{{id: {{id}}}}}})'
@@ -1278,17 +1272,17 @@ async def persist(
     with conflict_on_unique_violation(
         f'AI provider with slug {node.slug!r} already exists'
     ):
-        records = await db.execute(query, {**props, 'id': node.id}, ['p', 'o'])
-    if not records and read is not None:
+        records = await db.execute(
+            query,
+            {**props, 'id': node.id, 'was_updated_at': was},
+            ['p', 'o'],
+        )
+    if not records:
+        # Also when the provider was deleted after the read.
         raise fastapi.HTTPException(
             status_code=409,
             detail=f'AI provider {node.id!r} changed during the update; '
             f'read it again and retry',
-        )
-    if not records:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'AI provider with id {node.id!r} not found',
         )
     return llm_resolve.parse_provider(records[0])
 

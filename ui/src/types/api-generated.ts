@@ -2499,9 +2499,8 @@ export interface paths {
          *             platform administrator.
          *         404: No such provider.
          *         409: The new slug is taken, the new driver does not serve
-         *             the model type of a model of this provider, or
-         *             ``allow_insecure_http`` or ``use_platform_credentials``
-         *             changed after the read.
+         *             the model type of a model of this provider, or another
+         *             write changed the provider after the read.
          *         422: The patched configuration is invalid.
          */
         patch: operations["patch_ai_provider_api_organizations__org_slug__ai_providers__id__patch"];
@@ -2531,7 +2530,7 @@ export interface paths {
          *
          *     Raises:
          *         404: No such provider.
-         *         409: A flag of the provider changed after the read.
+         *         409: Another write changed the provider after the read.
          */
         put: operations["set_ai_provider_credentials_api_organizations__org_slug__ai_providers__id__credentials_put"];
         post?: never;
@@ -2547,7 +2546,7 @@ export interface paths {
          *
          *     Raises:
          *         404: No such provider.
-         *         409: A flag of the provider changed after the read.
+         *         409: Another write changed the provider after the read.
          */
         delete: operations["delete_ai_provider_credentials_api_organizations__org_slug__ai_providers__id__credentials_delete"];
         options?: never;
@@ -2620,7 +2619,7 @@ export interface paths {
          *         403: No ``secret_provider:write`` in the organization.
          *         404: No such provider.
          *         409: The provider has a stored key, or
-         *             a flag of the provider changed after the read.
+         *             another write changed the provider after the read.
          *         422: The driver cannot use workload identity, the provider has a
          *             ``base_url``, no exchanger is installed for the vendor, or
          *             the target is not valid.
@@ -2633,7 +2632,7 @@ export interface paths {
          *
          *     Raises:
          *         404: No such provider.
-         *         409: A flag of the provider changed after the read.
+         *         409: Another write changed the provider after the read.
          */
         delete: operations["delete_ai_provider_workload_identity_api_organizations__org_slug__ai_providers__id__workload_identity_delete"];
         options?: never;
