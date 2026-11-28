@@ -906,6 +906,30 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         connect = await self._sync_with_reload(manager, servers)
         connect.assert_not_called()
 
+    async def test_no_retry_while_connect_runs(self) -> None:
+        """A retry must not replace a connect that is still discovering
+        tools, after the retry delay."""
+        manager = self._manager()
+        down = _make_server(slug='down')
+        manager._configs['down'] = external_mcp._configs([down])['down']
+        manager._reconnect_after['down'] = 0.0
+        manager._connecting['down'] = object()
+        servers = [_make_server(slug='on'), _make_server(slug='off'), down]
+        connect = await self._sync_with_reload(manager, servers)
+        connect.assert_not_called()
+
+    async def test_failed_connect_delays_retry(self) -> None:
+        manager = external_mcp.ExternalMCPManager('org-1')
+        down = _make_server(slug='down')
+        with mock.patch.object(
+            manager, '_open_and_list', side_effect=RuntimeError('down')
+        ):
+            await manager._connect_server(down)
+        self.assertNotIn('down', manager._connecting)
+        self.assertGreater(
+            manager._reconnect_after['down'], external_mcp.time.monotonic()
+        )
+
     async def test_server_disabled_while_connecting_stays_disabled(
         self,
     ) -> None:

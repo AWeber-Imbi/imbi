@@ -335,6 +335,8 @@ class ExternalMCPManager:
         self._reconnect_after: dict[str, float] = {}
         # server slug -> lock that serializes reconnects to that server
         self._reconnect_locks: dict[str, asyncio.Lock] = {}
+        # server slug -> token of the _connect_server call that runs now
+        self._connecting: dict[str, object] = {}
         # slugs of connected servers that an admin disabled since connecting
         self._disabled: set[str] = set()
         # number of the newest sync_enabled read, so a slow, older read
@@ -396,9 +398,22 @@ class ExternalMCPManager:
         """Connect to a single server and register its tools."""
         # No retry of this server (_retry_failed) while this connect runs,
         # and not for a delay after it fails.
-        self._reconnect_after[server.slug] = (
-            time.monotonic() + _RECONNECT_DELAY
-        )
+        token = object()
+        self._connecting[server.slug] = token
+        try:
+            await self._connect_server_once(server)
+        finally:
+            if self._connecting.get(server.slug) is token:
+                del self._connecting[server.slug]
+            if self._servers.get(server.slug) is not server:
+                self._reconnect_after[server.slug] = (
+                    time.monotonic() + _RECONNECT_DELAY
+                )
+
+    async def _connect_server_once(
+        self,
+        server: common_models.MCPServer,
+    ) -> None:
         LOGGER.info(
             'Connecting to external MCP server %r at %s',
             server.slug,
@@ -580,6 +595,9 @@ class ExternalMCPManager:
         """Close all server connections."""
         # Clear the servers first. A reconnect that gets its lock while
         # this method waits below then finds no server and opens nothing.
+        # Increment the generation before the wait, so a connect that is
+        # in _build_auth now cannot add a session task after the cancel.
+        self._generation += 1
         self._servers.clear()
         for task in self._tasks:
             task.cancel()
@@ -592,7 +610,6 @@ class ExternalMCPManager:
         self._tool_routes.clear()
         self._reconnect_after.clear()
         self._reconnect_locks.clear()
-        self._generation += 1
         self._disabled = set()
         self._tools = []
         self._initialized = False
@@ -678,6 +695,7 @@ class ExternalMCPManager:
         for server in servers:
             if (
                 server.slug in self._servers
+                or server.slug in self._connecting
                 or self._configs.get(server.slug) != configs[server.slug]
                 or now < self._reconnect_after.get(server.slug, 0.0)
             ):
