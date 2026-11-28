@@ -23,6 +23,7 @@ import typing
 from collections import abc
 
 import nanoid
+import psycopg
 
 from imbi.api import component_facts
 from imbi.api.endpoints import components
@@ -130,8 +131,10 @@ CREATE (cr)-[:HAS_ADVISORY {{org_id: {org_id}, url: {url}, title: {title},
 """
 
 Record = dict[str, typing.Any]
+#: Take a transaction-scoped advisory lock on a key.
+Lock = abc.Callable[[str], abc.Awaitable[None]]
 Copy = abc.Callable[
-    [graph.CypherExecute, Record, list[str]], abc.Awaitable[None]
+    [graph.CypherExecute, Lock, Record, list[str]], abc.Awaitable[None]
 ]
 
 
@@ -139,9 +142,15 @@ def _copy_mark(
     set_query: typing.LiteralString, drop_query: typing.LiteralString
 ) -> Copy:
     async def copy(
-        execute: graph.CypherExecute, record: Record, org_ids: list[str]
+        execute: graph.CypherExecute,
+        lock: Lock,
+        record: Record,
+        org_ids: list[str],
     ) -> None:
         for org_id in org_ids:
+            # The endpoint takes the same lock, so a first write there
+            # and this copy do not both create a MARKS edge.
+            await lock(components.mark_lock(org_id, record['target_id']))
             await execute(
                 set_query,
                 {
@@ -158,7 +167,10 @@ def _copy_mark(
 
 
 async def _copy_note(
-    execute: graph.CypherExecute, record: Record, org_ids: list[str]
+    execute: graph.CypherExecute,
+    _lock: Lock,
+    record: Record,
+    org_ids: list[str],
 ) -> None:
     for org_id in org_ids:
         await execute(
@@ -177,9 +189,17 @@ async def _copy_note(
 
 
 async def _copy_advisory(
-    execute: graph.CypherExecute, record: Record, org_ids: list[str]
+    execute: graph.CypherExecute,
+    lock: Lock,
+    record: Record,
+    org_ids: list[str],
 ) -> None:
     for org_id in org_ids:
+        await lock(
+            components.advisory_lock(
+                org_id, record['target_id'], record['cve_id']
+            )
+        )
         await execute(
             _COPY_ADVISORY,
             {
@@ -298,7 +318,16 @@ async def backfill(db: graph.Graph) -> int:
     """Copy each old mark, note, and advisory to the organizations that
     use it; return the count of records copied."""
 
-    async def work(execute: graph.CypherExecute) -> int:
+    async def work(
+        execute: graph.CypherExecute,
+        conn: psycopg.AsyncConnection[typing.Any],
+    ) -> int:
+        async def lock(key: str) -> None:
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                (key,),
+            )
+
         found = {
             kind: [
                 _decode(row)
@@ -326,10 +355,10 @@ async def backfill(db: graph.Graph) -> int:
                         record['target_id'],
                     )
                     continue
-                await kind.copy(execute, record, org_ids)
+                await kind.copy(execute, lock, record, org_ids)
                 copied += 1
         return copied
 
-    copied = await db.locked(_LOCK, work)
+    copied = await db.locked_with_connection(_LOCK, work)
     LOGGER.info('Copied %d component governance records', copied)
     return copied

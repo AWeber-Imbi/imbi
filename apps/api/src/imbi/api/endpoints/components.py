@@ -1108,6 +1108,18 @@ class _Mark(typing.NamedTuple):
     noun: str
 
 
+def mark_lock(org_id: str, target_id: str) -> str:
+    """The lock key of an organization's mark on one target. The
+    governance backfill takes it too."""
+    return f'imbi.api.component_mark:{org_id}:{target_id}'
+
+
+def advisory_lock(org_id: str, release_id: str, cve_id: str) -> str:
+    """The lock key of an organization's advisory edge on one version.
+    The governance backfill takes it too."""
+    return f'imbi.api.component_advisory:{org_id}:{release_id}:{cve_id}'
+
+
 _COMPONENT_MARK = _Mark(SET_COMPONENT_MARK, _CLEAR_COMPONENT_MARK, 'component')
 _RELEASE_MARK = _Mark(
     SET_RELEASE_MARK, _CLEAR_RELEASE_MARK, 'component version'
@@ -1147,7 +1159,7 @@ async def _write_mark(
         # a MARKS edge. The lock makes one organization's writes to one
         # target run one at a time.
         rows = await db.locked(
-            f'imbi.api.component_mark:{org_id}:{target_id}',
+            mark_lock(org_id, target_id),
             lambda execute: execute(mark.set_query, params, ['id']),
         )
         if not rows:
@@ -1444,19 +1456,21 @@ async def upsert_component_advisory(
         created_at=now,
     )
     await _enrich([response])
-    rows = await db.execute(
-        UPSERT_ADVISORY,
-        {
-            'component_release_id': component_release_id,
-            'cve_id': normalized,
-            'advisory_id': nanoid.generate(),
-            'org_id': org_id,
-            'url': response.url,
-            'title': response.title,
-            'created_by': auth.principal_name,
-            'now': now.isoformat(),
-        },
-        ['cve_id'],
+    params = {
+        'component_release_id': component_release_id,
+        'cve_id': normalized,
+        'advisory_id': nanoid.generate(),
+        'org_id': org_id,
+        'url': response.url,
+        'title': response.title,
+        'created_by': auth.principal_name,
+        'now': now.isoformat(),
+    }
+    # MERGE takes no lock, so two first writes could each create an
+    # edge. The lock makes them run one at a time.
+    rows = await db.locked(
+        advisory_lock(org_id, component_release_id, normalized),
+        lambda execute: execute(UPSERT_ADVISORY, params, ['cve_id']),
     )
     if not rows:
         raise fastapi.HTTPException(
