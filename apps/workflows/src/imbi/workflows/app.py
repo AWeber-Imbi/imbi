@@ -77,6 +77,11 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
             try:
                 yield runner
             finally:
+                # One budget for both waits, so that the shutdown ends
+                # before the termination grace period.
+                deadline = asyncio.get_running_loop().time() + (
+                    SHUTDOWN_DRAIN_TIMEOUT
+                )
                 stop.set()
                 runner.notify()
                 await asyncio.wait({loop}, timeout=SHUTDOWN_DRAIN_TIMEOUT)
@@ -85,7 +90,9 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
                 await asyncio.gather(
                     loop, listener, sync, return_exceptions=True
                 )
-                await executors.drain_spend_writes(SHUTDOWN_DRAIN_TIMEOUT)
+                await executors.drain_spend_writes(
+                    max(0.0, deadline - asyncio.get_running_loop().time())
+                )
     finally:
         await pool.close()
         await db.close()
