@@ -84,6 +84,38 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then
 end
 return 0
 """
+#: Keeps the position where ``GROUP``, the shared group of an earlier
+#: slackbot, stopped, for the workspaces that start after the migration.
+_MIGRATED_KEY = f'{valkey.TICKET_REQUESTS_STREAM}:migrated'
+#: Return the start of a new workspace group. The first time, when
+#: ``GROUP`` exists, add its pending entries to the stream again, so that
+#: the new groups read them, and keep its position in ``_MIGRATED_KEY``.
+#: ``GROUP`` is not removed: an earlier bot that still runs during a
+#: rolling upgrade creates a removed group again at ``0`` and posts
+#: every request of the stream again. One script, so that two bots do
+#: not migrate at the same time.
+#: ponytail: only the first 1000 pending entries are added again.
+_MIGRATE = """
+local start = redis.call('GET', KEYS[2])
+if start then return start end
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
+    local info = {}
+    for i = 1, #g, 2 do info[g[i]] = g[i + 1] end
+    if info['name'] == ARGV[1] then
+      start = info['last-delivered-id']
+      local pending = redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1000)
+      for _, p in ipairs(pending) do
+        for _, e in ipairs(redis.call('XRANGE', KEYS[1], p[1], p[1])) do
+          redis.call('XADD', KEYS[1], '*', unpack(e[2]))
+        end
+      end
+      redis.call('SET', KEYS[2], start)
+    end
+  end
+end
+return start or '0'
+"""
 #: Slack errors that mean the message cannot be updated again.
 _GONE = frozenset(
     {
@@ -122,22 +154,26 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
     """Post the requests of the stream until the task is cancelled."""
     client = valkey.get_client()
     stream = valkey.TICKET_REQUESTS_STREAM
+    # Each workspace has its own group, so each bot reads every entry.
+    # With one shared group, a bot acks a request of another workspace,
+    # and the bot of that workspace never posts it.
+    group = f'{GROUP}:{identity.team_id()}'
     consumer = socket.gethostname()
     ready = False
     while True:
         try:
             if not ready:
-                await _create_group(client)
+                await _create_group(client, group)
                 ready = True
             # Entries that another consumer read and never acked, for
             # example when its pod stopped during the post. A claimed
             # entry can post a second form for the request.
             _, claimed, *_ = await client.xautoclaim(
-                stream, GROUP, consumer, _CLAIM_IDLE_MS, count=10
+                stream, group, consumer, _CLAIM_IDLE_MS, count=10
             )
             response: list[typing.Any] = (
                 await client.xreadgroup(
-                    GROUP, consumer, {stream: '>'}, count=10, block=_BLOCK_MS
+                    group, consumer, {stream: '>'}, count=10, block=_BLOCK_MS
                 )
                 or []
             )
@@ -147,13 +183,10 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
                     raw = fields.get(b'request') or fields.get('request')
                     value = orjson.loads(raw)
                     # A resolved entry has no org_slug; its close finds
-                    # only the messages that this bot posted.
+                    # only the messages that this workspace posted.
                     if value.get('resolved'):
                         await close(slack, value)
-                    # ponytail: one consumer group, so a request of
-                    # another organization is dropped here. A second
-                    # slackbot for another workspace needs a group of
-                    # its own.
+                    # The bot of the other workspace posts it.
                     elif value.get('org_slug') != (
                         await _workspace_org_slug()
                     ):
@@ -170,21 +203,21 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
                     LOGGER.exception('Could not post %s', message_id)
                 # ponytail: a failed post is not tried again. The request
                 # stays open in the UI.
-                await client.xack(stream, GROUP, message_id)
+                await client.xack(stream, group, message_id)
         except Exception:
             LOGGER.exception('Could not read %s', stream)
             ready = False
             await asyncio.sleep(5)
 
 
-async def _create_group(client: typing.Any) -> None:
-    """Create the consumer group at the start of the stream, so that the
-    requests that imbi-api added before the first slackbot start are
-    posted too."""
+async def _create_group(client: typing.Any, group: str) -> None:
+    """Create the consumer group of the workspace where ``GROUP``, the
+    shared group of an earlier slackbot, stopped, else at the start of
+    the stream, so that no request is posted twice or skipped."""
+    stream = valkey.TICKET_REQUESTS_STREAM
+    start = await client.eval(_MIGRATE, 2, stream, _MIGRATED_KEY, GROUP)
     try:
-        await client.xgroup_create(
-            valkey.TICKET_REQUESTS_STREAM, GROUP, id='0', mkstream=True
-        )
+        await client.xgroup_create(stream, group, id=start, mkstream=True)
     except Exception as err:
         if 'BUSYGROUP' not in str(err):
             raise
@@ -294,6 +327,10 @@ async def _close(slack: SlackClient, client: typing.Any, entry: Entry) -> None:
         records = await client.lrange(key, 0, -1)
     except Exception as err:
         raise _Retry(f'cannot read the messages of {short_id}') from err
+    if not records:
+        # Usual for the bots of the other workspaces. A message that
+        # _remember() keeps after the read sees the resolved entry.
+        return
     kept: list[bytes] = []
     for raw in records:
         message = orjson.loads(raw)
@@ -569,7 +606,10 @@ async def _remember(
 
 
 def _messages_key(request_id: str) -> str:
-    return f'{valkey.TICKET_REQUESTS_STREAM}:messages:{request_id}'
+    # One key for each workspace: each bot closes the same request, and
+    # a bot cannot update the messages of another workspace.
+    team = identity.team_id()
+    return f'{valkey.TICKET_REQUESTS_STREAM}:messages:{team}:{request_id}'
 
 
 def _resolved_key(request_id: str) -> str:

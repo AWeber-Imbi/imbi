@@ -49,7 +49,7 @@ from fastapi import routing
 
 from imbi.api.auth.agent_api_routes import ALLOWED_ROUTES, REFUSED_ROUTES
 from imbi.common import graph, lifespan
-from imbi.common.auth import core, permissions
+from imbi.common.auth import core
 
 #: Every route of these endpoint modules refuses the token.
 REFUSED_MODULES = frozenset(
@@ -96,10 +96,6 @@ GLOBAL_SAFE: dict[str, str] = {
     'GET /status': 'service status',
     'GET /users/me': 'the caller itself',
     'GET /users/me/permissions': 'the caller itself',
-    'POST /operations-log/': (
-        'the handler refuses an agent entry for a project of another '
-        'organization (require_own_project)'
-    ),
     'GET /scores/history-by-team': (
         'the required org query parameter is checked'
     ),
@@ -116,13 +112,6 @@ _PROJECT_IN_ORG: typing.LiteralString = """
 MATCH (p:Project {{id: {project_id}}})
       -[:OWNED_BY]->(:Team)
       -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-RETURN p.id AS id
-LIMIT 1
-"""
-_PROJECT_IN_ORG_ID: typing.LiteralString = """
-MATCH (p:Project {{id: {project_id}}})
-      -[:OWNED_BY]->(:Team)
-      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
 RETURN p.id AS id
 LIMIT 1
 """
@@ -205,46 +194,6 @@ async def _project_in(
     if not await db.execute(query, args, ['id']):
         raise fastapi.HTTPException(
             status_code=404, detail='Project not found'
-        )
-
-
-async def require_own_project(
-    db: graph.Graph | None,
-    auth: permissions.AuthContext,
-    project_id: str | None,
-) -> None:
-    """For an agent API token, or a user token of one organization:
-    ``project_id`` must name a project of the token's organization.
-    For a handler whose project is in the body. Other callers pass.
-
-    Raises:
-        403: An entry without a project.
-        404: The project is not in the token's organization.
-
-    """
-    if not auth.organization_slug:
-        return
-    if not project_id:
-        raise _forbidden(
-            'This token needs a project here',
-            'agent_api_forbidden'
-            if auth.auth_method == 'agent_api'
-            else 'organization_forbidden',
-        )
-    # An agent API token carries the organization ID: use it, so that a
-    # slug that another organization takes after a rename does not
-    # match. A user token carries only the slug.
-    if auth.organization_id:
-        await _project_in(
-            db,
-            _PROJECT_IN_ORG_ID,
-            {'project_id': project_id, 'org_id': auth.organization_id},
-        )
-    else:
-        await _project_in(
-            db,
-            _PROJECT_IN_ORG,
-            {'project_id': project_id, 'org_slug': auth.organization_slug},
         )
 
 

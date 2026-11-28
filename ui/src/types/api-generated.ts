@@ -2164,33 +2164,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/operations-log/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Operation Log
-         * @description Create a new operations log entry.
-         *
-         *     The entry belongs to the organization that owns its project.
-         *
-         *     Raises:
-         *         403: The caller is not a member of the project's organization,
-         *             or does not have ``operations_log:create`` in it.
-         *         404: No such project.
-         */
-        post: operations["create_operation_log_api_operations_log__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/operations-log/plugin-templates": {
         parameters: {
             query?: never;
@@ -3972,7 +3945,17 @@ export interface paths {
          */
         get: operations["list_operation_logs_api_organizations__org_slug__operations_log__get"];
         put?: never;
-        post?: never;
+        /**
+         * Create Operation Log
+         * @description Create an operations log entry for a project of the
+         *     organization.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the organization, or does
+         *             not have ``operations_log:create`` in it.
+         *         404: The project is not in the organization.
+         */
+        post: operations["create_operation_log_api_organizations__org_slug__operations_log__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -28321,41 +28304,6 @@ export interface operations {
             };
         };
     };
-    create_operation_log_api_operations_log__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperationLogResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_plugin_ops_log_templates_api_operations_log_plugin_templates_get: {
         parameters: {
             query?: never;
@@ -31194,6 +31142,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperationLogListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_operation_log_api_organizations__org_slug__operations_log__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationLogResponse"];
                 };
             };
             /** @description Validation Error */

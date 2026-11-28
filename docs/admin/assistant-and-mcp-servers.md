@@ -54,10 +54,9 @@ An MCP server gives tools to the assistant and the
 servers of its organization: in the assistant, the organization of the
 conversation; in Slack, the organization of the workspace. Each service
 connects to the servers of an organization at the first message in that
-organization. When you disable a server, both services stop using it at
-the next message. After you add a server or change its settings, ask the
-assistant to refresh its tools (the assistant only), or restart
-imbi-slackbot.
+organization. A change to the servers applies at the next message in
+both services: a disabled server stops, and a new or changed server
+connects again.
 Imbi connects to the server over streamable HTTP. The
 tool names in the assistant are `mcp_<tool prefix>_<tool>`. If the
 connection to a server fails, the next call to one of its tools opens

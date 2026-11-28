@@ -272,7 +272,11 @@ async def record_read_events(
     background_tasks.add_task(_document_reads.record_events, rows)
     if finalize:
         background_tasks.add_task(
-            _document_reads.finalize_sessions, sorted(set(finalize))
+            _document_reads.finalize_sessions,
+            sorted(set(finalize)),
+            _document_reads.SessionScope(
+                org_slug, document_id, auth.principal_name
+            ),
         )
     return fastapi.Response(status_code=202)
 

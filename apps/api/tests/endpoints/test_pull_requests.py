@@ -1,8 +1,10 @@
 """Tests for the pull request read endpoints."""
 
 import datetime
+import json
 import typing
 import unittest
+import uuid
 from unittest import mock
 
 import fastapi.testclient
@@ -647,6 +649,10 @@ class PullRequestActivityTestCase(_PullRequestsTestBase):
         self.assertEqual(rows[1]['login'], 'ghost')
         self.assertIsNone(rows[1]['display_name'])
         self.assertIsNone(rows[1]['email'])
+        # #1044: only the GitHub connections of this org's integration.
+        query, params, _ = self.mock_db.execute.await_args_list[1].args
+        self.assertIn('-[:BELONGS_TO]->(:Organization', query)
+        self.assertEqual(params, {'org_slug': ORG})
 
     def test_activity_skips_drafts_and_archived_projects(self) -> None:
         self.mock_db.execute.side_effect = [[{'id': PROJECT_ID}], []]
@@ -727,3 +733,59 @@ class ParseSinceTestCase(unittest.TestCase):
             parsed,
             datetime.datetime(2026, 4, 1, 8, 0, tzinfo=datetime.UTC),
         )
+
+
+class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
+    """``_fetch_login_users`` against the real graph (#1044)."""
+
+    async def asyncSetUp(self) -> None:
+        suffix = uuid.uuid4().hex[:10]
+        self.org_a = f'pra-{suffix}'
+        self.org_b = f'prb-{suffix}'
+        self.ids = [self.org_a, self.org_b]
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self.graph.close)
+        self.addAsyncCleanup(self._cleanup)
+        for org, login in ((self.org_a, 'alice'), (self.org_b, 'bob')):
+            integration, conn = f'int-{org}', f'conn-{org}'
+            email = f'{login}-{suffix}@example.com'
+            self.ids += [integration, conn, email]
+            await self.graph.execute(
+                """
+                CREATE (o:Organization {{id: {org}, slug: {org}}}),
+                       (i:Integration {{id: {integration},
+                                       plugin: 'github'}}),
+                       (u:User {{id: {email}, email: {email},
+                                display_name: {login}}}),
+                       (c:IdentityConnection {{id: {conn},
+                                              integration_id: {integration},
+                                              status: 'active',
+                                              metadata: {metadata}}}),
+                       (i)-[:BELONGS_TO]->(o),
+                       (u)-[:HAS_IDENTITY]->(c)
+                RETURN 1 AS ok
+                """,
+                {
+                    'org': org,
+                    'integration': integration,
+                    'email': email,
+                    'login': login,
+                    'conn': conn,
+                    'metadata': json.dumps({'login': login}),
+                },
+                ['ok'],
+            )
+
+    async def _cleanup(self) -> None:
+        await self.graph.execute(
+            'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
+            {'ids': self.ids},
+            ['ok'],
+        )
+
+    async def test_maps_only_logins_of_the_requested_org(self) -> None:
+        users = await pull_requests._fetch_login_users(self.graph, self.org_a)
+        self.assertIn('alice', users)
+        self.assertNotIn('bob', users)

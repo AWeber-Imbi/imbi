@@ -852,13 +852,16 @@ def _login_from_metadata(raw: typing.Any) -> str | None:
 
 async def _fetch_login_users(
     db: graph.Pool,
+    org_slug: str,
 ) -> dict[str, dict[str, str | None]]:
     """Map lower-cased GitHub login -> Imbi user display fields.
 
     Built from every active ``IdentityConnection`` whose bound
-    ``Integration`` runs the ``github`` plugin and whose metadata carries
-    a ``login``.  Plugin Architecture v3: an ``IdentityConnection`` keys
-    off ``Integration.id`` (``c.integration_id``) rather than a
+    ``Integration`` belongs to ``org_slug``, runs the ``github`` plugin,
+    and whose metadata carries a ``login``. A connection to another
+    organization's integration does not name a user here (#1044).
+    Plugin Architecture v3: an ``IdentityConnection`` keys off
+    ``Integration.id`` (``c.integration_id``) rather than a
     ``USES_PLUGIN`` edge to a ``:Plugin`` node, so the Integration is
     joined by property equality. Restricting to the ``github`` plugin
     prevents a non-GitHub connection sharing the same metadata key from
@@ -868,14 +871,17 @@ async def _fetch_login_users(
     query: typing.LiteralString = """
     MATCH (u:User)-[:HAS_IDENTITY]->(c:IdentityConnection)
     WHERE c.status = 'active'
-    MATCH (i:Integration) WHERE i.id = c.integration_id AND i.plugin = 'github'
+    MATCH (i:Integration)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    WHERE i.id = c.integration_id AND i.plugin = 'github'
     RETURN u.email AS email,
            u.display_name AS display_name,
            u.avatar_url AS avatar_url,
            c.metadata AS metadata
     """
     records = await db.execute(
-        query, {}, ['email', 'display_name', 'avatar_url', 'metadata']
+        query,
+        {'org_slug': org_slug},
+        ['email', 'display_name', 'avatar_url', 'metadata'],
     )
     out: dict[str, dict[str, str | None]] = {}
     for row in records:
@@ -953,7 +959,7 @@ async def pull_request_activity(
     since_dt = _parse_since(since)
     project_ids = list(await _fetch_org_projects(db, org_slug))
     counts = await _fetch_pr_activity(project_ids, since_dt)
-    login_users = await _fetch_login_users(db)
+    login_users = await _fetch_login_users(db, org_slug)
     rows: list[PRActivityRow] = []
     for row in counts:
         login = str(row.get('author') or '')

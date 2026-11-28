@@ -101,6 +101,32 @@ class EstimatedReadTimeTestCase(unittest.TestCase):
         self.assertEqual(_document_reads.estimated_read_ms(content), 60_000)
 
 
+class FinalizeScopeTestCase(unittest.IsolatedAsyncioTestCase):
+    """#1044: the session IDs of a final flush come from the request
+    body, so the aggregate reads only the caller's own sessions."""
+
+    async def test_scope_filters_the_aggregate(self) -> None:
+        query = mock.AsyncMock(return_value=[])
+        with mock.patch.object(_document_reads.clickhouse, 'query', query):
+            await _document_reads.finalize_sessions(
+                ['s-1'], _document_reads.SessionScope('org', 'doc', 'me')
+            )
+            await _document_reads.finalize_sessions(['s-1'])
+        scoped, unscoped = query.await_args_list
+        self.assertIn('principal = {principal:String}', scoped.args[0])
+        self.assertEqual(
+            scoped.args[1],
+            {
+                'session_ids': ['s-1'],
+                'org_slug': 'org',
+                'document_id': 'doc',
+                'principal': 'me',
+            },
+        )
+        self.assertNotIn('principal =', unscoped.args[0])
+        self.assertEqual(unscoped.args[1], {'session_ids': ['s-1']})
+
+
 class ReadEventIngestTestCase(support.SharedAppTestCase):
     """The heartbeat sink."""
 
@@ -206,7 +232,12 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
 
     def test_final_heartbeat_finalizes_the_session(self) -> None:
         self._post(self._event(is_final=True))
-        self.finalize.assert_awaited_once_with(['session-1'])
+        self.finalize.assert_awaited_once_with(
+            ['session-1'],
+            _document_reads.SessionScope(
+                'engineering', 'document-1', 'reader@example.com'
+            ),
+        )
 
     def test_unknown_document_is_404(self) -> None:
         self.mock_db.execute.return_value = []
