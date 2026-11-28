@@ -122,22 +122,26 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
     """Post the requests of the stream until the task is cancelled."""
     client = valkey.get_client()
     stream = valkey.TICKET_REQUESTS_STREAM
+    # Each workspace has its own group, so each bot reads every entry.
+    # With one shared group, a bot acks a request of another workspace,
+    # and the bot of that workspace never posts it.
+    group = f'{GROUP}:{identity.team_id()}'
     consumer = socket.gethostname()
     ready = False
     while True:
         try:
             if not ready:
-                await _create_group(client)
+                await _create_group(client, group)
                 ready = True
             # Entries that another consumer read and never acked, for
             # example when its pod stopped during the post. A claimed
             # entry can post a second form for the request.
             _, claimed, *_ = await client.xautoclaim(
-                stream, GROUP, consumer, _CLAIM_IDLE_MS, count=10
+                stream, group, consumer, _CLAIM_IDLE_MS, count=10
             )
             response: list[typing.Any] = (
                 await client.xreadgroup(
-                    GROUP, consumer, {stream: '>'}, count=10, block=_BLOCK_MS
+                    group, consumer, {stream: '>'}, count=10, block=_BLOCK_MS
                 )
                 or []
             )
@@ -147,13 +151,10 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
                     raw = fields.get(b'request') or fields.get('request')
                     value = orjson.loads(raw)
                     # A resolved entry has no org_slug; its close finds
-                    # only the messages that this bot posted.
+                    # only the messages that this workspace posted.
                     if value.get('resolved'):
                         await close(slack, value)
-                    # ponytail: one consumer group, so a request of
-                    # another organization is dropped here. A second
-                    # slackbot for another workspace needs a group of
-                    # its own.
+                    # The bot of the other workspace posts it.
                     elif value.get('org_slug') != (
                         await _workspace_org_slug()
                     ):
@@ -170,24 +171,39 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
                     LOGGER.exception('Could not post %s', message_id)
                 # ponytail: a failed post is not tried again. The request
                 # stays open in the UI.
-                await client.xack(stream, GROUP, message_id)
+                await client.xack(stream, group, message_id)
         except Exception:
             LOGGER.exception('Could not read %s', stream)
             ready = False
             await asyncio.sleep(5)
 
 
-async def _create_group(client: typing.Any) -> None:
-    """Create the consumer group at the start of the stream, so that the
-    requests that imbi-api added before the first slackbot start are
-    posted too."""
+async def _create_group(client: typing.Any, group: str) -> None:
+    """Create the consumer group of the workspace where ``GROUP``, the
+    shared group of an earlier slackbot, stopped, else at the start of
+    the stream, so that no request is posted twice or skipped. Then
+    remove ``GROUP``."""
+    stream = valkey.TICKET_REQUESTS_STREAM
+    groups: list[dict[str, typing.Any]] = (
+        await client.xinfo_groups(stream)
+        if await client.exists(stream)
+        else []
+    )
+    start: bytes | str = next(
+        (
+            g['last-delivered-id']
+            for g in groups
+            if g['name'] == GROUP.encode()
+        ),
+        '0',
+    )
     try:
-        await client.xgroup_create(
-            valkey.TICKET_REQUESTS_STREAM, GROUP, id='0', mkstream=True
-        )
+        await client.xgroup_create(stream, group, id=start, mkstream=True)
     except Exception as err:
         if 'BUSYGROUP' not in str(err):
             raise
+    if start != '0':
+        await client.xgroup_destroy(stream, GROUP)
 
 
 async def post(
@@ -294,6 +310,10 @@ async def _close(slack: SlackClient, client: typing.Any, entry: Entry) -> None:
         records = await client.lrange(key, 0, -1)
     except Exception as err:
         raise _Retry(f'cannot read the messages of {short_id}') from err
+    if not records:
+        # Usual for the bots of the other workspaces. A message that
+        # _remember() keeps after the read sees the resolved entry.
+        return
     kept: list[bytes] = []
     for raw in records:
         message = orjson.loads(raw)
@@ -569,7 +589,10 @@ async def _remember(
 
 
 def _messages_key(request_id: str) -> str:
-    return f'{valkey.TICKET_REQUESTS_STREAM}:messages:{request_id}'
+    # One key for each workspace: each bot closes the same request, and
+    # a bot cannot update the messages of another workspace.
+    team = identity.team_id()
+    return f'{valkey.TICKET_REQUESTS_STREAM}:messages:{team}:{request_id}'
 
 
 def _resolved_key(request_id: str) -> str:

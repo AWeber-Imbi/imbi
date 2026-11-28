@@ -244,6 +244,8 @@ class FlowTestCase(helpers.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        identity.set_team_id('T1')
+        self.addCleanup(identity.set_team_id, None)
 
     async def stored(self) -> forms.FormRecord:
         (form_id,) = self.store._records
@@ -600,6 +602,18 @@ class CloseTests(FlowTestCase):
         await ticket_requests.close(self.slack, RESOLVED)
         self.assertEqual([], self.slack.updates)
 
+    async def test_close_of_another_workspace_keeps_the_messages(
+        self,
+    ) -> None:
+        key = ticket_requests._messages_key('r-1')
+        record = orjson.dumps({'channel': 'C2', 'ts': 't', 'summary': ''})
+        await self.valkey.rpush(key, record)
+        # The bot of another workspace reads the same resolved entry.
+        identity.set_team_id('T2')
+        await ticket_requests.close(self.slack, RESOLVED)
+        self.assertEqual([], self.slack.updates)
+        self.assertEqual({key: [record]}, self.valkey.lists)
+
 
 class AnswerTests(helpers.TestCase):
     def setUp(self) -> None:
@@ -731,6 +745,32 @@ class AnswerTests(helpers.TestCase):
 
 
 class ConsumeTests(FlowTestCase):
+    async def test_group_starts_where_the_shared_group_stopped(self) -> None:
+        client = mock.AsyncMock()
+        client.exists.return_value = 1
+        client.xinfo_groups.return_value = [
+            {'name': b'imbi-slackbot:T9', 'last-delivered-id': b'9-0'},
+            {'name': b'imbi-slackbot', 'last-delivered-id': b'5-0'},
+        ]
+        await ticket_requests._create_group(client, 'imbi-slackbot:T1')
+        client.xgroup_create.assert_awaited_once_with(
+            'imbi:ticket-requests',
+            'imbi-slackbot:T1',
+            id=b'5-0',
+            mkstream=True,
+        )
+        client.xgroup_destroy.assert_awaited_once_with(
+            'imbi:ticket-requests', 'imbi-slackbot'
+        )
+
+    async def test_new_stream_starts_at_the_start(self) -> None:
+        client = mock.AsyncMock()
+        client.exists.return_value = 0
+        await ticket_requests._create_group(client, 'imbi-slackbot:T1')
+        client.xinfo_groups.assert_not_awaited()
+        client.xgroup_destroy.assert_not_awaited()
+        self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
+
     async def test_posts_and_acks_each_entry(self) -> None:
         client = mock.AsyncMock()
         message = (b'1-0', {b'request': orjson.dumps(entry())})
@@ -755,6 +795,13 @@ class ConsumeTests(FlowTestCase):
         ):
             await ticket_requests.consume(self.slack, self.runtime)
         self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
+        self.assertEqual(
+            'imbi-slackbot:T1', client.xgroup_create.await_args.args[1]
+        )
+        self.assertEqual(
+            {'imbi-slackbot:T1'},
+            {c.args[1] for c in client.xack.await_args_list},
+        )
         self.assertEqual(
             ['0-9', b'1-0'],
             [c.args[2] for c in client.xack.await_args_list],

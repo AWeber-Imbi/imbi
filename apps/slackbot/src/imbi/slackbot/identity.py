@@ -89,6 +89,11 @@ def set_team_id(team_id: str | None) -> None:
     _workspace_org = None
 
 
+def team_id() -> str | None:
+    """Return the team id of the Slack workspace that the bot serves."""
+    return _team_id
+
+
 def set_graph(db: graph.Graph) -> None:
     """Capture the shared graph connection opened by ``graph_lifespan``."""
     global _graph

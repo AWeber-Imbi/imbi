@@ -305,6 +305,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
      and this operation discards those entries.
    - That operation did not copy the entries of a release that no project
      owns. This operation discards them.
+10. Each Slack workspace bot now reads ticket requests with its own
+    Valkey consumer group (`imbi-slackbot:<team ID>`), so more than one
+    bot can share a Valkey instance. No step is necessary. The new group
+    starts where the old `imbi-slackbot` group stopped, so no request is
+    posted again, and the bot then removes the old group. A form that the bot posted before the upgrade does not
+    change to show the decision when its request is resolved. An answer
+    in that form still works, or tells the person that the request is
+    resolved.
 
 ## 2.65.0
 
