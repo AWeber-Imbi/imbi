@@ -10,7 +10,7 @@ import {
 
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ChevronDown,
   ChevronLeft,
@@ -25,25 +25,35 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Star,
   Tag,
   User,
 } from 'lucide-react'
 import { matchSorter } from 'match-sorter'
+import { toast } from 'sonner'
 
-import { getProjectsSlim, type ProjectListItem } from '@/api/endpoints'
+import {
+  getProjectsSlim,
+  type ProjectListItem,
+  starProject,
+  unstarProject,
+} from '@/api/endpoints'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useSearchShortcut } from '@/hooks/useSearchShortcut'
 import { useUrlSearchQuery } from '@/hooks/useUrlSearchQuery'
+import { extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { type DeliveryProject, resolveDelivery } from '@/lib/delivery'
 import { computeDriftPairs, driftIsStale } from '@/lib/deployment-drift'
 import { sortByPipelineOrder } from '@/lib/environment-chains'
 import { absTime, parseServerTs, relTime } from '@/lib/formatDate'
 import { projectPath } from '@/lib/project-path'
+import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
+import { cn } from '@/lib/utils'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
 import { NewProjectDialog } from './NewProjectDialog'
@@ -232,6 +242,7 @@ export function ProjectsView() {
   const hasOpenPRs = searchParams.get('has_open_prs') === '1'
   const hasMyOpenPRs = searchParams.get('has_my_open_prs') === '1'
   const hasMyTeams = searchParams.get('has_my_teams') === '1'
+  const hasStarred = searchParams.get('starred') === '1'
 
   const setViewMode = (v: 'grid' | 'list') => {
     storage.setItem(VIEW_MODE_STORAGE_KEY, v)
@@ -262,6 +273,7 @@ export function ProjectsView() {
   const toggleOpenPRs = toggleBoolParam('has_open_prs')
   const toggleMyOpenPRs = toggleBoolParam('has_my_open_prs')
   const toggleMyTeams = toggleBoolParam('has_my_teams')
+  const toggleStarred = toggleBoolParam('starred')
 
   const toggleFilter = (param: string, slug: string) =>
     setSearchParams(
@@ -289,7 +301,7 @@ export function ProjectsView() {
   } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
-    queryKey: ['projects', orgSlug, 'slim'],
+    queryKey: queryKeys.projectsSlim(orgSlug),
   })
 
   const teamOptions = useMemo(
@@ -400,6 +412,9 @@ export function ProjectsView() {
       if (hasMyTeams) {
         all = all.filter((p) => myTeamSlugs.has(p.team.slug))
       }
+      if (hasStarred) {
+        all = all.filter((p) => p.starred)
+      }
       if (hasDrift) {
         all = all.filter((p) => driftedProjectIds.has(p.id))
       }
@@ -417,6 +432,7 @@ export function ProjectsView() {
       hasOpenPRs,
       hasMyOpenPRs,
       hasMyTeams,
+      hasStarred,
       myTeamSlugs,
       driftedProjectIds,
     ],
@@ -441,6 +457,8 @@ export function ProjectsView() {
 
     // fallow-ignore-next-line complexity
     return [...all].sort((a, b) => {
+      // Starred projects lead in every sort, in either direction.
+      if (a.starred !== b.starred) return a.starred ? -1 : 1
       let cmp = 0
       if (waiting) {
         const ta = waiting.get(a.id) ?? null
@@ -499,6 +517,10 @@ export function ProjectsView() {
         (sum, p) => sum + (p.viewer_open_pr_count ?? 0),
         0,
       ),
+    [projects],
+  )
+  const totalStarred = useMemo(
+    () => (projects ?? []).filter((p) => p.starred).length,
     [projects],
   )
   const totalMyTeamProjects = useMemo(
@@ -596,6 +618,13 @@ export function ProjectsView() {
                 value={totalMyTeamProjects}
                 variant="teal"
               />
+              <StatBadge
+                active={hasStarred}
+                disabled={isLoading}
+                label="Starred"
+                onClick={toggleStarred}
+                value={totalStarred}
+              />
             </div>
 
             <div className="border-secondary flex items-center overflow-hidden rounded-lg border">
@@ -666,9 +695,12 @@ export function ProjectsView() {
                 />
                 <div className="mb-3 flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-primary mb-1 truncate font-medium">
-                      {project.name}
-                    </h3>
+                    <div className="mb-1 flex items-center gap-1.5">
+                      <h3 className="text-primary truncate font-medium">
+                        {project.name}
+                      </h3>
+                      <StarButton project={project} />
+                    </div>
                     <p className="text-tertiary text-sm">{meta}</p>
                   </div>
                   <ScoreBadge
@@ -1677,6 +1709,84 @@ function SortHeader({
   )
 }
 
+// Toggles the caller's star. Optimistic: flips ``starred`` in the cached
+// list at once and puts it back if the request fails.
+function StarButton({
+  project,
+}: {
+  project: Pick<ProjectListItem, 'id' | 'name' | 'starred'>
+}) {
+  const { selectedOrganization } = useOrganization()
+  const orgSlug = selectedOrganization?.slug || ''
+  const queryClient = useQueryClient()
+  const queryKey = queryKeys.projectsSlim(orgSlug)
+  const scopeId = `project-star:${orgSlug}:${project.id}`
+  const setStarred = (starred: boolean) =>
+    queryClient.setQueryData<ProjectListItem[]>(queryKey, (list) =>
+      list?.map((p) => (p.id === project.id ? { ...p, starred } : p)),
+    )
+  const mutation = useMutation({
+    mutationFn: (starred: boolean) =>
+      starred
+        ? starProject(orgSlug, project.id)
+        : unstarProject(orgSlug, project.id),
+    // Flip back only this project: a snapshot restore would also undo
+    // stars toggled on other rows meanwhile.
+    onError: (error, starred) => {
+      setStarred(!starred)
+      toast.error(`Failed to update the star: ${extractApiErrorDetail(error)}`)
+    },
+    onMutate: async (starred) => {
+      // An in-flight list fetch would land after the flip and undo it.
+      await queryClient.cancelQueries({ queryKey })
+      setStarred(starred)
+    },
+    // When the last star toggle in the organization settles, refetch the
+    // list so the cache shows the server state: rollbacks of several
+    // failed toggles, or a fetch that started during a request, can leave
+    // a wrong value. Count all rows, because the shared list response can
+    // undo a flip on a different row that is still pending.
+    // This mutation is still pending here, so a count of 1 means last.
+    onSettled: () => {
+      if (
+        queryClient.isMutating({
+          predicate: (m) =>
+            String(m.options.scope?.id ?? '').startsWith(
+              `project-star:${orgSlug}:`,
+            ),
+        }) === 1
+      ) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    },
+    // Rapid toggles run in order, so a slow PUT cannot land after the
+    // DELETE that followed it.
+    scope: { id: scopeId },
+  })
+  const label = `${project.starred ? 'Unstar' : 'Star'} ${project.name}`
+  return (
+    <button
+      aria-label={label}
+      aria-pressed={project.starred}
+      className="text-tertiary hover:text-amber-text relative z-10 shrink-0"
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        mutation.mutate(!project.starred)
+      }}
+      title={label}
+      type="button"
+    >
+      <Star
+        className={cn(
+          'size-3.5',
+          project.starred && 'text-amber-text fill-current',
+        )}
+      />
+    </button>
+  )
+}
+
 // fallow-ignore-next-line complexity
 function StatBadge({
   active,
@@ -1776,7 +1886,10 @@ const ProjectListRow = React.memo(function ProjectListRow({
         to={projectPath(project)}
       />
       <div className="w-65 shrink-0 px-6 py-4">
-        <p className="text-primary font-medium">{project.name}</p>
+        <div className="flex items-center gap-1.5">
+          <p className="text-primary font-medium">{project.name}</p>
+          <StarButton project={project} />
+        </div>
         {(project.project_types ?? []).length > 0 && (
           <p className="text-secondary text-xs">
             {project.project_types!.map((pt) => pt.name).join(', ')}

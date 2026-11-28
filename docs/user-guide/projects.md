@@ -38,6 +38,7 @@ Open **Projects** in the top bar (`/projects`).
     | **Open PRs** | Projects with open pull requests |
     | **My PRs** | Projects with open pull requests that you wrote |
     | **My Teams** | Projects of your teams |
+    | **Starred** | Projects that you starred. See [Stars](#stars) |
 
 - **Column filters**: open the filter on a column header. Each option shows
   how many projects match it.
@@ -62,6 +63,15 @@ to share the list as you see it.
 | **Score** | The project score, or **—** when it has no score. Click to sort |
 
 Click a sortable header one time to sort up, and again to sort down.
+
+### Stars
+
+Click the star next to a project name to star the project. Click it again
+to remove the star. Only you see your stars.
+
+Starred projects are at the top of the list in each sort order, and the
+rest of the projects follow. When you search, the list is in order of the
+best match, and stars do not change that order.
 
 An environment cell shows the tag or the commit, or **Not deployed**. When a
 newer deployment did not finish, the cell shows a pill: **deploying**,

@@ -80,6 +80,8 @@ export const queryKeys = {
   pluginPackage: (slug: string) => ['plugin-package', slug] as const,
   pluginPackages: () => ['plugin-packages'] as const,
   problemPackages: (orgSlug: string) => ['problemPackages', orgSlug] as const,
+  // Under `projects` so a project-list invalidation refreshes it too.
+  projectsSlim: (orgSlug: string) => ['projects', orgSlug, 'slim'] as const,
   projectTypes: (orgSlug: string) => ['projectTypes', orgSlug] as const,
   // Nested under `prompts` so invalidating the list also refreshes
   // every open prompt.

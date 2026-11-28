@@ -381,6 +381,8 @@ export interface ProjectListItem {
   }
   score: null | number
   slug: string
+  // The caller starred the project.
+  starred: boolean
   team: { name: string; slug: string }
   viewer_closed_pr_count: number
   viewer_open_pr_count: number
@@ -397,6 +399,16 @@ export const getProjectsSlim = async (
   )
   return Array.isArray(response) ? response : []
 }
+
+// Per-user project stars. Both calls are idempotent and return 204.
+const projectStarPath = (orgSlug: string, projectId: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/star`
+
+export const starProject = (orgSlug: string, projectId: string) =>
+  apiClient.put<void>(projectStarPath(orgSlug, projectId))
+
+export const unstarProject = (orgSlug: string, projectId: string) =>
+  apiClient.delete<void>(projectStarPath(orgSlug, projectId))
 
 // The slim list entry of one project, for the fields only the list
 // carries (`drift_ranges`, `release_summary`). Null when not found.

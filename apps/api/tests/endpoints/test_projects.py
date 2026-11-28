@@ -132,6 +132,15 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self._deploy_patcher.start()
         self.addCleanup(self._deploy_patcher.stop)
 
+        # Same for the caller's starred projects.
+        self._starred = mock.AsyncMock(return_value=set())
+        self._starred_patcher = mock.patch(
+            'imbi.api.endpoints.projects.project_stars.starred_project_ids',
+            new=self._starred,
+        )
+        self._starred_patcher.start()
+        self.addCleanup(self._starred_patcher.stop)
+
         self.client = TestClient(self.test_app)
 
     def _project_data(self, **overrides: typing.Any) -> dict:
@@ -695,6 +704,33 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             self.mock_db, 'engineering', ['a', 'b']
         )
 
+    def test_list_slim_starred(self) -> None:
+        """Slim items say which projects the caller starred."""
+        self.mock_db.execute.return_value = [
+            {
+                'project': {
+                    'id': pid,
+                    'name': pid,
+                    'slug': pid,
+                    'team': {'name': 'Platform', 'slug': 'platform'},
+                }
+            }
+            for pid in ('a', 'b')
+        ]
+        self._starred.return_value = {'a'}
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.get(
+                '/organizations/engineering/projects/?slim=true'
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        flags = {p['id']: p['starred'] for p in response.json()}
+        self.assertEqual(flags, {'a': True, 'b': False})
+        self._starred.assert_awaited_once_with(
+            self.mock_db, self.auth_context.principal_name, ['a', 'b']
+        )
+
     def test_list_full_omits_has_deployment_plugin(self) -> None:
         """The full list does not read deployment plugins."""
         self.mock_db.execute.return_value = [
@@ -711,6 +747,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn('has_deployment_plugin', response.json()[0])
         self._deploy_plugins.assert_not_awaited()
+        self._starred.assert_not_awaited()
 
     # -- Get -----------------------------------------------------------
 

@@ -22,7 +22,7 @@ from imbi.api import blueprint_attributes, blueprint_sections, secret_broker
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
 from imbi.api.domain.models import ExistsInResponse
-from imbi.api.endpoints import _search_index, pull_requests
+from imbi.api.endpoints import _search_index, project_stars, pull_requests
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.endpoints._json_fields import (
     JSONFields,
@@ -336,6 +336,8 @@ class ProjectListItem(pydantic.BaseModel):
     #: shows its Deployments tab only then, so the list links to it only
     #: then.
     has_deployment_plugin: bool = False
+    #: Whether the caller starred the project.
+    starred: bool = False
 
 
 class ProjectResponse(pydantic.BaseModel):
@@ -2446,6 +2448,7 @@ async def list_projects(
         releases,
         release_summaries,
         deployment_ids,
+        starred_ids,
     ) = await asyncio.gather(
         _fetch_pr_counts(project_ids, viewer=viewer),
         _fetch_current_releases(db, project_ids)
@@ -2455,6 +2458,10 @@ async def list_projects(
         # Only ``ProjectListItem`` carries ``has_deployment_plugin``.
         _deployment_plugin_projects(db, org_slug, project_ids)
         if slim
+        else asyncio.sleep(0, set[str]()),
+        # Only ``ProjectListItem`` carries ``starred``.
+        project_stars.starred_project_ids(db, auth.principal_name, project_ids)
+        if slim and project_ids
         else asyncio.sleep(0, set[str]()),
     )
 
@@ -2494,6 +2501,7 @@ async def list_projects(
         for project_data in project_data_list:
             pid = str(project_data.get('id', ''))
             project_data['has_deployment_plugin'] = pid in deployment_ids
+            project_data['starred'] = pid in starred_ids
             _apply_drift_verdict(project_data, release_summaries.get(pid))
         return [ProjectListItem.model_validate(p) for p in project_data_list]
     return [ProjectResponse.model_validate(p) for p in project_data_list]
