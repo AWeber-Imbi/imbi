@@ -78,6 +78,10 @@ _REF = re.compile(r'^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$')
 _DURATION = re.compile(rf'^{wait.DURATION}$')
 _UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 
+#: The decision spend writes that run apart from their step. The set
+#: keeps a reference to each task until it completes.
+_spend_writes: set[asyncio.Task[None]] = set()
+
 #: Statuses of a deployment run that end it, and the port they take.
 _DEPLOYMENT_PORTS = {'success': 0, 'failure': 1, 'cancelled': 1}
 #: The same for the status of a ``Deployment`` node.
@@ -447,9 +451,16 @@ class Executors:
             )
         except typesafe.DecisionError as e:
             raise StepError(str(e), retry=True) from e
-        await spend.record_decision(
-            self.db, call.organization_id, model, result['usage']
+        # The write runs in its own task. If the step timeout expires
+        # during the write, the paid decision is kept and the step does
+        # not retry the decision call.
+        task = asyncio.create_task(
+            spend.record_decision(
+                self.db, call.organization_id, model, result['usage']
+            )
         )
+        _spend_writes.add(task)
+        task.add_done_callback(_spend_writes.discard)
         answer: dict[str, typing.Any] = result['answers'].get('decision', {})
         choice = answer.get('choice')
         if choice not in params.branches:
