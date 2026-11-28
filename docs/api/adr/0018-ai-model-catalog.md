@@ -202,7 +202,8 @@ installed. Four characters of a key are not enough to use it.
   is an accepted disclosure. A four-character suffix is not a usable secret.
 - Discovery performs an outbound HTTP call to an address an admin supplied for
   `openai_compatible` providers. Scheme and host validation bound the obvious
-  cases. Runtime SSRF controls are not in place.
+  cases. A runtime SSRF check refuses a host that is not public (see the
+  security amendment).
 - Deleting a team leaves its `ALLOWED_FOR` edges behind. A restricted model can
   therefore end up pointing at a team that no longer exists.
 - Providers can be edited and deleted through the API only. The admin UI
@@ -260,7 +261,6 @@ its own copy of a model.
 - Pricing history.
 - A capability set on models, such as `tool_use`, `vision`, and
   `structured_output`, replacing the coarse `kind` field.
-- Runtime SSRF controls on outbound calls to custom base URLs.
 - Team deletion must remove or block on `ALLOWED_FOR` edges.
 
 ## Amendment: model resolution
@@ -422,6 +422,21 @@ is fixed.
   owner organization only. The provider write is guarded on the flag, as on
   `allow_insecure_http`, so a stale read cannot put back a flag that a
   platform administrator changed.
+- **SSRF through a custom base URL.** An organization admin sets
+  `base_url`, and imbi-api (discovery, prompt runs, decision prompts) and
+  imbi-workflows (decision steps) call it. Now
+  `imbi.common.llm.drivers.check_endpoint` runs at the start of each of the
+  three shared outbound functions (`generate.generate`,
+  `discovery.list_models`, `typesafe.decide`). It resolves the host and
+  refuses the call when an address is not global (private, loopback,
+  link-local including cloud metadata, unique-local, shared, multicast;
+  IPv4 and IPv6, and IPv4-mapped IPv6) or the host does not resolve. A driver
+  default URL is not checked. `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` turns
+  the check off for an installation with an in-cluster gateway. No setting
+  of this kind existed to reuse. The check is at resolve time only: httpx
+  resolves the host again, so DNS rebinding between the two lookups is not
+  stopped. Agent runners are outside this check; the egress allowlist of
+  the runner pod controls them.
 
 ## References
 

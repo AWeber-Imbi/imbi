@@ -7,15 +7,23 @@ unconfigured driver as a "Set up" row and hide actions the driver does
 not support.
 """
 
+import asyncio
+import ipaddress
+import os
 import re
+import socket
 import typing
+import urllib.parse
 
 import pydantic
 
 __all__ = [
+    'ALLOW_PRIVATE_ENV',
     'DRIVERS',
     'DRIVERS_BY_SLUG',
     'DriverInfo',
+    'UnsafeEndpoint',
+    'check_endpoint',
     'check_location',
     'get_driver',
     'resolve_base_url',
@@ -141,6 +149,11 @@ def resolve_base_url(driver: str, base_url: str | None) -> str | None:
     return info.default_base_url if info else None
 
 
+#: The driver defaults: vendor endpoints, not set by an admin.
+_DEFAULT_URLS = frozenset(
+    d.default_base_url.rstrip('/') for d in DRIVERS if d.default_base_url
+)
+
 #: ``region`` and ``project_id`` become part of a host name or a path.
 #: Only these shapes are allowed, so that a value cannot send the
 #: credential to a different host.
@@ -168,3 +181,54 @@ def check_location(
         raise ValueError(
             f'{project_id!r} is not a valid Google Cloud project ID'
         )
+
+
+#: ``true`` lets a provider base URL resolve to an address that is not
+#: public, for example an in-cluster gateway.
+ALLOW_PRIVATE_ENV = 'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS'
+
+
+class UnsafeEndpoint(ValueError):
+    """Imbi does not call this base URL. The message is safe to show."""
+
+
+async def check_endpoint(base_url: str | None) -> None:
+    """Refuse a base URL whose host is not a public address (SSRF).
+
+    An organization admin sets the base URL, and imbi-api and
+    imbi-workflows call it. A host that resolves to a private,
+    loopback, link-local (cloud metadata), unique-local, multicast, or
+    other address that is not global is refused, unless
+    :data:`ALLOW_PRIVATE_ENV` is ``true``. A driver default is not
+    checked.
+
+    Raises:
+        UnsafeEndpoint: The host is not public, or does not resolve.
+
+    """
+    if not base_url or base_url.rstrip('/') in _DEFAULT_URLS:
+        return
+    if os.environ.get(ALLOW_PRIVATE_ENV, '').lower() == 'true':
+        return
+    host = urllib.parse.urlsplit(base_url).hostname
+    if not host:
+        raise UnsafeEndpoint('The base URL has no host')
+    # ponytail: checked at resolve time only. httpx resolves the host
+    # again, so a DNS answer that changes between the two lookups (DNS
+    # rebinding) can still reach a private address. Pin the checked
+    # address in the transport if that matters.
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(
+            host, None, type=socket.SOCK_STREAM
+        )
+    except OSError:
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None
+    for *_, sockaddr in found:
+        address = ipaddress.ip_address(str(sockaddr[0]).partition('%')[0])
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        if not address.is_global or address.is_multicast:
+            raise UnsafeEndpoint(
+                f'{host} is not a public address. Set {ALLOW_PRIVATE_ENV}='
+                'true to call private addresses'
+            )

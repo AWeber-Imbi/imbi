@@ -13,6 +13,84 @@ from imbi.common import models
 from imbi.common.llm import discovery, drivers
 
 
+class CheckEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    """The SSRF guard of every outbound call to a provider base URL."""
+
+    def setUp(self) -> None:
+        patcher = unittest.mock.patch.dict(
+            'os.environ', {drivers.ALLOW_PRIVATE_ENV: ''}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_addresses_that_are_not_public_are_refused(self) -> None:
+        for host in (
+            '127.0.0.1',
+            '10.1.2.3',
+            '172.16.0.1',
+            '192.168.1.1',
+            '169.254.169.254',
+            '100.64.0.1',
+            '0.0.0.0',
+            '224.0.0.1',
+            '[::1]',
+            '[fe80::1]',
+            '[fd00:ec2::254]',
+            '[::ffff:127.0.0.1]',
+        ):
+            with (
+                self.subTest(host=host),
+                self.assertRaises(drivers.UnsafeEndpoint),
+            ):
+                await drivers.check_endpoint(f'http://{host}:4000/v1')
+
+    async def test_a_name_is_checked_by_its_addresses(self) -> None:
+        def resolve(*_: object, **__: object) -> list[typing.Any]:
+            return [
+                (2, 1, 6, '', ('8.8.8.8', 0)),
+                (2, 1, 6, '', ('10.0.0.5', 0)),
+            ]
+
+        with (
+            unittest.mock.patch('socket.getaddrinfo', resolve),
+            self.assertRaisesRegex(drivers.UnsafeEndpoint, 'not a public'),
+        ):
+            await drivers.check_endpoint('https://gw.example.com/v1')
+
+    async def test_a_name_that_does_not_resolve_is_refused(self) -> None:
+        with (
+            unittest.mock.patch(
+                'socket.getaddrinfo', side_effect=OSError('no such host')
+            ),
+            self.assertRaisesRegex(drivers.UnsafeEndpoint, 'Cannot resolve'),
+        ):
+            await drivers.check_endpoint('https://gw.invalid/v1')
+
+    async def test_public_addresses_and_defaults_pass(self) -> None:
+        await drivers.check_endpoint('https://8.8.8.8/v1')
+        await drivers.check_endpoint(None)
+        with unittest.mock.patch(
+            'socket.getaddrinfo', side_effect=AssertionError('no lookup')
+        ):
+            await drivers.check_endpoint('https://api.anthropic.com/')
+            await drivers.check_endpoint('https://api.openai.com/v1')
+
+    async def test_the_setting_allows_private_addresses(self) -> None:
+        with unittest.mock.patch.dict(
+            'os.environ', {drivers.ALLOW_PRIVATE_ENV: 'true'}
+        ):
+            await drivers.check_endpoint('http://litellm.imbi:4000')
+
+    async def test_discovery_and_decisions_are_guarded(self) -> None:
+        from imbi.common.llm import typesafe
+
+        url = 'http://169.254.169.254/latest'
+        with self.assertRaisesRegex(discovery.DiscoveryError, 'not a public'):
+            await discovery.list_models('openai_compatible', 'k', url)
+        with self.assertRaisesRegex(typesafe.DecisionError, 'not a public'):
+            await typesafe.decide('k', url, 'jev', 'state', {})
+
+
 class DriverCatalogTestCase(unittest.TestCase):
     """The static driver catalog."""
 

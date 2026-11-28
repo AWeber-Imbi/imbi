@@ -36,6 +36,7 @@ extras of imbi-common.
 
 import dataclasses
 import json
+import logging
 import typing
 import urllib.parse
 
@@ -49,6 +50,8 @@ from imbi.common.llm.discovery import OAUTH_BETA
 from imbi.common.workflows.registry import agent
 
 __all__ = ['GenerateError', 'Request', 'Result', 'Usage', 'generate']
+
+LOGGER = logging.getLogger(__name__)
 
 #: Anthropic needs ``max_tokens``; this is used when the prompt has none.
 DEFAULT_MAX_TOKENS = 4096
@@ -171,9 +174,16 @@ async def generate(
     ``transport`` is a test seam for :class:`httpx.MockTransport`.
 
     Raises:
-        GenerateError: The call failed.
+        GenerateError: The call failed. A base URL that
+            :func:`drivers.check_endpoint` refuses is
+            ``provider_misconfigured``.
 
     """
+    try:
+        await drivers.check_endpoint(request.base_url)
+    except drivers.UnsafeEndpoint as exc:
+        LOGGER.warning('Refused the model endpoint: %s', exc)
+        raise GenerateError('provider_misconfigured') from None
     schema = agent.output_schema(request.output_fields)
     match request.driver:
         case 'anthropic':

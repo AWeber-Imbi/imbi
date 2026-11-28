@@ -15,6 +15,8 @@ import typing
 
 import httpx
 
+from imbi.common.llm import drivers
+
 __all__ = ['DecisionError', 'DecisionResult', 'decide']
 
 #: Seconds to wait for a decision.
@@ -54,9 +56,14 @@ async def decide(
         transport: Test seam for :class:`httpx.MockTransport`.
 
     Raises:
-        DecisionError: The call failed; the message is safe to show.
+        DecisionError: The call failed, or the base URL is not a public
+            address; the message is safe to show.
 
     """
+    try:
+        await drivers.check_endpoint(base_url)
+    except drivers.UnsafeEndpoint as exc:
+        raise DecisionError(str(exc)) from None
     url = base_url.rstrip('/') + '/systemone'
     body = {'model': model, 'state': state, 'questions': questions}
     try:

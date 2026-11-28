@@ -96,10 +96,15 @@ async def list_models(
         The provider's models, in the order the provider returned them.
 
     Raises:
-        DiscoveryError: The driver cannot be discovered, or the call
-            failed. The message is safe to show an admin.
+        DiscoveryError: The driver cannot be discovered, the base URL
+            is not a public address, or the call failed. The message is
+            safe to show an admin.
 
     """
+    try:
+        await drivers.check_endpoint(base_url)
+    except drivers.UnsafeEndpoint as exc:
+        raise DiscoveryError(str(exc)) from None
     if driver == 'anthropic':
         return await _list_anthropic(api_key, base_url, bearer=bearer)
     if driver in ('openai', 'openai_compatible'):

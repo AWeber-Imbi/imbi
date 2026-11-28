@@ -81,6 +81,16 @@ embed a username or a password. Imbi rejects any other URL. Imbi stores
 the driver default as no base URL, and the provider row shows it with
 `(default)`.
 
+Before each call to a custom base URL (model discovery, prompt runs, and
+decision steps), imbi-api and imbi-workflows resolve its host. If an address
+of the host is not public (private, loopback, link-local such as the cloud
+metadata address, unique-local, or multicast), or the host does not resolve,
+Imbi refuses the call. This stops an organization admin from using a
+provider to reach internal services. For a gateway in your own network, such
+as LiteLLM in the cluster, set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on
+imbi-api and imbi-workflows. Agent runners do not use this check: the egress
+allowlist of the runner pod controls where they connect.
+
 Configure one provider for each credential. To run two Anthropic keys, create
 two Anthropic providers, such as "Anthropic Production" and "Anthropic
 Research". A model cannot override its provider's key.

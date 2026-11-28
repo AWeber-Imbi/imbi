@@ -125,7 +125,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    example, a rollback), first remove these values from its
    configuration, or set the provider ids again if the copy below has
    not run (the copy deletes the old ids). The AI model catalog is now per organization
-   (ADR 0018). **Before you deploy**, if the installation has more than
+   (ADR 0018). **Before you deploy**, if an AI provider has a base URL
+   whose host is not a public address (for example an in-cluster LiteLLM
+   gateway), set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on imbi-api and
+   imbi-workflows. Imbi now refuses calls to such a base URL (model
+   discovery, prompt runs, and decision steps fail). Also, if the installation has more than
    one organization, set `IMBI_AI_CATALOG_OWNER_ORG` on imbi-api to the
    slug of the organization that keeps the stored provider keys. Without
    it, the copy fails and copies nothing. **Right after you deploy**, run
