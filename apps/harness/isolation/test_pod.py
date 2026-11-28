@@ -775,7 +775,7 @@ class TaskFlowTests(unittest.TestCase):
 
     def test_clone_in_the_workspace_without_a_credential(self) -> None:
         text = self.results[0]
-        self.assertIn(f'/work/{self.task["chain_id"]}/repos/app', text)
+        self.assertIn(f'/work/{self.task["chain_id"]}/repos/acme/app', text)
         self.assertIn('app: first commit', text)
         self.assertIn('url = http://harness-fake-api:8080/git/app', text)
         self.assertIn('\nTest Agent\n', text)
@@ -1141,7 +1141,7 @@ class ChildTaskTests(unittest.TestCase):
         result, recorded = tool_results(self.child)
         self.assertEqual(recorded, 'Outcome recorded.')
         self.assertIn('hi-from-parent', result)
-        self.assertIn(f'/work/{self.task["chain_id"]}/repos/app', result)
+        self.assertIn(f'/work/{self.task["chain_id"]}/repos/acme/app', result)
 
     def test_both_end_done(self) -> None:
         self.assertEqual(task_of(self.child)['outcome'], 'done_acted')

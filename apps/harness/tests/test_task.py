@@ -627,8 +627,8 @@ class ConfigTestCase(TaskTestCase):
         self.assertEqual(task._instruction_file(self.tmp / 'missing'), '')
 
     def test_includes_the_repository_instructions(self) -> None:
-        repo = self.tmp / 'chain' / 'repos' / 'app'
-        repo.mkdir()
+        repo = self.tmp / 'chain' / 'repos' / 'acme' / 'app'
+        repo.mkdir(parents=True)
         (repo / 'CLAUDE.md').write_text('repo rules\n')
         (repo / 'AGENTS.md').write_text('x' * (task.INSTRUCTION_BYTES + 1))
         rules = self.run_task.instructions()
@@ -645,8 +645,8 @@ class ConfigTestCase(TaskTestCase):
 
     def test_instructions_fit_in_the_prompt_budget(self) -> None:
         for name in ('app', 'lib'):
-            repo = self.tmp / 'chain' / 'repos' / name
-            repo.mkdir()
+            repo = self.tmp / 'chain' / 'repos' / 'acme' / name
+            repo.mkdir(parents=True)
             for file in ('CLAUDE.md', 'AGENTS.md'):
                 (repo / file).write_text('\u00e9' * task.INSTRUCTION_BYTES)
         subject = self.make(system_prompt_prefix='p' * 4096)
@@ -1119,12 +1119,14 @@ class WorkspaceTestCase(TaskTestCase):
         (request,) = self.clone_calls()
         self.assertEqual(request['url'], 'https://github.com/acme/app')
         self.assertEqual(
-            request['dest'], str(self.tmp / 'chain' / 'repos' / 'app')
+            request['dest'],
+            str(self.tmp / 'chain' / 'repos' / 'acme' / 'app'),
         )
         self.assertNotIn('secret', request)
         self.assertTrue(request['push_helper'])
         self.assertEqual(
-            self.run_task._cwd(), self.tmp / 'chain' / 'repos' / 'app'
+            self.run_task._cwd(),
+            self.tmp / 'chain' / 'repos' / 'acme' / 'app',
         )
 
     async def test_missing_skips_a_cloned_repository(self) -> None:
@@ -1134,51 +1136,12 @@ class WorkspaceTestCase(TaskTestCase):
         await self.run_task.clone_repositories(missing=True)
         self.assertEqual(len(self.clone_calls()), 1)
         # A directory without .git is a failed clone: clone again.
-        (self.tmp / 'chain' / 'repos' / 'app').mkdir(parents=True)
+        (self.tmp / 'chain' / 'repos' / 'acme' / 'app').mkdir(parents=True)
         await self.run_task.clone_repositories(missing=True)
         self.assertEqual(len(self.clone_calls()), 2)
-        git = self.tmp / 'chain' / 'repos' / 'app' / '.git'
-        git.mkdir()
-        (git / 'config').write_text(
-            '[remote "origin"]\n\turl = https://github.com/acme/app\n'
-        )
+        (self.tmp / 'chain' / 'repos' / 'acme' / 'app' / '.git').mkdir()
         await self.run_task.clone_repositories(missing=True)
         self.assertEqual(len(self.clone_calls()), 2)
-        # Git reads a quoted value, with a comment, as the bare URL.
-        (git / 'config').write_text(
-            '[remote "origin"]\n'
-            '\turl = "https://github.com/acme/app" # origin\n'
-        )
-        await self.run_task.clone_repositories(missing=True)
-        self.assertEqual(len(self.clone_calls()), 2)
-        # An other repository with the same name holds the directory.
-        (git / 'config').write_text(
-            '[remote "origin"]\n\turl = https://github.com/other/app\n'
-        )
-        with self.assertRaises(task.Failed) as ctx:
-            await self.run_task.clone_repositories(missing=True)
-        self.assertEqual(ctx.exception.reason, 'workspace_checkout_conflict')
-        self.assertEqual(len(self.clone_calls()), 2)
-
-    def test_origin_of_a_linked_worktree(self) -> None:
-        main = self.tmp / 'main' / '.git'
-        (main / 'worktrees' / 'app').mkdir(parents=True)
-        (main / 'config').write_text(
-            '[remote "origin"]\n\turl = https://github.com/acme/app\n'
-        )
-        (main / 'worktrees' / 'app' / 'commondir').write_text('../..\n')
-        checkout = self.tmp / 'app'
-        checkout.mkdir()
-        (checkout / '.git').write_text(
-            f'gitdir: {main / "worktrees" / "app"}\n'
-        )
-        self.assertEqual(task._origin(checkout), 'https://github.com/acme/app')
-
-    def test_origin_skips_a_config_that_is_not_regular(self) -> None:
-        git = self.tmp / 'app' / '.git'
-        git.mkdir(parents=True)
-        os.mkfifo(git / 'config')
-        self.assertIsNone(task._origin(self.tmp / 'app'))
 
     async def test_checkout_token_with_binding(self) -> None:
         subject = self.make(github_app_binding=BINDING)
@@ -1198,7 +1161,8 @@ class WorkspaceTestCase(TaskTestCase):
         )
 
     async def test_same_name_repositories_get_their_own_dirs(self) -> None:
-        # Two projects can have repositories with one name (#628).
+        # Two projects can have repositories with one name (#628); a
+        # child of the chain can add one later (T-5503).
         self.run_task.bundle['repositories'] = [
             {'name': 'team-a/app', 'url': 'https://github.com/team-a/app'},
             {'name': 'team-b/app', 'url': 'https://github.com/team-b/app'},
@@ -1210,9 +1174,9 @@ class WorkspaceTestCase(TaskTestCase):
         self.assertEqual(
             [request['dest'] for request in self.clone_calls()],
             [
-                str(repos / 'team-a_app'),
-                str(repos / 'team-b_app'),
-                str(repos / 'team-a_lib'),
+                str(repos / 'team-a' / 'app'),
+                str(repos / 'team-b' / 'app'),
+                str(repos / 'team-a' / 'lib'),
             ],
         )
 

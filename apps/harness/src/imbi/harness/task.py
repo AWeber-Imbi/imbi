@@ -15,7 +15,6 @@ proxy refuses model calls when the remaining budget is zero.
 
 import asyncio
 import bisect
-import configparser
 import contextlib
 import dataclasses
 import datetime
@@ -909,53 +908,6 @@ def _used_variables(config: typing.Any) -> set[str]:
     }
 
 
-def _origin(checkout: pathlib.Path) -> str | None:
-    """The ``origin`` URL of ``checkout``, or ``None`` when it is not a
-    clone. The executor clones from the bare URL, with no credentials.
-
-    The agent can write the workspace, so each file is read with
-    ``_instruction_file``: non-blocking, regular files only, bounded.
-    """
-    git = checkout / '.git'
-    if not git.is_dir():
-        # A linked worktree: ``.git`` is a file that names its git
-        # directory, and ``commondir`` there names the shared one.
-        pointer = _instruction_file(git, 4096)
-        if not pointer.startswith('gitdir:'):
-            return None
-        git = checkout / pointer.removeprefix('gitdir:').strip()
-        git /= _instruction_file(git / 'commondir', 4096)
-    text = _instruction_file(git / 'config', 65536)
-    if not text or text.endswith(_TRUNCATED):
-        return None
-    parser = configparser.ConfigParser(strict=False, interpolation=None)
-    try:
-        parser.read_string(text)
-    except configparser.Error:
-        return None
-    raw = parser.get('remote "origin"', 'url', fallback=None)
-    return None if raw is None else _git_value(raw)
-
-
-def _git_value(raw: str) -> str:
-    """A Git config value as Git reads it: quotes removed, escapes
-    decoded, and a ``#`` or ``;`` comment outside quotes dropped."""
-    out: list[str] = []
-    quoted = False
-    chars = iter(raw)
-    for char in chars:
-        if char == '"':
-            quoted = not quoted
-        elif char == '\\':
-            escaped = next(chars, '')
-            out.append({'n': '\n', 't': '\t', 'b': '\b'}.get(escaped, escaped))
-        elif char in '#;' and not quoted:
-            break
-        else:
-            out.append(char)
-    return ''.join(out).strip()
-
-
 def _relative(value: typing.Any) -> pathlib.PurePosixPath:
     """A plugin path in a marketplace: relative, with no ``..``."""
     path = pathlib.PurePosixPath(str(value or '.'))
@@ -1537,21 +1489,11 @@ class TaskRun:
             self._repo_dirs(),
             strict=True,
         ):
-            if missing:
-                with privilege.effective(privilege.AGENT):
-                    origin = _origin(dest)
-                if origin == str(repo['url']):
+            with privilege.effective(privilege.AGENT):
+                if missing and (dest / '.git').is_dir():
                     continue
-                if origin is not None:
-                    # A child of a projectless parent shares the repos
-                    # directory: an other repository with the same name
-                    # can be there.
-                    # ponytail: fail on the collision; a chain-wide
-                    # directory map if children often need two of them.
-                    self.recorder.notice(
-                        f'{dest.name} holds {origin}, not {repo["url"]}'
-                    )
-                    raise Failed('workspace_checkout_conflict')
+                # The executor clones from in the owner directory.
+                dest.parent.mkdir(mode=0o700, exist_ok=True)
             secret = None
             if binding:
                 secret = await self.setup_secret(
@@ -1969,20 +1911,16 @@ class TaskRun:
         return None
 
     def _repo_dirs(self) -> list[pathlib.Path]:
-        """The clone directory of each repository: ``repos/<name>``, or
-        ``repos/<owner>_<name>`` for all of them when two repositories
-        have the same name (#628). A GitHub owner has no ``_``, so no
-        two of these are the same."""
-        names = [
-            str(repo['name']).rpartition('/')[::2]
+        """The clone directory of each repository: ``repos/<owner>/<name>``.
+
+        The tasks of a chain share ``repos``, so the directory is
+        unique across the chain, not only in this task (#628, T-5503).
+        """
+        return [
+            self.layout.repos / str(repo['name'])
             for repo in typing.cast(
                 'list[Body]', api.items(self.bundle, 'repositories')
             )
-        ]
-        unique = len({base for _, base in names}) == len(names)
-        return [
-            self.layout.repos / (base if unique else f'{owner}_{base}')
-            for owner, base in names
         ]
 
     def _cwd(self) -> pathlib.Path:
