@@ -1720,6 +1720,7 @@ function StarButton({
   const orgSlug = selectedOrganization?.slug || ''
   const queryClient = useQueryClient()
   const queryKey = queryKeys.projectsSlim(orgSlug)
+  const scopeId = `project-star:${orgSlug}:${project.id}`
   const setStarred = (starred: boolean) =>
     queryClient.setQueryData<ProjectListItem[]>(queryKey, (list) =>
       list?.map((p) => (p.id === project.id ? { ...p, starred } : p)),
@@ -1740,9 +1741,22 @@ function StarButton({
       await queryClient.cancelQueries({ queryKey })
       setStarred(starred)
     },
+    // When the last queued toggle settles, refetch the list so the cache
+    // shows the server state: rollbacks of several failed toggles, or a
+    // fetch that started during a request, can leave a wrong value.
+    // This mutation is still pending here, so a count of 1 means last.
+    onSettled: () => {
+      if (
+        queryClient.isMutating({
+          predicate: (m) => m.options.scope?.id === scopeId,
+        }) === 1
+      ) {
+        void queryClient.invalidateQueries({ queryKey })
+      }
+    },
     // Rapid toggles run in order, so a slow PUT cannot land after the
     // DELETE that followed it.
-    scope: { id: `project-star:${orgSlug}:${project.id}` },
+    scope: { id: scopeId },
   })
   const label = `${project.starred ? 'Unstar' : 'Star'} ${project.name}`
   return (
