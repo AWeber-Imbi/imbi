@@ -324,8 +324,8 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             label='Prune AI Model Calls',
             description=(
                 'Delete the records of AI model calls (prompt runs and '
-                'workflow LLM Call steps) older than 90 days. The '
-                'scheduler runs this daily at 02:30 UTC.'
+                'workflow LLM Call steps) and of decision spend older '
+                'than 90 days. The scheduler runs this daily at 02:30 UTC.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_ai_model_calls_prune,
