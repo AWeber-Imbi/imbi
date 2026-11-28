@@ -2,7 +2,6 @@
 
 import datetime
 import functools
-import json
 import time
 import unittest
 from unittest import mock
@@ -145,91 +144,3 @@ class BearerAuthTestCase(unittest.IsolatedAsyncioTestCase):
             await client.models.list()
         self.assertEqual(seen[0].headers['authorization'], 'Bearer t1')
         self.assertEqual(seen[0].headers['anthropic-beta'], tokens.OAUTH_BETA)
-
-
-class ServiceTokenTestCase(unittest.IsolatedAsyncioTestCase):
-    def setUp(self) -> None:
-        self.requests: list[httpx.Request] = []
-        self.reply: httpx.Response | Exception = httpx.Response(
-            200, json={'token': 'tok', 'expires_at': _in(3600).isoformat()}
-        )
-        patcher = mock.patch.object(
-            tokens.httpx,
-            'AsyncClient',
-            functools.partial(
-                httpx.AsyncClient, transport=httpx.MockTransport(self._handle)
-            ),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.source = tokens.ServiceToken('http://imbi-api:8000/', 'ik_1_s')
-
-    def _handle(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        if isinstance(self.reply, Exception):
-            raise self.reply
-        return self.reply
-
-    async def test_get_then_renew_after_401(self) -> None:
-        self.assertEqual(await self.source.get(), 'tok')
-        self.assertEqual(await self.source.get(), 'tok')
-        self.assertEqual(len(self.requests), 1)
-        request = self.requests[0]
-        self.assertEqual(
-            str(request.url), 'http://imbi-api:8000/ai-providers/token'
-        )
-        self.assertEqual(request.headers['authorization'], 'Bearer ik_1_s')
-        self.assertEqual(json.loads(request.content), {'failed': None})
-        self.source.invalidate('tok')
-        await self.source.get()
-        self.assertEqual(
-            json.loads(self.requests[1].content), {'failed': 'tok'}
-        )
-
-    async def test_named_provider_sends_the_provider_and_user(self) -> None:
-        source = tokens.ServiceToken(
-            'http://imbi-api:8000', 'ik_1_s', provider='acme/claude', user='a'
-        )
-        await source.get()
-        source.invalidate('tok')
-        await source.get()
-        self.assertEqual(
-            [json.loads(r.content) for r in self.requests],
-            [
-                {'failed': None, 'provider': 'acme/claude', 'user': 'a'},
-                {'failed': 'tok', 'provider': 'acme/claude', 'user': 'a'},
-            ],
-        )
-
-    async def test_named_provider_sends_the_org(self) -> None:
-        source = tokens.ServiceToken(
-            'http://x', 'k', provider='acme/claude', user='a', org='acme'
-        )
-        await source.get()
-        self.assertEqual(
-            json.loads(self.requests[0].content),
-            {
-                'failed': None,
-                'provider': 'acme/claude',
-                'user': 'a',
-                'org': 'acme',
-            },
-        )
-
-    async def test_errors(self) -> None:
-        for reply, reason, retryable in (
-            (httpx.ConnectError('down'), 'unreachable', True),
-            (httpx.Response(503), 'unavailable', True),
-            (httpx.Response(404), 'token_refused', False),
-            (
-                httpx.Response(200, json={'token': 't'}),
-                'provider_error',
-                False,
-            ),
-        ):
-            with self.subTest(reason=reason):
-                self.reply = reply
-                with self.assertRaises(IdentityError) as ctx:
-                    await tokens.ServiceToken('http://x', 'k').get()
-                self.assertEqual(ctx.exception.reason, reason)
-                self.assertEqual(ctx.exception.retryable, retryable)

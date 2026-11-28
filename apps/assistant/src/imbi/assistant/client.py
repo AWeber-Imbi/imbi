@@ -1,4 +1,10 @@
-"""AsyncAnthropic client singleton for the AI assistant."""
+"""The Anthropic clients of the AI assistant.
+
+The assistant calls each model through imbi-api
+(``POST <imbi-api>/ai/v1/messages``, #1046) with the API key of its
+service account. imbi-api finds the model and the credential of its
+provider, so the assistant has no provider credential.
+"""
 
 import logging
 import typing
@@ -6,14 +12,13 @@ import typing
 import anthropic
 
 from imbi.assistant import settings
-from imbi.common import models
-from imbi.common.llm import clients, observability, tokens
+from imbi.common.llm import observability
 
 LOGGER = logging.getLogger(__name__)
 
-_client: anthropic.AsyncAnthropic | None = None
-_providers: clients.ProviderClients | None = None
-_observed = False
+#: The connection pool that each client of :func:`client_for` shares.
+_http: anthropic.DefaultAsyncHttpxClient | None = None
+_client_class: type[anthropic.AsyncAnthropic] = anthropic.AsyncAnthropic
 
 
 def tracking(user_email: str, conversation_id: str) -> dict[str, typing.Any]:
@@ -23,19 +28,18 @@ def tracking(user_email: str, conversation_id: str) -> dict[str, typing.Any]:
     them. Privacy mode is set on the PostHog client
     (``POSTHOG_AI_PRIVACY_MODE``).
     """
-    if not _observed:
+    if _client_class is anthropic.AsyncAnthropic:
         return {}
     return observability.tracking(user_email, conversation_id)
 
 
 async def initialize() -> None:
-    """Initialize the AsyncAnthropic client.
+    """Open the connection pool of the clients.
 
-    Non-fatal if the assistant is disabled or no API key is
-    configured.
+    Non-fatal if the assistant is disabled or has no API token.
 
     """
-    global _client, _observed, _providers
+    global _http, _client_class
 
     await aclose()
 
@@ -45,86 +49,57 @@ async def initialize() -> None:
         LOGGER.info('AI assistant is disabled')
         return
 
-    client_class = observability.client_class()
-    _observed = client_class is not anthropic.AsyncAnthropic
-    _providers = clients.ProviderClients(
-        api_url=assistant_settings.api_base_url,
-        api_token=assistant_settings.api_token,
-        api_key=assistant_settings.api_key,
-        client_class=client_class,
-    )
-
-    if assistant_settings.api_token:
-        _client = tokens.bearer_client(
-            tokens.ServiceToken(
-                assistant_settings.api_base_url, assistant_settings.api_token
-            ),
-            client_class=client_class,
-        )
-        LOGGER.info('AI assistant client uses the AI provider token')
-        return
-
-    if not assistant_settings.api_key:
+    if not assistant_settings.api_token:
         LOGGER.warning(
-            'AI assistant enabled but no API key configured '
-            '(set IMBI_ASSISTANT_API_TOKEN or ANTHROPIC_API_KEY)'
+            'AI assistant enabled but IMBI_ASSISTANT_API_TOKEN is not set'
         )
         return
 
-    _client = client_class(
-        api_key=assistant_settings.api_key,
-    )
-    LOGGER.info('AI assistant client initialized')
+    _client_class = observability.client_class()
+    # The default client of the SDK follows redirects.
+    _http = anthropic.DefaultAsyncHttpxClient(follow_redirects=False)
+    LOGGER.info('AI assistant calls models through imbi-api')
 
 
 async def aclose() -> None:
-    """Close the AsyncAnthropic clients."""
-    global _client, _providers
-    if _providers is not None:
-        await _providers.aclose()
-        _providers = None
-    if _client is not None:
-        await _client.close()
-        _client = None
+    """Close the connection pool of the clients."""
+    global _http, _client_class
+    _client_class = anthropic.AsyncAnthropic
+    if _http is not None:
+        await _http.aclose()
+        _http = None
         LOGGER.debug('AI assistant client closed')
 
 
-def get_client() -> anthropic.AsyncAnthropic:
-    """Get the AsyncAnthropic client singleton.
-
-    Returns:
-        The initialized AsyncAnthropic client.
-
-    Raises:
-        RuntimeError: If the client has not been initialized.
-
-    """
-    if _client is None:
-        raise RuntimeError(
-            'AI assistant client not initialized. '
-            'Check that IMBI_ASSISTANT_ENABLED=true '
-            'and IMBI_ASSISTANT_API_TOKEN or ANTHROPIC_API_KEY is set.'
-        )
-    return _client
-
-
 def client_for(
-    provider: models.AIProvider, user: str
+    user: str, org: str, ai_model_id: str | None
 ) -> anthropic.AsyncAnthropic:
-    """Return the client of a catalog ``provider``, for a call for
-    ``user``.
+    """Return a client for a call for ``user`` in the organization with
+    the slug ``org``. ``ai_model_id`` is the AIModel node of the call;
+    ``None``: imbi-api finds the model from the ``model`` of the call.
 
     Raises:
-        imbi.common.llm.resolve.ModelUnusable: No credential for the
-            provider (``provider_credentials_unavailable``).
         RuntimeError: The client is not initialized.
 
     """
-    if _providers is None:
-        return get_client()
-    return _providers.get(provider, user)
+    if _http is None:
+        raise RuntimeError(
+            'AI assistant client not initialized. '
+            'Check that IMBI_ASSISTANT_ENABLED=true '
+            'and IMBI_ASSISTANT_API_TOKEN is set.'
+        )
+    assistant_settings = settings.get_assistant_settings()
+    headers = {'X-Imbi-User': user, 'X-Imbi-Org': org}
+    if ai_model_id is not None:
+        headers['X-Imbi-AI-Model'] = ai_model_id
+    return _client_class(
+        auth_token=assistant_settings.api_token,
+        base_url=f'{assistant_settings.api_base_url.rstrip("/")}/ai',
+        default_headers=headers,
+        http_client=_http,
+    )
 
 
 def is_available() -> bool:
     """Check if the AI assistant client is available."""
-    return _client is not None
+    return _http is not None

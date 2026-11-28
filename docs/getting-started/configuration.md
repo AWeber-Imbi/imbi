@@ -74,7 +74,7 @@ they are not set. Run `imbi-api setup` once before the first start.
 | `IMBI_AUTH_JWT_SECRET` | yes |
 | `POSTGRES_URL` | not checked |
 | `IMBI_INTERNAL_API_URL` | not checked. In-cluster origin of imbi-api |
-| `ANTHROPIC_API_KEY` | not checked. The assistant is off without it, unless `IMBI_ASSISTANT_ENABLED=true` |
+| `IMBI_ASSISTANT_API_TOKEN` | not checked. The assistant is off without it. It calls its models through imbi-api with it |
 
 ### `gateway`
 
@@ -130,7 +130,7 @@ See [Scheduler configuration](../scheduler/configuration.md).
 |---|---|
 | `SLACK_APP_TOKEN` | yes |
 | `SLACK_BOT_TOKEN` | yes |
-| `ANTHROPIC_API_KEY` | yes |
+| `IMBI_SLACKBOT_API_TOKEN` | yes |
 | `POSTGRES_URL` | yes |
 | `IMBI_INTERNAL_API_URL` | not checked |
 

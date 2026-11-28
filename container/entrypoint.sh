@@ -49,10 +49,8 @@ require_slackbot_vars() {
     require_common_vars
     require_var SLACK_APP_TOKEN "Slack app-level token for socket mode"
     require_var SLACK_BOT_TOKEN "Slack bot OAuth token"
-    # IMBI_SLACKBOT_API_TOKEN: the bot uses its AI Provider token instead.
-    if [ -z "${IMBI_SLACKBOT_API_TOKEN:-}" ]; then
-        require_var ANTHROPIC_API_KEY "Anthropic API key, or IMBI_SLACKBOT_API_TOKEN (bot stays disabled without one)"
-    fi
+    # The bot calls its models through imbi-api with this key (#1046).
+    require_var IMBI_SLACKBOT_API_TOKEN "API key of the imbi-slackbot service account (bot stays disabled without it)"
     require_var POSTGRES_URL "PostgreSQL connection URL (e.g. postgresql://user:pass@host/db)"
 }
 
@@ -132,7 +130,7 @@ case "$IMBI_SERVICE" in
         require_common_vars
         require_gateway_vars
         # Slack bot is optional in 'all' mode: it auto-enables only when
-        # ANTHROPIC_API_KEY and the SLACK_* tokens are present, so its vars
+        # the SLACK_* tokens are present, so its vars
         # are not required here. The scheduler's service-account credentials
         # are not required either, but for the opposite reason: this mode
         # seeds them itself when the environment does not supply them (see
@@ -352,6 +350,8 @@ provision_internal_credentials() {
     minted_scheduler=0
     minted_workflows=0
     minted_gateway=0
+    minted_assistant=0
+    minted_slackbot=0
     # Both halves or neither. Minting on an empty client id alone would
     # overwrite a secret the operator did set, and `setup-service-accounts`
     # seeds what the environment holds -- so the value they meant to be in
@@ -404,6 +404,19 @@ provision_internal_credentials() {
         export IMBI_GATEWAY_API_TOKEN
         minted_gateway=1
     fi
+    # The assistant and the Slack bot call their models through imbi-api
+    # with these keys (#1046). Fixed key ids and derived secrets for the
+    # same reasons as the gateway key above.
+    if [ -z "${IMBI_ASSISTANT_API_TOKEN:-}" ]; then
+        IMBI_ASSISTANT_API_TOKEN="ik_imbiassistantallmode_$(printf 'imbi-assistant-all-mode:%s' "$IMBI_AUTH_JWT_SECRET" | sha256sum | cut -d' ' -f1)"
+        export IMBI_ASSISTANT_API_TOKEN
+        minted_assistant=1
+    fi
+    if [ -z "${IMBI_SLACKBOT_API_TOKEN:-}" ]; then
+        IMBI_SLACKBOT_API_TOKEN="ik_imbislackbotallmode_$(printf 'imbi-slackbot-all-mode:%s' "$IMBI_AUTH_JWT_SECRET" | sha256sum | cut -d' ' -f1)"
+        export IMBI_SLACKBOT_API_TOKEN
+        minted_slackbot=1
+    fi
     if imbi-api setup-service-accounts; then
         return 0
     fi
@@ -418,6 +431,12 @@ provision_internal_credentials() {
     fi
     if [ "$minted_gateway" = 1 ]; then
         unset IMBI_GATEWAY_API_TOKEN
+    fi
+    if [ "$minted_assistant" = 1 ]; then
+        unset IMBI_ASSISTANT_API_TOKEN
+    fi
+    if [ "$minted_slackbot" = 1 ]; then
+        unset IMBI_SLACKBOT_API_TOKEN
     fi
     return 1
 }
@@ -446,11 +465,10 @@ case "$IMBI_SERVICE" in
         # container.
         if [ -n "${SLACK_APP_TOKEN:-}" ] && \
            [ -n "${SLACK_BOT_TOKEN:-}" ] && \
-           { [ -n "${ANTHROPIC_API_KEY:-}" ] || \
-             [ -n "${IMBI_SLACKBOT_API_TOKEN:-}" ]; }; then
+           [ -n "${IMBI_SLACKBOT_API_TOKEN:-}" ]; then
             start_slackbot
         else
-            echo "imbi-slackbot disabled (needs SLACK_APP_TOKEN, SLACK_BOT_TOKEN, and ANTHROPIC_API_KEY or IMBI_SLACKBOT_API_TOKEN)"
+            echo "imbi-slackbot disabled (needs SLACK_APP_TOKEN, SLACK_BOT_TOKEN, and IMBI_SLACKBOT_API_TOKEN)"
         fi
         # `provision_internal_credentials` above seeds or adopts the
         # scheduler's service-account credential, so the only case left is

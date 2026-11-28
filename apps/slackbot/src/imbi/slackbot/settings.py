@@ -1,7 +1,6 @@
 """Settings for the Imbi Slack bot."""
 
 import logging
-import os
 
 import pydantic
 
@@ -39,9 +38,8 @@ class Slackbot(common_settings.InternalApi):
     system_prompt: str | None = None
     #: The prompt CMS reference the bot reads its prompt from.
     prompt_ref: str = 'imbi-slackbot/system@stable'
-    #: The API key of the ``imbi-slackbot`` service account. When set,
-    #: the bot uses the token of its AI Provider from imbi-api (WIF
-    #: plan 4.6) instead of ``ANTHROPIC_API_KEY``.
+    #: The API key of the ``imbi-slackbot`` service account. The bot
+    #: calls each model through imbi-api with it (#1046).
     api_token: str = ''
 
     # Slack credentials. These use the conventional ``SLACK_`` env names
@@ -83,16 +81,11 @@ class Slackbot(common_settings.InternalApi):
         """
         return self.internal_ui_url or self.ui_url
 
-    @property
-    def api_key(self) -> str | None:
-        """Read the Anthropic API key from ANTHROPIC_API_KEY."""
-        return os.environ.get('ANTHROPIC_API_KEY')
-
     @pydantic.model_validator(mode='after')
     def auto_enable(self) -> 'Slackbot':
-        """Auto-enable when an API key or token and Slack tokens are set."""
+        """Auto-enable when the API token and Slack tokens are set."""
         if (
-            (self.api_key or self.api_token)
+            self.api_token
             and self.slack_bot_token
             and self.slack_app_token
             and not self.enabled

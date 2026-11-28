@@ -158,8 +158,6 @@ async def create_conversation(
                 chosen = await _catalog_model(
                     db, user, org_id, assistant_settings.model
                 )
-        if chosen is not None:
-            client.client_for(chosen.provider, user.email)
     except llm_resolve.ModelUnusable as e:
         raise llm_resolve.http_error(e) from e
     model = (
@@ -784,15 +782,13 @@ async def _stream_response(
     max_tokens: int,
     is_first_exchange: bool,
     user_message_content: str,
+    api_client: anthropic.AsyncAnthropic,
     tools: list[dict[str, typing.Any]] | None = None,
     auth_token: str | None = None,
     temperature: float | None = None,
-    api_client: anthropic.AsyncAnthropic | None = None,
 ) -> collections.abc.AsyncIterator[str]:
     """Stream an SSE response from the Anthropic API. ``api_client`` is
-    the client of the provider of the conversation; the client of the
-    service when ``None``."""
-    api_client = api_client or client.get_client()
+    the client of the turn (:func:`client.client_for`)."""
     tracking = client.tracking(auth_ctx.require_user.email, conversation_id)
     assistant_settings = settings.get_assistant_settings()
     max_rounds = assistant_settings.max_tool_rounds
@@ -950,6 +946,7 @@ def _prompt_params(
 )
 async def send_message(
     conversation_id: str,
+    org_slug: str,
     org_id: OrgId,
     body: models.SendMessageRequest,
     db: graph.Pool,
@@ -982,21 +979,17 @@ async def send_message(
                 ' conversation.'
             ),
         )
-    # The allowed teams can change after the conversation starts.
     # Each turn checks the model of the conversation again: the teams,
-    # the spend cap, the provider, and its credential can change after
-    # the conversation starts (ADR 0018).
+    # the spend cap, and the provider can change after the conversation
+    # starts (ADR 0018). imbi-api checks it again on each model call.
+    user = auth_ctx.require_user
     try:
-        found = await _catalog_model(
-            db, auth_ctx.require_user, org_id, conv.model
-        )
-        api_client = (
-            None
-            if found is None
-            else client.client_for(found.provider, auth_ctx.require_user.email)
-        )
+        found = await _catalog_model(db, user, org_id, conv.model)
     except llm_resolve.ModelUnusable as e:
         raise llm_resolve.http_error(e) from e
+    api_client = client.client_for(
+        user.email, org_slug, None if found is None else found.ai_model_id
+    )
 
     await age_ops.add_message(
         db,

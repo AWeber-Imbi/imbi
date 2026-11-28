@@ -94,12 +94,13 @@ Run `moon query tasks` for all available commands.
 ## Configuration
 
 Settings are read from the environment (prefix `IMBI_ASSISTANT_`). The service
-auto-enables when `ANTHROPIC_API_KEY` is present.
+auto-enables when `IMBI_ASSISTANT_API_TOKEN` is present. It calls each model
+through imbi-api (`POST /ai/v1/messages`), which holds the provider
+credentials.
 
 | Variable                                | Default                 | Description                                                       |
 | --------------------------------------- | ----------------------- | ----------------------------------------------------------------- |
-| `ANTHROPIC_API_KEY`                     | _(none)_                | Anthropic API key; enables the assistant when set                 |
-| `IMBI_ASSISTANT_API_TOKEN`              | _(none)_                | API key of the `imbi-assistant` service account; the assistant then uses its AI Provider token (workload identity) instead of `ANTHROPIC_API_KEY` |
+| `IMBI_ASSISTANT_API_TOKEN`              | _(none)_                | API key of the `imbi-assistant` service account; the assistant calls its models through imbi-api with it, and turns on when it is set |
 | `IMBI_ASSISTANT_ENABLED`                | `false`                 | Force-enable/disable independent of the API key                   |
 | `IMBI_ASSISTANT_MODEL`                  | `claude-sonnet-4-6`     | Default model for new conversations                               |
 | `IMBI_ASSISTANT_MAX_TOKENS`             | `16384`                 | Max output tokens per response                                    |
@@ -118,7 +119,7 @@ auto-enables when `ANTHROPIC_API_KEY` is present.
 ```bash
 docker build -t imbi-assistant .
 docker run -p 8002:8002 \
-  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -e IMBI_ASSISTANT_API_TOKEN=ik_... \
   -e IMBI_INTERNAL_API_URL=http://imbi-api:8000 \
   imbi-assistant
 ```

@@ -186,7 +186,7 @@ The `IMBI_SERVICE` variable selects what one container runs:
 
 | Topology | `IMBI_SERVICE` | What runs |
 |---|---|---|
-| All in one | `all` (default) | Every service and Caddy in one container. imbi-slackbot starts only when `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`, and `ANTHROPIC_API_KEY` are set |
+| All in one | `all` (default) | Every service and Caddy in one container. imbi-slackbot starts only when `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN` are set (the entrypoint makes `IMBI_SLACKBOT_API_TOKEN`) |
 | Split | `api`, `assistant`, `gateway`, `mcp`, `scheduler`, `workflows`, or `slackbot` | One service for each container, so that you can scale each one |
 | Edge only | `ui` | Caddy only. It serves the UI files and sends each route to the service named in `IMBI_API_UPSTREAM`, `IMBI_ASSISTANT_UPSTREAM`, `IMBI_GATEWAY_UPSTREAM`, `IMBI_MCP_UPSTREAM`, and `IMBI_SCHEDULER_UPSTREAM` (each a `host:port`) |
 | Runner pool | none (separate image) | `ghcr.io/aweber-imbi/imbi-harness`, installed with the `helm/imbi-harness` chart, one release for each pool |

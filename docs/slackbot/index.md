@@ -235,9 +235,9 @@ label at that version.
   apply. When the version names no model, the default model of the
   organization of the Slack workspace applies, else `IMBI_SLACKBOT_MODEL`.
   The bot reads only the AI models of the workspace's organization. When that model cannot be used, the bot replies
-  with an error and does not use another model. A catalog model uses the
-  credential of its provider (see
-  [Imbi services](../admin/ai-models.md#imbi-services)). When a catalog
+  with an error and does not use another model. The bot calls each model
+  through imbi-api, which uses the credential of the provider of the model
+  (see [Imbi services](../admin/ai-models.md#imbi-services)). When a catalog
   model has the model id of `IMBI_SLACKBOT_MODEL`, that catalog model and
   its checks apply.
   When it sets no max tokens, `IMBI_SLACKBOT_MAX_TOKENS` applies.
@@ -261,8 +261,7 @@ The full list is in [Configuration](../api/configuration.md).
 |---|---|---|
 | `SLACK_BOT_TOKEN` | none | The bot token (`xoxb-...`) |
 | `SLACK_APP_TOKEN` | none | The app-level token (`xapp-...`) for Socket Mode |
-| `ANTHROPIC_API_KEY` | none | The Anthropic API key |
-| `IMBI_SLACKBOT_API_TOKEN` | none | The API key of the `imbi-slackbot` service account. When it is set, the bot uses the token of its AI provider ([workload identity](../admin/ai-models.md#imbi-services)) instead of `ANTHROPIC_API_KEY` |
+| `IMBI_SLACKBOT_API_TOKEN` | none | The API key of the `imbi-slackbot` service account. The bot calls each model through imbi-api with it ([Imbi services](../admin/ai-models.md#imbi-services)) |
 | `IMBI_SLACKBOT_ENABLED` | `false` | Turns the bot on. When the three variables above are set, the bot turns on |
 | `IMBI_SLACKBOT_MODEL` | `claude-sonnet-4-6` | The model when the prompt names none |
 | `IMBI_SLACKBOT_MAX_TOKENS` | `16384` | The maximum output tokens of one answer |

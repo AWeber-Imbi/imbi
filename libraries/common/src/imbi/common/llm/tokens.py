@@ -18,8 +18,6 @@
   client, and after a ``401`` sends the request one more time with a
   new token. A ``401`` comes before the body, so this is also safe for
   a streaming call.
-- :class:`ServiceToken` gets the AI Provider token of this service from
-  imbi-api (``POST /ai-providers/token``).
 
 A token is never logged.
 """
@@ -27,7 +25,6 @@ A token is never logged.
 import asyncio
 import collections.abc
 import dataclasses
-import datetime
 import random
 import time
 import typing
@@ -184,70 +181,3 @@ def bearer_client(
         ),
         **kwargs,
     )
-
-
-class ServiceToken:
-    """The AI Provider token of this service, from imbi-api.
-
-    ``api_token`` is the API key of the service account. Without
-    ``provider``, imbi-api finds the AI Provider from that account.
-    With ``provider`` (``<org-slug>/<provider-slug>``), imbi-api gives
-    the token of that provider when it is in an organization of
-    ``user``, the user the service calls the model for. A source with a
-    provider serves that one user only. ``org`` names the organization
-    of the call; imbi-api requires it from the slackbot.
-    """
-
-    def __init__(
-        self,
-        api_url: str,
-        api_token: str,
-        provider: str | None = None,
-        user: str | None = None,
-        org: str | None = None,
-    ) -> None:
-        self._url = f'{api_url.rstrip("/")}/ai-providers/token'
-        self._api_token = api_token
-        self._provider = provider
-        self._user = user
-        self._org = org
-        self._cache = TokenCache()
-        self._failed: str | None = None
-
-    async def get(self) -> str:
-        return (await self._cache.get('service', '', self._mint)).token
-
-    def invalidate(self, failed: str) -> None:
-        self._cache.invalidate('service', failed)
-        # imbi-api renews its own entry only when this token is current.
-        self._failed = failed
-
-    async def _mint(self) -> AccessToken:
-        try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                payload: dict[str, str | None] = {'failed': self._failed}
-                if self._provider is not None:
-                    payload |= {'provider': self._provider, 'user': self._user}
-                    if self._org is not None:
-                        payload['org'] = self._org
-                response = await client.post(
-                    self._url,
-                    json=payload,
-                    headers={'Authorization': f'Bearer {self._api_token}'},
-                )
-        except httpx.HTTPError:
-            raise IdentityError('unreachable', retryable=True) from None
-        if response.status_code >= 500:
-            raise IdentityError('unavailable', retryable=True)
-        if response.status_code != httpx.codes.OK:
-            raise IdentityError('token_refused')
-        try:
-            body = response.json()
-            token = AccessToken(
-                body['token'],
-                datetime.datetime.fromisoformat(body['expires_at']),
-            )
-        except (ValueError, KeyError, TypeError):
-            raise IdentityError('provider_error') from None
-        self._failed = None
-        return token

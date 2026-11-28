@@ -197,8 +197,8 @@ Five Imbi services call imbi-api as their own service account:
 | `imbi-assistant` | `imbi-assistant` | API key | `IMBI_ASSISTANT_API_TOKEN` |
 | `imbi-slackbot` | `imbi-slackbot` | API key | `IMBI_SLACKBOT_API_TOKEN` |
 
-The assistant and the Slack bot use their accounts only to get the token
-of their AI provider ([workload identity](ai-models.md#imbi-services)).
+The assistant and the Slack bot use their accounts only to call their
+models through imbi-api ([Imbi services](ai-models.md#imbi-services)).
 For tool calls, they send the token of the caller to imbi-api. imbi-mcp
 has no service account.
 

@@ -99,7 +99,7 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
     InternalService(
         slug=common_permissions.ASSISTANT_ACCOUNT,
         display_name='Imbi Assistant',
-        description='Gets the token of its AI provider (WIF plan 4.6)',
+        description='Calls its AI models through imbi-api (#1046)',
         role_slug=common_permissions.ASSISTANT_ACCOUNT,
         credential='api_key',
         client_id_var=None,
@@ -109,7 +109,7 @@ INTERNAL_SERVICES: tuple[InternalService, ...] = (
     InternalService(
         slug=common_permissions.SLACKBOT_ACCOUNT,
         display_name='Imbi Slackbot',
-        description='Gets the token of its AI provider (WIF plan 4.6)',
+        description='Calls its AI models through imbi-api (#1046)',
         role_slug=common_permissions.SLACKBOT_ACCOUNT,
         credential='api_key',
         client_id_var=None,

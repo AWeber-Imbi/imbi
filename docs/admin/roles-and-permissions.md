@@ -190,7 +190,7 @@ it.
 | `ai_model:update` | Update AI providers and models | yes |  |  |  |  |  |  |  |  |
 | `ai_model:delete` | Delete AI providers and models | yes |  |  |  |  |  |  |  |  |
 | `ai_model:credentials` | Set or remove AI provider credentials | yes |  |  |  |  |  |  |  |  |
-| `ai_provider:token` | Get the AI provider token of the calling service | yes |  |  |  |  |  |  | yes | yes |
+| `ai_provider:token` | Get the AI provider token of the calling service, and call AI models through imbi-api | yes |  |  |  |  |  |  | yes | yes |
 | `prompt:create` | Create prompts | yes | yes |  |  |  |  |  |  |  |
 | `prompt:read` | View prompts and their versions | yes | yes | yes | yes |  |  |  |  |  |
 | `prompt:update` | Edit prompts and save new versions | yes | yes |  |  |  |  |  |  |  |

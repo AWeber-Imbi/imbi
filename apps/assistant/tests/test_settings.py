@@ -23,7 +23,7 @@ class AssistantSettingsTestCase(unittest.TestCase):
             _env_file=None,
         )
         self.assertFalse(s.enabled)
-        self.assertIsNone(s.api_key)
+        self.assertEqual(s.api_token, '')
         self.assertEqual(s.model, 'claude-sonnet-4-6')
         self.assertEqual(s.max_tokens, 16384)
         self.assertEqual(s.max_conversation_turns, 100)
@@ -34,36 +34,36 @@ class AssistantSettingsTestCase(unittest.TestCase):
 
     @mock.patch.dict(
         os.environ,
-        {'ANTHROPIC_API_KEY': 'sk-test-123'},
+        {'IMBI_ASSISTANT_API_TOKEN': 'ik_1_secret'},
         clear=True,
     )
-    def test_auto_enable_with_api_key(self) -> None:
-        """Test that providing an API key auto-enables."""
+    def test_auto_enable_with_api_token(self) -> None:
+        """The API token of the service account enables it."""
         s = settings.Assistant(
             _env_file=None,
         )
         self.assertTrue(s.enabled)
-        self.assertEqual(s.api_key, 'sk-test-123')
 
-    @mock.patch.dict(os.environ, {}, clear=True)
-    def test_disabled_without_api_key(self) -> None:
-        """Test assistant stays disabled without API key."""
+    @mock.patch.dict(
+        os.environ, {'ANTHROPIC_API_KEY': 'sk-test-123'}, clear=True
+    )
+    def test_an_api_key_does_not_enable_it(self) -> None:
+        """The assistant calls models through imbi-api (#1046)."""
         s = settings.Assistant(
             _env_file=None,
         )
         self.assertFalse(s.enabled)
-        self.assertIsNone(s.api_key)
 
     @mock.patch.dict(
         os.environ,
         {
-            'ANTHROPIC_API_KEY': 'sk-test',
+            'IMBI_ASSISTANT_API_TOKEN': 'ik_1_secret',
             'IMBI_ASSISTANT_ENABLED': 'true',
         },
         clear=True,
     )
     def test_explicit_enable(self) -> None:
-        """Test explicit enable with API key."""
+        """Test explicit enable with the API token."""
         s = settings.Assistant(
             _env_file=None,
         )

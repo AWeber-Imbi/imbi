@@ -148,8 +148,8 @@ class SystemPrompt:
     #: catalog model that an enabled Anthropic provider serves, and that
     #: the user may use.
     model_id: str | None = None
-    #: The catalog provider of ``model_id``.
-    provider: models.AIProvider | None = None
+    #: The id of the AIModel node of ``model_id``.
+    ai_model_id: str | None = None
     max_tokens: int | None = None
     temperature: float | None = None
 
@@ -191,10 +191,16 @@ async def _fallback(
 
 
 class ConsumerModel(typing.NamedTuple):
-    """A model id that a consumer sends, and its catalog provider."""
+    """A model id that a consumer sends, and the id of its AIModel node
+    (the catalog row), which the consumer sends to imbi-api (#1046)."""
 
     model_id: str
-    provider: models.AIProvider
+    ai_model_id: str
+
+
+def _consumer(model: models.AIModel | None) -> ConsumerModel:
+    found = typing.cast('models.AIModel', model)
+    return ConsumerModel(found.model_id, found.id)
 
 
 async def _org_ids(
@@ -238,7 +244,7 @@ async def default_model(
     )
     if resolved.model is None:
         return None
-    return ConsumerModel(resolved.model.model_id, resolved.model.provider)
+    return _consumer(resolved.model)
 
 
 async def request_model(
@@ -272,8 +278,7 @@ async def request_model(
         if e.reason == 'not_found':
             return None
         raise
-    model = typing.cast('models.AIModel', resolved.model)
-    return ConsumerModel(model.model_id, model.provider)
+    return _consumer(resolved.model)
 
 
 async def _model(
@@ -309,10 +314,9 @@ async def _model(
         admin=admin,
         drivers=_DRIVERS,
     )
-    model = typing.cast('models.AIModel', resolved.model)
     # The slug names the model: a run uses the id of the slug in the
     # catalog, not the id stored with a global prompt (ADR 0018).
-    return ConsumerModel(model.model_id, model.provider)
+    return _consumer(resolved.model)
 
 
 async def load_model(
@@ -443,7 +447,7 @@ async def load_system_prompt(
         source='cms',
         ref=f'{prompt.namespace}/{prompt.slug}@{version.n}',
         model_id=None if model is None else model.model_id,
-        provider=None if model is None else model.provider,
+        ai_model_id=None if model is None else model.ai_model_id,
         max_tokens=version.params.max_tokens,
         temperature=version.params.temperature,
     )

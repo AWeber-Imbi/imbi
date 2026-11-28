@@ -382,6 +382,26 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     at start. The spend cap check reads it. Until imbi-api creates it, a call to a model that has
     a **Monthly spend cap** fails in the other services, and the cost of
     a Model decision step is not recorded.
+14. **Deploy imbi-api before imbi-assistant and imbi-slackbot.** The
+    assistant and the Slack bot now call each AI model through imbi-api
+    (`POST /ai/v1/messages`), which uses the credential of the provider of
+    the model: a stored key now works for them too (see
+    [Imbi services](../admin/ai-models.md#imbi-services)). An older
+    imbi-api does not have the route, so each model call of a new
+    assistant or Slack bot fails until imbi-api is updated.
+    - The assistant and the Slack bot no longer use `ANTHROPIC_API_KEY`.
+      Each needs the API key of its service account:
+      `IMBI_ASSISTANT_API_TOKEN` and `IMBI_SLACKBOT_API_TOKEN`. Without
+      it, the service stays off. In the `all` mode of the image, the
+      entrypoint makes both keys when they are not set. In other modes,
+      run `imbi-api setup-service-accounts` and set the keys that it
+      gives on the two services (with Helm, use `extraEnv` or
+      `extraEnvFrom`). You can remove `ANTHROPIC_API_KEY` from them.
+    - A configured model (`IMBI_ASSISTANT_MODEL`, `IMBI_SLACKBOT_MODEL`)
+      that is not in the catalog now uses the `ANTHROPIC_API_KEY` of
+      imbi-api, or the provider in `IMBI_AI_PROVIDER_ASSISTANT` and
+      `IMBI_AI_PROVIDER_SLACKBOT`. Keep `ANTHROPIC_API_KEY` on imbi-api if
+      you use such a model.
 
 ## 2.65.0
 

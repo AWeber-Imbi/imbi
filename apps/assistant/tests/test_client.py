@@ -1,180 +1,115 @@
 """Tests for assistant client module."""
 
 import hashlib
+import json
 import os
 import unittest
 from unittest import mock
 
 import anthropic
+import httpx
 import posthog
 
 from imbi.assistant import client, settings
 
+_ENV = {
+    'IMBI_ASSISTANT_API_TOKEN': 'ik_1_secret',
+    'IMBI_INTERNAL_API_URL': 'http://imbi-api:8000',
+}
 
-class ClientInitializeTestCase(
-    unittest.IsolatedAsyncioTestCase,
-):
-    """Test cases for client initialization."""
+_MESSAGE = {
+    'id': 'msg_1',
+    'type': 'message',
+    'role': 'assistant',
+    'model': 'claude-x',
+    'content': [{'type': 'text', 'text': 'hi'}],
+    'stop_reason': 'end_turn',
+    'usage': {'input_tokens': 1, 'output_tokens': 1},
+}
 
+
+class ClientTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        client._client = None
+        await client.aclose()
         settings._assistant_settings = None
 
     async def asyncTearDown(self) -> None:
-        client._client = None
+        await client.aclose()
         settings._assistant_settings = None
         await super().asyncTearDown()
 
     @mock.patch.dict(os.environ, {}, clear=True)
     async def test_initialize_disabled(self) -> None:
-        """Test initialize when assistant is disabled."""
         await client.initialize()
-        self.assertIsNone(client._client)
         self.assertFalse(client.is_available())
 
     @mock.patch.dict(
         os.environ,
-        {'IMBI_ASSISTANT_ENABLED': 'true'},
+        {'IMBI_ASSISTANT_ENABLED': 'true', 'ANTHROPIC_API_KEY': 'sk-x'},
         clear=True,
     )
-    async def test_initialize_no_api_key(self) -> None:
-        """Test initialize with no API key logs warning."""
+    async def test_an_api_key_does_not_enable_it(self) -> None:
+        # The assistant has no provider credential (#1046).
         await client.initialize()
-        self.assertIsNone(client._client)
         self.assertFalse(client.is_available())
+        with self.assertRaises(RuntimeError) as ctx:
+            client.client_for('a@b.c', 'acme', None)
+        self.assertIn('IMBI_ASSISTANT_API_TOKEN', str(ctx.exception))
 
-    @mock.patch('anthropic.AsyncAnthropic')
-    @mock.patch.dict(
-        os.environ,
-        {'ANTHROPIC_API_KEY': 'sk-test-key'},
-        clear=True,
-    )
-    async def test_initialize_success(
-        self, mock_anthropic: mock.MagicMock
-    ) -> None:
-        """Test successful client initialization."""
+    @mock.patch.dict(os.environ, _ENV, clear=True)
+    async def test_aclose(self) -> None:
         await client.initialize()
-        self.assertIsNotNone(client._client)
         self.assertTrue(client.is_available())
-        mock_anthropic.assert_called_once_with(api_key='sk-test-key')
+        await client.aclose()
+        self.assertFalse(client.is_available())
+        await client.aclose()  # Does not raise
 
-    @mock.patch('imbi.common.llm.tokens.bearer_client')
     @mock.patch.dict(
         os.environ,
         {
-            'ANTHROPIC_API_KEY': 'sk-test-key',
-            'IMBI_ASSISTANT_API_TOKEN': 'ik_1_secret',
-            'IMBI_INTERNAL_API_URL': 'http://imbi-api:8000',
+            **_ENV,
+            'IMBI_API_URL': 'https://imbi.example.com/api',
+            'ANTHROPIC_API_KEY': 'sk-not-sent',
         },
         clear=True,
     )
-    async def test_initialize_with_the_ai_provider_token(
-        self, bearer_client: mock.MagicMock
-    ) -> None:
-        """The service token takes precedence over the key."""
-        await client.initialize()
-        self.assertIs(client._client, bearer_client.return_value)
-        source = bearer_client.call_args.args[0]
-        self.assertEqual(
-            source._url, 'http://imbi-api:8000/ai-providers/token'
-        )
-        self.assertEqual(source._api_token, 'ik_1_secret')
+    async def test_calls_go_to_imbi_api(self) -> None:
+        seen: list[httpx.Request] = []
 
-    @mock.patch('imbi.common.llm.tokens.bearer_client')
-    @mock.patch.dict(
-        os.environ, {'IMBI_ASSISTANT_API_TOKEN': 'ik_1_secret'}, clear=True
-    )
-    async def test_initialize_with_only_the_ai_provider_token(
-        self, bearer_client: mock.MagicMock
-    ) -> None:
-        """The service token alone enables the client."""
-        await client.initialize()
-        bearer_client.assert_called_once()
-        self.assertIs(client._client, bearer_client.return_value)
-
-    @mock.patch('anthropic.AsyncAnthropic')
-    @mock.patch.dict(
-        os.environ,
-        {'ANTHROPIC_API_KEY': 'sk-test-key'},
-        clear=True,
-    )
-    async def test_aclose(self, mock_anthropic: mock.MagicMock) -> None:
-        """Test closing the client."""
-        mock_instance = mock.AsyncMock()
-        mock_anthropic.return_value = mock_instance
+        def handle(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json=_MESSAGE)
 
         await client.initialize()
-        self.assertTrue(client.is_available())
-
         await client.aclose()
-        self.assertFalse(client.is_available())
-        mock_instance.close.assert_awaited_once()
-
-    async def test_aclose_when_not_initialized(self) -> None:
-        """Test aclose when client is not initialized."""
-        await client.aclose()  # Should not raise
-        self.assertFalse(client.is_available())
-
-
-class GetClientTestCase(unittest.IsolatedAsyncioTestCase):
-    """Test cases for get_client."""
-
-    async def asyncSetUp(self) -> None:
-        await super().asyncSetUp()
-        client._client = None
-        settings._assistant_settings = None
-
-    async def asyncTearDown(self) -> None:
-        client._client = None
-        settings._assistant_settings = None
-        await super().asyncTearDown()
-
-    def test_get_client_raises_when_not_initialized(
-        self,
-    ) -> None:
-        """Test get_client raises RuntimeError."""
-        with self.assertRaises(RuntimeError) as ctx:
-            client.get_client()
-        self.assertIn('not initialized', str(ctx.exception))
-        self.assertIn('ANTHROPIC_API_KEY', str(ctx.exception))
-
-    @mock.patch('anthropic.AsyncAnthropic')
-    @mock.patch.dict(
-        os.environ,
-        {'ANTHROPIC_API_KEY': 'sk-test'},
-        clear=True,
-    )
-    async def test_get_client_returns_client(
-        self, mock_anthropic: mock.MagicMock
-    ) -> None:
-        """Test get_client returns the initialized client."""
-        mock_instance = mock.AsyncMock()
-        mock_anthropic.return_value = mock_instance
-
-        await client.initialize()
-        result = client.get_client()
-        self.assertIs(result, mock_instance)
-
-
-class IsAvailableTestCase(unittest.TestCase):
-    """Test cases for is_available."""
-
-    def setUp(self) -> None:
-        self._original = client._client
-
-    def tearDown(self) -> None:
-        client._client = self._original
-
-    def test_not_available(self) -> None:
-        """Test is_available returns False."""
-        client._client = None
-        self.assertFalse(client.is_available())
-
-    def test_available(self) -> None:
-        """Test is_available returns True."""
-        client._client = mock.MagicMock()
-        self.assertTrue(client.is_available())
+        client._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+        for ai_model_id in ('aim-1', None):
+            with self.subTest(ai_model_id=ai_model_id):
+                seen.clear()
+                api = client.client_for('ada@example.com', 'acme', ai_model_id)
+                await api.messages.create(
+                    model='claude-x',
+                    max_tokens=5,
+                    messages=[{'role': 'user', 'content': 'hello'}],
+                )
+                (request,) = seen
+                self.assertEqual(
+                    str(request.url),
+                    'http://imbi-api:8000/api/ai/v1/messages',
+                )
+                headers = request.headers
+                self.assertEqual(
+                    headers['authorization'], 'Bearer ik_1_secret'
+                )
+                # The key of the environment is never sent.
+                self.assertNotIn('x-api-key', headers)
+                self.assertEqual(headers['x-imbi-user'], 'ada@example.com')
+                self.assertEqual(headers['x-imbi-org'], 'acme')
+                self.assertEqual(headers.get('x-imbi-ai-model'), ai_model_id)
+                self.assertEqual(
+                    json.loads(request.content)['model'], 'claude-x'
+                )
 
 
 class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
@@ -182,33 +117,30 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        client._client = None
         settings._assistant_settings = None
 
     async def asyncTearDown(self) -> None:
-        if client._client is not None:
-            await client._client.close()
-        client._client = None
-        client._observed = False
+        await client.aclose()
         posthog.default_client = None  # the wrapper made a global client
         settings._assistant_settings = None
         await super().asyncTearDown()
 
     @mock.patch.dict(
-        os.environ,
-        {'ANTHROPIC_API_KEY': 'sk-test-key', 'POSTHOG_API_KEY': 'phc_x'},
-        clear=True,
+        os.environ, {**_ENV, 'POSTHOG_API_KEY': 'phc_x'}, clear=True
     )
     async def test_plain_client_when_switch_off(self) -> None:
         await client.initialize()
-        self.assertIs(type(client._client), anthropic.AsyncAnthropic)
+        self.assertIs(
+            type(client.client_for('a@b.c', 'acme', None)),
+            anthropic.AsyncAnthropic,
+        )
         self.assertEqual(client.tracking('a@b.c', 'conv'), {})
 
     @mock.patch('imbi.common.posthog.init', return_value=True)
     @mock.patch.dict(
         os.environ,
         {
-            'ANTHROPIC_API_KEY': 'sk-test-key',
+            **_ENV,
             'POSTHOG_API_KEY': 'phc_x',
             'POSTHOG_AI_OBSERVABILITY': 'true',
         },
@@ -218,7 +150,9 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
         from posthog.ai.anthropic import AsyncAnthropic
 
         await client.initialize()
-        self.assertIsInstance(client._client, AsyncAnthropic)
+        self.assertIsInstance(
+            client.client_for('a@b.c', 'acme', None), AsyncAnthropic
+        )
         self.assertEqual(
             client.tracking('A@B.c', 'conv'),
             {

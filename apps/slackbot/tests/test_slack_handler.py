@@ -304,11 +304,17 @@ class HandleEventTests(helpers.TestCase):
                 return_value=external_mcp.ExternalMCPManager('org-1')
             ),
         )
+        # The model client of each turn (imbi-api, #1046).
+        self.model = FakeModel()
+        client_patch = mock.patch.object(
+            slack_handler.client, 'client_for', return_value=self.model
+        )
         self._patches = [
             system_prompt_patch,
             manager_patch,
             mint_patch,
             external_patch,
+            client_patch,
         ]
         for patch in self._patches:
             patch.start()
@@ -477,7 +483,10 @@ class HandleEventTests(helpers.TestCase):
         user = identity.ImbiUser('ada@example.com', 'Ada', 'acme', 'org-1')
         event = {'channel': 'C', 'ts': '1', 'user': 'U1', 'text': '<@BOT> hi'}
         prompt = prompt_system.SystemPrompt(
-            text='cms text', source='cms', model_id=prompt_model
+            text='cms text',
+            source='cms',
+            model_id=prompt_model,
+            ai_model_id=None if prompt_model is None else 'aim-p',
         )
         kwargs: dict[str, object] = (
             {'side_effect': default}
@@ -535,27 +544,21 @@ class HandleEventTests(helpers.TestCase):
         # The prompt version, then the organization default, then the
         # configured model (ADR 0018).
         configured = settings.get_slackbot_settings().model
-        org = models.Organization(id='org-1', name='Acme', slug='acme')
-        provider = models.AIProvider(
-            name='A', slug='a', driver='anthropic', organization=org
-        )
-        default = prompt_system.ConsumerModel('claude-org', provider)
-        sentinel = mock.Mock()
-        cataloged = prompt_system.ConsumerModel(configured, provider)
-        for prompt_model, found, in_catalog, expected, api_client in (
-            ('claude-opus-5-5', default, None, 'claude-opus-5-5', None),
-            (None, default, None, 'claude-org', sentinel),
-            # The configured model is absent from the catalog.
+        default = prompt_system.ConsumerModel('claude-org', 'aim-org')
+        cataloged = prompt_system.ConsumerModel(configured, 'aim-conf')
+        for prompt_model, found, in_catalog, expected, ai_model_id in (
+            ('claude-opus-5-5', default, None, 'claude-opus-5-5', 'aim-p'),
+            (None, default, None, 'claude-org', 'aim-org'),
+            # The configured model is absent from the catalog: the
+            # environment level of imbi-api.
             (None, None, None, configured, None),
             # The configured model is in the catalog.
-            (None, None, cataloged, configured, sentinel),
+            (None, None, cataloged, configured, 'aim-conf'),
         ):
             with (
                 self.subTest(expected=expected),
                 mock.patch.object(
-                    slack_handler.client,
-                    'client_for',
-                    mock.Mock(return_value=sentinel),
+                    slack_handler.client, 'client_for'
                 ) as client_for,
             ):
                 run_turn, _ = await self._model_for(
@@ -563,13 +566,11 @@ class HandleEventTests(helpers.TestCase):
                 )
                 kwargs = run_turn.await_args.kwargs
                 self.assertEqual(kwargs['model'], expected)
-                # A catalog model uses the client of its provider.
-                self.assertIs(kwargs['api_client'], api_client)
-                if api_client is sentinel:
-                    # The token request names the workspace org.
-                    client_for.assert_called_once_with(
-                        provider, 'ada@example.com', 'acme'
-                    )
+                self.assertIs(kwargs['api_client'], client_for.return_value)
+                # The call names the workspace org and the catalog row.
+                client_for.assert_called_once_with(
+                    'ada@example.com', 'acme', ai_model_id
+                )
 
     async def test_unusable_default_is_an_error(self) -> None:
         error = llm_resolve.ModelUnusable(
@@ -709,11 +710,6 @@ class HandleEventTests(helpers.TestCase):
             ),
             mock.patch.object(
                 slack_handler.mcp, 'get_manager', return_value=api
-            ),
-            mock.patch.object(
-                slack_handler.agent.client,
-                'get_client',
-                return_value=FakeModel(),
             ),
         ):
             first = FakeSlackClient(replies=[])

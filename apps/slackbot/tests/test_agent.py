@@ -80,7 +80,6 @@ class RunTurnTests(helpers.TestCase):
 
     def _patch(self, client: FakeClient, manager: FakeManager):
         return (
-            mock.patch.object(agent.client, 'get_client', return_value=client),
             mock.patch.object(agent.mcp, 'get_manager', return_value=manager),
         )
 
@@ -98,6 +97,7 @@ class RunTurnTests(helpers.TestCase):
                 'max_tokens': 100,
                 'max_rounds': 5,
                 'external': self.external,
+                'api_client': client,
             }
             kwargs.update(overrides)
             return await agent.run_turn(**kwargs)
@@ -143,6 +143,7 @@ class RunTurnTests(helpers.TestCase):
                 max_tokens=100,
                 max_rounds=5,
                 external=self.external,
+                api_client=client,
             )
         finally:
             for patch in patches:
@@ -277,6 +278,7 @@ class RunTurnTests(helpers.TestCase):
             'max_tokens': 100,
             'max_rounds': 5,
             'external': self.external,
+            'api_client': client,
         }
         kwargs.update(overrides)
         patches = self._patch(client, manager)

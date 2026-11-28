@@ -277,7 +277,7 @@ does not make its own Secret, and reads these keys:
 | `valkey-url` | `VALKEY_URL` | Optional |
 | `iggy-connectors-api-key` | `IMBI_IGGY_CONNECTORS_API_KEYS`, `IGGY_CONNECTORS_API_KEY` | Optional for imbi-api. Required by the connectors runtime |
 | `iggy-password` | `IGGY_CONNECTORS_IGGY_PASSWORD` | When the release runs the connectors runtime |
-| `anthropic-api-key` | `ANTHROPIC_API_KEY` | When `assistant.enabled`, or the Slack bot is on |
+| `anthropic-api-key` | `ANTHROPIC_API_KEY` | When `assistant.enabled`, or the Slack bot is on. imbi-api uses it for the configured model of the assistant and the Slack bot when that model is not in the AI model catalog; the two services call their models through imbi-api |
 | `slack-bot-token`, `slack-app-token` | `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` | When the Slack bot is on (`slackbot.enabled` or `service.mode: slackbot`) |
 | `slack-bot-token` | `SLACK_BOT_TOKEN` | Optional, in `api` and `all` mode. For workflow `slack` steps |
 | `scheduler-sa-client-id`, `scheduler-sa-client-secret` | `IMBI_SCHEDULER_SA_CLIENT_*` | Optional |

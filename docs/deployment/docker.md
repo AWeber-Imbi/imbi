@@ -68,7 +68,7 @@ This starts:
 | 8002 | imbi-assistant (internal)                                                                                                |
 | 8003 | imbi-gateway (internal)                                                                                                  |
 | 8005 | imbi-scheduler (internal, started only when the internal service accounts are seeded; the entrypoint makes the credentials when they are unset) |
-| 8004 | imbi-slackbot (internal, started only when the Slack tokens and `ANTHROPIC_API_KEY` are set)                             |
+| 8004 | imbi-slackbot (internal, started only when the Slack tokens and `IMBI_SLACKBOT_API_TOKEN` are set)                       |
 | 8006 | imbi-workflows (internal, started with imbi-scheduler, only when the internal service accounts are seeded)                 |
 
 Caddy serves imbi-scheduler under `/scheduler`, stripping that prefix before
@@ -116,7 +116,7 @@ not set:
 | `mcp`, `ui` | none |
 | `scheduler` | `IMBI_AUTH_JWT_SECRET`, `POSTGRES_URL`, `CLICKHOUSE_URL`, `IGGY_URL`, `IMBI_SCHEDULER_SA_CLIENT_ID`, `IMBI_SCHEDULER_SA_CLIENT_SECRET`, `IMBI_API_URL`, `IMBI_INTERNAL_API_URL` |
 | `workflows` | `IMBI_AUTH_JWT_SECRET`, `IMBI_AUTH_ENCRYPTION_KEY`, `POSTGRES_URL`, `IMBI_WORKFLOWS_SA_CLIENT_ID`, `IMBI_WORKFLOWS_SA_CLIENT_SECRET`, `IMBI_API_URL`, `IMBI_INTERNAL_API_URL` |
-| `slackbot` | `IMBI_AUTH_JWT_SECRET`, `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`, `ANTHROPIC_API_KEY`, `POSTGRES_URL` |
+| `slackbot` | `IMBI_AUTH_JWT_SECRET`, `SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`, `IMBI_SLACKBOT_API_TOKEN`, `POSTGRES_URL` |
 
 This check is not complete. For example, imbi-api in `api` mode starts
 without `POSTGRES_URL`, and then connects to PostgreSQL on `localhost`. Set

@@ -30,22 +30,31 @@ class SettingsTests(helpers.TestCase):
 
     def test_auto_enable(self) -> None:
         with self.override_environment(
-            ANTHROPIC_API_KEY='sk-test',
+            IMBI_SLACKBOT_API_TOKEN='ik_1_secret',
             SLACK_BOT_TOKEN='xoxb-test',
             SLACK_APP_TOKEN='xapp-test',
             IMBI_SLACKBOT_ENABLED=None,
         ):
             cfg = settings.Slackbot()
-            # api_key is read live from the environment, so assert it
-            # while the override is still active.
-            self.assertEqual('sk-test', cfg.api_key)
         self.assertTrue(cfg.enabled)
         self.assertEqual('xoxb-test', cfg.slack_bot_token)
         self.assertEqual('xapp-test', cfg.slack_app_token)
 
-    def test_no_auto_enable_without_slack_tokens(self) -> None:
+    def test_an_api_key_does_not_enable_it(self) -> None:
+        # The bot calls models through imbi-api (#1046).
         with self.override_environment(
             ANTHROPIC_API_KEY='sk-test',
+            IMBI_SLACKBOT_API_TOKEN=None,
+            SLACK_BOT_TOKEN='xoxb-test',
+            SLACK_APP_TOKEN='xapp-test',
+            IMBI_SLACKBOT_ENABLED=None,
+        ):
+            cfg = settings.Slackbot(_env_file=None)
+        self.assertFalse(cfg.enabled)
+
+    def test_no_auto_enable_without_slack_tokens(self) -> None:
+        with self.override_environment(
+            IMBI_SLACKBOT_API_TOKEN='ik_1_secret',
             SLACK_BOT_TOKEN=None,
             SLACK_APP_TOKEN=None,
             IMBI_SLACKBOT_ENABLED=None,
