@@ -102,21 +102,21 @@ async def list_models(
 
     """
     try:
-        await drivers.check_endpoint(base_url)
+        if driver == 'anthropic':
+            return await _list_anthropic(api_key, base_url, bearer=bearer)
+        if driver in ('openai', 'openai_compatible'):
+            if not base_url:
+                raise DiscoveryError(
+                    f'Driver {driver!r} has no endpoint configured'
+                )
+            return await _list_openai(api_key, base_url)
+        if driver == 'bedrock':
+            return await _list_bedrock(api_key, region, auth)
+        if driver == 'vertex':
+            return await _list_vertex(api_key, base_url, bearer=bearer)
     except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
         raise DiscoveryError(str(exc)) from None
-    if driver == 'anthropic':
-        return await _list_anthropic(api_key, base_url, bearer=bearer)
-    if driver in ('openai', 'openai_compatible'):
-        if not base_url:
-            raise DiscoveryError(
-                f'Driver {driver!r} has no endpoint configured'
-            )
-        return await _list_openai(api_key, base_url)
-    if driver == 'bedrock':
-        return await _list_bedrock(api_key, region, auth)
-    if driver == 'vertex':
-        return await _list_vertex(api_key, base_url, bearer=bearer)
     raise DiscoveryError(f'Driver {driver!r} does not support discovery')
 
 
@@ -181,6 +181,8 @@ async def _list_anthropic(
             exc.status_code,
         ) from exc
     except anthropic.AnthropicError as exc:
+        if isinstance(exc.__cause__, drivers.UnsafeEndpoint):
+            raise exc.__cause__ from None
         LOGGER.warning(
             'Model discovery failure for anthropic: %s', type(exc).__name__
         )

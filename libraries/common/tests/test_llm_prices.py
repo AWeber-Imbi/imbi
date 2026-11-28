@@ -146,7 +146,7 @@ def _patch_client(
 
     def factory(**kwargs: typing.Any) -> httpx.AsyncClient:
         kwargs.pop('timeout', None)
-        return original(transport=httpx.MockTransport(handler), **kwargs)
+        return original(**kwargs | {'transport': httpx.MockTransport(handler)})
 
     return unittest.mock.patch('httpx.AsyncClient', factory)
 

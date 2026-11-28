@@ -179,23 +179,23 @@ async def generate(
             ``provider_misconfigured``.
 
     """
+    schema = agent.output_schema(request.output_fields)
     try:
-        await drivers.check_endpoint(request.base_url)
+        match request.driver:
+            case 'anthropic':
+                answer = await _anthropic(request, schema, transport)
+            case 'openai' | 'openai_compatible':
+                answer = await _openai(request, schema, transport)
+            case 'bedrock':
+                answer = await _bedrock(request, schema, transport)
+            case 'vertex':
+                answer = await _vertex(request, schema, transport)
+            case _:
+                raise GenerateError('provider_misconfigured')
     except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
         LOGGER.warning('Refused the model endpoint: %s', exc)
         raise GenerateError('provider_misconfigured') from None
-    schema = agent.output_schema(request.output_fields)
-    match request.driver:
-        case 'anthropic':
-            answer = await _anthropic(request, schema, transport)
-        case 'openai' | 'openai_compatible':
-            answer = await _openai(request, schema, transport)
-        case 'bedrock':
-            answer = await _bedrock(request, schema, transport)
-        case 'vertex':
-            answer = await _vertex(request, schema, transport)
-        case _:
-            raise GenerateError('provider_misconfigured')
     if schema is None:
         return Result(answer.text, None, answer.usage, answer.request_id)
     value = answer.tool_input
@@ -508,7 +508,9 @@ async def _anthropic(
             exc.status_code, exc.message, schema is not None
         ) from None
     except anthropic.AnthropicError as exc:
-        # The SDK wraps the httpx error.
+        # The SDK wraps the httpx error, and the refusal of the address.
+        if isinstance(exc.__cause__, drivers.UnsafeEndpoint):
+            raise exc.__cause__ from None
         raise _transport_error(exc.__cause__) from None
     text = ''.join(b.text for b in response.content if b.type == 'text')
     tool_input = _one_tool_input(

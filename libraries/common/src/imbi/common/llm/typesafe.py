@@ -60,10 +60,6 @@ async def decide(
             address; the message is safe to show.
 
     """
-    try:
-        await drivers.check_endpoint(base_url)
-    except drivers.UnsafeEndpoint as exc:
-        raise DecisionError(str(exc)) from None
     url = base_url.rstrip('/') + '/systemone'
     body = {'model': model, 'state': state, 'questions': questions}
     try:
@@ -83,6 +79,9 @@ async def decide(
                 content = await _read_capped(response)
     except DecisionError:
         raise
+    except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
+        raise DecisionError(str(exc)) from None
     except httpx.TimeoutException as e:
         raise DecisionError('TypeSafe did not answer in time') from e
     except httpx.HTTPError as e:

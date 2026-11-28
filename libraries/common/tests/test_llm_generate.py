@@ -282,18 +282,17 @@ class GenerateTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._body()['max_tokens'], 50)
 
     async def test_a_private_base_url_is_refused(self) -> None:
-        def handler(request: httpx.Request) -> httpx.Response:
-            raise AssertionError(f'sent {request.url}')
-
-        with self.assertRaises(generate.GenerateError) as ctx:
-            await generate.generate(
-                _request(
-                    'openai_compatible',
-                    base_url='http://169.254.169.254/latest',
-                ),
-                httpx.MockTransport(handler),
-            )
-        self.assertEqual(ctx.exception.code, 'provider_misconfigured')
+        # No transport: the pinned client of drivers.http_client refuses
+        # the address before it connects.
+        for driver in ('anthropic', 'openai_compatible'):
+            with (
+                self.subTest(driver=driver),
+                self.assertRaises(generate.GenerateError) as ctx,
+            ):
+                await generate.generate(
+                    _request(driver, base_url='http://169.254.169.254/v1')
+                )
+            self.assertEqual(ctx.exception.code, 'provider_misconfigured')
 
     async def test_a_redirect_is_not_followed(self) -> None:
         """A checked host cannot send the call on to a private address."""
