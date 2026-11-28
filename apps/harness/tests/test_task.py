@@ -1127,6 +1127,20 @@ class WorkspaceTestCase(TaskTestCase):
             self.run_task._cwd(), self.tmp / 'chain' / 'repos' / 'app'
         )
 
+    async def test_missing_skips_a_cloned_repository(self) -> None:
+        # A child of a parent with no project clones; a child of a
+        # parent with the checkout does not clone again (T-5503).
+        self.call.return_value = {'exit_code': 0, 'output': ''}
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 1)
+        # A directory without .git is a failed clone: clone again.
+        (self.tmp / 'chain' / 'repos' / 'app').mkdir(parents=True)
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
+        (self.tmp / 'chain' / 'repos' / 'app' / '.git').mkdir()
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
+
     async def test_checkout_token_with_binding(self) -> None:
         subject = self.make(github_app_binding=BINDING)
         self.call.return_value = {
@@ -2407,7 +2421,7 @@ class RunTestCase(TaskTestCase):
             mock.patch.object(subject, 'load_plugins') as plugins,
         ):
             await subject.run()
-        repos.assert_not_called()
+        repos.assert_awaited_once_with(missing=True)
         plugins.assert_awaited_once_with()
 
     async def test_fails_when_the_prompt_did_not_render(self) -> None:
@@ -2443,11 +2457,18 @@ class RunTestCase(TaskTestCase):
 
     async def test_unexpected_error(self) -> None:
         self.call.side_effect = RuntimeError('boom')
-        with self.assertLogs('imbi.harness.task', 'ERROR'):
+        with (
+            self.assertLogs('imbi.harness.task', 'ERROR'),
+            mock.patch.object(self.run_task.recorder, 'notice') as notice,
+        ):
             await self.run_task.run()
         self.assertEqual(
             self.posted('/outcome'),
             [{'outcome': 'failed_external', 'reason': 'harness_error'}],
+        )
+        # The reader of the task sees the error, not only the reason.
+        notice.assert_called_once_with(
+            'The harness failed: RuntimeError: boom'
         )
 
     async def test_cancel_closes_the_session(self) -> None:
