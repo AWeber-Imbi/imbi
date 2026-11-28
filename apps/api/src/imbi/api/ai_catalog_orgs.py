@@ -2,12 +2,16 @@
 
 Before 2.66, ``AIProvider`` and ``AIModel`` nodes were global. Now each
 one belongs to one organization. :func:`migrate` copies each global
-provider (with its encrypted key, hint, and timestamps) and each global
-model to every organization, as new nodes with new ids, then deletes
-the global nodes. A copy of a model keeps only the ``ALLOWED_FOR``
-edges to the teams of its organization. Only the copy in the
-organization of a workload identity keeps it: each other organization
-sets up its own. Slugs do not change.
+provider (with its timestamps) and each global model to every
+organization, as new nodes with new ids, then deletes the global nodes.
+Only the copy in the owner organization keeps the stored key and its
+hint: a key that each organization holds is a key that each
+organization admin can spend and send elsewhere. The owner is the
+organization that :data:`OWNER_ENV` names, or the only organization.
+A copy of a model keeps only the ``ALLOWED_FOR`` edges to the teams of
+its organization. Only the copy in the organization of a workload
+identity keeps it: each other organization sets up its own. Slugs do
+not change.
 
 The ``ai-catalog-org-copy`` maintenance operation runs it, in one
 transaction under an advisory lock, so two runs do not copy twice.
@@ -17,6 +21,7 @@ keeps the global nodes.
 
 import json
 import logging
+import os
 import typing
 
 import nanoid
@@ -28,9 +33,20 @@ LOGGER = logging.getLogger(__name__)
 
 _LOCK = 'imbi.api.ai_catalog_orgs'
 
+#: The slug of the organization whose copy of each provider keeps the
+#: stored key. Needed when more than one organization exists.
+OWNER_ENV = 'IMBI_AI_CATALOG_OWNER_ORG'
+
+#: The provider properties that hold the stored key.
+_KEY_PROPS: dict[str, None] = {
+    'credentials_encrypted': None,
+    'credential_hint': None,
+    'credential_updated_at': None,
+}
+
 _ORGS_QUERY: typing.LiteralString = """
 MATCH (o:Organization)
-RETURN o.id AS id
+RETURN o.id AS id, o.slug AS slug
 """
 
 _GLOBAL_PROVIDERS_QUERY: typing.LiteralString = """
@@ -72,21 +88,50 @@ DETACH DELETE p
 """
 
 
+class OwnerUnknown(ValueError):
+    """No owner organization is known. The message is user-safe."""
+
+
 def _value(record: dict[str, typing.Any], key: str) -> typing.Any:
     return graph.parse_agtype(record[key])
 
 
-async def migrate(db: graph.Graph) -> int:
+async def migrate(db: graph.Graph, owner: str | None = None) -> int:
     """Copy the global AI catalog to every organization.
+
+    Parameters:
+        owner: The slug of the organization whose copies keep the
+            stored keys. Default: :data:`OWNER_ENV`. Optional when only
+            one organization exists.
 
     Returns:
         The number of global nodes that were replaced.
 
+    Raises:
+        OwnerUnknown: Global nodes exist, and ``owner`` is not set with
+            more than one organization, or names no organization.
+            Nothing is copied.
+
     """
-    return await db.locked(_LOCK, _copy)
+    owner = owner or os.environ.get(OWNER_ENV) or None
+    return await db.locked(_LOCK, lambda execute: _copy(execute, owner))
 
 
-async def _copy(execute: graph.CypherExecute) -> int:
+def _owner_id(orgs: dict[str, str], owner: str | None) -> str:
+    """The id of the owner organization, from ``{slug: id}``."""
+    if owner:
+        if owner not in orgs:
+            raise OwnerUnknown(f'{OWNER_ENV}: no organization {owner!r}')
+        return orgs[owner]
+    if len(orgs) == 1:
+        return next(iter(orgs.values()))
+    raise OwnerUnknown(
+        f'Set {OWNER_ENV} to the slug of the organization that keeps the '
+        'stored AI provider keys'
+    )
+
+
+async def _copy(execute: graph.CypherExecute, owner: str | None) -> int:
     providers = [
         _value(r, 'p')
         for r in await execute(_GLOBAL_PROVIDERS_QUERY, {}, ['p'])
@@ -94,21 +139,27 @@ async def _copy(execute: graph.CypherExecute) -> int:
     found = await execute(_GLOBAL_MODELS_QUERY, {}, ['m', 'provider_id'])
     if not providers and not found:
         return 0
-    org_ids = [
-        str(_value(r, 'id')) for r in await execute(_ORGS_QUERY, {}, ['id'])
-    ]
-    if not org_ids:
+    orgs = {
+        str(_value(r, 'slug')): str(_value(r, 'id'))
+        for r in await execute(_ORGS_QUERY, {}, ['id', 'slug'])
+    }
+    if not orgs:
         LOGGER.warning(
             'No organization exists; the global AI catalog stays global'
         )
         return 0
+    owner_id = _owner_id(orgs, owner)
+    org_ids = list(orgs.values())
 
     # (global provider id, org id) -> id of the copy
     copies: dict[tuple[str, str], str] = {}
     for props in providers:
         for org_id in org_ids:
             copies[props['id'], org_id] = await _create(
-                execute, 'AIProvider', _identity_in(props, org_id), org_id
+                execute,
+                'AIProvider',
+                _provider_in(props, org_id, owner_id),
+                org_id,
             )
     for record in found:
         props = _value(record, 'm')
@@ -147,17 +198,23 @@ async def _copy(execute: graph.CypherExecute) -> int:
     return total
 
 
-def _identity_in(
-    props: dict[str, typing.Any], org_id: str
+def _provider_in(
+    props: dict[str, typing.Any], org_id: str, owner_id: str
 ) -> dict[str, typing.Any]:
-    """Keep a workload identity only on the copy in its organization."""
+    """The properties of the copy of a provider in ``org_id``.
+
+    Only the copy in the owner organization keeps the stored key, and
+    only the copy in the organization of a workload identity keeps it.
+    """
+    copy = dict(props)
+    if org_id != owner_id:
+        copy.update(_KEY_PROPS)
     raw = props.get('workload_identity')
-    if not raw:
-        return props
-    wif = json.loads(raw) if isinstance(raw, str) else raw
-    if wif.get('organization_id') == org_id:
-        return props
-    return {**props, 'workload_identity': None}
+    if raw:
+        wif = json.loads(raw) if isinstance(raw, str) else raw
+        if wif.get('organization_id') != org_id:
+            copy['workload_identity'] = None
+    return copy
 
 
 async def _create(

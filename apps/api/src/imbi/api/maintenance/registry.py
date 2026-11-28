@@ -381,9 +381,12 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             description=(
                 'Copy each AI provider and model that has no organization '
                 '(one made before the catalog was per organization) to '
-                'every organization, then delete it. Until it runs, the AI '
-                'features see an empty catalog. Run it one time right '
-                'after the upgrade. Safe to re-run.'
+                'every organization, then delete it. Only the copies in '
+                'the organization that IMBI_AI_CATALOG_OWNER_ORG names '
+                '(or the only organization) keep the stored keys; it '
+                'fails without one. Until it runs, the AI features see an '
+                'empty catalog. Run it one time right after the upgrade. '
+                'Safe to re-run.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_one_run,

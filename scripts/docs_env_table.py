@@ -415,6 +415,9 @@ DESCRIPTIONS: dict[str, str] = {
     'imbi-assistant gets, as `<org-slug>/<provider-slug>`',
     'IMBI_AI_PROVIDER_SLACKBOT': 'The AI provider whose token '
     'imbi-slackbot gets, as `<org-slug>/<provider-slug>`',
+    'IMBI_AI_CATALOG_OWNER_ORG': 'The slug of the organization whose '
+    'copy of each AI provider keeps the stored key when '
+    '`ai-catalog-org-copy` runs. Needed with more than one organization.',
     'IMBI_HARNESS_EGRESS_PROXY_SECRET': 'HS256 key that signs the proxy '
     'token of a runner claim. The egress proxy has the same key. Unset: no '
     'claim gets a proxy token, so host name egress destinations do not '

@@ -234,9 +234,10 @@ decision above:
   `<org-slug>/<provider-slug>`, not by id.
 
 Migration: the `ai-catalog-org-copy` maintenance operation copies each
-global provider (with its encrypted
-key, hint, workload identity, and timestamps) and each global model to every
-organization, as new nodes with new ids. A copy of a model keeps the
+global provider (with its workload identity and timestamps) and each global
+model to every organization, as new nodes with new ids. Only the copy in the
+owner organization keeps the encrypted key and the hint (see the security
+amendment). A copy of a model keeps the
 `ALLOWED_FOR` edges only to the teams of its organization. Only the copy in
 the organization of a workload identity keeps it; each other organization
 sets up its own: the API sets the identity of the organization of the
@@ -396,6 +397,14 @@ is fixed.
   Now a create with a `base_url`, and a patch that changes `base_url`,
   `driver`, or `allow_insecure_http`, needs `ai_model:credentials` (else
   `403`).
+- **The migration copied each stored key to every organization.**
+  `ai-catalog-org-copy` gave the encrypted key and the hint of each global
+  provider to the copy in each organization, so each organization admin
+  could spend the key of the installation. Now only the copy in the owner
+  organization keeps the key. `IMBI_AI_CATALOG_OWNER_ORG` names the owner
+  by slug: a maintenance operation takes no parameters. With one
+  organization, that organization is the owner. With more than one and no
+  owner, the copy fails and copies nothing.
 
 ## References
 
