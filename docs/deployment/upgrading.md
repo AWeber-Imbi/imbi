@@ -308,18 +308,20 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 10. Each Slack workspace bot now reads ticket requests with its own
     Valkey consumer group (`imbi-slackbot:<team ID>`), so more than one
     bot can share a Valkey instance. No step is necessary. The new group
-    starts where the old `imbi-slackbot` group stopped, so no request is
-    posted again. The first bot that starts adds the pending entries of
-    the old group to the stream again and keeps the position of the old
-    group in `imbi:ticket-requests:migrated` for the other bots. The old
-    group stays, so an old bot that still runs during a rolling update
-    keeps its position. While an old and a new bot run at the same time,
-    both post each new request. To prevent that, scale imbi-slackbot to
-    zero before you deploy. After the upgrade, you can remove the old
-    group with `XGROUP DESTROY imbi:ticket-requests imbi-slackbot`. A form that the bot posted before the upgrade does not
-    change to show the decision when its request is resolved. An answer
-    in that form still works, or tells the person that the request is
-    resolved.
+    starts where the old `imbi-slackbot` group stopped, so a request is
+    not posted again, with one exception: if an old bot posted a form
+    but did not acknowledge its entry before it stopped, the entry is
+    added again, and the new bot can post that form a second time. The
+    first bot that starts adds the pending entries of the old group to
+    the stream again and keeps the position of the old group in
+    `imbi:ticket-requests:migrated` for the other bots. The old group
+    stays, so an old bot that still runs during a rolling update keeps
+    its position. While an old and a new bot run at the same time, both
+    post each new request. To prevent that, scale imbi-slackbot to zero
+    before you deploy. A form that the bot posted before the upgrade
+    does not change to show the decision when its request is resolved.
+    An answer in that form still works, or tells the person that the
+    request is resolved.
 
 ## 2.65.0
 
