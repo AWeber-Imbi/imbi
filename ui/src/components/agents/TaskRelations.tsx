@@ -31,6 +31,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
+import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Ticket, TicketRelated } from '@/types'
@@ -114,9 +115,19 @@ export function AssociatedProjectsTab({
       <ul aria-label="Associated projects">
         {(projects.data ?? []).map((p) => (
           <li
-            className="border-tertiary flex items-center gap-4 border-b px-6 py-3"
+            className={cn(
+              'border-tertiary relative flex items-center gap-4 border-b px-6 py-3',
+              p.available && 'hover:bg-secondary transition-colors',
+            )}
             key={p.project_id}
           >
+            {p.available && (
+              <Link
+                aria-label={`Open project ${p.project_slug}`}
+                className="focus-visible:ring-ring absolute inset-0 focus-visible:ring-2 focus-visible:outline-none"
+                to={projectPath({ id: p.project_id, slug: p.project_slug })}
+              />
+            )}
             <Box className="text-tertiary size-4 shrink-0" />
             <span
               className={cn(
@@ -135,7 +146,7 @@ export function AssociatedProjectsTab({
             {editable && (
               <button
                 aria-label={`Remove project ${p.project_slug}`}
-                className="text-tertiary hover:text-danger flex size-8 shrink-0 items-center justify-center rounded-md transition-colors"
+                className="text-tertiary hover:text-danger relative z-10 flex size-8 shrink-0 items-center justify-center rounded-md transition-colors"
                 disabled={unlink.isPending}
                 onClick={() => unlink.mutate(p.project_id)}
                 title="Remove project"
@@ -145,13 +156,7 @@ export function AssociatedProjectsTab({
               </button>
             )}
             {p.available ? (
-              <Link
-                aria-label={`Open project ${p.project_slug}`}
-                className="text-tertiary hover:text-primary"
-                to={`/projects/${encodeURIComponent(p.project_id)}`}
-              >
-                <ChevronRight className="size-4" />
-              </Link>
+              <ChevronRight className="text-tertiary size-4 shrink-0" />
             ) : (
               <span className="size-4 shrink-0" />
             )}

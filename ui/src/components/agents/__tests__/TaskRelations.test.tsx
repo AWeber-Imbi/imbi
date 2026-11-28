@@ -443,7 +443,7 @@ describe('Associated projects', () => {
     ).toBeInTheDocument()
     expect(within(second).getByRole('link')).toHaveAttribute(
       'href',
-      '/projects/p-2',
+      '/projects/feedproxy/p-2',
     )
     // A deleted project: its slug snapshot, no link.
     expect(within(gone).getByText('No longer available')).toBeInTheDocument()
