@@ -1035,6 +1035,26 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
             await manager._reload_if_changed([_make_server(slug='x')], 4)
         connect.assert_not_awaited()
 
+    async def test_read_that_goes_stale_during_teardown_connects_nothing(
+        self,
+    ) -> None:
+        """A newer read that starts while aclose() waits finds no settings,
+        so it reloads, and the older read does not connect."""
+        manager = self._manager()
+        close = manager.aclose
+
+        async def aclose() -> None:
+            await close()
+            manager._sync_seq += 1  # a newer read starts
+            self.assertEqual({}, manager._configs)
+
+        with (
+            mock.patch.object(manager, 'aclose', aclose),
+            mock.patch.object(manager, '_connect_server') as connect,
+        ):
+            await manager._reload_if_changed([_make_server(slug='x')], 0)
+        connect.assert_not_awaited()
+
     async def test_no_graph_disables_all(self) -> None:
         manager = self._manager()
         await manager.sync_enabled(None)

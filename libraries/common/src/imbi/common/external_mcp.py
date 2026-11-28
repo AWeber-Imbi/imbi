@@ -610,6 +610,10 @@ class ExternalMCPManager:
         # in _build_auth now cannot add a session task after the cancel.
         self._generation += 1
         self._servers.clear()
+        # Clear the settings before the wait too. Then _retry_failed
+        # cannot start a connect that this method does not cancel, and a
+        # newer read cannot match the old settings and skip its reload.
+        self._configs = {}
         for task in self._tasks:
             task.cancel()
         # Each session task logs its own failure; teardown errors here
@@ -690,6 +694,10 @@ class ExternalMCPManager:
             # the reload can get "not connected"; reconnect only the
             # changed servers if that is a problem.
             await self.aclose()
+            # A newer read started during the wait. It finds no settings,
+            # so it reloads with its own servers after this one.
+            if seq != self._sync_seq:
+                return
             await self._connect_all(servers)
             # reinitialize() can have replaced this manager meanwhile.
             if self._retired:
