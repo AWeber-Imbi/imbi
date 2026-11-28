@@ -44,7 +44,7 @@ import pydantic
 
 from imbi.common import graph, models, versioning
 from imbi.common.auth import encryption
-from imbi.common.llm import drivers, typesafe
+from imbi.common.llm import drivers, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.plugins import base
 from imbi.common.workflows import graph as wf
@@ -447,6 +447,9 @@ class Executors:
             )
         except typesafe.DecisionError as e:
             raise StepError(str(e), retry=True) from e
+        await spend.record_decision(
+            self.db, call.organization_id, model, result['usage']
+        )
         answer: dict[str, typing.Any] = result['answers'].get('decision', {})
         choice = answer.get('choice')
         if choice not in params.branches:

@@ -352,6 +352,10 @@ calendar month (UTC):
 - `ai_runtime.ai_model_calls.cost_usd`, for generative prompt runs, by
   `started_at`.
 - `tickets.budget_ledger.cost`, for agent usage reports, by `recorded_at`.
+- `ai_runtime.decision_spend.cost`, for TypeSafe decision calls (decision
+  prompt runs and Model decision steps), by `recorded_at`.
+  `imbi.common.llm.spend.record_decision` writes the row from the prices
+  of the AIModel at the time of the call.
 - `tickets.deleted_model_spend.cost`, by `recorded_at`. When a ticket is
   deleted, its ledger rows of the month that have a model are copied here,
   so a delete
@@ -360,7 +364,7 @@ calendar month (UTC):
 The first two tables have a nullable `ai_model_id` column, the AIModel node
 id. A row is counted only when it has a model id: rows from before the
 column, and usage that Imbi cannot match to a catalog model, are null and
-are not counted. A decision prompt run writes no row yet (#1060). A row with an unknown cost adds nothing. Because the AIModel node is
+are not counted. A row with an unknown cost adds nothing. Because the AIModel node is
 per organization, the spend and the cap are per organization per model.
 `imbi.common.llm.resolve.month_spend` does the sum. Both schemas are in the
 graph database, so every service that has the graph can read the spend.

@@ -81,8 +81,8 @@ RETURN o, tm, tp, om, op
 """
 
 #: The cost of each AI model in the calendar month (UTC), from the
-#: prompt runs (``ai_runtime``) and the agent usage reports
-#: (``tickets``). Both schemas are in the graph database; imbi-api
+#: prompt runs and decision calls (``ai_runtime``) and the agent usage
+#: reports (``tickets``). Both schemas are in the graph database; imbi-api
 #: creates them. A row with an unknown cost adds nothing.
 MONTH_SPEND_QUERY: typing.LiteralString = """
 WITH month AS (
@@ -95,6 +95,10 @@ SELECT ai_model_id, SUM(cost) FROM (
        AND started_at >= (SELECT start FROM month)
     UNION ALL
     SELECT ai_model_id, cost FROM tickets.budget_ledger
+     WHERE ai_model_id = ANY(%(ids)s)
+       AND recorded_at >= (SELECT start FROM month)
+    UNION ALL
+    SELECT ai_model_id, cost FROM ai_runtime.decision_spend
      WHERE ai_model_id = ANY(%(ids)s)
        AND recorded_at >= (SELECT start FROM month)
     UNION ALL
