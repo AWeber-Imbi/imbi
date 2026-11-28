@@ -385,6 +385,63 @@ class RouteTests(SecretRunnerTestCase):
         response = await self.materialize_route(created['handle'])
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_only_the_runner_gets_the_model_key(self) -> None:
+        """``secret://imbi/model`` needs no grant, so pin who can use it.
+
+        The agent API token, which the runner's Imbi tool relay uses for
+        the model, cannot use the route. The agent token, which
+        only the runner process holds, can ask only for a
+        ``model_inference`` resolution on a file descriptor. Only the
+        executor credential materializes it, and the executor gives
+        ``model_inference`` material to the runner only (``fetch``),
+        never to a command of the model (``run``).
+        """
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET ai_provider_id = %s WHERE id = %s',
+                ('prv-model', self.task['id']),
+            )
+        model_key = {
+            'reference': 'secret://imbi/model',
+            'purpose': 'model_inference',
+            'delivery': {'mode': 'file_descriptor', 'target': '3'},
+        }
+        overrides = self.test_app.dependency_overrides
+        del overrides[permissions.get_current_user]
+        del overrides[harness_auth.harness_caller]
+        _, grant = tokens.verify_agent_token(self.token)
+        api_token, _ = tokens.mint_agent_api_token(
+            self.account.slug,
+            grant,
+            organization_slug=self.org,
+            agent_id=self.agent_id,
+            task_id=self.task['id'],
+            lease_seconds=60,
+        )
+        response = await self.create(token=api_token, **model_key)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'agent_api_forbidden'
+        )
+        for change in (
+            {'purpose': 'github_write'},
+            {'delivery': {'mode': 'environment', 'target': 'KEY'}},
+        ):
+            with self.subTest(change=change):
+                response = await self.create(**(model_key | change))
+                self.assertEqual(response.status_code, 403, response.text)
+        created = await self.created(**model_key)
+        for credential in (self.token, api_token, self.runner['runner_token']):
+            response = await self.materialize_route(
+                created['handle'], credential, purpose='model_inference'
+            )
+            self.assertIn(response.status_code, (401, 403), response.text)
+        # The executor credential gets it (here: no such provider).
+        response = await self.materialize_route(
+            created['handle'], purpose='model_inference'
+        )
+        self.assertNotIn(response.status_code, (401, 403), response.text)
+
     async def test_executor_credential_cannot_manage_policy(self) -> None:
         overrides = self.test_app.dependency_overrides
         del overrides[permissions.get_current_user]

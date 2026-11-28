@@ -389,8 +389,8 @@ was not built: the overshoot is small for the call rates of today.
 
 ## Amendment: security fixes (2026-11-28)
 
-A security review found these gaps in the per-organization catalog. Each one
-is fixed.
+A security review reported five gaps in the per-organization catalog. Four
+were real and are fixed. One was not a gap.
 
 - **The key target needs `ai_model:credentials`.** A user with only
   `ai_model:update` could change the `base_url` or the `driver` of a provider
@@ -437,6 +437,14 @@ is fixed.
   resolves the host again, so DNS rebinding between the two lookups is not
   stopped. Agent runners are outside this check; the egress allowlist of
   the runner pod controls them.
+- **Checked, not a gap: the agent model key.** `secret://imbi/model` needs
+  no grant (ADR 0022 amendment). Only the runner gets its material: the
+  agent token that can ask for a resolution stays in the memory of the
+  runner process, the agent API token of the Imbi tool relay is refused on
+  the route, the broker gives the reference only for `model_inference` on a
+  file descriptor, only the executor credential materializes it, and the
+  executor gives `model_inference` material to the runner (`fetch`), never
+  to a command of the model (`run`). A regression test pins this.
 
 ## References
 
