@@ -206,7 +206,7 @@ def auth_kind(
     driver: str,
     has_credentials: bool,
     workload_identity: bool,
-    platform_credentials: bool = False,
+    platform_credentials: bool,
 ) -> AuthKind:
     """Derive how a provider authenticates.
 
@@ -387,63 +387,60 @@ async def _assert_driver_serves_models(
             )
 
 
-#: The provider fields that control where the key goes.
-_KEY_TARGET_FIELDS: tuple[str, ...] = (
+#: The provider fields that control where the key goes, or with which
+#: credentials. A change of one needs ``ai_model:credentials``, and of
+#: ``use_platform_credentials`` a platform administrator.
+_GUARDED_FIELDS: tuple[str, ...] = (
     'allow_insecure_http',
     'base_url',
     'driver',
+    'use_platform_credentials',
 )
-#: The values of a new provider that send no key to a new place.
+#: The values a new provider is compared with (not ``driver``: a new
+#: provider sends no stored key anywhere yet).
 _NEW_PROVIDER: dict[str, typing.Any] = {
     'allow_insecure_http': False,
     'base_url': None,
+    'use_platform_credentials': False,
 }
 
 
-def _check_key_target(
+def _check_guarded(
     auth: permissions.AuthContext,
-    before: dict[str, typing.Any],
-    after: models.AIProvider,
+    existing: models.AIProvider | None,
+    node: models.AIProvider,
 ) -> None:
-    """Refuse a change of a field of :data:`_KEY_TARGET_FIELDS` without
-    ``ai_model:credentials``: each one controls where the key goes.
+    """Refuse a change of a field of :data:`_GUARDED_FIELDS` that the
+    caller may not make. ``existing`` is ``None`` for a create.
 
-    ``before`` holds the values to compare. A field that it does not
-    hold is not compared.
+    ``use_platform_credentials`` lets the provider use the AWS
+    credentials of the Imbi process. Those belong to the installation,
+    so an organization role, even an administrator role, does not give
+    the right: ``is_admin`` of the user does, which only the
+    installation operator sets.
     """
-    changed = [
-        field
-        for field in _KEY_TARGET_FIELDS
-        if field in before and before[field] != getattr(after, field)
-    ]
-    if changed and not (
-        auth.is_admin or 'ai_model:credentials' in auth.permissions
+    before = (
+        _NEW_PROVIDER
+        if existing is None
+        else {field: getattr(existing, field) for field in _GUARDED_FIELDS}
+    )
+    changed = [f for f in before if before[f] != getattr(node, f)]
+    platform = 'use_platform_credentials' in changed
+    if (
+        auth.is_admin
+        or not changed
+        or (not platform and 'ai_model:credentials' in auth.permissions)
     ):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Permission ai_model:credentials is required to change '
-            + ', '.join(changed),
-        )
-
-
-def _check_platform_credentials(
-    auth: permissions.AuthContext, before: bool, after: bool
-) -> None:
-    """Refuse a change of ``use_platform_credentials`` by a caller that is
-    not a platform administrator.
-
-    The flag lets the provider use the AWS credentials of the Imbi
-    process. Those belong to the installation, so an organization
-    role, even an administrator role, does not give the right:
-    ``is_admin`` of the user does, which only the installation
-    operator sets.
-    """
-    if before != after and not auth.is_admin:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a platform administrator can change '
-            'use_platform_credentials',
-        )
+        return
+    raise fastapi.HTTPException(
+        status_code=403,
+        detail=f'Changing {", ".join(changed)} needs '
+        + (
+            'a platform administrator'
+            if platform
+            else 'the permission ai_model:credentials'
+        ),
+    )
 
 
 def _build(payload: dict[str, typing.Any]) -> models.AIProvider:
@@ -560,8 +557,7 @@ async def create_ai_provider(
     )
     payload['org_id'] = org_id
     node = _build(payload)
-    _check_key_target(auth, _NEW_PROVIDER, node)
-    _check_platform_credentials(auth, False, node.use_platform_credentials)
+    _check_guarded(auth, None, node)
     if data.api_key:
         node.credentials_encrypted = encrypt_config_value(data.api_key)
         node.credential_hint = credential_hint(data.api_key)
@@ -666,18 +662,11 @@ async def patch_ai_provider(
             'org_id': org_id,
         }
     )
-    _check_key_target(
-        auth,
-        {field: getattr(existing, field) for field in _KEY_TARGET_FIELDS},
-        node,
-    )
-    _check_platform_credentials(
-        auth,
-        existing.use_platform_credentials,
-        node.use_platform_credentials,
-    )
+    _check_guarded(auth, existing, node)
     node.id = existing.id
     node.created_at = existing.created_at
+    # persist() writes only while the stored one is still this one.
+    node.updated_at = existing.updated_at
     node.credentials_encrypted = existing.credentials_encrypted
     node.credential_hint = existing.credential_hint
     node.credential_updated_at = existing.credential_updated_at
@@ -699,8 +688,8 @@ async def patch_ai_provider(
         await _assert_slug_free(db, org_id, node.slug, exclude_id=id)
     if node.driver != existing.driver:
         await _assert_driver_serves_models(db, id, node.driver)
+    node = await persist(db, node)
     counts = await model_counts(db, org_id)
-    node = await persist(db, node, read=existing)
     return to_response(node, *counts.get(id, (0, 0)))
 
 
@@ -800,11 +789,9 @@ async def set_ai_provider_credentials(
     node.credential_hint = credential_hint(data.api_key)
     node.credential_updated_at = datetime.datetime.now(datetime.UTC)
     LOGGER.info('Replaced credentials for AI provider %s', id)
+    node = await persist(db, node)
     counts = await model_counts(db, org_id)
-    return to_response(
-        await persist(db, node, read=node),
-        *counts.get(id, (0, 0)),
-    )
+    return to_response(node, *counts.get(id, (0, 0)))
 
 
 @ai_providers_router.delete(
@@ -840,11 +827,9 @@ async def delete_ai_provider_credentials(
     node.credential_hint = None
     node.credential_updated_at = None
     LOGGER.info('Removed credentials for AI provider %s', id)
+    node = await persist(db, node)
     counts = await model_counts(db, org_id)
-    return to_response(
-        await persist(db, node, read=node),
-        *counts.get(id, (0, 0)),
-    )
+    return to_response(node, *counts.get(id, (0, 0)))
 
 
 @ai_providers_router.post('/{id}/discover', response_model=DiscoveryResponse)
@@ -1027,11 +1012,9 @@ async def set_ai_provider_workload_identity(
         id,
         org_id,
     )
+    node = await persist(db, node)
     counts = await model_counts(db, org_id)
-    return to_response(
-        await persist(db, node, read=node),
-        *counts.get(id, (0, 0)),
-    )
+    return to_response(node, *counts.get(id, (0, 0)))
 
 
 @ai_providers_router.delete(
@@ -1060,11 +1043,9 @@ async def delete_ai_provider_workload_identity(
     node.workload_identity = None
     tokens.CACHE.forget(id)
     LOGGER.info('Removed workload identity for AI provider %s', id)
+    node = await persist(db, node)
     counts = await model_counts(db, org_id)
-    return to_response(
-        await persist(db, node, read=node),
-        *counts.get(id, (0, 0)),
-    )
+    return to_response(node, *counts.get(id, (0, 0)))
 
 
 class ServiceTokenRequest(pydantic.BaseModel):
@@ -1239,22 +1220,22 @@ async def _configured_model_ids(db: graph.Graph, provider_id: str) -> set[str]:
 
 
 async def persist(
-    db: graph.Graph, node: models.AIProvider, *, read: models.AIProvider
+    db: graph.Graph, node: models.AIProvider
 ) -> models.AIProvider:
     """Write a mutated provider back, if no other write came first.
 
-    ``read`` is the provider as the caller read it. The write applies
-    only while the stored ``updated_at`` is the one of ``read``: each
-    write sets it. A write that a stale read authorized cannot then
-    put back a value (a key target field, or a flag) that another
-    caller changed after the read.
+    ``node.updated_at`` is the value that the caller read. The write
+    applies only while the stored ``updated_at`` is still that value:
+    each write sets it. A write that a stale read authorized cannot then
+    put back a value (a guarded field, or a flag) that another caller
+    changed after the read.
 
     Raises:
         409: Another write changed or deleted the provider after the
             read.
 
     """
-    was = read.model_dump(mode='json', include={'updated_at'})['updated_at']
+    was = node.model_dump(mode='json', include={'updated_at'})['updated_at']
     node.updated_at = datetime.datetime.now(datetime.UTC)
     props = node.model_dump(
         mode='json', exclude={'id', 'created_at', 'organization'}

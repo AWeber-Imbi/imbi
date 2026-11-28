@@ -188,10 +188,13 @@ async def call(
         return True
 
     async def with_credential(credential: Credential) -> generate.Result:
-        if credential == Credential() and provider.driver in (
-            'bedrock',
-            'vertex',
+        info = drivers.get_driver(provider.driver)
+        if (
+            credential == Credential()
+            and info is not None
+            and info.supports_iam
         ):
+            # No ambient credential: the call cannot authenticate.
             raise generate.GenerateError('provider_misconfigured')
         return await send(
             dataclasses.replace(

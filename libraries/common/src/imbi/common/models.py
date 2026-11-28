@@ -926,8 +926,9 @@ def validate_provider_base_url(value: str) -> str:
     used verbatim as the target of an outbound call carrying the org's
     stored credential.  Requiring ``http``/``https`` with a host and no
     embedded userinfo keeps the obviously-wrong shapes (``file:``,
-    ``https://key@host``) out of the graph.  Runtime SSRF controls are
-    the consumer's job.
+    ``https://key@host``) out of the graph.  The runtime SSRF check is
+    :func:`imbi.common.llm.drivers.check_endpoint`, which each outbound
+    provider call runs.
     """
     parsed = urllib.parse.urlsplit(value.strip())
     if parsed.scheme.lower() not in ('http', 'https'):
