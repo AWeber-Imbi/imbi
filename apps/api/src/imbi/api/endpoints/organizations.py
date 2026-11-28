@@ -921,6 +921,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('workflow_runtime', 'plugin_step_calls'),
     ('workflow_runtime', 'runs'),
     ('ai_runtime', 'ai_model_calls'),
+    ('ai_runtime', 'decision_spend'),
     ('secrets', 'grants'),
     ('secrets', 'resolutions'),
 )

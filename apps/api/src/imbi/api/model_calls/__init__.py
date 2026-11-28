@@ -181,7 +181,8 @@ class ModelCallStore:
 
     async def prune(self) -> int:
         """Delete the calls older than :data:`RETENTION`, except those
-        of an open workflow run; return the count."""
+        of an open workflow run, and the decision spend older than
+        :data:`RETENTION`; return the count."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 'DELETE FROM ai_runtime.ai_model_calls c'
@@ -191,7 +192,13 @@ class ModelCallStore:
                 ' AND NOT (r.status = ANY(%s)))',
                 (RETENTION, list(runtime.CLOSED)),
             )
-            return cur.rowcount
+            deleted = cur.rowcount
+            cur = await conn.execute(
+                'DELETE FROM ai_runtime.decision_spend'
+                ' WHERE recorded_at < NOW() - %s::interval',
+                (RETENTION,),
+            )
+            return deleted + cur.rowcount
 
 
 _store: ModelCallStore | None = None

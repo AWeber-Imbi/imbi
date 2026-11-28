@@ -377,6 +377,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       is, and the operation logs it. No organization sees it.
     - imbi-api drops the indexes `component_status_idx` and
       `componentrelease_status_idx` at start.
+13. **Deploy imbi-api before imbi-workflows, imbi-assistant, and
+    imbi-slackbot.** imbi-api creates the table `ai_runtime.decision_spend`
+    at start. The spend cap check reads it. Until imbi-api creates it, a call to a model that has
+    a **Monthly spend cap** fails in the other services, and the cost of
+    a Model decision step is not recorded.
 
 ## 2.65.0
 

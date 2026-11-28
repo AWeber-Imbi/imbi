@@ -271,6 +271,11 @@ class DecisionRunTestCase(base.PromptTestBase):
         )
         self.decide = decide.start()
         self.addCleanup(decide.stop)
+        record = mock.patch.object(
+            prompts.spend, 'record_decision', mock.AsyncMock()
+        )
+        self.record = record.start()
+        self.addCleanup(record.stop)
         member = mock.patch.object(
             prompts.organizations,
             'check_member',
@@ -318,6 +323,11 @@ class DecisionRunTestCase(base.PromptTestBase):
             },
         )
         self.assertNotIn('ts-key', response.text)
+        # The cost counts against the spend cap of the model.
+        _db, org_id, model, usage = self.record.await_args.args
+        self.assertEqual(org_id, 'org-1')
+        self.assertEqual(model.model_id, 'jev-latest')
+        self.assertEqual(usage, ANSWERS['usage'])
 
     def test_runs_an_unsaved_draft(self) -> None:
         self.route_run()

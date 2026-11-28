@@ -44,7 +44,7 @@ import pydantic
 
 from imbi.common import graph, models, versioning
 from imbi.common.auth import encryption
-from imbi.common.llm import drivers, typesafe
+from imbi.common.llm import drivers, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.plugins import base
 from imbi.common.workflows import graph as wf
@@ -77,6 +77,22 @@ _REF = re.compile(r'^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$')
 
 _DURATION = re.compile(rf'^{wait.DURATION}$')
 _UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
+
+#: The decision spend writes that run apart from their step. The set
+#: keeps a reference to each task until it completes.
+_spend_writes: set[asyncio.Task[None]] = set()
+
+
+async def drain_spend_writes(limit: float | None = None) -> None:
+    """Wait for the pending decision spend writes to complete.
+
+    Shutdown calls this before it closes the database, so that a paid
+    decision keeps its ledger row. ``limit`` is the maximum wait in
+    seconds.
+    """
+    if _spend_writes:
+        await asyncio.wait(set(_spend_writes), timeout=limit)
+
 
 #: Statuses of a deployment run that end it, and the port they take.
 _DEPLOYMENT_PORTS = {'success': 0, 'failure': 1, 'cancelled': 1}
@@ -447,6 +463,16 @@ class Executors:
             )
         except typesafe.DecisionError as e:
             raise StepError(str(e), retry=True) from e
+        # The write runs in its own task. If the step timeout expires
+        # during the write, the paid decision is kept and the step does
+        # not retry the decision call.
+        task = asyncio.create_task(
+            spend.record_decision(
+                self.db, call.organization_id, model, result['usage']
+            )
+        )
+        _spend_writes.add(task)
+        task.add_done_callback(_spend_writes.discard)
         answer: dict[str, typing.Any] = result['answers'].get('decision', {})
         choice = answer.get('choice')
         if choice not in params.branches:

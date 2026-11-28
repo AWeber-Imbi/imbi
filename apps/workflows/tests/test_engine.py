@@ -9,6 +9,7 @@ import asyncio
 import collections
 import dataclasses
 import datetime
+import decimal
 import json
 import typing
 import unittest
@@ -28,6 +29,7 @@ from imbi.api.endpoints import workflow_runs
 from imbi.api.workflows import sweeper
 from imbi.common import graph, iggy, sentry
 from imbi.common.auth import encryption
+from imbi.common.llm import resolve as llm_resolve
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import history, registry, script_runner, step_type
 from imbi.common.workflows.registry import search_logs
@@ -285,7 +287,9 @@ def _edge(source: str, target: str, port: int = 0) -> dict[str, typing.Any]:
     return {'source': source, 'port': port, 'target': target}
 
 
-def _decision(response: str) -> dict[str, typing.Any]:
+def _decision(
+    response: str, usage: dict[str, typing.Any] | None = None
+) -> dict[str, typing.Any]:
     return {
         'model': 'jev',
         'answers': {
@@ -295,7 +299,7 @@ def _decision(response: str) -> dict[str, typing.Any]:
                 'probabilities': {response: 0.9},
             }
         },
-        'usage': {},
+        'usage': usage or {},
     }
 
 
@@ -1666,7 +1670,9 @@ class BranchTestCase(EngineTestCase):
 
 
 class ModelDecisionTestCase(EngineTestCase):
-    async def _decide(self) -> dict[str, typing.Any]:
+    async def _decide(
+        self, usage: dict[str, typing.Any] | None = None
+    ) -> dict[str, typing.Any]:
         workflow_id = await self._workflow(
             [
                 _node('start', 'manual'),
@@ -1685,7 +1691,7 @@ class ModelDecisionTestCase(EngineTestCase):
         run_id = await self._start(workflow_id)
         with mock.patch(
             'imbi.common.llm.typesafe.decide',
-            mock.AsyncMock(return_value=_decision('a')),
+            mock.AsyncMock(return_value=_decision('a', usage)),
         ):
             return await self._drive(run_id)
 
@@ -1737,6 +1743,38 @@ class ModelDecisionTestCase(EngineTestCase):
         self.assertEqual(run['status'], 'failed', run)
         self.assertEqual(run['steps']['decide']['error'], 'model_unavailable')
         self.assertIn("'error': 'spend_cap'", '\n'.join(logs.output))
+
+    async def test_decision_spend_counts_against_the_cap(self) -> None:
+        await tickets.initialize()
+        await model_calls.initialize()
+        self.addAsyncCleanup(self._delete_decision_spend)
+        await self.graph.execute(
+            """
+            MATCH (m:AIModel {{id: {model}}})
+            SET m.monthly_spend_cap = '0.00002',
+                m.input_cost_per_million = '1',
+                m.output_cost_per_million = '2'
+            """,
+            {'model': self.model},
+        )
+        # 10 * 1 / 1M + 5 * 2 / 1M = 0.00002 USD: the cap.
+        usage = {'input_tokens': 10, 'output_tokens': 5}
+        run = await self._decide(usage)
+        self.assertEqual(run['status'], 'succeeded', run)
+        await executors.drain_spend_writes()
+        async with self.graph.pool.connection() as conn:
+            spend = await llm_resolve.month_spend(conn, [self.model])
+        self.assertEqual(spend, {self.model: decimal.Decimal('0.00002')})
+        with self.assertLogs('imbi.workflows.engine', 'WARNING'):
+            run = await self._decide(usage)
+        self.assertEqual(run['steps']['decide']['error'], 'model_unavailable')
+
+    async def _delete_decision_spend(self) -> None:
+        async with self.graph.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM ai_runtime.decision_spend WHERE ai_model_id = %s',
+                (self.model,),
+            )
 
 
 class ConditionTestCase(EngineTestCase):

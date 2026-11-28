@@ -43,6 +43,7 @@ from imbi.common.labels import (
     normalize_labels as normalize_labels,
 )
 from imbi.common.llm import resolve as llm_resolve
+from imbi.common.llm import spend
 from imbi.common.workflows.registry import agent as agent_step
 
 type Pool = psycopg_pool.AsyncConnectionPool[
@@ -788,56 +789,6 @@ class Usage:
     session_id: uuid.UUID | None
     message_id: str | None = None
     cache_write_1h_tokens: int | None = None
-
-
-#: Each token count of a usage report, and the price column for it.
-_TOKEN_PRICES: tuple[tuple[str, str], ...] = (
-    ('tokens_in', 'input_cost_per_million'),
-    ('tokens_out', 'output_cost_per_million'),
-    ('cache_read_tokens', 'cache_read_cost_per_million'),
-    ('cache_write_tokens', 'cache_write_cost_per_million'),
-    ('cache_write_1h_tokens', 'cache_write_1h_cost_per_million'),
-)
-
-#: The scale of the NUMERIC(14, 6) cost columns.
-_COST_SCALE = decimal.Decimal('0.000001')
-
-
-def usage_cost(
-    counts: dict[str, int | None],
-    prices: dict[str, decimal.Decimal | None] | None,
-) -> decimal.Decimal | None:
-    """Return the USD cost of a usage report, or ``None`` when unknown.
-
-    The cost is unknown when no count was measured, when the model is not
-    in the catalog (``prices`` is ``None``), or when a count above zero
-    has no price. Unknown is never recorded as zero (N2). The
-    ``cache_write_1h_tokens`` part of ``cache_write_tokens`` uses the
-    1-hour write price; the remainder uses the 5-minute write price.
-    When the model has no 1-hour price, all writes use the 5-minute
-    price, so the cost still counts against the budget.
-    """
-    if prices is None or all(count is None for count in counts.values()):
-        return None
-    long_writes = counts['cache_write_1h_tokens'] or 0
-    if prices['cache_write_1h_cost_per_million'] is None:
-        long_writes = 0
-    counts = {
-        **counts,
-        'cache_write_tokens': (counts['cache_write_tokens'] or 0)
-        - long_writes,
-        'cache_write_1h_tokens': long_writes,
-    }
-    total = decimal.Decimal(0)
-    for count_column, price_column in _TOKEN_PRICES:
-        count = counts[count_column]
-        if not count:
-            continue
-        price = prices[price_column]
-        if price is None:
-            return None
-        total += count * price / 1_000_000
-    return total.quantize(_COST_SCALE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3327,9 +3278,9 @@ class TicketStore:
                     )
                 counts: dict[str, int | None] = {
                     count_column: getattr(usage, count_column)
-                    for count_column, _price_column in _TOKEN_PRICES
+                    for count_column, _price_column in spend.TOKEN_PRICES
                 }
-                cost = usage_cost(counts, prices)
+                cost = spend.usage_cost(counts, prices)
                 row = await _fetch_one(
                     write.conn,
                     'INSERT INTO tickets.budget_ledger (id, ticket_id,'
@@ -3350,7 +3301,7 @@ class TicketStore:
                         *counts.values(),
                         *(
                             None if prices is None else prices[price_column]
-                            for _count_column, price_column in _TOKEN_PRICES
+                            for _count, price_column in spend.TOKEN_PRICES
                         ),
                         cost,
                         ai_model_id,

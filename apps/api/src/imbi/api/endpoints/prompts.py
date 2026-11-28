@@ -39,13 +39,12 @@ from imbi.api.endpoints._helpers import (
 )
 from imbi.api.graph_sql import escape_prop, props_template, set_clause
 from imbi.api.llm import generate as model_generate
-from imbi.api.tickets import store as task_store
 from imbi.common import graph, models, relational
 from imbi.common import patch as json_patch
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.auth.encryption import decrypt_config_value
 from imbi.common.graph import cypher as graph_cypher
-from imbi.common.llm import drivers, generate, typesafe
+from imbi.common.llm import drivers, generate, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import namespaces, rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -1724,6 +1723,7 @@ async def run_prompt(
         )
     except typesafe.DecisionError as e:
         raise fastapi.HTTPException(status_code=502, detail=str(e)) from e
+    await spend.record_decision(db, org_id, model, result['usage'])
     LOGGER.info(
         'Ran decision prompt %s with %s for %s',
         ref,
@@ -1897,31 +1897,7 @@ async def _run_generative(
         await calls.finish(row['id'], 'failed', error=e.code)
         raise _call_error(e.code) from None
     usage = dict(answer.usage)
-    tokens_in = answer.usage['input_tokens']
-    tokens_out = answer.usage['output_tokens']
-    # The cost is unknown when a count is unknown, not a subtotal.
-    cost = (
-        None
-        if tokens_in is None or tokens_out is None
-        else task_store.usage_cost(
-            {
-                'tokens_in': tokens_in,
-                'tokens_out': tokens_out,
-                'cache_read_tokens': answer.usage.get('cache_read_tokens'),
-                'cache_write_tokens': None,
-                'cache_write_1h_tokens': None,
-            },
-            {
-                'input_cost_per_million': model.input_cost_per_million,
-                'output_cost_per_million': model.output_cost_per_million,
-                'cache_read_cost_per_million': (
-                    model.cache_read_cost_per_million
-                ),
-                'cache_write_cost_per_million': None,
-                'cache_write_1h_cost_per_million': None,
-            },
-        )
-    )
+    cost = spend.call_cost(model, usage)
     await calls.finish(
         row['id'],
         'succeeded',

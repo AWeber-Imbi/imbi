@@ -501,11 +501,9 @@ The API routes are `GET` and `PUT`
 ## Spend cap
 
 The spend of a model is the cost of its calls in the current calendar month
-(UTC). Imbi adds the cost of each generative prompt run and of each agent
-usage report of the model. A call with an unknown cost adds nothing. The
-cost of a decision prompt run is not recorded yet, so it does not add to
-the spend
-([#1060](https://github.com/AWeber-Imbi/imbi/issues/1060)). The AI Models page
+(UTC). Imbi adds the cost of each generative prompt run, each decision prompt
+run, each Model decision step, and each agent usage report of the model.
+A call with an unknown cost adds nothing. The AI Models page
 shows the spend and the cap on each model row. The text is red when the spend
 is at or over the cap.
 

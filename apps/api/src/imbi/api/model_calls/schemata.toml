@@ -67,3 +67,33 @@ columns = ["started_at"]
 [[tables.indexes]]
 name = "ai_model_calls_ai_model_idx"
 columns = ["ai_model_id", "started_at"]
+
+# The cost of each TypeSafe decision call: a decision prompt run or a
+# Model decision step. The monthly spend cap of a model counts these
+# rows (imbi.common.llm.resolve.MONTH_SPEND_QUERY). imbi-api and
+# imbi-workflows write them (imbi.common.llm.spend.record_decision).
+# `cost` is NULL when a token count or a price is unknown. The
+# `ai-model-calls-prune` maintenance operation deletes rows older than
+# 90 days.
+[[tables]]
+name = "decision_spend"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+ai_model_id = "TEXT NOT NULL"
+cost = "NUMERIC(14, 6)"
+recorded_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+# The month-to-date spend of a model (its spend cap).
+[[tables.indexes]]
+name = "decision_spend_ai_model_idx"
+columns = ["ai_model_id", "recorded_at"]
+
+# The prune.
+[[tables.indexes]]
+name = "decision_spend_recorded_idx"
+columns = ["recorded_at"]
