@@ -291,7 +291,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 server.refresh(key.value)
                 if (new := server.key()).value != key.value:
                     upstream.close()
-                    upstream, response = self._send(target, body, headers, new)
+                    try:
+                        upstream, response = self._send(
+                            target, body, headers, new
+                        )
+                    except addresses.UnsafeEndpoint:
+                        # The retry resolves again; the same rule applies.
+                        self._refuse(502)
+                        return
             self.send_response(response.status)
             hop = _HOP | _nominated(
                 response.headers.get_all('Connection') or []

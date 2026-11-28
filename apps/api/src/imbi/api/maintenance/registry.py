@@ -383,8 +383,11 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 '(one made before the catalog was per organization) to '
                 'every organization, then delete it. Only the copies in '
                 'the organization that IMBI_AI_CATALOG_OWNER_ORG names '
-                '(or the only organization) keep the stored keys; it '
-                'fails without one. Until it runs, the AI features see an '
+                '(or the only organization) keep the stored keys. It '
+                'fails when there is more than one organization and '
+                'IMBI_AI_CATALOG_OWNER_ORG is not set, or when no '
+                'organization has that slug. With no organization, it '
+                'does nothing. Until it runs, the AI features see an '
                 'empty catalog. Run it one time right after the upgrade. '
                 'Safe to re-run.'
             ),

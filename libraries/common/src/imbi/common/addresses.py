@@ -31,8 +31,9 @@ def checked(
     ``getaddrinfo(host, ...)``), after the check of each one.
 
     An address that is private, loopback, link-local (cloud metadata),
-    unique-local, multicast, or not global for another reason, or that
-    is in an IPv6 prefix that carries an IPv4 address, is refused.
+    unique-local, site-local, multicast, or not global for another
+    reason, or that is in an IPv6 prefix that carries an IPv4 address,
+    is refused.
 
     Raises:
         UnsafeEndpoint: An address is refused.
@@ -50,7 +51,15 @@ def checked(
                 )
             if address.ipv4_mapped:
                 address = address.ipv4_mapped
-        if not address.is_global or address.is_multicast:
+        if (
+            not address.is_global
+            or address.is_multicast
+            # fec0::/10 is global for ipaddress, but it is private.
+            or (
+                isinstance(address, ipaddress.IPv6Address)
+                and address.is_site_local
+            )
+        ):
             raise UnsafeEndpoint(
                 f'{host} is not a public address. Set '
                 'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true to call private '

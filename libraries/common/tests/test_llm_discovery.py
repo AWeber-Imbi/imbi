@@ -36,6 +36,7 @@ class CheckEndpointTestCase(unittest.IsolatedAsyncioTestCase):
             '[::1]',
             '[fe80::1]',
             '[fd00:ec2::254]',
+            '[fec0::1]',
             '[::ffff:127.0.0.1]',
             # NAT64, 6to4, and Teredo, also with a public IPv4 inside.
             '[64:ff9b::808:808]',

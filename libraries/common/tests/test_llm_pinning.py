@@ -3,8 +3,10 @@
 import asyncio
 import datetime
 import pathlib
+import socket
 import ssl
 import tempfile
+import time
 import typing
 import unittest
 from unittest import mock
@@ -80,6 +82,30 @@ class PinningTestCase(unittest.IsolatedAsyncioTestCase):
             await drivers.check_endpoint(f'https://{HOST}/v1')
             with self.assertRaises(drivers.UnsafeEndpoint):
                 await self.get()
+        self.assertEqual(self.connected, [])
+
+    async def test_a_temporary_dns_failure_can_be_tried_again(self) -> None:
+        """EAI_AGAIN is a connection error (retryable), not a refusal."""
+        error = socket.gaierror(socket.EAI_AGAIN, 'try again')
+        with (
+            mock.patch('socket.getaddrinfo', side_effect=error),
+            self.assertRaisesRegex(httpx.ConnectError, 'Cannot resolve'),
+        ):
+            await self.get()
+        self.assertEqual(self.connected, [])
+
+    async def test_the_lookup_has_the_connect_timeout(self) -> None:
+        def slow(*_: object, **__: object) -> list[typing.Any]:
+            time.sleep(1)
+            return [(2, 1, 6, '', ('8.8.8.8', 0))]
+
+        url = f'https://{HOST}/v1/models'
+        with mock.patch('socket.getaddrinfo', slow):
+            async with drivers.http_client(
+                url=url, timeout=httpx.Timeout(5, connect=0.05)
+            ) as client:
+                with self.assertRaises(httpx.ConnectTimeout):
+                    await client.get(url)
         self.assertEqual(self.connected, [])
 
 
@@ -219,7 +245,12 @@ class VendorHostTestCase(unittest.TestCase):
 
     def test_a_vendor_client_uses_the_environment_proxy(self) -> None:
         with mock.patch.dict(
-            'os.environ', {'HTTPS_PROXY': 'http://proxy.example:3128'}
+            'os.environ',
+            {
+                'HTTPS_PROXY': 'http://proxy.example:3128',
+                'NO_PROXY': '',
+                'no_proxy': '',
+            },
         ):
             client = drivers.http_client(url='https://api.anthropic.com')
         self.assertTrue(client._mounts)  # pyright: ignore[reportPrivateUsage]

@@ -204,19 +204,34 @@ def allow_private() -> bool:
     return os.environ.get(ALLOW_PRIVATE_ENV, '').lower() == 'true'
 
 
-async def checked_addresses(host: str) -> list[str]:
+async def checked_addresses(
+    host: str,
+    timeout: float | None = None,  # noqa: ASYNC109 - the connect timeout
+) -> list[str]:
     """Resolve ``host`` one time and return its addresses, after the
     SSRF check of each one (:func:`imbi.common.addresses.checked`).
 
     Raises:
         UnsafeEndpoint: An address is refused, or the host does not
             resolve.
+        TimeoutError: The lookup took longer than ``timeout``.
+        socket.gaierror: A temporary DNS failure (``EAI_AGAIN``). A
+            later try can pass.
 
     """
     try:
-        found = await asyncio.get_running_loop().getaddrinfo(
-            host, None, type=socket.SOCK_STREAM
+        found = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(
+                host, None, type=socket.SOCK_STREAM
+            ),
+            timeout,
         )
+    except TimeoutError:
+        raise
+    except socket.gaierror as exc:
+        if exc.errno == socket.EAI_AGAIN:
+            raise
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None
     except OSError:
         raise UnsafeEndpoint(f'Cannot resolve {host}') from None
     return addresses.checked(host, found)
@@ -242,7 +257,19 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: abc.Iterable[typing.Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        targets = [host] if allow_private() else await checked_addresses(host)
+        targets = [host]
+        if not allow_private():
+            # A refused address is UnsafeEndpoint: never a retry.
+            try:
+                targets = await checked_addresses(host, timeout)
+            except TimeoutError:
+                raise httpcore.ConnectTimeout(
+                    f'Cannot resolve {host} in time'
+                ) from None
+            except OSError as exc:
+                raise httpcore.ConnectError(
+                    f'Cannot resolve {host} now: {exc}'
+                ) from None
         error: Exception | None = None
         for address in targets:
             try:
@@ -351,4 +378,8 @@ async def check_endpoint(base_url: str | None) -> None:
     host = urllib.parse.urlsplit(base_url).hostname
     if not host:
         raise UnsafeEndpoint('The base URL has no host')
-    await checked_addresses(host)
+    try:
+        await checked_addresses(host)
+    except OSError:
+        # A temporary DNS failure: refused now, as before.
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None

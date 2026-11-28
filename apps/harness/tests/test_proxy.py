@@ -19,7 +19,7 @@ import urllib.request
 
 import claude_agent_sdk as sdk
 
-from imbi.harness import proxy
+from imbi.harness import addresses, proxy
 
 REAL = proxy.Credential('real-key')
 
@@ -510,6 +510,35 @@ class MeterTestCase(unittest.TestCase):
             ['Bearer old-token', 'Bearer new-token'],
         )
         self.assertEqual(len(self.metered), 1)
+
+    def test_a_refused_address_on_the_401_retry_is_a_502(self) -> None:
+        """The retry resolves the host again. A refused address then
+        gets the same 502 as on the first call."""
+        expires = datetime.datetime.now(datetime.UTC)
+        current = [proxy.Credential('old-token', expires, bearer=True)]
+
+        def refresh(_token: str) -> None:
+            current[0] = proxy.Credential('new-token', expires, bearer=True)
+
+        pins: list[Exception | None] = [
+            None,
+            addresses.UnsafeEndpoint('test: refused'),
+        ]
+
+        def pin(*_: object) -> None:
+            if (error := pins.pop(0)) is not None:
+                raise error
+
+        url = self.start(
+            key=lambda: current[0], refresh=refresh, allow_private=False
+        )
+        with unittest.mock.patch('imbi.harness.proxy._pin', pin):
+            status, _ = self.post(url, {'model': 'm'})
+        self.assertEqual(status, 502)
+        self.assertEqual(
+            [h['authorization'] for h in _Model.calls], ['Bearer old-token']
+        )
+        self.assertEqual(self.metered, [])
 
     def test_401_with_no_new_token_goes_to_the_client(self) -> None:
         token = proxy.Credential(
