@@ -300,9 +300,32 @@ FROM (
 GROUP BY org_slug, document_id, session_id
 """
 
+# A reader's own final flush finalizes only its own sessions: the
+# session IDs come from the request body (#1044).
+_SCOPED_SESSION_AGGREGATE_SQL = _SESSION_AGGREGATE_SQL.replace(
+    'WHERE session_id IN {session_ids:Array(String)}',
+    'WHERE session_id IN {session_ids:Array(String)}'
+    ' AND org_slug = {org_slug:String}'
+    ' AND document_id = {document_id:String}'
+    ' AND principal = {principal:String}',
+)
 
-async def finalize_sessions(session_ids: list[str]) -> int:
+
+class SessionScope(typing.NamedTuple):
+    """The organization, document, and reader of the sessions."""
+
+    org_slug: str
+    document_id: str
+    principal: str
+
+
+async def finalize_sessions(
+    session_ids: list[str], scope: SessionScope | None = None
+) -> int:
     """Write a finalized row for each of ``session_ids``.
+
+    With ``scope``, only the sessions of that organization, document,
+    and reader. The reaper passes none.
 
     Returns the number of sessions written. Idempotent: the sessions
     table dedups on ``session_id``, so the client's own final flush and
@@ -311,10 +334,12 @@ async def finalize_sessions(session_ids: list[str]) -> int:
     """
     if not session_ids:
         return 0
+    sql, params = _SESSION_AGGREGATE_SQL, {'session_ids': session_ids}
+    if scope is not None:
+        sql = _SCOPED_SESSION_AGGREGATE_SQL
+        params |= scope._asdict()
     try:
-        aggregates = await clickhouse.query(
-            _SESSION_AGGREGATE_SQL, {'session_ids': session_ids}
-        )
+        aggregates = await clickhouse.query(sql, params)
     except Exception:
         LOGGER.exception('failed to aggregate %d session(s)', len(session_ids))
         return 0
