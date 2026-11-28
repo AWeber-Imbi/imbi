@@ -23,6 +23,7 @@ def _make_server(**overrides: object) -> common_models.MCPServer:
         'url': 'https://mcp.example.com/mcp',
     }
     data.update(overrides)
+    data.setdefault('id', data['slug'])
     return common_models.MCPServer(**data)
 
 
@@ -806,6 +807,9 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
             manager._tool_routes[name] = (slug, 't')
             manager._tools.append({'name': name})
             manager._sessions[slug] = mock.AsyncMock()
+        manager._configs = external_mcp._configs(
+            list(manager._servers.values())
+        )
         return manager
 
     async def test_disabled_server_is_hidden_and_refused(self) -> None:
@@ -843,17 +847,67 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
             await manager.sync_enabled(mock.AsyncMock())
         self.assertEqual(['mcp_on_t', 'mcp_off_t'], manager.get_tool_names())
 
-    async def test_changed_tls_check_stops_the_server(self) -> None:
-        """The open session keeps its old TLS check, so it must stop."""
-        manager = self._manager()
-        manager._servers['off'] = _make_server(slug='off', verify_ssl=False)
-        with mock.patch.object(
-            external_mcp,
-            'get_enabled_mcp_servers',
-            return_value=[_make_server(slug='on'), _make_server(slug='off')],
+    async def _sync_with_reload(
+        self,
+        manager: external_mcp.ExternalMCPManager,
+        servers: list[common_models.MCPServer],
+    ) -> mock.AsyncMock:
+        with (
+            mock.patch.object(
+                external_mcp, 'get_enabled_mcp_servers', return_value=servers
+            ),
+            mock.patch.object(manager, '_connect_server') as connect,
         ):
             await manager.sync_enabled(mock.AsyncMock())
-        self.assertEqual(['mcp_on_t'], manager.get_tool_names())
+        return connect
+
+    async def test_changed_settings_connect_again(self) -> None:
+        """A reconnect must not use the old settings or credentials."""
+        manager = self._manager()
+        old_session = manager._sessions['off']
+        changed = _make_server(slug='off', static_value_encrypted='new')
+        servers = [_make_server(slug='on'), changed]
+        connect = await self._sync_with_reload(manager, servers)
+        self.assertEqual(
+            [mock.call(s) for s in servers], connect.await_args_list
+        )
+        self.assertNotIn(old_session, manager._sessions.values())
+        self.assertEqual(external_mcp._configs(servers), manager._configs)
+
+    async def test_added_server_connects(self) -> None:
+        manager = self._manager()
+        servers = [
+            _make_server(slug='on'),
+            _make_server(slug='off'),
+            _make_server(slug='new'),
+        ]
+        connect = await self._sync_with_reload(manager, servers)
+        self.assertEqual(3, connect.await_count)
+
+    async def test_health_change_does_not_connect_again(self) -> None:
+        manager = self._manager()
+        servers = [
+            _make_server(slug='on', status='degraded', last_error='x'),
+            _make_server(slug='off'),
+        ]
+        connect = await self._sync_with_reload(manager, servers)
+        connect.assert_not_awaited()
+        self.assertEqual(['mcp_on_t', 'mcp_off_t'], manager.get_tool_names())
+
+    async def test_replaced_manager_does_not_reload(self) -> None:
+        manager = self._manager()
+        manager._retired = True
+        connect = await self._sync_with_reload(
+            manager, [_make_server(slug='new')]
+        )
+        connect.assert_not_awaited()
+
+    async def test_older_read_does_not_reload(self) -> None:
+        manager = self._manager()
+        manager._sync_seq = 5
+        with mock.patch.object(manager, '_connect_server') as connect:
+            await manager._reload_if_changed([_make_server(slug='x')], 4)
+        connect.assert_not_awaited()
 
     async def test_no_graph_disables_all(self) -> None:
         manager = self._manager()

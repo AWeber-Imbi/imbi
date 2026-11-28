@@ -200,8 +200,8 @@ assistant. See
 [Assistant and MCP Servers](../admin/assistant-and-mcp-servers.md). These
 calls use the credentials of the server, not your token. The bot uses only
 the servers of the workspace's organization, and connects to them at the
-first message. A server that you disable stops at the next message.
-After you add a server or change its settings, restart imbi-slackbot.
+first message. A change to the servers applies at the next message: a
+disabled server stops, and a new or changed server connects again.
 
 The bot also has Slack tools from
 [slackwright](https://github.com/gmr/slackwright). They work only in the

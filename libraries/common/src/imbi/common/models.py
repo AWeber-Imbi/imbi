@@ -809,7 +809,8 @@ class MCPServer(Node):
     oauth_scope: str | None = None
     # Runtime health, written by the connection-test endpoint and by the
     # assistant when a tool call against this server fails. ``unknown``
-    # means it has never been tested or reported on.
+    # means it has never been tested or reported on. Add a new health
+    # field to ``external_mcp._RUNTIME_FIELDS`` too.
     status: typing.Literal['unknown', 'healthy', 'degraded', 'unreachable'] = (
         'unknown'
     )
