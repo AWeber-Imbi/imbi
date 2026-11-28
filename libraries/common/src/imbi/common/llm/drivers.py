@@ -15,6 +15,7 @@ import socket
 import typing
 import urllib.parse
 
+import httpx
 import pydantic
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     'check_endpoint',
     'check_location',
     'get_driver',
+    'http_client',
     'resolve_base_url',
 ]
 
@@ -188,8 +190,24 @@ def check_location(
 ALLOW_PRIVATE_ENV = 'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS'
 
 
+#: IPv6 prefixes that carry an IPv4 address to a translator or a
+#: tunnel (NAT64, 6to4, Teredo). The IPv4 address inside can be
+#: private, so they are refused whatever it is.
+_TRANSLATED = tuple(
+    ipaddress.IPv6Network(prefix)
+    for prefix in ('64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '2001::/32')
+)
+
+
 class UnsafeEndpoint(ValueError):
     """Imbi does not call this base URL. The message is safe to show."""
+
+
+def http_client(**kwargs: typing.Any) -> httpx.AsyncClient:
+    """The HTTP client of a call to a provider. It follows no redirect:
+    a redirect could send the call to a host that
+    :func:`check_endpoint` did not check."""
+    return httpx.AsyncClient(follow_redirects=False, **kwargs)
 
 
 async def check_endpoint(base_url: str | None) -> None:
@@ -213,10 +231,12 @@ async def check_endpoint(base_url: str | None) -> None:
     host = urllib.parse.urlsplit(base_url).hostname
     if not host:
         raise UnsafeEndpoint('The base URL has no host')
-    # ponytail: checked at resolve time only. httpx resolves the host
-    # again, so a DNS answer that changes between the two lookups (DNS
-    # rebinding) can still reach a private address. Pin the checked
-    # address in the transport if that matters.
+    # ponytail: DNS rebinding gap. This checks the addresses at resolve
+    # time only, and httpx resolves the host again for the request, so
+    # a DNS answer that changes between the two lookups can still reach
+    # a private address. Upgrade path: an httpx transport that connects
+    # to the checked address (IP pinning) and keeps the host name for
+    # TLS and the Host header. The repository has none to reuse.
     try:
         found = await asyncio.get_running_loop().getaddrinfo(
             host, None, type=socket.SOCK_STREAM
@@ -225,8 +245,14 @@ async def check_endpoint(base_url: str | None) -> None:
         raise UnsafeEndpoint(f'Cannot resolve {host}') from None
     for *_, sockaddr in found:
         address = ipaddress.ip_address(str(sockaddr[0]).partition('%')[0])
-        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-            address = address.ipv4_mapped
+        if isinstance(address, ipaddress.IPv6Address):
+            if any(address in prefix for prefix in _TRANSLATED):
+                raise UnsafeEndpoint(
+                    f'{host} is an IPv6 address that carries an IPv4 '
+                    'address (NAT64, 6to4, or Teredo)'
+                )
+            if address.ipv4_mapped:
+                address = address.ipv4_mapped
         if not address.is_global or address.is_multicast:
             raise UnsafeEndpoint(
                 f'{host} is not a public address. Set {ALLOW_PRIVATE_ENV}='

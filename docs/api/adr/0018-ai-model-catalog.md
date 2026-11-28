@@ -433,12 +433,18 @@ were real and are fixed. One was not a gap.
   `discovery.list_models`, `typesafe.decide`). It resolves the host and
   refuses the call when an address is not global (private, loopback,
   link-local including cloud metadata, unique-local, shared, multicast;
-  IPv4 and IPv6, and IPv4-mapped IPv6) or the host does not resolve. A driver
+  IPv4 and IPv6, and IPv4-mapped IPv6), when it is in an IPv6 prefix that
+  carries an IPv4 address (NAT64 `64:ff9b::/96` and `64:ff9b:1::/48`, 6to4
+  `2002::/16`, Teredo `2001::/32`), or when the host does not resolve. No
+  provider call follows a redirect (`drivers.http_client`; the Anthropic
+  SDK client follows them by default), so a checked host cannot send the
+  call on to another host. A driver
   default URL is not checked. `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` turns
   the check off for an installation with an in-cluster gateway. No setting
   of this kind existed to reuse. The check is at resolve time only: httpx
   resolves the host again, so DNS rebinding between the two lookups is not
-  stopped. Agent runners are outside this check; the egress allowlist of
+  stopped. The fix is a transport that connects to the checked address (IP
+  pinning); the repository has none to reuse, so it is a follow-up. Agent runners are outside this check; the egress allowlist of
   the runner pod controls them.
 - **Checked, not a gap: the agent model key.** `secret://imbi/model` needs
   no grant (ADR 0022 amendment). Only the runner gets its material: the

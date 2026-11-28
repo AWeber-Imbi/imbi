@@ -67,7 +67,7 @@ async def decide(
     url = base_url.rstrip('/') + '/systemone'
     body = {'model': model, 'state': state, 'questions': questions}
     try:
-        async with httpx.AsyncClient(
+        async with drivers.http_client(
             timeout=TIMEOUT, transport=transport
         ) as client:
             async with client.stream(

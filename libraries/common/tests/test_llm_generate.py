@@ -295,6 +295,20 @@ class GenerateTestCase(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(ctx.exception.code, 'provider_misconfigured')
 
+    async def test_a_redirect_is_not_followed(self) -> None:
+        """A checked host cannot send the call on to a private address."""
+        for driver in ('anthropic', 'openai_compatible'):
+            with self.subTest(driver=driver):
+                self.sent.clear()
+                with self.assertRaises(generate.GenerateError):
+                    await self._call(
+                        _request(driver),
+                        302,
+                        {},
+                        {'Location': 'http://169.254.169.254/latest'},
+                    )
+                self.assertEqual(len(self.sent), 1)
+
     async def test_openai_structured_nullable(self) -> None:
         result = await self._call(
             _request('openai_compatible', output_fields=FIELDS),

@@ -37,6 +37,11 @@ class CheckEndpointTestCase(unittest.IsolatedAsyncioTestCase):
             '[fe80::1]',
             '[fd00:ec2::254]',
             '[::ffff:127.0.0.1]',
+            # NAT64, 6to4, and Teredo, also with a public IPv4 inside.
+            '[64:ff9b::808:808]',
+            '[64:ff9b:1::a00:1]',
+            '[2002:a00:1::1]',
+            '[2001:0:4136:e378:8000:63bf:3fff:fdd2]',
         ):
             with (
                 self.subTest(host=host),
@@ -80,6 +85,55 @@ class CheckEndpointTestCase(unittest.IsolatedAsyncioTestCase):
             'os.environ', {drivers.ALLOW_PRIVATE_ENV: 'true'}
         ):
             await drivers.check_endpoint('http://litellm.imbi:4000')
+
+    async def test_discovery_follows_no_redirect(self) -> None:
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(
+                302, headers={'Location': 'http://169.254.169.254/latest'}
+            )
+
+        real = drivers.http_client
+
+        def client(**kwargs: typing.Any) -> httpx.AsyncClient:
+            return real(**kwargs, transport=httpx.MockTransport(handler))
+
+        with unittest.mock.patch.object(drivers, 'http_client', client):
+            for driver in ('anthropic', 'openai_compatible'):
+                with self.subTest(driver=driver):
+                    sent.clear()
+                    with self.assertRaises(discovery.DiscoveryError):
+                        await discovery.list_models(
+                            driver, 'k', 'https://1.1.1.1/v1'
+                        )
+                    # No retry and no redirect: one request.
+                    self.assertEqual(
+                        [str(r.url.host) for r in sent], ['1.1.1.1']
+                    )
+
+    async def test_decisions_follow_no_redirect(self) -> None:
+        from imbi.common.llm import typesafe
+
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(
+                302, headers={'Location': 'http://169.254.169.254/latest'}
+            )
+
+        with self.assertRaises(typesafe.DecisionError):
+            await typesafe.decide(
+                'k',
+                'https://api.typesafe.ai/v1',
+                'jev',
+                'state',
+                {},
+                transport=httpx.MockTransport(handler),
+            )
+        self.assertEqual(len(sent), 1)
 
     async def test_discovery_and_decisions_are_guarded(self) -> None:
         from imbi.common.llm import typesafe
@@ -212,8 +266,12 @@ def _real_sdk(api: AnthropicAPI) -> tuple[typing.Any, list[dict[str, object]]]:
     def factory(**kwargs: typing.Any) -> anthropic.AsyncAnthropic:
         constructed.append(dict(kwargs))
         return real(
-            **kwargs,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(api)),
+            **kwargs
+            | {
+                'http_client': drivers.http_client(
+                    transport=httpx.MockTransport(api)
+                )
+            },
         )
 
     return (

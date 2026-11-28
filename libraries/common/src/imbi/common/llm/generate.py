@@ -374,7 +374,7 @@ async def _post(
     transport: httpx.AsyncBaseTransport | None,
 ) -> httpx.Response:
     try:
-        async with httpx.AsyncClient(
+        async with drivers.http_client(
             timeout=request.timeout, auth=request.auth, transport=transport
         ) as client:
             response = await client.post(url, json=body, headers=headers)
@@ -497,9 +497,10 @@ async def _anthropic(
             timeout=request.timeout,
             # The caller retries; a retry here would be a second call.
             max_retries=0,
-            http_client=httpx.AsyncClient(transport=transport)
-            if transport
-            else None,
+            # The SDK's own client follows redirects.
+            http_client=drivers.http_client(
+                timeout=request.timeout, transport=transport
+            ),
         ) as client:
             response = await client.messages.create(**kwargs)
     except anthropic.APIStatusError as exc:
