@@ -335,8 +335,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     API rejects each entry that a client creates. The project of the
     entry must belong to the organization in the path, or the API returns
     `404`. Deploy imbi-api and imbi-ui together.
-12. **After you deploy imbi-api**, run **Copy Package Governance to Each
-    Organization** (`component-governance-org-copy`) one time. A package
+12. **Immediately after you deploy imbi-api**, run **Copy Package
+    Governance to Each Organization** (`component-governance-org-copy`)
+    one time. A package
     mark (deprecated or forbidden), note, and advisory is now the data of
     one organization; before, every organization that used the package
     saw it. Until the operation runs, no organization sees the marks,
@@ -345,6 +346,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - The operation copies each one to every organization whose projects
       use that package (a package mark) or version (the others), then
       removes the old one. It is safe to run again.
+    - The operation does not replace a mark or advisory that an
+      organization set after the deploy. But if an organization clears
+      a mark or removes an advisory before the operation runs, and a
+      record from before the upgrade exists for it, the operation copies
+      that record back. Run the operation before users change package
+      governance, or tell them to make such a change again after it runs.
     - A mark, note, or advisory that no organization uses stays as it
       is, and the operation logs it. No organization sees it.
     - imbi-api drops the indexes `component_status_idx` and

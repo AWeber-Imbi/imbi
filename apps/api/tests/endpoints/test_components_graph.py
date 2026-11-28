@@ -320,32 +320,6 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
         ours = {self.ids['component']}
 
-        async def old_records() -> list[int]:
-            """How many old records each clear and removal guard finds."""
-            return [
-                len(await self.graph.execute(query, params, _returns(query)))
-                for query, params in (
-                    (
-                        components._OLD_COMPONENT_MARK,
-                        {'target_id': self.ids['component']},
-                    ),
-                    (
-                        components._OLD_RELEASE_MARK,
-                        {'target_id': self.ids['release']},
-                    ),
-                    (
-                        components._OLD_ADVISORY_EDGE,
-                        {
-                            'component_release_id': self.ids['release'],
-                            'cve_id': self.cve,
-                        },
-                    ),
-                )
-            ]
-
-        # Until the backfill runs, a clear or removal is refused (409).
-        self.assertEqual(await old_records(), [1, 1, 1])
-
         async def in_org(projects: list[str], component_id: str, *_: str):
             return component_id in ours and bool(projects)
 
@@ -375,7 +349,6 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await component_governance_orgs.backfill(self.graph), 0
             )
-        self.assertEqual(await old_records(), [0, 0, 0])
         for org, version_status, title, author in (
             ('a', 'forbidden', 'Old title', 'old@example.com'),
             ('b', 'deprecated', 'B title', 'b@example.com'),
