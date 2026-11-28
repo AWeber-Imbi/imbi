@@ -128,6 +128,12 @@ class _ComponentsTestBase(support.SharedAppTestCase):
             _current_user
         )
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
+
+        # A locked write runs its queries through the same execute.
+        async def _locked(_key: str, work: typing.Any) -> typing.Any:
+            return await work(self.mock_db.execute)
+
+        self.mock_db.locked.side_effect = _locked
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
         )

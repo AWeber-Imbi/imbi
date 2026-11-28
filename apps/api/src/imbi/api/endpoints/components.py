@@ -1136,16 +1136,19 @@ async def _write_mark(
         )
     else:
         status_at = datetime.datetime.now(datetime.UTC)
-        rows = await db.execute(
-            mark.set_query,
-            {
-                'org_id': org_id,
-                'target_id': target_id,
-                'status': status,
-                'status_at': status_at.isoformat(),
-                'status_by': actor,
-            },
-            ['id'],
+        params = {
+            'org_id': org_id,
+            'target_id': target_id,
+            'status': status,
+            'status_at': status_at.isoformat(),
+            'status_by': actor,
+        }
+        # MERGE takes no lock, so two first writes could each create
+        # a MARKS edge. The lock makes one organization's writes to one
+        # target run one at a time.
+        rows = await db.locked(
+            f'imbi.api.component_mark:{org_id}:{target_id}',
+            lambda execute: execute(mark.set_query, params, ['id']),
         )
         if not rows:
             raise fastapi.HTTPException(

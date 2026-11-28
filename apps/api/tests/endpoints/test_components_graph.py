@@ -290,6 +290,34 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
             },
             ['id'],
         )
+        # Organization b set its own version mark and advisory after the
+        # upgrade: the backfill must not replace them.
+        await self.run_query(
+            components.SET_RELEASE_MARK,
+            'b',
+            ['id'],
+            target_id=self.ids['release'],
+            status='deprecated',
+            status_at='2026-11-28T00:00:00+00:00',
+            status_by='b@example.com',
+        )
+        await self.upsert('b', 'B title')
+        # An unused version keeps its old edge to the shared Advisory,
+        # so the Advisory keeps its old URL, title, and author.
+        self.ids['component2'] = f'{self.ids["component"]}-2'
+        self.ids['release2'] = f'{self.ids["release"]}-2'
+        await self.graph.execute(
+            """
+            MATCH (a:Advisory {{cve_id: {cve}}})
+            CREATE (c:Component {{id: {component2}, purl_name: {component2},
+                                  name: {component2}, ecosystem: 'npm'}})
+            CREATE (cr:ComponentRelease {{id: {release2}, version: '2.0.0'}})
+            CREATE (c)-[:HAS_RELEASE]->(cr)-[:HAS_ADVISORY]->(a)
+            RETURN cr.id AS id
+            """,
+            {**self.ids, 'cve': self.cve},
+            ['id'],
+        )
         ours = {self.ids['component']}
 
         async def in_org(projects: list[str], component_id: str, *_: str):
@@ -321,15 +349,17 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await component_governance_orgs.backfill(self.graph), 0
             )
-        for org in ('a', 'b'):
+        for org, version_status, title, author in (
+            ('a', 'forbidden', 'Old title', 'old@example.com'),
+            ('b', 'deprecated', 'B title', 'b@example.com'),
+        ):
             with self.subTest(org=org):
                 self.assertEqual(
                     (await self.header(org))['status'], 'deprecated'
                 )
-                self.assertEqual(
-                    (await self.versions(org))[0]['version_status'],
-                    'forbidden',
-                )
+                versions = await self.versions(org)
+                self.assertEqual(len(versions), 1)
+                self.assertEqual(versions[0]['version_status'], version_status)
                 notes = await self.run_query(
                     components._LIST_NOTES,
                     org,
@@ -342,11 +372,17 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
                     [
                         {
                             'cve_id': self.cve,
-                            'title': 'Old title',
-                            'created_by': 'old@example.com',
+                            'title': title,
+                            'created_by': author,
                         }
                     ],
                 )
+        (kept,) = await self.graph.execute(
+            'MATCH (a:Advisory {{cve_id: {cve}}}) RETURN a.title AS title',
+            {'cve': self.cve},
+            ['title'],
+        )
+        self.assertEqual(graph.parse_agtype(kept['title']), 'Old title')
         old = await self.graph.execute(
             """
             MATCH (c:Component {{id: {component}}})

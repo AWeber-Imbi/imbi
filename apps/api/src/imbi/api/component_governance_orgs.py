@@ -79,14 +79,54 @@ _DROP_NOTE: typing.LiteralString = """
 MATCH (n:ComponentNote {{id: {note_id}}})
 DETACH DELETE n
 """
-# The URL, title, and author are on each organization's edge now.
 _DROP_ADVISORY_EDGE: typing.LiteralString = """
 MATCH (:ComponentRelease {{id: {target_id}}})
-      -[e:HAS_ADVISORY]->(a:Advisory {{cve_id: {cve_id}}})
+      -[e:HAS_ADVISORY]->(:Advisory {{cve_id: {cve_id}}})
 WHERE e.org_id IS NULL
 DELETE e
+"""
+# The URL, title, and author are on each organization's edge now. Keep
+# them on the node while an old edge (one no organization uses) remains.
+_CLEAR_ADVISORY_METADATA: typing.LiteralString = """
+MATCH (a:Advisory {{cve_id: {cve_id}}})
+OPTIONAL MATCH (:ComponentRelease)-[e:HAS_ADVISORY]->(a)
+WHERE e.org_id IS NULL
+WITH a, count(e) AS old_edges
+WHERE old_edges = 0
 SET a.url = null, a.title = null, a.created_by = null,
     a.created_at = null, a.updated_at = null
+"""
+
+# The copies create an organization's edge only when it has none, so a
+# mark or advisory the organization set after the upgrade stays. AGE
+# has no ``ON CREATE SET``.
+_COPY_COMPONENT_MARK: typing.LiteralString = """
+MATCH (o:Organization {{id: {org_id}}}), (x:Component {{id: {target_id}}})
+OPTIONAL MATCH (o)-[m:MARKS]->(x)
+WITH o, x, m
+WHERE m IS NULL
+CREATE (o)-[:MARKS {{status: {status}, status_at: {status_at},
+                     status_by: {status_by}}}]->(x)
+"""
+_COPY_RELEASE_MARK: typing.LiteralString = """
+MATCH (o:Organization {{id: {org_id}}}),
+      (x:ComponentRelease {{id: {target_id}}})
+OPTIONAL MATCH (o)-[m:MARKS]->(x)
+WITH o, x, m
+WHERE m IS NULL
+CREATE (o)-[:MARKS {{status: {status}, status_at: {status_at},
+                     status_by: {status_by}}}]->(x)
+"""
+_COPY_ADVISORY: typing.LiteralString = """
+MATCH (cr:ComponentRelease {{id: {target_id}}}),
+      (a:Advisory {{cve_id: {cve_id}}})
+OPTIONAL MATCH (cr)-[e:HAS_ADVISORY {{org_id: {org_id}}}]->(a)
+WITH cr, a, e
+WHERE e IS NULL
+CREATE (cr)-[:HAS_ADVISORY {{org_id: {org_id}, url: {url}, title: {title},
+                             created_by: {created_by},
+                             created_at: {created_at},
+                             updated_at: {created_at}}}]->(a)
 """
 
 Record = dict[str, typing.Any]
@@ -111,7 +151,6 @@ def _copy_mark(
                     'status_at': record['status_at'],
                     'status_by': record['status_by'],
                 },
-                ['id'],
             )
         await execute(drop_query, {'target_id': record['target_id']})
 
@@ -142,23 +181,22 @@ async def _copy_advisory(
 ) -> None:
     for org_id in org_ids:
         await execute(
-            components.UPSERT_ADVISORY,
+            _COPY_ADVISORY,
             {
-                'component_release_id': record['target_id'],
+                'target_id': record['target_id'],
                 'cve_id': record['cve_id'],
-                'advisory_id': nanoid.generate(),
                 'org_id': org_id,
                 'url': record['url'],
                 'title': record['title'],
                 'created_by': record['created_by'],
-                'now': record['created_at'],
+                'created_at': record['created_at'],
             },
-            ['cve_id'],
         )
     await execute(
         _DROP_ADVISORY_EDGE,
         {'target_id': record['target_id'], 'cve_id': record['cve_id']},
     )
+    await execute(_CLEAR_ADVISORY_METADATA, {'cve_id': record['cve_id']})
 
 
 @dataclasses.dataclass(frozen=True)
@@ -186,14 +224,14 @@ _KINDS = (
         'component mark',
         _OLD_COMPONENT_MARKS,
         _MARK_COLUMNS,
-        _copy_mark(components.SET_COMPONENT_MARK, _DROP_COMPONENT_MARK),
+        _copy_mark(_COPY_COMPONENT_MARK, _DROP_COMPONENT_MARK),
         whole_component=True,
     ),
     _Kind(
         'version mark',
         _OLD_RELEASE_MARKS,
         _MARK_COLUMNS,
-        _copy_mark(components.SET_RELEASE_MARK, _DROP_RELEASE_MARK),
+        _copy_mark(_COPY_RELEASE_MARK, _DROP_RELEASE_MARK),
     ),
     _Kind(
         'note',
