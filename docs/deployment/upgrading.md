@@ -129,7 +129,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    whose host is not a public address (for example an in-cluster LiteLLM
    gateway), set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on imbi-api and
    imbi-workflows. Imbi now refuses calls to such a base URL (model
-   discovery, prompt runs, and decision steps fail). Also, if the installation has more than
+   discovery, prompt runs, and decision steps fail), and imbi-api closes an
+   agent task whose model uses it (`model_endpoint_refused`): agent
+   runners that use an in-cluster gateway need the setting on imbi-api
+   too. Also, if the installation has more than
    one organization, set `IMBI_AI_CATALOG_OWNER_ORG` on imbi-api to the
    slug of the organization that keeps the stored provider keys. Without
    it, the copy fails and copies nothing. **Right after you deploy**, run

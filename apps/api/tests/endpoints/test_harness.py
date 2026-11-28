@@ -24,6 +24,7 @@ from imbi.api.harness import metrics as harness_metrics
 from imbi.api.harness import sweeper
 from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import store as task_store
+from imbi.common.llm import drivers
 
 new_id = test_agent_task_harness.new_id
 
@@ -695,6 +696,46 @@ class FailedClaimTests(RunnerTestCase):
         ):
             self.assertIsNone(await self.claim(runner))
         await self.assert_closed(runner, 'prompt_render_failed')
+
+    async def test_a_private_model_endpoint_is_closed(self) -> None:
+        """The runner would send the model key to an address that an
+        organization admin chose (SSRF). Only the setting allows it."""
+        gateway = await self.make_provider(
+            'gateway',
+            'openai_compatible',
+            base_url='http://10.0.0.5:4000/v1',
+            allow_insecure_http=True,
+        )
+        model = await self.make_model(
+            'on-gateway', 'claude-gw', provider=gateway
+        )
+        await self.set_org_default(model)
+        with mock.patch.dict(
+            'os.environ', {drivers.ALLOW_PRIVATE_ENV: 'true'}
+        ):
+            runner = await self.register()
+            claim = await self.claim(runner)
+        assert claim is not None
+        self.assertEqual(
+            claim['bundle']['config']['model_upstream']['base_url'],
+            'http://10.0.0.5:4000',
+        )
+
+    async def test_a_refused_model_endpoint_closes_the_task(self) -> None:
+        gateway = await self.make_provider(
+            'gateway',
+            'openai_compatible',
+            base_url='http://169.254.169.254/latest',
+            allow_insecure_http=True,
+        )
+        model = await self.make_model(
+            'on-gateway', 'claude-gw', provider=gateway
+        )
+        await self.set_org_default(model)
+        runner = await self.register()
+        with mock.patch.dict('os.environ', {drivers.ALLOW_PRIVATE_ENV: ''}):
+            self.assertIsNone(await self.claim(runner))
+        await self.assert_closed(runner, 'model_endpoint_refused')
 
     async def test_unsupported_driver_is_closed(self) -> None:
         bedrock = await self.make_provider('bedrock', 'bedrock')

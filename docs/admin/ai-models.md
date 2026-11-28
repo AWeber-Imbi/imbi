@@ -207,6 +207,10 @@ service uses the credential of the provider of that model, in this order:
 
 A stored provider key never leaves imbi-api.
 
+The assistant and the Slack bot call only the default base URL of the
+driver, with each credential. They refuse a provider with a custom base URL
+(`provider_credentials_unavailable`), and they do not follow a redirect.
+
 ## Add a model manually
 
 Click **Add model**, or click the plus icon on a provider row. The dialog has
@@ -404,7 +408,9 @@ team of the agent:
   organization. There is no environment level. The provider must use the
   `anthropic` or `openai_compatible` driver. A task whose model cannot be
   used closes with `failed_external` (`model_<reason>`, for example
-  `model_not_allowed` or `model_spend_cap`) and does not run. The runner gets
+  `model_not_allowed` or `model_spend_cap`) and does not run. A provider base
+  URL that is not a public address gives `model_endpoint_refused`, unless
+  `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` is set on imbi-api. The runner gets
   the key of the model's provider, and the usage of the task is priced from
   the models of that provider. See
   [Agent runners](../deployment/agent-runners.md#5-configure-the-model).

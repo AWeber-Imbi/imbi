@@ -254,8 +254,9 @@ DESCRIPTIONS: dict[str, str] = {
     'generated per process in development.',
     'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS': '`true` lets imbi-api and '
     'imbi-workflows call an AI provider base URL whose host is not a '
-    'public address (private, loopback, link-local, unique-local). Set it '
-    'for an in-cluster gateway. Default: such a base URL is refused.',
+    'public address (private, loopback, link-local, unique-local), and '
+    'imbi-api give it to an agent runner. Set it for an in-cluster '
+    'gateway. Default: such a base URL is refused.',
     'IMBI_CONFIG_ENCRYPTION_KEY': 'Fernet key that encrypts configuration '
     'secrets, for example AI provider keys and MCP server credentials. '
     'Required when `ENVIRONMENT` is not `development`; generated per '

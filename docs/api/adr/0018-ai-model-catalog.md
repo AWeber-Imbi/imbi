@@ -444,7 +444,13 @@ were real and are fixed. One was not a gap.
   of this kind existed to reuse. The check is at resolve time only: httpx
   resolves the host again, so DNS rebinding between the two lookups is not
   stopped. The fix is a transport that connects to the checked address (IP
-  pinning); the repository has none to reuse, so it is a follow-up. Agent runners are outside this check; the egress allowlist of
+  pinning); the repository has none to reuse, so it is a follow-up. The
+  assistant and the Slack bot call only the default base URL of the driver:
+  they refuse a provider with a custom base URL, also with a workload
+  identity token, and follow no redirect. An agent runner sends the model
+  key to the base URL of the pinned provider, and its pod can be without a
+  network policy, so the claim runs the same check on that base URL. A
+  refused one closes the task `failed_external` (`model_endpoint_refused`). Agent runners are outside this check; the egress allowlist of
   the runner pod controls them.
 - **Checked, not a gap: the agent model key.** `secret://imbi/model` needs
   no grant (ADR 0022 amendment). Only the runner gets its material: the

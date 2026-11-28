@@ -30,8 +30,10 @@ from imbi.common.prompts import resolve as prompt_resolve
 #: ``unsupported_driver`` is for a consumer that can call only some
 #: drivers, ``provider_credentials_unavailable`` for a consumer that has
 #: no credential for the provider, and ``not_configured`` for a consumer
-#: with no environment level (the agent harness); :func:`resolve_model`
-#: raises none of them.
+#: with no environment level (the agent harness), and
+#: ``endpoint_refused`` for a provider base URL that
+#: :func:`imbi.common.llm.drivers.check_endpoint` refuses (the agent
+#: harness); :func:`resolve_model` raises none of them.
 Reason = typing.Literal[
     'not_found',
     'disabled',
@@ -41,6 +43,7 @@ Reason = typing.Literal[
     'unsupported_driver',
     'provider_credentials_unavailable',
     'not_configured',
+    'endpoint_refused',
 ]
 Source = typing.Literal['explicit', 'team', 'org', 'env']
 
