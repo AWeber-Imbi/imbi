@@ -716,7 +716,7 @@ class ComponentStatusTestCase(_ComponentsTestBase):
         self.assertIn('MERGE (o)-[m:MARKS]->(x)', self._query(1))
 
     def test_clear_deletes_the_organizations_mark(self) -> None:
-        self.mock_db.execute.side_effect = [self._projects('proj-1'), []]
+        self.mock_db.execute.side_effect = [self._projects('proj-1'), [], []]
         response = self.client.delete(
             self._components(f'/{COMPONENT_ID}/status')
         )
@@ -725,10 +725,23 @@ class ComponentStatusTestCase(_ComponentsTestBase):
         self.assertIsNone(body['status'])
         self.assertIsNone(body['status_at'])
         self.assertIsNone(body['status_by'])
-        self.assertIn('DELETE m', self._query(1))
+        self.assertIn('DELETE m', self._query(2))
         self.assertEqual(
-            self._params(1), {'org_id': ORG_ID, 'target_id': COMPONENT_ID}
+            self._params(2), {'org_id': ORG_ID, 'target_id': COMPONENT_ID}
         )
+
+    def test_clear_refuses_while_an_old_mark_is_not_copied(self) -> None:
+        """The backfill would copy the old mark back over the clear."""
+        self.mock_db.execute.side_effect = [
+            self._projects('proj-1'),
+            [{'id': COMPONENT_ID}],
+        ]
+        response = self.client.delete(
+            self._components(f'/{COMPONENT_ID}/status')
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertIn('x.status IS NOT NULL', self._query(1))
+        self.assertEqual(self.mock_db.execute.call_count, 2)
 
     def test_rejects_unknown_status(self) -> None:
         response = self.client.put(
@@ -767,11 +780,23 @@ class ComponentReleaseStatusTestCase(_ComponentsTestBase):
         self.mock_db.execute.side_effect = [
             self._projects('proj-1'),
             [{'component_id': COMPONENT_ID}],
-            [{'id': RELEASE_A}],
+            [],
+            [],
         ]
         response = self.client.delete(self._versions(f'/{RELEASE_A}/status'))
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.json()['status'])
+        self.assertIn('DELETE m', self._query(3))
+
+    def test_clear_refuses_while_an_old_mark_is_not_copied(self) -> None:
+        self.mock_db.execute.side_effect = [
+            self._projects('proj-1'),
+            [{'component_id': COMPONENT_ID}],
+            [{'id': RELEASE_A}],
+        ]
+        response = self.client.delete(self._versions(f'/{RELEASE_A}/status'))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.mock_db.execute.call_count, 3)
 
     def test_version_outside_org_is_404(self) -> None:
         """The version exists; nothing the org deploys uses it."""
@@ -927,6 +952,7 @@ class ComponentAdvisoriesTestCase(_ComponentsTestBase):
         self.mock_db.execute.side_effect = [
             self._projects('proj-1'),
             [{'component_id': COMPONENT_ID}],
+            [],
             [{'deleted': 1}],
             [],
         ]
@@ -934,9 +960,23 @@ class ComponentAdvisoriesTestCase(_ComponentsTestBase):
             self._versions(f'/{RELEASE_A}/advisories/CVE-2025-1234')
         )
         self.assertEqual(response.status_code, 204)
-        self.assertIn('DELETE e', self._query(2))
-        self.assertIn('NOT EXISTS', self._query(3))
-        self.assertIn('DETACH DELETE a', self._query(3))
+        self.assertIn('e.org_id IS NULL', self._query(2))
+        self.assertIn('DELETE e', self._query(3))
+        self.assertIn('NOT EXISTS', self._query(4))
+        self.assertIn('DETACH DELETE a', self._query(4))
+
+    def test_delete_refuses_while_an_old_edge_is_not_copied(self) -> None:
+        """The backfill would copy the old edge back over the removal."""
+        self.mock_db.execute.side_effect = [
+            self._projects('proj-1'),
+            [{'component_id': COMPONENT_ID}],
+            [{'pending': 1}],
+        ]
+        response = self.client.delete(
+            self._versions(f'/{RELEASE_A}/advisories/CVE-2025-1234')
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.mock_db.execute.call_count, 3)
 
     def test_delete_skips_the_gc_when_no_edge_matched(self) -> None:
         """An unattached advisory must not trigger an orphan sweep."""
@@ -944,12 +984,13 @@ class ComponentAdvisoriesTestCase(_ComponentsTestBase):
             self._projects('proj-1'),
             [{'component_id': COMPONENT_ID}],
             [],
+            [],
         ]
         response = self.client.delete(
             self._versions(f'/{RELEASE_A}/advisories/CVE-2025-1234')
         )
         self.assertEqual(response.status_code, 204)
-        self.assertEqual(self.mock_db.execute.call_count, 3)
+        self.assertEqual(self.mock_db.execute.call_count, 4)
 
     def test_list_sorts_by_identifier(self) -> None:
         self.mock_db.execute.side_effect = [

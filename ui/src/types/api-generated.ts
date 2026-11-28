@@ -9335,6 +9335,10 @@ export interface paths {
          *
          *     Clearing an unmarked package is a no-op, not an error. The clear
          *     removes only this organization's mark.
+         *
+         *     A 409 means the package has a mark from before the upgrade that the
+         *     ``component-governance-org-copy`` maintenance operation has not
+         *     copied yet. Run it, then try again.
          */
         delete: operations["clear_component_status_api_organizations__org_slug__components__component_id__status_delete"];
         options?: never;
@@ -9366,6 +9370,10 @@ export interface paths {
          *     A version left current still reports as non-current while its
          *     component carries a mark — clearing here removes only the
          *     version's own.
+         *
+         *     A 409 means the version has a mark from before the upgrade that the
+         *     ``component-governance-org-copy`` maintenance operation has not
+         *     copied yet. Run it, then try again.
          */
         delete: operations["clear_component_release_status_api_organizations__org_slug__component_releases__component_release_id__status_delete"];
         options?: never;
@@ -9453,6 +9461,10 @@ export interface paths {
          *     Only the edge is removed; the ``Advisory`` node survives as long as
          *     another version still references it, and is collected once none
          *     does. Removing an advisory that was never attached is a no-op.
+         *
+         *     A 409 means the version has this advisory from before the upgrade that the
+         *     ``component-governance-org-copy`` maintenance operation has not
+         *     copied yet. Run it, then try again.
          */
         delete: operations["delete_component_advisory_api_organizations__org_slug__component_releases__component_release_id__advisories__cve_id__delete"];
         options?: never;

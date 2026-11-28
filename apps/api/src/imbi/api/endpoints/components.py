@@ -438,6 +438,21 @@ MATCH (:Organization {{id: {org_id}}})-[m:MARKS]->
 DELETE m
 """
 
+# A mark recorded before #1071 is on the node itself. The governance
+# backfill copies it to each organization that has no MARKS edge, so a
+# clear before that copy would come back. These find such a mark.
+_OLD_COMPONENT_MARK: typing.LiteralString = """
+MATCH (x:Component {{id: {target_id}}})
+WHERE x.status IS NOT NULL
+RETURN x.id AS id
+"""
+
+_OLD_RELEASE_MARK: typing.LiteralString = """
+MATCH (x:ComponentRelease {{id: {target_id}}})
+WHERE x.status IS NOT NULL
+RETURN x.id AS id
+"""
+
 _LIST_NOTES: typing.LiteralString = """
 MATCH (:ComponentRelease {{id: {component_release_id}}})-[:HAS_NOTE]->
       (n:ComponentNote)
@@ -495,6 +510,16 @@ MATCH (:ComponentRelease {{id: {component_release_id}}})
       -[e:HAS_ADVISORY {{org_id: {org_id}}}]->(:Advisory {{cve_id: {cve_id}}})
 DELETE e
 RETURN 1 AS deleted
+"""
+
+# An advisory recorded before #1071 has an edge with no organization.
+# The governance backfill copies it to each organization that has no
+# edge, so a removal before that copy would come back.
+_OLD_ADVISORY_EDGE: typing.LiteralString = """
+MATCH (:ComponentRelease {{id: {component_release_id}}})
+      -[e:HAS_ADVISORY]->(:Advisory {{cve_id: {cve_id}}})
+WHERE e.org_id IS NULL
+RETURN 1 AS pending
 """
 
 _GC_ORPHAN_ADVISORY: typing.LiteralString = """
@@ -1105,6 +1130,7 @@ class _Mark(typing.NamedTuple):
 
     set_query: typing.LiteralString
     clear_query: typing.LiteralString
+    old_query: typing.LiteralString
     noun: str
 
 
@@ -1120,9 +1146,23 @@ def advisory_lock(org_id: str, release_id: str, cve_id: str) -> str:
     return f'imbi.api.component_advisory:{org_id}:{release_id}:{cve_id}'
 
 
-_COMPONENT_MARK = _Mark(SET_COMPONENT_MARK, _CLEAR_COMPONENT_MARK, 'component')
+_COMPONENT_MARK = _Mark(
+    SET_COMPONENT_MARK,
+    _CLEAR_COMPONENT_MARK,
+    _OLD_COMPONENT_MARK,
+    'component',
+)
 _RELEASE_MARK = _Mark(
-    SET_RELEASE_MARK, _CLEAR_RELEASE_MARK, 'component version'
+    SET_RELEASE_MARK,
+    _CLEAR_RELEASE_MARK,
+    _OLD_RELEASE_MARK,
+    'component version',
+)
+
+_NOT_COPIED = (
+    'This {} has a record from before the upgrade that is not yet '
+    'copied to your organization. Run the component-governance-org-copy '
+    'maintenance operation, then try again.'
 )
 
 
@@ -1139,13 +1179,25 @@ async def _write_mark(
 
     Raises:
         404: The set found no such target in the graph.
+        409: The clear found a mark from before the upgrade that the
+            governance backfill has not copied yet.
 
     """
     status_at = None
     if status is None:
-        await db.execute(
-            mark.clear_query, {'org_id': org_id, 'target_id': target_id}
-        )
+
+        async def clear(execute: graph.CypherExecute) -> None:
+            if await execute(mark.old_query, {'target_id': target_id}, ['id']):
+                raise fastapi.HTTPException(
+                    status_code=409, detail=_NOT_COPIED.format(mark.noun)
+                )
+            await execute(
+                mark.clear_query, {'org_id': org_id, 'target_id': target_id}
+            )
+
+        # The backfill takes the same lock, so it cannot copy the old
+        # mark between the check and the clear.
+        await db.locked(mark_lock(org_id, target_id), clear)
     else:
         status_at = datetime.datetime.now(datetime.UTC)
         params = {
@@ -1224,6 +1276,10 @@ async def clear_component_status(
 
     Clearing an unmarked package is a no-op, not an error. The clear
     removes only this organization's mark.
+
+    A 409 means the package has a mark from before the upgrade that the
+    ``component-governance-org-copy`` maintenance operation has not
+    copied yet. Run it, then try again.
     """
     await _assert_component_in_org(db, org_slug, component_id)
     result = await _write_mark(
@@ -1288,6 +1344,10 @@ async def clear_component_release_status(
     A version left current still reports as non-current while its
     component carries a mark — clearing here removes only the
     version's own.
+
+    A 409 means the version has a mark from before the upgrade that the
+    ``component-governance-org-copy`` maintenance operation has not
+    copied yet. Run it, then try again.
     """
     await _assert_release_in_org(db, org_slug, component_release_id)
     result = await _write_mark(
@@ -1505,17 +1565,32 @@ async def delete_component_advisory(
     Only the edge is removed; the ``Advisory`` node survives as long as
     another version still references it, and is collected once none
     does. Removing an advisory that was never attached is a no-op.
+
+    A 409 means the version has this advisory from before the upgrade that the
+    ``component-governance-org-copy`` maintenance operation has not
+    copied yet. Run it, then try again.
     """
     await _assert_release_in_org(db, org_slug, component_release_id)
     normalized = _normalize_cve(cve_id)
-    deleted = await db.execute(
-        _DELETE_ADVISORY_EDGE,
-        {
-            'component_release_id': component_release_id,
-            'cve_id': normalized,
-            'org_id': org_id,
-        },
-        ['deleted'],
+    params = {
+        'component_release_id': component_release_id,
+        'cve_id': normalized,
+        'org_id': org_id,
+    }
+
+    async def delete(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        if await execute(_OLD_ADVISORY_EDGE, params, ['pending']):
+            raise fastapi.HTTPException(
+                status_code=409, detail=_NOT_COPIED.format('advisory')
+            )
+        return await execute(_DELETE_ADVISORY_EDGE, params, ['deleted'])
+
+    # The backfill takes the same lock, so it cannot copy the old edge
+    # between the check and the delete.
+    deleted = await db.locked(
+        advisory_lock(org_id, component_release_id, normalized), delete
     )
     if deleted:
         await db.execute(_GC_ORPHAN_ADVISORY, {'cve_id': normalized})
