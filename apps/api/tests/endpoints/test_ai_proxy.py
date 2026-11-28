@@ -448,6 +448,16 @@ class RelayTestCase(ProxyTestCase):
                 _call_id, status = self.calls.finish.await_args.args
                 self.assertEqual(status, 'failed')
 
+    def test_a_failed_spend_write_keeps_the_answer(self) -> None:
+        # The provider completed the call; a retriable error would make
+        # the SDK call the provider again.
+        self.calls.finish.side_effect = RuntimeError('database down')
+        with self.assertLogs(ai_proxy.LOGGER, 'ERROR'):
+            response = self.post()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), MESSAGE)
+        self.assertEqual(len(self.sent), 1)
+
     def test_a_failed_body_read_finishes_the_call(self) -> None:
         # The provider sent the headers, then the body read failed: the
         # call is not left running.

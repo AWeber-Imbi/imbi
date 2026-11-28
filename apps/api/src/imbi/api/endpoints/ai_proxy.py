@@ -507,16 +507,32 @@ async def create_message(
         await response.aclose()
         if owned is not None:
             await owned.aclose()
-    if response.status_code >= 400:
-        await finish({}, 'failed')
-    else:
-        await finish(_json_usage(content), 'succeeded')
+    await _finish_json(finish, response.status_code, content)
     return fastapi.Response(
         content,
         status_code=response.status_code,
         headers=returned,
         media_type=response.headers.get('content-type'),
     )
+
+
+async def _finish_json(
+    finish: collections.abc.Callable[
+        [dict[str, typing.Any], str], collections.abc.Awaitable[None]
+    ],
+    status_code: int,
+    content: bytes,
+) -> None:
+    """Record a JSON answer. A failed write is logged only: the provider
+    completed the call, and an error makes the SDK send it again, with
+    one more provider call for each retry."""
+    try:
+        if status_code >= 400:
+            await finish({}, 'failed')
+        else:
+            await finish(_json_usage(content), 'succeeded')
+    except Exception:
+        LOGGER.exception('Cannot record the AI model call')
 
 
 def _json_usage(content: bytes) -> dict[str, typing.Any]:
