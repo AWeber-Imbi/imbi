@@ -353,6 +353,9 @@ class ExternalMCPManager:
         self._reload_lock = asyncio.Lock()
         # True after reinitialize() replaced this manager
         self._retired = False
+        # incremented by aclose(), so a connect that started before a
+        # reload cannot publish a session with the old settings
+        self._generation = 0
         self._initialized = False
 
     async def initialize(self, db: graph.Graph) -> None:
@@ -391,6 +394,11 @@ class ExternalMCPManager:
         server: common_models.MCPServer,
     ) -> None:
         """Connect to a single server and register its tools."""
+        # No retry of this server (_retry_failed) while this connect runs,
+        # and not for a delay after it fails.
+        self._reconnect_after[server.slug] = (
+            time.monotonic() + _RECONNECT_DELAY
+        )
         LOGGER.info(
             'Connecting to external MCP server %r at %s',
             server.slug,
@@ -417,6 +425,7 @@ class ExternalMCPManager:
             )
             return
         self._servers[server.slug] = server
+        self._reconnect_after.pop(server.slug, None)
         prefix = _tool_prefix(server)
         for tool in result.tools:
             self._register_tool(server, tool, prefix)
@@ -446,7 +455,12 @@ class ExternalMCPManager:
         server: common_models.MCPServer,
     ) -> mcp.ClientSession:
         """Open and initialize a streamable-HTTP session."""
+        generation = self._generation
         auth_headers, http_auth = await _build_auth(server)
+        # After this check, the session task is in self._tasks before the
+        # next await, so a later aclose() cancels it.
+        if generation != self._generation:
+            raise RuntimeError('MCP servers reloaded during the connect')
         headers = server.request_headers(auth_headers)
         timeout = httpx2.Timeout(float(server.timeout))
         if server.verify_ssl:
@@ -578,6 +592,7 @@ class ExternalMCPManager:
         self._tool_routes.clear()
         self._reconnect_after.clear()
         self._reconnect_locks.clear()
+        self._generation += 1
         self._disabled = set()
         self._tools = []
         self._initialized = False
@@ -606,11 +621,17 @@ class ExternalMCPManager:
                 LOGGER.exception('Failed to read the enabled MCP servers')
             else:
                 await self._reload_if_changed(servers, seq)
+                self._retry_failed(servers)
                 enabled = {s.slug for s in servers}
                 failed = False
         self._read_failed.set(failed)
         if seq == self._sync_seq:
-            self._disabled = set(self._servers) - enabled
+            # _configs also has the servers that are still connecting, so
+            # a server that this read disabled stays disabled when its
+            # connect completes.
+            self._disabled = (
+                set(self._servers) | set(self._configs)
+            ) - enabled
 
     async def _reload_if_changed(
         self, servers: list[common_models.MCPServer], seq: int
@@ -645,6 +666,29 @@ class ExternalMCPManager:
             # reinitialize() can have replaced this manager meanwhile.
             if self._retired:
                 await self.aclose()
+
+    def _retry_failed(self, servers: list[common_models.MCPServer]) -> None:
+        """Connect again, in the background, to each enabled server whose
+        connect or tool discovery failed, at most once per delay. Without
+        this, a server that was down at a connect stays without tools."""
+        if self._retired:
+            return
+        now = time.monotonic()
+        configs = _configs(servers)
+        for server in servers:
+            if (
+                server.slug in self._servers
+                or self._configs.get(server.slug) != configs[server.slug]
+                or now < self._reconnect_after.get(server.slug, 0.0)
+            ):
+                continue
+            self._reconnect_after[server.slug] = now + _RECONNECT_DELAY
+            self._tasks.append(
+                asyncio.create_task(
+                    self._connect_server(server),
+                    name=f'external-mcp-retry-{server.slug}',
+                )
+            )
 
     def _is_enabled(self, name: str) -> bool:
         if self._read_failed.get():

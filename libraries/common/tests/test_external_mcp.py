@@ -894,6 +894,52 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         connect.assert_not_awaited()
         self.assertEqual(['mcp_on_t', 'mcp_off_t'], manager.get_tool_names())
 
+    async def test_failed_server_connects_again_after_delay(self) -> None:
+        manager = self._manager()
+        down = _make_server(slug='down')
+        manager._configs['down'] = external_mcp._configs([down])['down']
+        servers = [_make_server(slug='on'), _make_server(slug='off'), down]
+        manager._reconnect_after['down'] = 0.0
+        connect = await self._sync_with_reload(manager, servers)
+        connect.assert_called_once_with(down)
+        # A second turn inside the delay does not connect again.
+        connect = await self._sync_with_reload(manager, servers)
+        connect.assert_not_called()
+
+    async def test_server_disabled_while_connecting_stays_disabled(
+        self,
+    ) -> None:
+        manager = self._manager()
+        new = _make_server(slug='new')
+        manager._configs['new'] = external_mcp._configs([new])['new']
+        manager._reconnect_after['new'] = float('inf')  # still connecting
+        await self._sync_with_reload(
+            manager, [_make_server(slug='on'), _make_server(slug='off')]
+        )
+        # The connect completes after the read that disabled the server.
+        manager._servers['new'] = new
+        manager._tool_routes['mcp_new_t'] = ('new', 't')
+        manager._tools.append({'name': 'mcp_new_t'})
+        self.assertNotIn('mcp_new_t', manager.get_tool_names())
+
+    async def test_connect_from_before_a_reload_publishes_nothing(
+        self,
+    ) -> None:
+        manager = external_mcp.ExternalMCPManager('org-1')
+
+        async def build_auth(
+            server: common_models.MCPServer,
+        ) -> tuple[None, None]:
+            await manager.aclose()  # a reload runs during the connect
+            return None, None
+
+        with (
+            mock.patch.object(external_mcp, '_build_auth', build_auth),
+            self.assertRaises(RuntimeError),
+        ):
+            await manager._open_session(_make_server(slug='old'))
+        self.assertEqual({}, manager._sessions)
+
     async def test_replaced_manager_does_not_reload(self) -> None:
         manager = self._manager()
         manager._retired = True
