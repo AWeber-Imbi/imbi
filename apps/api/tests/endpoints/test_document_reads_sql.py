@@ -55,6 +55,16 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
             {'session_ids': ['no-such-session']},
         )
         self.assertEqual([], aggregates)
+        scoped = await clickhouse.query(
+            _document_reads._SCOPED_SESSION_AGGREGATE_SQL,
+            {
+                'session_ids': ['no-such-session'],
+                'org_slug': 'no-such-org',
+                'document_id': 'no-such-document',
+                'principal': 'nobody@example.com',
+            },
+        )
+        self.assertEqual([], scoped)
         stale = await clickhouse.query(
             _document_reads._STALE_SESSION_SQL,
             {
