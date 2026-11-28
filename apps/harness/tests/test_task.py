@@ -1153,6 +1153,26 @@ class WorkspaceTestCase(TaskTestCase):
         self.assertEqual(ctx.exception.reason, 'workspace_checkout_conflict')
         self.assertEqual(len(self.clone_calls()), 2)
 
+    def test_origin_of_a_linked_worktree(self) -> None:
+        main = self.tmp / 'main' / '.git'
+        (main / 'worktrees' / 'app').mkdir(parents=True)
+        (main / 'config').write_text(
+            '[remote "origin"]\n\turl = https://github.com/acme/app\n'
+        )
+        (main / 'worktrees' / 'app' / 'commondir').write_text('../..\n')
+        checkout = self.tmp / 'app'
+        checkout.mkdir()
+        (checkout / '.git').write_text(
+            f'gitdir: {main / "worktrees" / "app"}\n'
+        )
+        self.assertEqual(task._origin(checkout), 'https://github.com/acme/app')
+
+    def test_origin_skips_a_config_that_is_not_regular(self) -> None:
+        git = self.tmp / 'app' / '.git'
+        git.mkdir(parents=True)
+        os.mkfifo(git / 'config')
+        self.assertIsNone(task._origin(self.tmp / 'app'))
+
     async def test_checkout_token_with_binding(self) -> None:
         subject = self.make(github_app_binding=BINDING)
         self.call.return_value = {

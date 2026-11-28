@@ -911,11 +911,26 @@ def _used_variables(config: typing.Any) -> set[str]:
 
 def _origin(checkout: pathlib.Path) -> str | None:
     """The ``origin`` URL of ``checkout``, or ``None`` when it is not a
-    clone. The executor clones from the bare URL, with no credentials."""
+    clone. The executor clones from the bare URL, with no credentials.
+
+    The agent can write the workspace, so each file is read with
+    ``_instruction_file``: non-blocking, regular files only, bounded.
+    """
+    git = checkout / '.git'
+    if not git.is_dir():
+        # A linked worktree: ``.git`` is a file that names its git
+        # directory, and ``commondir`` there names the shared one.
+        pointer = _instruction_file(git, 4096)
+        if not pointer.startswith('gitdir:'):
+            return None
+        git = checkout / pointer.removeprefix('gitdir:').strip()
+        git /= _instruction_file(git / 'commondir', 4096)
+    text = _instruction_file(git / 'config', 65536)
+    if not text or text.endswith(_TRUNCATED):
+        return None
     parser = configparser.ConfigParser(strict=False, interpolation=None)
     try:
-        if not parser.read(checkout / '.git' / 'config'):
-            return None
+        parser.read_string(text)
     except configparser.Error:
         return None
     return parser.get('remote "origin"', 'url', fallback=None)
