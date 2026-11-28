@@ -97,18 +97,13 @@ class _OpsLogTestBase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[graph._inject_graph] = (
             lambda: mock.AsyncMock()
         )
-        org_patcher = mock.patch.object(
-            operations_log,
-            'lookup_project_organization_slug',
-            mock.AsyncMock(return_value='org-one'),
+        project_patcher = mock.patch.object(
+            org_auth,
+            'member_project_org_id',
+            mock.AsyncMock(return_value='org-1'),
         )
-        self.mock_org_lookup = org_patcher.start()
-        self.addCleanup(org_patcher.stop)
-        member_patcher = mock.patch.object(
-            org_auth, 'check_member', mock.AsyncMock(return_value='org-1')
-        )
-        self.mock_check_member = member_patcher.start()
-        self.addCleanup(member_patcher.stop)
+        self.mock_project_in_org = project_patcher.start()
+        self.addCleanup(project_patcher.stop)
         self.test_app.dependency_overrides[
             api_permissions.get_current_user
         ] = _current_user
@@ -226,9 +221,7 @@ class PostOperationLogTests(_OpsLogTestBase):
         }
 
     def test_create_minimum_body_returns_201(self) -> None:
-        response = self.client.post(
-            '/operations-log/', json=self._valid_body()
-        )
+        response = self.client.post(f'{ORG_LOG}/', json=self._valid_body())
         self.assertEqual(response.status_code, 201)
         body = response.json()
         self.assertEqual(body['entry_type'], 'Deployed')
@@ -244,71 +237,50 @@ class PostOperationLogTests(_OpsLogTestBase):
         self.assertNotIn('is_deleted', body)
         self.mock_publish.assert_awaited_once()
 
-    def test_create_records_the_project_organization(self) -> None:
+    def test_create_records_the_organization(self) -> None:
         body = self._valid_body() | {'organization_id': 'org-2'}
-        response = self.client.post('/operations-log/', json=body)
+        response = self.client.post(f'{ORG_LOG}/', json=body)
         self.assertEqual(response.status_code, 201)
         self.assertEqual('org-1', self._published_row()['organization_id'])
-        self.assertEqual('proj-xyz', self.mock_org_lookup.await_args.args[1])
-        self.assertEqual('org-one', self.mock_check_member.await_args.args[0])
+        self.assertEqual(
+            ('engineering', 'proj-xyz'),
+            self.mock_project_in_org.await_args.args[:2],
+        )
 
     def test_create_refuses_a_non_member(self) -> None:
-        self.mock_check_member.side_effect = fastapi.HTTPException(
-            status_code=403, detail='organization_forbidden'
-        )
-        response = self.client.post(
-            '/operations-log/', json=self._valid_body()
-        )
+        def forbidden() -> str:
+            raise fastapi.HTTPException(
+                status_code=403, detail='organization_forbidden'
+            )
+
+        self.test_app.dependency_overrides[org_auth.member_org_id] = forbidden
+        response = self.client.post(f'{ORG_LOG}/', json=self._valid_body())
         self.assertEqual(response.status_code, 403)
         self.mock_publish.assert_not_awaited()
 
-    def test_create_needs_the_permission_in_the_project_organization(
-        self,
-    ) -> None:
-        """A permission from another of the caller's organizations
-        does not count once check_member narrows to this one."""
-        self._revoke_permissions()
-        self.auth_context.permissions = {'operations_log:create'}
-
-        async def narrow(
-            _slug: str, _db: object, auth: api_permissions.AuthContext
-        ) -> str:
-            auth.permissions = set()
-            return 'org-1'
-
-        self.mock_check_member.side_effect = narrow
-        response = self.client.post(
-            '/operations-log/', json=self._valid_body()
+    def test_create_project_of_another_organization_is_404(self) -> None:
+        self.mock_project_in_org.side_effect = fastapi.HTTPException(
+            status_code=404, detail='not found'
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertIn('org-one', response.json()['detail'])
-        self.mock_publish.assert_not_awaited()
-
-    def test_create_unknown_project_is_404(self) -> None:
-        self.mock_org_lookup.return_value = None
-        response = self.client.post(
-            '/operations-log/', json=self._valid_body()
-        )
+        response = self.client.post(f'{ORG_LOG}/', json=self._valid_body())
         self.assertEqual(response.status_code, 404)
         self.mock_publish.assert_not_awaited()
 
     def test_create_with_explicit_performed_by(self) -> None:
         body = self._valid_body() | {'performed_by': 'ci-bot'}
-        response = self.client.post('/operations-log/', json=body)
+        response = self.client.post(f'{ORG_LOG}/', json=body)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()['performed_by'], 'ci-bot')
 
     def test_create_validation_error(self) -> None:
         body = self._valid_body()
         del body['entry_type']
-        response = self.client.post('/operations-log/', json=body)
+        response = self.client.post(f'{ORG_LOG}/', json=body)
         self.assertEqual(response.status_code, 400)
 
     def test_create_forbidden_without_permission(self) -> None:
         self._revoke_permissions()
-        response = self.client.post(
-            '/operations-log/', json=self._valid_body()
-        )
+        response = self.client.post(f'{ORG_LOG}/', json=self._valid_body())
         self.assertEqual(response.status_code, 403)
         self.mock_publish.assert_not_awaited()
 

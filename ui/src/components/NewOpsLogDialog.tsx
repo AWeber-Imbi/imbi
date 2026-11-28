@@ -130,7 +130,8 @@ export function NewOpsLogDialog({
   const projectEnvironments = selectedProject?.environments ?? []
 
   const createMutation = useMutation({
-    mutationFn: (data: OperationsLogCreate) => createOperationsLogEntry(data),
+    mutationFn: (data: OperationsLogCreate) =>
+      createOperationsLogEntry(orgSlug, data),
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['operations-log'] })
       queryClient.invalidateQueries({

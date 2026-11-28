@@ -179,7 +179,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'PATCH /organizations/{org_slug}/projects/{project_id}/environments/{env_slug}',
         'PATCH /organizations/{org_slug}/projects/{project_id}/releases/{release_id}',
         'PATCH /organizations/{org_slug}/tags/{tag_slug}',
-        'POST /operations-log/',
+        'POST /organizations/{org_slug}/operations-log/',
         'POST /organizations/{org_slug}/document-templates/',
         'POST /organizations/{org_slug}/documents/{document_id}/comments',
         'POST /organizations/{org_slug}/documents/{document_id}/comments/{thread_id}/comments',
@@ -348,7 +348,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/component-releases/{component_release_id}/advisories/{cve_id}',
         'PUT /organizations/{org_slug}/component-releases/{component_release_id}/status',
         'PUT /organizations/{org_slug}/components/{component_id}/status',
-        # Operations log edits: an entry is an audit record. An agent adds entries (POST /operations-log/) but does not change or delete them.
+        # Operations log edits: an entry is an audit record. An agent adds entries (POST /organizations/{org_slug}/operations-log/) but does not change or delete them.
         'DELETE /organizations/{org_slug}/operations-log/{entry_id}',
         'PATCH /organizations/{org_slug}/operations-log/{entry_id}',
         # Lists and records of every organization: an agent reaches its own organization's data only. Use the project route instead: GET /organizations/{org_slug}/projects/{project_id}/events/.

@@ -22,6 +22,17 @@ from imbi.common.auth import core
 from imbi.common.auth import permissions as common_permissions
 
 
+def _opslog_body(project_id: str) -> dict[str, str]:
+    """A valid operations log entry for ``project_id``."""
+    return {
+        'project_id': project_id,
+        'project_slug': 'other',
+        'environment_slug': 'production',
+        'entry_type': 'Deployed',
+        'description': 'test',
+    }
+
+
 class AgentApiTestCase(test_harness.RunnerTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -277,10 +288,16 @@ class RouteTests(AgentApiTestCase):
         )
         other = await self.other_project()
         response = await self.call(
-            'POST', '/operations-log/', json={'project_id': other}
+            'POST',
+            f'/organizations/{self.org}/operations-log/',
+            json=_opslog_body(other),
         )
         self.assertEqual(response.status_code, 404, response.text)
-        response = await self.call('POST', '/operations-log/', json={})
+        response = await self.call(
+            'POST',
+            f'/organizations/{self.other_org}/operations-log/',
+            json=_opslog_body(other),
+        )
         self.assert_refused(response)
 
     async def test_refused_route_groups(self) -> None:
@@ -456,12 +473,17 @@ class OrganizationTokenTests(AgentApiTestCase):
         await self.grant('operations_log:create', role=self.user_role)
         other = await self.other_project()
         response = await self.call(
-            'POST', '/operations-log/', json={'project_id': other}
+            'POST',
+            f'/organizations/{self.org}/operations-log/',
+            json=_opslog_body(other),
         )
         self.assertEqual(response.status_code, 404, response.text)
-        self.assert_refused(
-            await self.call('POST', '/operations-log/', json={})
+        response = await self.call(
+            'POST',
+            f'/organizations/{self.other_org}/operations-log/',
+            json=_opslog_body(other),
         )
+        self.assert_refused(response)
 
     async def test_token_without_the_claim(self) -> None:
         """A login token works in every organization of the user."""

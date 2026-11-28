@@ -814,8 +814,14 @@ export interface OperationsLogCreate {
   version?: null | string
 }
 
-export const createOperationsLogEntry = (body: OperationsLogCreate) =>
-  apiClient.post<OperationsLogRecord>('/operations-log/', body)
+export const createOperationsLogEntry = (
+  orgSlug: string,
+  body: OperationsLogCreate,
+) =>
+  apiClient.post<OperationsLogRecord>(
+    `/organizations/${encodeURIComponent(orgSlug)}/operations-log/`,
+    body,
+  )
 
 export interface OpsLogTemplate {
   label: string

@@ -1,7 +1,7 @@
 """Operations log CRUD endpoints.
 
-The create and the plugin templates are on the top-level
-``operations_log_router``. The reads, updates, and deletes are on
+The plugin templates are on the top-level ``operations_log_router``.
+The create, reads, updates, and deletes are on
 ``operations_log_org_router``, mounted under
 ``/organizations/{org_slug}``, and see only the rows whose
 ``organization_id`` is that organization. The project-scoped list is on
@@ -27,8 +27,7 @@ import fastapi.responses
 import nanoid
 import pydantic
 
-from imbi.api.auth import agent_api, organizations, permissions
-from imbi.api.endpoints._helpers import lookup_project_organization_slug
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -262,12 +261,14 @@ async def complete_opslog_entry(
     return True
 
 
-@operations_log_router.post(
+@operations_log_org_router.post(
     '/',
     status_code=201,
     response_model=OperationLogResponse,
 )
 async def create_operation_log(
+    org_slug: str,
+    org_id: organizations.MemberOrgId,
     data: dict[str, typing.Any],
     auth: typing.Annotated[
         permissions.AuthContext,
@@ -277,17 +278,14 @@ async def create_operation_log(
     ],
     db: graph.Pool,
 ) -> dict[str, typing.Any]:
-    """Create a new operations log entry.
-
-    The entry belongs to the organization that owns its project.
+    """Create an operations log entry for a project of the
+    organization.
 
     Raises:
-        403: The caller is not a member of the project's organization,
-            or does not have ``operations_log:create`` in it.
-        404: No such project.
+        403: The caller is not a member of the organization, or does
+            not have ``operations_log:create`` in it.
+        404: The project is not in the organization.
     """
-    # An agent writes only for a project of its own organization.
-    await agent_api.require_own_project(db, auth, data.get('project_id'))
     payload = dict(data)
     for server_field in (
         'id',
@@ -317,25 +315,10 @@ async def create_operation_log(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
-    org_slug = await lookup_project_organization_slug(db, entry.project_id)
-    if not org_slug:
-        raise fastapi.HTTPException(
-            status_code=404, detail='Project not found'
-        )
-    # The caller must be a member of the project's organization and
-    # hold the permission there, not only in one of their other orgs.
-    entry.organization_id = await organizations.check_member(
-        org_slug, db, auth
+    await organizations.member_project_org_id(
+        org_slug, entry.project_id, db, org_id
     )
-    # As require_permission: an admin passes, but must be a member.
-    if not auth.is_admin and 'operations_log:create' not in auth.permissions:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=(
-                f'Permission operations_log:create in organization '
-                f'{org_slug!r} is required'
-            ),
-        )
+    entry.organization_id = org_id
 
     if entry.performed_by is None:
         entry.performed_by = entry.recorded_by
