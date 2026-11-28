@@ -2214,6 +2214,9 @@ class TaskRun:
                 # results come back in the turn that started them. A
                 # background subagent can outlive the turn's result.
                 'CLAUDE_CODE_DISABLE_BACKGROUND_TASKS': '1',
+                # Every MCP tool is in the first request, not behind
+                # ToolSearch, so the model sees the wrapped description.
+                'ENABLE_TOOL_SEARCH': 'false',
                 'MCP_TOOL_TIMEOUT': str(MCP_TOOL_TIMEOUT),
                 'HOME': str(self.home / 'home'),
                 'CLAUDE_CONFIG_DIR': str(self.home / '.claude'),
