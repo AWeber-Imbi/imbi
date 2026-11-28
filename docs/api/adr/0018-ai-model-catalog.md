@@ -88,8 +88,10 @@ Five permissions guard the catalog: `ai_model:create`, `ai_model:read`,
 
 `ai_model:credentials` is separate from `ai_model:update` on purpose. Changing
 a model's default temperature must not imply the right to replace the
-organization's production API key. Only `PUT` and `DELETE` on
-`/ai-providers/{id}/credentials` require it.
+organization's production API key. `PUT` and `DELETE` on
+`/ai-providers/{id}/credentials` require it. A change of `base_url`,
+`driver`, or `allow_insecure_http` also requires it, because each one decides
+where the key goes (see the security amendment).
 
 `ai_model:read` is granted to the same default roles that hold
 `environment:read`. The other four are admin-only.
@@ -382,6 +384,18 @@ counted, so concurrent calls can go over the cap by their cost. A reservation
 was not built: the overshoot is small for the call rates of today.
 
 `AgentSettings.monthly_cost_cap` stays advisory.
+
+## Amendment: security fixes (2026-11-28)
+
+A security review found these gaps in the per-organization catalog. Each one
+is fixed.
+
+- **The key target needs `ai_model:credentials`.** A user with only
+  `ai_model:update` could change the `base_url` or the `driver` of a provider
+  with a stored key, and so send the key to an endpoint of their choice.
+  Now a create with a `base_url`, and a patch that changes `base_url`,
+  `driver`, or `allow_insecure_http`, needs `ai_model:credentials` (else
+  `403`).
 
 ## References
 

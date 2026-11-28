@@ -521,7 +521,7 @@ names the organizations and teams. Select another default first.
 | `ai_model:create` | Add providers and models. Run discovery and import discovered models. |
 | `ai_model:update` | Change a provider or a model, including the enabled flag. Sync prices from LiteLLM. |
 | `ai_model:delete` | Delete providers and models. |
-| `ai_model:credentials` | Set and remove provider credentials. |
+| `ai_model:credentials` | Set and remove provider credentials. Set or change the base URL, the driver, or **Allow http:// for agents** of a provider. |
 | `ai_provider:token` | Get the token of the AI provider of the calling service. The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
 
 Administrators hold all six. The Developer, Default, and Read Only roles hold
@@ -533,7 +533,10 @@ This is expected, not a fault.
 
 `ai_model:credentials` is deliberately separate from `ai_model:update`.
 Changing a model's temperature must not imply the right to replace the
-production key.
+production key. The base URL, the driver, and **Allow http:// for agents**
+decide where the stored key goes, so a change of one of them also needs
+`ai_model:credentials`. Without it, the API refuses the change with `403`
+and the dialog disables the base URL field.
 
 See [Roles and Permissions](roles-and-permissions.md) to grant these to a
 custom role.

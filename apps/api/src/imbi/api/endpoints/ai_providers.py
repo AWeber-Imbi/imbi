@@ -373,18 +373,42 @@ async def _assert_driver_serves_models(
             )
 
 
-def _check_insecure_http(
-    auth: permissions.AuthContext, before: bool, after: bool
+#: The provider fields that control where the key goes.
+_KEY_TARGET_FIELDS: tuple[str, ...] = (
+    'allow_insecure_http',
+    'base_url',
+    'driver',
+)
+#: The values of a new provider that send no key to a new place.
+_NEW_PROVIDER: dict[str, typing.Any] = {
+    'allow_insecure_http': False,
+    'base_url': None,
+}
+
+
+def _check_key_target(
+    auth: permissions.AuthContext,
+    before: dict[str, typing.Any],
+    after: models.AIProvider,
 ) -> None:
-    """Refuse a change of ``allow_insecure_http`` without
-    ``ai_model:credentials``: the flag controls where the key goes."""
-    if before != after and not (
+    """Refuse a change of a field of :data:`_KEY_TARGET_FIELDS` without
+    ``ai_model:credentials``: each one controls where the key goes.
+
+    ``before`` holds the values to compare. A field that it does not
+    hold is not compared.
+    """
+    changed = [
+        field
+        for field in _KEY_TARGET_FIELDS
+        if field in before and before[field] != getattr(after, field)
+    ]
+    if changed and not (
         auth.is_admin or 'ai_model:credentials' in auth.permissions
     ):
         raise fastapi.HTTPException(
             status_code=403,
             detail='Permission ai_model:credentials is required to change '
-            'allow_insecure_http',
+            + ', '.join(changed),
         )
 
 
@@ -485,14 +509,14 @@ async def create_ai_provider(
         The created provider, without credentials.
 
     Raises:
-        403: ``allow_insecure_http`` without ``ai_model:credentials``.
+        403: ``allow_insecure_http`` or a ``base_url`` without
+            ``ai_model:credentials``.
         409: A provider of the organization has the same slug.
         422: Invalid configuration (bad ``base_url``,
             ``openai_compatible`` without one, or
             ``allow_insecure_http`` with another driver).
 
     """
-    _check_insecure_http(auth, False, data.allow_insecure_http)
     payload = data.model_dump(exclude={'api_key', 'slug'})
     payload['slug'] = data.slug or slugify.slugify(data.name)
     # The membership check found the organization.
@@ -501,6 +525,7 @@ async def create_ai_provider(
     )
     payload['org_id'] = org_id
     node = _build(payload)
+    _check_key_target(auth, _NEW_PROVIDER, node)
     if data.api_key:
         node.credentials_encrypted = encrypt_config_value(data.api_key)
         node.credential_hint = credential_hint(data.api_key)
@@ -583,8 +608,8 @@ async def patch_ai_provider(
 
     Raises:
         400: Invalid patch or a read-only path.
-        403: A change of ``allow_insecure_http`` without
-            ``ai_model:credentials``.
+        403: A change of ``allow_insecure_http``, ``base_url``, or
+            ``driver`` without ``ai_model:credentials``.
         404: No such provider.
         409: The new slug is taken, the new driver does not serve
             the model type of a model of this provider, or
@@ -603,8 +628,10 @@ async def patch_ai_provider(
             'org_id': org_id,
         }
     )
-    _check_insecure_http(
-        auth, existing.allow_insecure_http, node.allow_insecure_http
+    _check_key_target(
+        auth,
+        {field: getattr(existing, field) for field in _KEY_TARGET_FIELDS},
+        node,
     )
     node.id = existing.id
     node.created_at = existing.created_at

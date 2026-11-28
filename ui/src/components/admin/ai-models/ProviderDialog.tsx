@@ -51,7 +51,10 @@ export interface ProviderFormValues {
 }
 
 interface ProviderDialogProps {
-  /** The user holds `ai_model:credentials`: may change the http:// flag. */
+  /**
+   * The user holds `ai_model:credentials`: may change the base URL and
+   * the http:// flag, which control where the key goes.
+   */
   canSetInsecureHttp?: boolean
   /** Preselected driver for a "Set up" ghost row. Create mode only. */
   defaultDriver?: string
@@ -210,9 +213,16 @@ export function ProviderDialog({
           </FormField>
           <FormField
             description={
-              baseUrlRequired
-                ? undefined
-                : 'Leave empty to use the driver default.'
+              [
+                baseUrlRequired
+                  ? undefined
+                  : 'Leave empty to use the driver default.',
+                canSetInsecureHttp
+                  ? undefined
+                  : 'Changing it needs the ai_model:credentials permission.',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
             }
             htmlFor="ai-provider-base-url"
             label="Base URL"
@@ -220,6 +230,7 @@ export function ProviderDialog({
           >
             <Input
               className="font-mono"
+              disabled={!canSetInsecureHttp}
               id="ai-provider-base-url"
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder={driver?.default_base_url ?? undefined}

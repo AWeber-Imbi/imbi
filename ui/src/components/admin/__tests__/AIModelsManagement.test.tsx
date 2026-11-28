@@ -597,9 +597,11 @@ describe('AIModelsManagement', () => {
       name: 'Allow http:// for agents',
     })
     expect(flag).toBeDisabled()
+    // The base URL also controls where the key goes.
+    expect(screen.getByLabelText(/^base url/i)).toBeDisabled()
     expect(
-      screen.getByText(/needs the ai_model:credentials permission/),
-    ).toBeInTheDocument()
+      screen.getAllByText(/needs the ai_model:credentials permission/),
+    ).toHaveLength(2)
     view.unmount()
 
     canSetCredentials.value = true

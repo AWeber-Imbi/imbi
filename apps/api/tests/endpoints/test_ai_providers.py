@@ -985,7 +985,16 @@ class InsecureHttpTestCase(AIProviderTestBase):
         self.auth_context.permissions = {'ai_model:create'}
         response, _ = self.create(allow_insecure_http=True)
         self.assertEqual(response.status_code, 403, response.text)
+        # A base_url also controls where the key goes.
         response, _ = self.create()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('base_url', response.json()['detail'])
+        self.route(
+            (CREATE, [{'p': provider_props(driver='openai', slug='o')}])
+        )
+        response = self.client.post(
+            BASE + '/', json={'name': 'OpenAI', 'driver': 'openai'}
+        )
         self.assertEqual(response.status_code, 201, response.text)
 
     def test_create_with_the_credentials_permission(self) -> None:
@@ -1038,6 +1047,64 @@ class InsecureHttpTestCase(AIProviderTestBase):
             'ai_model:credentials',
         }
         self.assertEqual(self.patch(False, turn_on).status_code, 200)
+
+    def test_base_url_and_driver_need_the_credentials_permission(
+        self,
+    ) -> None:
+        """A user without ``ai_model:credentials`` cannot send the
+        stored key to another endpoint."""
+        stored = provider_props(
+            driver='openai', credentials_encrypted='enc:key'
+        )
+        self.route(
+            (GET_PROVIDER, [{'p': stored}]),
+            (UPDATE, [{'p': stored}]),
+        )
+        changes = [
+            [
+                {
+                    'op': 'replace',
+                    'path': '/base_url',
+                    'value': 'https://attacker.example.com/v1',
+                }
+            ],
+            [
+                {
+                    'op': 'replace',
+                    'path': '/driver',
+                    'value': 'openai_compatible',
+                },
+                {
+                    'op': 'replace',
+                    'path': '/base_url',
+                    'value': 'https://attacker.example.com/v1',
+                },
+            ],
+        ]
+        for operations in changes:
+            with self.subTest(operations=operations):
+                self.auth_context.permissions = {'ai_model:update'}
+                response = self.client.patch(f'{BASE}/prv-1', json=operations)
+                self.assertEqual(response.status_code, 403, response.text)
+                self.auth_context.permissions = {
+                    'ai_model:update',
+                    'ai_model:credentials',
+                }
+                response = self.client.patch(f'{BASE}/prv-1', json=operations)
+                self.assertEqual(response.status_code, 200, response.text)
+        # The driver default is no change.
+        self.auth_context.permissions = {'ai_model:update'}
+        response = self.client.patch(
+            f'{BASE}/prv-1',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/base_url',
+                    'value': 'https://api.openai.com/v1',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
 
     def test_patch_writes_only_while_the_flag_is_unchanged(self) -> None:
         self.auth_context.permissions = {'ai_model:update'}
