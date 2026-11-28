@@ -614,6 +614,10 @@ class ExternalMCPManager:
         # cannot start a connect that this method does not cancel, and a
         # newer read cannot match the old settings and skip its reload.
         self._configs = {}
+        # Clear the tools before the wait too. A read during the wait finds
+        # no servers and disables nothing, so old tools must not stay.
+        self._tool_routes.clear()
+        self._tools = []
         for task in self._tasks:
             task.cancel()
         # Each session task logs its own failure; teardown errors here
@@ -622,11 +626,9 @@ class ExternalMCPManager:
         self._tasks = []
         self._session_tasks.clear()
         self._sessions.clear()
-        self._tool_routes.clear()
         self._reconnect_after.clear()
         self._reconnect_locks.clear()
         self._disabled = set()
-        self._tools = []
         self._initialized = False
 
     async def sync_enabled(self, db: graph.Graph | None) -> None:

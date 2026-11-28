@@ -1001,6 +1001,37 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({}, manager._sessions)
         self.assertEqual([], manager._tasks)
 
+    async def test_read_during_aclose_teardown_exposes_no_old_tools(
+        self,
+    ) -> None:
+        """A read with no servers while aclose() waits must not expose
+        the tools of the old servers."""
+        manager = self._manager()
+        blocked = asyncio.Event()
+        release = asyncio.Event()
+
+        async def session_task() -> None:
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                blocked.set()
+                await release.wait()
+
+        manager._tasks.append(asyncio.create_task(session_task()))
+        await asyncio.sleep(0)
+        closing = asyncio.create_task(manager.aclose())
+        await blocked.wait()
+        with mock.patch.object(
+            external_mcp, 'get_enabled_mcp_servers', return_value=[]
+        ):
+            await manager.sync_enabled(mock.AsyncMock())
+        self.assertEqual([], manager.get_tools())
+        _, is_error = await manager.execute_tool('mcp_on_t', {})
+        self.assertTrue(is_error)
+        manager._sessions['on'].call_tool.assert_not_awaited()
+        release.set()
+        await closing
+
     async def test_connect_with_stale_generation_publishes_nothing(
         self,
     ) -> None:
