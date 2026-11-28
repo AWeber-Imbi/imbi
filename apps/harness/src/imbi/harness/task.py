@@ -77,6 +77,11 @@ ANTHROPIC_API = 'https://api.anthropic.com'
 #: The error code of an outcome that imbi-api refused for its
 #: structured output. The harness then ends the task without it.
 _OUTPUT_REFUSED = 'invalid_structured_output'
+#: Child tasks of a chain run at once in one process; this keeps two of
+#: them from cloning the same missing repository.
+# ponytail: one lock for all chains of the process; a per-chain lock on
+# the runner if child checkouts of different chains ever wait on it.
+_CHILD_CHECKOUT = asyncio.Lock()
 #: The outcome reason of a run that ended without ``report_outcome``.
 NO_OUTCOME = 'no_outcome_reported'
 #: The prompt of the turn that asks an agent for its missing outcome.
@@ -1088,8 +1093,12 @@ class TaskRun:
                 )
         except Failed as err:
             done = ('failed_external', err.reason)
-        except Exception:
+        except Exception as err:
             LOGGER.exception('Task %s failed', self.api.short_id)
+            # Without this, the reader sees only "harness error".
+            self.recorder.notice(
+                f'The harness failed: {type(err).__name__}: {err}'
+            )
             done = ('failed_external', 'harness_error')
         finally:
             heartbeat.cancel()
@@ -1120,7 +1129,11 @@ class TaskRun:
             await self.build_workspace()
         else:
             # A child task works in its parent's checkout, but it is
-            # its own agent: it loads its own pinned plugins.
+            # its own agent: it loads its own pinned plugins. A parent
+            # with no project has no checkout, so the child clones the
+            # repositories that are not there.
+            async with _CHILD_CHECKOUT:
+                await self.clone_repositories(missing=True)
             await self.load_plugins()
         self.cwd = self._cwd()
         self.layout.make_task(str(self.task['id']))
@@ -1464,8 +1477,11 @@ class TaskRun:
         await self.clone_repositories()
         await self.load_plugins()
 
-    async def clone_repositories(self) -> None:
-        """Clone each repository of the project (plan section 5.2)."""
+    async def clone_repositories(self, *, missing: bool = False) -> None:
+        """Clone each repository of the project (plan section 5.2).
+
+        With ``missing``, skip each repository that is already cloned.
+        """
         binding = self.config.get('github_app_binding')
         repo: Body
         for repo, dest in zip(
@@ -1473,6 +1489,11 @@ class TaskRun:
             self._repo_dirs(),
             strict=True,
         ):
+            with privilege.effective(privilege.AGENT):
+                if missing and (dest / '.git').is_dir():
+                    continue
+                # The executor clones from in the owner directory.
+                dest.parent.mkdir(mode=0o700, exist_ok=True)
             secret = None
             if binding:
                 secret = await self.setup_secret(
@@ -1890,20 +1911,16 @@ class TaskRun:
         return None
 
     def _repo_dirs(self) -> list[pathlib.Path]:
-        """The clone directory of each repository: ``repos/<name>``, or
-        ``repos/<owner>_<name>`` for all of them when two repositories
-        have the same name (#628). A GitHub owner has no ``_``, so no
-        two of these are the same."""
-        names = [
-            str(repo['name']).rpartition('/')[::2]
+        """The clone directory of each repository: ``repos/<owner>/<name>``.
+
+        The tasks of a chain share ``repos``, so the directory is
+        unique across the chain, not only in this task (#628, T-5503).
+        """
+        return [
+            self.layout.repos / str(repo['name'])
             for repo in typing.cast(
                 'list[Body]', api.items(self.bundle, 'repositories')
             )
-        ]
-        unique = len({base for _, base in names}) == len(names)
-        return [
-            self.layout.repos / (base if unique else f'{owner}_{base}')
-            for owner, base in names
         ]
 
     def _cwd(self) -> pathlib.Path:

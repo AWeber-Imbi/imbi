@@ -627,8 +627,8 @@ class ConfigTestCase(TaskTestCase):
         self.assertEqual(task._instruction_file(self.tmp / 'missing'), '')
 
     def test_includes_the_repository_instructions(self) -> None:
-        repo = self.tmp / 'chain' / 'repos' / 'app'
-        repo.mkdir()
+        repo = self.tmp / 'chain' / 'repos' / 'acme' / 'app'
+        repo.mkdir(parents=True)
         (repo / 'CLAUDE.md').write_text('repo rules\n')
         (repo / 'AGENTS.md').write_text('x' * (task.INSTRUCTION_BYTES + 1))
         rules = self.run_task.instructions()
@@ -645,8 +645,8 @@ class ConfigTestCase(TaskTestCase):
 
     def test_instructions_fit_in_the_prompt_budget(self) -> None:
         for name in ('app', 'lib'):
-            repo = self.tmp / 'chain' / 'repos' / name
-            repo.mkdir()
+            repo = self.tmp / 'chain' / 'repos' / 'acme' / name
+            repo.mkdir(parents=True)
             for file in ('CLAUDE.md', 'AGENTS.md'):
                 (repo / file).write_text('\u00e9' * task.INSTRUCTION_BYTES)
         subject = self.make(system_prompt_prefix='p' * 4096)
@@ -1119,13 +1119,29 @@ class WorkspaceTestCase(TaskTestCase):
         (request,) = self.clone_calls()
         self.assertEqual(request['url'], 'https://github.com/acme/app')
         self.assertEqual(
-            request['dest'], str(self.tmp / 'chain' / 'repos' / 'app')
+            request['dest'],
+            str(self.tmp / 'chain' / 'repos' / 'acme' / 'app'),
         )
         self.assertNotIn('secret', request)
         self.assertTrue(request['push_helper'])
         self.assertEqual(
-            self.run_task._cwd(), self.tmp / 'chain' / 'repos' / 'app'
+            self.run_task._cwd(),
+            self.tmp / 'chain' / 'repos' / 'acme' / 'app',
         )
+
+    async def test_missing_skips_a_cloned_repository(self) -> None:
+        # A child of a parent with no project clones; a child of a
+        # parent with the checkout does not clone again (T-5503).
+        self.call.return_value = {'exit_code': 0, 'output': ''}
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 1)
+        # A directory without .git is a failed clone: clone again.
+        (self.tmp / 'chain' / 'repos' / 'acme' / 'app').mkdir(parents=True)
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
+        (self.tmp / 'chain' / 'repos' / 'acme' / 'app' / '.git').mkdir()
+        await self.run_task.clone_repositories(missing=True)
+        self.assertEqual(len(self.clone_calls()), 2)
 
     async def test_checkout_token_with_binding(self) -> None:
         subject = self.make(github_app_binding=BINDING)
@@ -1145,7 +1161,8 @@ class WorkspaceTestCase(TaskTestCase):
         )
 
     async def test_same_name_repositories_get_their_own_dirs(self) -> None:
-        # Two projects can have repositories with one name (#628).
+        # Two projects can have repositories with one name (#628); a
+        # child of the chain can add one later (T-5503).
         self.run_task.bundle['repositories'] = [
             {'name': 'team-a/app', 'url': 'https://github.com/team-a/app'},
             {'name': 'team-b/app', 'url': 'https://github.com/team-b/app'},
@@ -1157,9 +1174,9 @@ class WorkspaceTestCase(TaskTestCase):
         self.assertEqual(
             [request['dest'] for request in self.clone_calls()],
             [
-                str(repos / 'team-a_app'),
-                str(repos / 'team-b_app'),
-                str(repos / 'team-a_lib'),
+                str(repos / 'team-a' / 'app'),
+                str(repos / 'team-b' / 'app'),
+                str(repos / 'team-a' / 'lib'),
             ],
         )
 
@@ -2407,7 +2424,7 @@ class RunTestCase(TaskTestCase):
             mock.patch.object(subject, 'load_plugins') as plugins,
         ):
             await subject.run()
-        repos.assert_not_called()
+        repos.assert_awaited_once_with(missing=True)
         plugins.assert_awaited_once_with()
 
     async def test_fails_when_the_prompt_did_not_render(self) -> None:
@@ -2443,11 +2460,18 @@ class RunTestCase(TaskTestCase):
 
     async def test_unexpected_error(self) -> None:
         self.call.side_effect = RuntimeError('boom')
-        with self.assertLogs('imbi.harness.task', 'ERROR'):
+        with (
+            self.assertLogs('imbi.harness.task', 'ERROR'),
+            mock.patch.object(self.run_task.recorder, 'notice') as notice,
+        ):
             await self.run_task.run()
         self.assertEqual(
             self.posted('/outcome'),
             [{'outcome': 'failed_external', 'reason': 'harness_error'}],
+        )
+        # The reader of the task sees the error, not only the reason.
+        notice.assert_called_once_with(
+            'The harness failed: RuntimeError: boom'
         )
 
     async def test_cancel_closes_the_session(self) -> None:
