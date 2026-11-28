@@ -192,8 +192,9 @@ of the call when the model comes from the catalog. imbi-api then:
 1. Refuses every other caller (`404`), a user who is not a member of the
    organization (`403`), and for the Slack bot, an organization without a
    Slack workspace (`403`).
-2. Finds the model, in this order: the named AIModel; else the catalog
-   model with the vendor model id of the
+2. Finds the model, in this order: the named AIModel (an assistant
+   conversation stores the AIModel that it starts with, and each turn uses
+   that row); else the catalog model with the vendor model id of the
    request; else the environment level. Each catalog model gets every check
    of the resolver on each call: enabled, provider enabled, an Anthropic
    provider, teams, and the monthly spend cap. A refused model is `403`

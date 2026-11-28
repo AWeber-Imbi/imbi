@@ -71,6 +71,12 @@ credential of the provider of the model (see
 `IMBI_ASSISTANT_MODEL` when a catalog model has its model id. When no
 catalog model has its model id, imbi-api calls it at the environment level.
 
+A new conversation stores the AI model (the catalog row) that it starts
+with. Each message uses that row, with its checks: the teams, the provider,
+and the monthly spend cap. Another AI model with the same vendor model id
+is never used in its place. A conversation from before this change has no
+stored row: each message finds the row by the vendor model id.
+
 The first of these that names a model wins. When the model of the prompt
 version or the default model cannot be used (it is disabled, its provider is
 disabled, the user may not use it, or a provider other than Anthropic serves

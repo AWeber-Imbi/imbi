@@ -281,6 +281,35 @@ async def request_model(
     return _consumer(resolved.model)
 
 
+async def catalog_model(
+    db: graph.Graph,
+    email: str,
+    ai_model_id: str,
+    *,
+    admin: bool = False,
+    org_id: str | None = None,
+) -> ConsumerModel:
+    """Return the AIModel ``ai_model_id`` (a catalog row that a consumer
+    stored), in the organization ``org_id`` (else in the organizations
+    of the user ``email``), with every check of the resolver. No other
+    row is used in its place (#1063).
+
+    Raises:
+        llm_resolve.ModelUnusable: The model is not in the catalog, or
+            cannot be used.
+
+    """
+    resolved = await llm_resolve.resolve_model(
+        db,
+        await _org_ids(db, email, org_id),
+        model=ai_model_id,
+        email=email,
+        admin=admin,
+        drivers=_DRIVERS,
+    )
+    return _consumer(resolved.model)
+
+
 async def _model(
     db: graph.Graph,
     version: models.PromptVersion,

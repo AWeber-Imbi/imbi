@@ -402,6 +402,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       imbi-api, or the provider in `IMBI_AI_PROVIDER_ASSISTANT` and
       `IMBI_AI_PROVIDER_SLACKBOT`. Keep `ANTHROPIC_API_KEY` on imbi-api if
       you use such a model.
+    - A new assistant conversation stores its AI model; each message uses
+      that model. Conversations from before the upgrade need no step:
+      they find the model by its model id, as before.
 
 ## 2.65.0
 

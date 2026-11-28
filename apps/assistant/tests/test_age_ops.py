@@ -35,6 +35,22 @@ class CreateConversationTestCase(
         self.assertIsNotNone(conv.id)
         self.assertFalse(conv.is_archived)
         self.assertEqual(db.execute.await_count, 2)
+        self.assertIsNone(conv.ai_model_id)
+
+    async def test_create_conversation_stores_the_catalog_row(self) -> None:
+        # Each turn resolves this row (#1063).
+        db = mock_db()
+        conv = await age_ops.create_conversation(
+            db,
+            user_email='test@example.com',
+            org_id='org-1',
+            model='claude-sonnet-4-20250514',
+            ai_model_id='aim-1',
+        )
+        self.assertEqual(conv.ai_model_id, 'aim-1')
+        query, params = db.execute.await_args_list[0].args[:2]
+        self.assertIn('ai_model_id: {ai_model_id}', query)
+        self.assertEqual(params['ai_model_id'], 'aim-1')
 
 
 class GetConversationTestCase(
@@ -61,6 +77,8 @@ class GetConversationTestCase(
             )
             self.assertIsNotNone(conv)
             self.assertEqual(conv.id, 'conv-123')
+            # A conversation from before #1063 has no catalog row.
+            self.assertIsNone(conv.ai_model_id)
 
     async def test_conversation_not_found(self) -> None:
         db = mock_db()

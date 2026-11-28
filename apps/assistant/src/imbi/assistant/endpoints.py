@@ -165,11 +165,14 @@ async def create_conversation(
         if chosen is not None
         else requested or assistant_settings.model
     )
+    # Each turn uses this catalog row, not another row with the same
+    # vendor id (#1063).
     conv = await age_ops.create_conversation(
         db,
         user_email=user.email,
         org_id=org_id,
         model=model,
+        ai_model_id=None if chosen is None else chosen.ai_model_id,
     )
     return models.conversation_to_response(conv)
 
@@ -983,8 +986,20 @@ async def send_message(
     # the spend cap, and the provider can change after the conversation
     # starts (ADR 0018). imbi-api checks it again on each model call.
     user = auth_ctx.require_user
+    found: prompt_system.ConsumerModel | None
     try:
-        found = await _catalog_model(db, user, org_id, conv.model)
+        if conv.ai_model_id is not None:
+            # The catalog row of the conversation, and no other (#1063).
+            found = await prompt_system.catalog_model(
+                db,
+                user.email,
+                conv.ai_model_id,
+                admin=user.is_admin,
+                org_id=org_id,
+            )
+        else:
+            # A conversation from before #1063: by the vendor id.
+            found = await _catalog_model(db, user, org_id, conv.model)
     except llm_resolve.ModelUnusable as e:
         raise llm_resolve.http_error(e) from e
     api_client = client.client_for(

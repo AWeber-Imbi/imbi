@@ -465,6 +465,7 @@ class CreateConversationEndpointTestCase(
             user_email='test@example.com',
             org_id='org-1',
             model='claude-sonnet-4-6',
+            ai_model_id=None,
         )
 
     @mock.patch(
@@ -505,6 +506,8 @@ class CreateConversationEndpointTestCase(
             user_email='test@example.com',
             org_id='org-1',
             model='claude-opus-5-5',
+            # The catalog row of each turn (#1063).
+            ai_model_id='aim-claude-opus-5-5',
         )
 
     @mock.patch(
@@ -634,8 +637,8 @@ class CreateConversationEndpointTestCase(
         self,
         mock_create: mock.AsyncMock,
     ) -> None:
-        # A request model is a vendor model id; a catalog model with that
-        # id gets the checks of the catalog.
+        # A request model is a vendor model id. The conversation stores
+        # the catalog row with that id.
         client._http = mock.MagicMock()
         mock_create.return_value = _make_conversation()
         body = models.CreateConversationRequest(model='claude-opus-4-20250514')
@@ -667,6 +670,7 @@ class CreateConversationEndpointTestCase(
             user_email='test@example.com',
             org_id='org-1',
             model='claude-opus-4-20250514',
+            ai_model_id='aim-claude-opus-4-20250514',
         )
 
     @mock.patch('imbi.assistant.age_ops.create_conversation')
@@ -1304,11 +1308,11 @@ class SendMessageEndpointTestCase(
                 add.assert_not_called()
                 client_for.assert_not_called()
 
-    async def test_send_message_sends_the_catalog_row(
+    async def test_send_message_legacy_conversation_uses_the_vendor_id(
         self,
     ) -> None:
-        # The turn finds the catalog row by the vendor id, and sends that
-        # row to imbi-api.
+        # A conversation from before #1063 has no catalog row: the turn
+        # finds the row by the vendor id, and sends that row to imbi-api.
         found = _consumer_model('claude-sonnet-4-20250514')
         with (
             mock.patch.object(
@@ -1361,6 +1365,67 @@ class SendMessageEndpointTestCase(
         self.assertEqual(result.status_code, 403)
         client_for.assert_not_called()
         add.assert_not_called()
+
+    async def _send_stored(
+        self, found: object
+    ) -> tuple[mock.AsyncMock, mock.Mock, mock.Mock, typing.Any]:
+        """Send a message in a conversation that stores its catalog row
+        ``aim-1``; the resolver of that row gives ``found``."""
+        conv = _make_conversation()
+        conv.ai_model_id = 'aim-1'
+        kwargs: dict[str, typing.Any] = (
+            {'side_effect': found}
+            if isinstance(found, BaseException)
+            else {'return_value': found}
+        )
+        with (
+            mock.patch.object(
+                prompt_system, 'catalog_model', mock.AsyncMock(**kwargs)
+            ) as catalog_model,
+            mock.patch.object(
+                endpoints, '_build_tools_and_system', mock.AsyncMock()
+            ) as build,
+            mock.patch.object(
+                endpoints.age_ops,
+                'get_messages',
+                mock.AsyncMock(return_value=[]),
+            ),
+        ):
+            build.return_value = (None, prompt_system.SystemPrompt('x', 'cms'))
+            add, client_for, result = await self._send(
+                None, conversation=conv, vendor_id=None
+            )
+        return catalog_model, add, client_for, result
+
+    async def test_send_message_uses_the_stored_catalog_row(self) -> None:
+        # The row chosen at creation, not another row with the same
+        # vendor id (#1063).
+        catalog_model, _add, client_for, result = await self._send_stored(
+            prompt_system.ConsumerModel('claude-sonnet-4-20250514', 'aim-1')
+        )
+        self.assertNotIsInstance(result, fastapi.HTTPException)
+        catalog_model.assert_awaited_once_with(
+            mock.ANY,
+            'test@example.com',
+            'aim-1',
+            admin=False,
+            org_id='org-1',
+        )
+        client_for.assert_called_once_with('test@example.com', 'acme', 'aim-1')
+
+    async def test_send_message_refuses_an_unusable_stored_row(self) -> None:
+        # The stored row reached its spend cap, or was deleted: no other
+        # row is used in its place.
+        for reason, status in (('spend_cap', 422), ('not_found', 422)):
+            with self.subTest(reason=reason):
+                reason = typing.cast('llm_resolve.Reason', reason)
+                _, add, client_for, result = await self._send_stored(
+                    llm_resolve.ModelUnusable(reason, 'aim-1', 'no')
+                )
+                self.assertIsInstance(result, fastapi.HTTPException)
+                self.assertEqual(result.status_code, status)
+                add.assert_not_called()
+                client_for.assert_not_called()
 
 
 class PromptParamsTestCase(unittest.TestCase):

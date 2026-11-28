@@ -474,7 +474,7 @@ were real and are fixed. One was not a gap.
 
 ## Amendment: the assistant and the Slack bot call models through imbi-api (2026-11-28)
 
-Issue: #1046.
+Issues: #1046, #1063.
 
 ### Context
 
@@ -483,7 +483,11 @@ themselves. Their credential was a workload identity token from
 `POST /ai-providers/token` (with `{provider, user, org}`), else their own
 `ANTHROPIC_API_KEY`. A provider whose only credential is a stored key could
 not be used: the key is encrypted in imbi-api. With the environment key, the
-call was billed to another key than the one of the catalog model.
+call was billed to another key than the one of the catalog model. Also, an
+assistant conversation stored only the vendor model id. Each turn found the
+row by that id again, and two providers of one organization can serve the
+same id, so a turn could use another row (another provider, other teams,
+another spend cap) than the row that the conversation started with.
 
 ### Decision
 
@@ -526,6 +530,11 @@ call was billed to another key than the one of the catalog model.
   its cost. So the spend cap counts it. The row does not copy the
   conversation. A stream that stops before `message_stop` is
   `outcome_unknown`, and its cost still counts.
+- An assistant conversation stores `ai_model_id`, the AIModel that it
+  starts with (#1063). Each turn checks that row, and sends its id. A
+  conversation without it (from before the change) finds the row by the
+  vendor id on each turn, as before. The `Conversation` graph node takes
+  the new property with no migration.
 - Removed: `imbi.common.llm.clients.ProviderClients`, the `ServiceToken`
   client of `imbi.common.llm.tokens`, and the `{provider, user, org}` form
   of `POST /ai-providers/token`. The form without a body stays. The
