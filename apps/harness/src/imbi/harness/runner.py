@@ -48,6 +48,8 @@ POOL_CREDENTIAL = '/var/run/secrets/imbi/pool'
 CREDENTIALS = '/run/creds'
 WORK = pathlib.Path('/work')
 CLAIM_WAIT = 20
+#: The pause before a new cycle or claim after a failure.
+RETRY_SECONDS = 5
 #: The time for the shutdown steps after SIGTERM. Less than the pod's
 #: terminationGracePeriodSeconds (30), so the fence comes before the
 #: SIGKILL.
@@ -251,7 +253,7 @@ class Runner:
                     # The ReplicaSet starts a clean pod for the next chain.
                     await kube.delete_own_pod()
                 return
-            await asyncio.sleep(5)
+            await asyncio.sleep(RETRY_SECONDS)
 
     async def shutdown(self) -> None:
         """``SIGTERM`` (eviction, node drain): plan section 4.2 step 5
@@ -425,9 +427,25 @@ class Runner:
         )
 
     async def _claim(self) -> Body | None:
-        return await self.api.claim(
-            self.runner_id, self.runner_token, CLAIM_WAIT, self.claim_pod
-        )
+        """Claim a chain; ``None`` when no chain waits.
+
+        A server or network error keeps the registration: log, pause,
+        and return ``None``. Other refusals (an invalid runner
+        credential) end the cycle, so the runner registers again.
+        """
+        try:
+            return await self.api.claim(
+                self.runner_id, self.runner_token, CLAIM_WAIT, self.claim_pod
+            )
+        except (api.Refused, httpx.HTTPError) as err:
+            if (
+                isinstance(err, api.Refused)
+                and err.status < http.HTTPStatus.INTERNAL_SERVER_ERROR
+            ):
+                raise
+            LOGGER.warning('Claim failed: %s', err)
+        await asyncio.sleep(RETRY_SECONDS)
+        return None
 
     def _write_credential(self, name: str, value: str) -> None:
         old = os.umask(0o077)

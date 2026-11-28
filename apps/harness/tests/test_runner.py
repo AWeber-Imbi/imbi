@@ -13,6 +13,7 @@ import typing
 import unittest
 from unittest import mock
 
+import httpx
 import respx
 
 from imbi.harness import api, ipc, privilege, runner
@@ -552,6 +553,26 @@ class EndOfPodTestCase(unittest.IsolatedAsyncioTestCase):
         subject.api.finish.assert_awaited_once_with('r-1', 'rt')
         self.assertFalse(subject.claimed)
         delete.assert_not_awaited()
+
+    async def test_failed_claim_keeps_the_registration(self) -> None:
+        # A claim that fails in imbi-api is retried with the same runner.
+        subject = make_runner()
+        subject.api = mock.AsyncMock(spec=api.Api)
+        for error in (api.Refused(500, '500'), httpx.ConnectError('down')):
+            subject.api.claim.side_effect = error
+            with (
+                self.subTest(error=error),
+                self.assertLogs('imbi.harness.runner', 'WARNING'),
+                mock.patch.object(runner.asyncio, 'sleep') as sleep,
+            ):
+                self.assertIsNone(await subject._claim())
+            sleep.assert_awaited_once_with(runner.RETRY_SECONDS)
+        # An invalid runner credential ends the cycle: register again.
+        subject.api.claim.side_effect = api.Refused(
+            401, 'invalid_runner_credential'
+        )
+        with self.assertRaises(api.Refused):
+            await subject._claim()
 
     def test_settings_from_the_environment(self) -> None:
         env = {'IMBI_API_URL': 'http://imbi.test'}
