@@ -4,7 +4,8 @@ Date: 2026-10-12
 
 ## Status
 
-Accepted
+Accepted. Amended on 2026-11-28: an operator can retry a failed agent step
+(see [Amendment: retry a failed agent step](#amendment-retry-a-failed-agent-step)).
 
 The plan for this work lives in the dev-environment repository's
 `docs/workflows-plan.md`. The UI design is the "Workflow Builder" file in
@@ -180,6 +181,7 @@ endpoint and no public API.
   done) and can retry its step; until then a run that it failed is not archived.
   Only the step that failed the run can run again, and only when the run
   has no cancel request. A step whose `Failed` edge the run took cannot.
+  A failed agent step can also run again (see the amendment).
   A deployment marked done cannot run again, because Imbi does not know
   its deployment run. To retry a deployment, the operator first asks the
   deployment plugin (`find_deployments`) for deployments of the step's
@@ -197,8 +199,9 @@ endpoint and no public API.
   the registry marks them.
 - **Retries and timeouts.** Each node may set a timeout and a retry count.
   Retries use exponential backoff. Defaults come from the step type.
-- **Max run time.** Counted from run creation. A run that passes it is
-  `timed_out`, and its running step is `cancelled`.
+- **Max run time.** Counted from the run's start. A run that passes it is
+  `timed_out`, and its running step is `cancelled`. A step retry starts the
+  count again (see the amendment).
 - **Cancel.** A person sets `cancel_requested`. Cancel is cooperative: the
   engine checks it before each step, lets a running step finish and
   records its result, marks pending steps `cancelled`, and closes the run
@@ -404,7 +407,8 @@ This follows ADR 0020.
   all match the run's `last_seq`. When a run is closed, ClickHouse has every
   event, and its terminal `workflow_runs` row is readable, the sweep
   deletes the run's `run_events` and `step_runs` rows and sets
-  `log_archived_at`.
+  `log_archived_at`. A failed run waits 7 days after it closed (see the
+  amendment).
 - **The `runs` row stays.** It is small and holds the archive marker, the
   origin, and the outcome, so the API always knows where to read a run's
   log, and audit references never depend on ClickHouse alone.
@@ -438,6 +442,7 @@ origin with a `workflow` kind.
 | `workflow:write` | Edit, activate, and pause a workflow |
 | `workflow:delete` | Delete a workflow with no running runs |
 | `workflow:run` | Start a manual run, start a test run, cancel a run |
+| `workflow:recover` | Resolve a stale side-effect key, retry an `outcome_unknown` step, retry a failed agent step |
 
 ### Not decided here
 
@@ -474,3 +479,78 @@ origin with a `workflow` kind.
   a crash. The registry marks them, and the editor shows it.
 - Agents gain a delete check: an agent used by an active workflow version
   cannot be deleted.
+
+## Amendment: retry a failed agent step
+
+Date: 2026-11-28
+
+### Context
+
+Before this amendment, only a step that failed with `outcome_unknown` could
+run again. When an agent step failed, the only recovery was **Retry run**,
+which starts the workflow again from the trigger. For a long workflow that
+repeats every earlier agent pass and its side effects (for example, another
+push to a pull request) to get back to the step that failed. A retry of the
+step's ticket made a copy with no link to the run, so the run never read its
+result. imbi-api now refuses that ticket retry with `409 workflow_step_task`.
+
+Three rules of this ADR stopped a small fix:
+
+- Only an `outcome_unknown` step can run again.
+- A step's idempotency key never changes. An agent step that runs again finds
+  its earlier task, which is closed, and fails again at once.
+- The archive sweep deletes `step_runs` and `run_events` of a closed run as
+  soon as ClickHouse has every event. A failed run was archived seconds after
+  it failed, so nothing was left to reopen.
+
+### Decision
+
+- **Retry step.** An operator with `workflow:recover` can retry the agent
+  step that failed a run. The same conditions as for an `outcome_unknown`
+  retry apply: only the step that failed the run (not a step whose `Failed`
+  edge the run took), the run has no cancel request, the run is not archived,
+  and no other run of its concurrency key is running. The run opens again,
+  the step starts again, and the steps that the failure cancelled become
+  pending. Later steps use the run's pinned version.
+- **A new task per retry.** The first task of an agent step keeps the key
+  `<run_id>:<node_key>`. Retry *n* uses `<run_id>:<node_key>:r<n>`. The run
+  records the current retry number of each step outside the step's executor
+  state, so a poll cannot overwrite it. Earlier tasks stay closed, as
+  history. The new task has the same origin record (run id and node key), the
+  same output schema, and a description that adds the earlier task's outcome,
+  its last agent message, and the operator's note.
+- **The ticket of a step.** A retry of a step's ticket stays refused. The
+  `409 workflow_step_task` response points to **Retry step** on the run.
+- **Max run time.** Counted from the run's start. A step retry starts the
+  count again, so a retry made after the original limit does not time out at
+  once.
+- **Archive.** A failed run is not archived until 7 days after it closed, so
+  an operator can retry its step in that time. After that, the sweep archives
+  it as usual, and only **Retry run** remains. The `outcome_unknown` hold does
+  not change.
+- **Agent steps only.** A step of another type that failed with a known error
+  (for example `slack_failed`) is not retryable. That needs its own decision
+  about idempotency keys.
+
+### Consequences
+
+- Failed runs keep their Postgres rows for 7 days, not seconds. Failed runs
+  are rare, so the extra rows are few.
+- The run detail of a recent failed run reads Postgres, not ClickHouse, for
+  those 7 days.
+- An agent step can have more than one task. A view that shows "the task of
+  the step" shows the latest one, and links the earlier ones.
+- A retry starts the max run time again. A run with many retries can run
+  longer than `max_run_time_seconds` in total.
+
+### Alternatives considered
+
+- **Rebuild `step_runs` from ClickHouse to reopen an archived run.** This
+  keeps no extra rows, but it adds a restore path that must reproduce engine
+  state exactly. The 7-day hold reuses the existing `outcome_unknown` hold.
+- **Keep the retry number in the step's executor state.** The engine replaces
+  that state on every poll, so the number would be lost after the first poll
+  and the step would find its old task again.
+- **Hold only runs that an agent step failed.** This keeps fewer rows, but
+  the archive sweep must then read the failed step's type. Holding every
+  failed run is one condition.
