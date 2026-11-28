@@ -747,29 +747,27 @@ class AnswerTests(helpers.TestCase):
 class ConsumeTests(FlowTestCase):
     async def test_group_starts_where_the_shared_group_stopped(self) -> None:
         client = mock.AsyncMock()
-        client.exists.return_value = 1
-        client.xinfo_groups.return_value = [
-            {'name': b'imbi-slackbot:T9', 'last-delivered-id': b'9-0'},
-            {'name': b'imbi-slackbot', 'last-delivered-id': b'5-0'},
-        ]
+        client.eval.return_value = b'5-0'
         await ticket_requests._create_group(client, 'imbi-slackbot:T1')
+        client.eval.assert_awaited_once_with(
+            ticket_requests._MIGRATE,
+            2,
+            'imbi:ticket-requests',
+            'imbi:ticket-requests:migrated',
+            'imbi-slackbot',
+        )
         client.xgroup_create.assert_awaited_once_with(
             'imbi:ticket-requests',
             'imbi-slackbot:T1',
             id=b'5-0',
             mkstream=True,
         )
-        client.xgroup_destroy.assert_awaited_once_with(
-            'imbi:ticket-requests', 'imbi-slackbot'
-        )
 
-    async def test_new_stream_starts_at_the_start(self) -> None:
+    async def test_existing_group_is_kept(self) -> None:
         client = mock.AsyncMock()
-        client.exists.return_value = 0
+        client.eval.return_value = b'0'
+        client.xgroup_create.side_effect = Exception('BUSYGROUP exists')
         await ticket_requests._create_group(client, 'imbi-slackbot:T1')
-        client.xinfo_groups.assert_not_awaited()
-        client.xgroup_destroy.assert_not_awaited()
-        self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
 
     async def test_posts_and_acks_each_entry(self) -> None:
         client = mock.AsyncMock()
@@ -794,7 +792,6 @@ class ConsumeTests(FlowTestCase):
             self.assertRaises(asyncio.CancelledError),
         ):
             await ticket_requests.consume(self.slack, self.runtime)
-        self.assertEqual('0', client.xgroup_create.await_args.kwargs['id'])
         self.assertEqual(
             'imbi-slackbot:T1', client.xgroup_create.await_args.args[1]
         )

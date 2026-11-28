@@ -84,6 +84,35 @@ if redis.call('GET', KEYS[1]) == ARGV[1] then
 end
 return 0
 """
+#: Keeps the position where ``GROUP``, the shared group of an earlier
+#: slackbot, stopped, for the workspaces that start after it is removed.
+_MIGRATED_KEY = f'{valkey.TICKET_REQUESTS_STREAM}:migrated'
+#: Return the start of a new workspace group. When ``GROUP`` exists, add
+#: its pending entries to the stream again, so that the new groups read
+#: them, keep its position in ``_MIGRATED_KEY``, and remove it. One
+#: script, so that two bots do not migrate at the same time.
+#: ponytail: only the first 1000 pending entries are added again.
+_MIGRATE = """
+local start = redis.call('GET', KEYS[2])
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
+    local info = {}
+    for i = 1, #g, 2 do info[g[i]] = g[i + 1] end
+    if info['name'] == ARGV[1] then
+      start = info['last-delivered-id']
+      local pending = redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1000)
+      for _, p in ipairs(pending) do
+        for _, e in ipairs(redis.call('XRANGE', KEYS[1], p[1], p[1])) do
+          redis.call('XADD', KEYS[1], '*', unpack(e[2]))
+        end
+      end
+      redis.call('SET', KEYS[2], start)
+      redis.call('XGROUP', 'DESTROY', KEYS[1], ARGV[1])
+    end
+  end
+end
+return start or '0'
+"""
 #: Slack errors that mean the message cannot be updated again.
 _GONE = frozenset(
     {
@@ -181,29 +210,14 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
 async def _create_group(client: typing.Any, group: str) -> None:
     """Create the consumer group of the workspace where ``GROUP``, the
     shared group of an earlier slackbot, stopped, else at the start of
-    the stream, so that no request is posted twice or skipped. Then
-    remove ``GROUP``."""
+    the stream, so that no request is posted twice or skipped."""
     stream = valkey.TICKET_REQUESTS_STREAM
-    groups: list[dict[str, typing.Any]] = (
-        await client.xinfo_groups(stream)
-        if await client.exists(stream)
-        else []
-    )
-    start: bytes | str = next(
-        (
-            g['last-delivered-id']
-            for g in groups
-            if g['name'] == GROUP.encode()
-        ),
-        '0',
-    )
+    start = await client.eval(_MIGRATE, 2, stream, _MIGRATED_KEY, GROUP)
     try:
         await client.xgroup_create(stream, group, id=start, mkstream=True)
     except Exception as err:
         if 'BUSYGROUP' not in str(err):
             raise
-    if start != '0':
-        await client.xgroup_destroy(stream, GROUP)
 
 
 async def post(

@@ -309,7 +309,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     Valkey consumer group (`imbi-slackbot:<team ID>`), so more than one
     bot can share a Valkey instance. No step is necessary. The new group
     starts where the old `imbi-slackbot` group stopped, so no request is
-    posted again, and the bot then removes the old group. A form that the bot posted before the upgrade does not
+    posted again. The first bot that starts adds the pending entries of
+    the old group to the stream again, keeps the position of the old
+    group in `imbi:ticket-requests:migrated` for the other bots, and
+    removes the old group. A form that the bot posted before the upgrade does not
     change to show the decision when its request is resolved. An answer
     in that form still works, or tells the person that the request is
     resolved.
