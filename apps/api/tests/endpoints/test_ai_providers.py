@@ -284,33 +284,40 @@ class CreateProviderTestCase(AIProviderTestBase):
         self.assertEqual(data['auth_kind'], 'none')
         self.assertFalse(data['has_credentials'])
 
-    def test_bedrock_without_key_reports_iam(self) -> None:
-        """A bedrock provider falls back to ambient IAM credentials."""
-        self.route(
-            (
-                CREATE,
-                [
-                    {
-                        'p': provider_props(
-                            driver='bedrock',
-                            name='Bedrock',
-                            slug='bedrock',
-                            region='us-east-1',
-                        )
-                    }
-                ],
-            )
-        )
-        response = self.client.post(
-            BASE + '/',
-            json={
-                'name': 'Bedrock',
-                'driver': 'bedrock',
-                'region': 'us-east-1',
-            },
-        )
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json()['auth_kind'], 'iam')
+    def test_bedrock_reports_iam_only_with_platform_credentials(
+        self,
+    ) -> None:
+        """A bedrock provider uses the AWS credentials of the process
+        only with ``use_platform_credentials``."""
+        for flag, kind in ((False, 'none'), (True, 'iam')):
+            with self.subTest(flag=flag):
+                self.route(
+                    (
+                        CREATE,
+                        [
+                            {
+                                'p': provider_props(
+                                    driver='bedrock',
+                                    name='Bedrock',
+                                    slug='bedrock',
+                                    region='us-east-1',
+                                    use_platform_credentials=flag,
+                                )
+                            }
+                        ],
+                    )
+                )
+                response = self.client.post(
+                    BASE + '/',
+                    json={
+                        'name': 'Bedrock',
+                        'driver': 'bedrock',
+                        'region': 'us-east-1',
+                        'use_platform_credentials': flag,
+                    },
+                )
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertEqual(response.json()['auth_kind'], kind)
 
     def test_openai_compatible_requires_base_url(self) -> None:
         """``openai_compatible`` has no default endpoint to fall back on."""
@@ -742,12 +749,37 @@ class DiscoveryTestCase(AIProviderTestBase):
         response = self.client.post(f'{BASE}/prv-1/discover')
         self.assertEqual(response.status_code, 422)
 
-    def test_bedrock_without_a_key_signs_with_sigv4(self) -> None:
-        """Bedrock with no key uses the AWS credentials of the process."""
+    def test_bedrock_without_platform_credentials_is_409(self) -> None:
+        """Bedrock with no key and no flag never signs with the AWS
+        credentials of the process."""
         self.route(
             (
                 GET_PROVIDER,
                 [{'p': provider_props(driver='bedrock', region='us-east-1')}],
+            )
+        )
+        with mock.patch(
+            'imbi.api.llm.generate.sigv4', new_callable=mock.AsyncMock
+        ) as sigv4:
+            response = self.client.post(f'{BASE}/prv-1/discover')
+        self.assertEqual(response.status_code, 409, response.text)
+        sigv4.assert_not_awaited()
+
+    def test_bedrock_without_a_key_signs_with_sigv4(self) -> None:
+        """Bedrock with no key and ``use_platform_credentials`` uses the
+        AWS credentials of the process."""
+        self.route(
+            (
+                GET_PROVIDER,
+                [
+                    {
+                        'p': provider_props(
+                            driver='bedrock',
+                            region='us-east-1',
+                            use_platform_credentials=True,
+                        )
+                    }
+                ],
             ),
             (CONFIGURED, []),
         )
@@ -804,7 +836,15 @@ class DiscoveryTestCase(AIProviderTestBase):
         self.route(
             (
                 GET_PROVIDER,
-                [{'p': provider_props(driver='bedrock', region='us-east-1')}],
+                [
+                    {
+                        'p': provider_props(
+                            driver='bedrock',
+                            region='us-east-1',
+                            use_platform_credentials=True,
+                        )
+                    }
+                ],
             )
         )
         with mock.patch(
@@ -1132,6 +1172,106 @@ class InsecureHttpTestCase(AIProviderTestBase):
         self.assertIn(
             'WHERE coalesce(p.allow_insecure_http, false) = true', update
         )
+
+
+class PlatformCredentialsTestCase(AIProviderTestBase):
+    """``use_platform_credentials``: only a platform administrator
+    (``User.is_admin``) changes it. An organization role with every
+    ``ai_model`` permission does not."""
+
+    BEDROCK: typing.ClassVar[dict[str, typing.Any]] = {
+        'driver': 'bedrock',
+        'region': 'us-east-1',
+    }
+    ORG_ADMIN: typing.ClassVar[set[str]] = {
+        'ai_model:create',
+        'ai_model:update',
+        'ai_model:credentials',
+    }
+
+    def set_platform_admin(self, value: bool) -> None:
+        self.user.is_admin = value
+        self.auth_context.permissions = set(self.ORG_ADMIN)
+
+    def create(self, flag: bool) -> typing.Any:
+        self.route(
+            (
+                CREATE,
+                [
+                    {
+                        'p': provider_props(
+                            **self.BEDROCK, use_platform_credentials=flag
+                        )
+                    }
+                ],
+            )
+        )
+        return self.client.post(
+            BASE + '/',
+            json={
+                'name': 'Bedrock',
+                **self.BEDROCK,
+                'use_platform_credentials': flag,
+            },
+        )
+
+    def patch(
+        self, stored_flag: bool, operations: list[typing.Any]
+    ) -> tuple[typing.Any, QueryRouter]:
+        stored = provider_props(
+            **self.BEDROCK, use_platform_credentials=stored_flag
+        )
+        router = self.route(
+            (GET_PROVIDER, [{'p': stored}]),
+            (UPDATE, [{'p': stored}]),
+        )
+        return self.client.patch(f'{BASE}/prv-1', json=operations), router
+
+    def test_create(self) -> None:
+        self.set_platform_admin(False)
+        self.assertEqual(self.create(True).status_code, 403)
+        self.assertEqual(self.create(False).status_code, 201)
+        self.set_platform_admin(True)
+        response = self.create(True)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertTrue(response.json()['use_platform_credentials'])
+
+    def test_patch(self) -> None:
+        turn_on = [
+            {
+                'op': 'replace',
+                'path': '/use_platform_credentials',
+                'value': True,
+            }
+        ]
+        self.set_platform_admin(False)
+        response, _ = self.patch(False, turn_on)
+        self.assertEqual(response.status_code, 403, response.text)
+        # Another field of a provider with the flag needs no more, and
+        # the write keeps the flag only while it is unchanged.
+        rename = [{'op': 'replace', 'path': '/name', 'value': 'AWS'}]
+        response, router = self.patch(True, rename)
+        self.assertEqual(response.status_code, 200, response.text)
+        update = next(q for q, _ in router.calls if UPDATE in q)
+        self.assertIn(
+            'AND coalesce(p.use_platform_credentials, false) = true', update
+        )
+        self.set_platform_admin(True)
+        response, _ = self.patch(False, turn_on)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_other_drivers_are_refused(self) -> None:
+        self.set_platform_admin(True)
+        self.route()
+        response = self.client.post(
+            BASE + '/',
+            json={
+                'name': 'Anthropic',
+                'driver': 'anthropic',
+                'use_platform_credentials': True,
+            },
+        )
+        self.assertEqual(response.status_code, 422, response.text)
 
 
 class WorkloadIdentityTestCase(AIProviderTestBase):

@@ -41,6 +41,12 @@ vi.mock('@/hooks/useHasPermission', () => ({
   useHasPermission: () => canSetCredentials.value,
 }))
 
+const platformAdmin = vi.hoisted(() => ({ value: false }))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { is_admin: platformAdmin.value } }),
+}))
+
 const drivers: AIProviderDriver[] = [
   {
     ambient_auth: false,
@@ -618,6 +624,63 @@ describe('AIModelsManagement', () => {
       ),
     )
     canSetCredentials.value = false
+  })
+
+  it('sets the platform AWS credentials only as a platform admin', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.listAIProviderDrivers).mockResolvedValue([
+      ...drivers,
+      {
+        ambient_auth: true,
+        default_base_url: null,
+        description: 'Models on AWS Bedrock.',
+        icon: 'Cloud',
+        model_types: ['generative'],
+        name: 'AWS Bedrock',
+        requires_base_url: false,
+        slug: 'bedrock',
+        supports_discovery: true,
+        supports_iam: true,
+      },
+    ])
+    vi.mocked(endpoints.listAIProviders).mockResolvedValue([
+      {
+        ...provider,
+        base_url: null,
+        driver: 'bedrock',
+        region: 'us-east-1',
+      },
+    ])
+    // An organization admin sees the flag, but cannot change it.
+    canSetCredentials.value = true
+    platformAdmin.value = false
+    const view = await mountAt('/admin/ai-models/prov-1/edit-provider')
+    const flag = await screen.findByRole('switch', {
+      name: 'Use the platform AWS credentials',
+    })
+    expect(flag).toBeDisabled()
+    expect(
+      screen.getByText(/Only a platform administrator can change it/),
+    ).toBeInTheDocument()
+    view.unmount()
+
+    platformAdmin.value = true
+    await mountAt('/admin/ai-models/prov-1/edit-provider')
+    fireEvent.click(
+      await screen.findByRole('switch', {
+        name: 'Use the platform AWS credentials',
+      }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(endpoints.updateAIProvider).toHaveBeenCalledWith(
+        'acme',
+        'prov-1',
+        [{ op: 'replace', path: '/use_platform_credentials', value: true }],
+      ),
+    )
+    canSetCredentials.value = false
+    platformAdmin.value = false
   })
 
   it('does not send an http:// flag that a list refresh changed', async () => {

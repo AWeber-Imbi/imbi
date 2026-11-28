@@ -990,6 +990,11 @@ class AIProvider(Node):
     #: controls where the key goes, so only a holder of
     #: ``ai_model:credentials`` can change it.
     allow_insecure_http: bool = False
+    #: Let a ``bedrock`` provider with no key and no workload identity
+    #: sign its calls with the AWS credentials of the Imbi process
+    #: (SigV4). Those credentials are the installation's, so only a
+    #: platform administrator can change it.
+    use_platform_credentials: bool = False
 
     @pydantic.field_validator('workload_identity', mode='before')
     @classmethod
@@ -1029,6 +1034,10 @@ class AIProvider(Node):
             raise ValueError(
                 "allow_insecure_http needs driver 'openai_compatible'"
             )
+        if self.use_platform_credentials and not (
+            info is not None and info.ambient_auth
+        ):
+            raise ValueError("use_platform_credentials needs driver 'bedrock'")
         if self.workload_identity is not None:
             # D8: the token goes only to the default vendor endpoint.
             # The driver check is in imbi-api: it needs the installed

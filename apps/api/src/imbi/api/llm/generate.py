@@ -4,14 +4,16 @@ The credential comes from the provider, in this order:
 
 1. The stored key.
 2. A workload identity token (one retry with a new token after a 401).
-3. A driver with ``ambient_auth`` (Bedrock): the AWS credentials of
-   this process (the runtime IAM role), which sign each request with
-   SigV4.
+3. A driver with ``ambient_auth`` (Bedrock) and
+   ``use_platform_credentials``: the AWS credentials of this process
+   (the runtime IAM role), which sign each request with SigV4. Only a
+   platform administrator can set the flag: the credentials are the
+   installation's, not the organization's.
 
 :func:`with_credentials` is this chain; model calls and model discovery
-use it. A Vertex provider with no key fails with
-``provider_misconfigured``: Google credentials need ``google-auth``,
-which imbi-api does not have.
+use it. A Bedrock provider with none of the three, and a Vertex provider
+with no key, fail with ``provider_misconfigured``: Google credentials
+need ``google-auth``, which imbi-api does not have.
 """
 
 import asyncio
@@ -138,7 +140,11 @@ async def with_credentials[T](
             unauthorized,
         )
     info = drivers.get_driver(provider.driver)
-    if info is not None and info.ambient_auth:
+    if (
+        info is not None
+        and info.ambient_auth
+        and provider.use_platform_credentials
+    ):
         return await fn(Credential(auth=await sigv4(provider.region)))
     return await fn(Credential())
 
@@ -182,7 +188,10 @@ async def call(
         return True
 
     async def with_credential(credential: Credential) -> generate.Result:
-        if credential == Credential() and provider.driver == 'vertex':
+        if credential == Credential() and provider.driver in (
+            'bedrock',
+            'vertex',
+        ):
             raise generate.GenerateError('provider_misconfigured')
         return await send(
             dataclasses.replace(

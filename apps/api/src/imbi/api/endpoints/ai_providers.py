@@ -93,6 +93,7 @@ _PATCHABLE_FIELDS: tuple[str, ...] = (
     'region',
     'project_id',
     'allow_insecure_http',
+    'use_platform_credentials',
 )
 
 #: Paths a patch may not target. Credential state is reachable only
@@ -134,6 +135,8 @@ class AIProviderCreate(pydantic.BaseModel):
     api_key: str | None = None
     #: Needs ``ai_model:credentials``; ``openai_compatible`` only.
     allow_insecure_http: bool = False
+    #: Platform administrators only; ``bedrock`` only.
+    use_platform_credentials: bool = False
 
 
 class AIProviderResponse(pydantic.BaseModel):
@@ -150,6 +153,7 @@ class AIProviderResponse(pydantic.BaseModel):
     region: str | None = None
     project_id: str | None = None
     allow_insecure_http: bool = False
+    use_platform_credentials: bool = False
     auth_kind: AuthKind = 'none'
     workload_identity: models.AIProviderWorkloadIdentity | None = None
     has_credentials: bool = False
@@ -199,22 +203,28 @@ class DiscoveryResponse(pydantic.BaseModel):
 
 
 def auth_kind(
-    driver: str, has_credentials: bool, workload_identity: bool
+    driver: str,
+    has_credentials: bool,
+    workload_identity: bool,
+    platform_credentials: bool = False,
 ) -> AuthKind:
     """Derive how a provider authenticates.
 
     Workload identity and a stored key are exclusive; either one wins.
-    Otherwise a driver that can authenticate
-    from ambient cloud credentials (``bedrock``, ``vertex``) reports
-    ``iam``, and everything else reports ``none`` — which the UI renders
-    as "not configured yet".
+    Otherwise a driver that can authenticate from ambient cloud
+    credentials reports ``iam``: ``vertex``, and ``bedrock`` when
+    ``platform_credentials`` (``use_platform_credentials``) is set.
+    Everything else reports ``none`` — which the UI renders as "not
+    configured yet".
     """
     if workload_identity:
         return 'workload_identity'
     if has_credentials:
         return 'api_key'
     info = drivers.get_driver(driver)
-    return 'iam' if info is not None and info.supports_iam else 'none'
+    if info is None or not info.supports_iam:
+        return 'none'
+    return 'iam' if platform_credentials or not info.ambient_auth else 'none'
 
 
 def to_response(
@@ -236,8 +246,12 @@ def to_response(
         region=node.region,
         project_id=node.project_id,
         allow_insecure_http=node.allow_insecure_http,
+        use_platform_credentials=node.use_platform_credentials,
         auth_kind=auth_kind(
-            node.driver, has_credentials, node.workload_identity is not None
+            node.driver,
+            has_credentials,
+            node.workload_identity is not None,
+            node.use_platform_credentials,
         ),
         workload_identity=node.workload_identity,
         has_credentials=has_credentials,
@@ -412,6 +426,26 @@ def _check_key_target(
         )
 
 
+def _check_platform_credentials(
+    auth: permissions.AuthContext, before: bool, after: bool
+) -> None:
+    """Refuse a change of ``use_platform_credentials`` by a caller that is
+    not a platform administrator.
+
+    The flag lets the provider use the AWS credentials of the Imbi
+    process. Those belong to the installation, so an organization
+    role, even an administrator role, does not give the right:
+    ``is_admin`` of the user does, which only the installation
+    operator sets.
+    """
+    if before != after and not auth.is_admin:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only a platform administrator can change '
+            'use_platform_credentials',
+        )
+
+
 def _build(payload: dict[str, typing.Any]) -> models.AIProvider:
     """Validate provider properties into a node or raise 422."""
     try:
@@ -510,7 +544,8 @@ async def create_ai_provider(
 
     Raises:
         403: ``allow_insecure_http`` or a ``base_url`` without
-            ``ai_model:credentials``.
+            ``ai_model:credentials``, or ``use_platform_credentials``
+            from a caller that is not a platform administrator.
         409: A provider of the organization has the same slug.
         422: Invalid configuration (bad ``base_url``,
             ``openai_compatible`` without one, or
@@ -526,6 +561,7 @@ async def create_ai_provider(
     payload['org_id'] = org_id
     node = _build(payload)
     _check_key_target(auth, _NEW_PROVIDER, node)
+    _check_platform_credentials(auth, False, node.use_platform_credentials)
     if data.api_key:
         node.credentials_encrypted = encrypt_config_value(data.api_key)
         node.credential_hint = credential_hint(data.api_key)
@@ -609,11 +645,14 @@ async def patch_ai_provider(
     Raises:
         400: Invalid patch or a read-only path.
         403: A change of ``allow_insecure_http``, ``base_url``, or
-            ``driver`` without ``ai_model:credentials``.
+            ``driver`` without ``ai_model:credentials``, or of
+            ``use_platform_credentials`` from a caller that is not a
+            platform administrator.
         404: No such provider.
         409: The new slug is taken, the new driver does not serve
             the model type of a model of this provider, or
-            ``allow_insecure_http`` changed after the read.
+            ``allow_insecure_http`` or ``use_platform_credentials``
+            changed after the read.
         422: The patched configuration is invalid.
 
     """
@@ -632,6 +671,11 @@ async def patch_ai_provider(
         auth,
         {field: getattr(existing, field) for field in _KEY_TARGET_FIELDS},
         node,
+    )
+    _check_platform_credentials(
+        auth,
+        existing.use_platform_credentials,
+        node.use_platform_credentials,
     )
     node.id = existing.id
     node.created_at = existing.created_at
@@ -657,9 +701,7 @@ async def patch_ai_provider(
     if node.driver != existing.driver:
         await _assert_driver_serves_models(db, id, node.driver)
     counts = await model_counts(db, org_id)
-    node = await persist(
-        db, node, insecure_http_was=existing.allow_insecure_http
-    )
+    node = await persist(db, node, read=existing)
     return to_response(node, *counts.get(id, (0, 0)))
 
 
@@ -742,7 +784,7 @@ async def set_ai_provider_credentials(
 
     Raises:
         404: No such provider.
-        409: ``allow_insecure_http`` changed after the read.
+        409: A flag of the provider changed after the read.
 
     """
     _ = auth
@@ -761,7 +803,7 @@ async def set_ai_provider_credentials(
     LOGGER.info('Replaced credentials for AI provider %s', id)
     counts = await model_counts(db, org_id)
     return to_response(
-        await persist(db, node, insecure_http_was=node.allow_insecure_http),
+        await persist(db, node, read=node),
         *counts.get(id, (0, 0)),
     )
 
@@ -790,7 +832,7 @@ async def delete_ai_provider_credentials(
 
     Raises:
         404: No such provider.
-        409: ``allow_insecure_http`` changed after the read.
+        409: A flag of the provider changed after the read.
 
     """
     _ = auth
@@ -801,7 +843,7 @@ async def delete_ai_provider_credentials(
     LOGGER.info('Removed credentials for AI provider %s', id)
     counts = await model_counts(db, org_id)
     return to_response(
-        await persist(db, node, insecure_http_was=node.allow_insecure_http),
+        await persist(db, node, read=node),
         *counts.get(id, (0, 0)),
     )
 
@@ -835,8 +877,9 @@ async def discover_ai_provider_models(
 
     Raises:
         404: No such provider.
-        409: The provider has no stored credentials (Bedrock uses the
-            AWS credentials of the process instead).
+        409: The provider has no stored credentials (a Bedrock
+            provider with ``use_platform_credentials`` uses the AWS
+            credentials of the process instead).
         422: The driver does not support discovery, or Vertex refused
             to list models for the key.
         502: The provider rejected or failed the call, or no workload
@@ -941,7 +984,7 @@ async def set_ai_provider_workload_identity(
         403: No ``secret_provider:write`` in the organization.
         404: No such provider.
         409: The provider has a stored key, or
-            ``allow_insecure_http`` changed after the read.
+            a flag of the provider changed after the read.
         422: The driver cannot use workload identity, the provider has a
             ``base_url``, no exchanger is installed for the vendor, or
             the target is not valid.
@@ -987,7 +1030,7 @@ async def set_ai_provider_workload_identity(
     )
     counts = await model_counts(db, org_id)
     return to_response(
-        await persist(db, node, insecure_http_was=node.allow_insecure_http),
+        await persist(db, node, read=node),
         *counts.get(id, (0, 0)),
     )
 
@@ -1010,7 +1053,7 @@ async def delete_ai_provider_workload_identity(
 
     Raises:
         404: No such provider.
-        409: ``allow_insecure_http`` changed after the read.
+        409: A flag of the provider changed after the read.
 
     """
     _ = auth
@@ -1020,7 +1063,7 @@ async def delete_ai_provider_workload_identity(
     LOGGER.info('Removed workload identity for AI provider %s', id)
     counts = await model_counts(db, org_id)
     return to_response(
-        await persist(db, node, insecure_http_was=node.allow_insecure_http),
+        await persist(db, node, read=node),
         *counts.get(id, (0, 0)),
     )
 
@@ -1196,29 +1239,37 @@ async def _configured_model_ids(db: graph.Graph, provider_id: str) -> set[str]:
     return found
 
 
+def _flag(value: bool) -> typing.LiteralString:
+    return 'true' if value else 'false'
+
+
 async def persist(
     db: graph.Graph,
     node: models.AIProvider,
     *,
-    insecure_http_was: bool | None = None,
+    read: models.AIProvider | None = None,
 ) -> models.AIProvider:
     """Write a mutated provider back.
 
-    When ``insecure_http_was`` is set, the write applies only while the
-    stored ``allow_insecure_http`` has that value. A write that a stale
-    read authorized cannot then put back a flag that a caller with
-    ``ai_model:credentials`` changed after the read.
+    With ``read`` (the provider as the caller read it), the write
+    applies only while the stored ``allow_insecure_http`` and
+    ``use_platform_credentials`` have the values of ``read``. A write
+    that a stale read authorized cannot then put back a flag that a
+    caller with more rights changed after the read.
     """
     node.updated_at = datetime.datetime.now(datetime.UTC)
     props = node.model_dump(
         mode='json', exclude={'id', 'created_at', 'organization'}
     )
     set_stmt = set_clause('p', props)
-    guard = (
+    guard: typing.LiteralString = (
         ''
-        if insecure_http_was is None
+        if read is None
         else 'WHERE coalesce(p.allow_insecure_http, false) = '
-        f'{"true" if insecure_http_was else "false"} '
+        + _flag(read.allow_insecure_http)
+        + ' AND coalesce(p.use_platform_credentials, false) = '
+        + _flag(read.use_platform_credentials)
+        + ' '
     )
     query = (
         f'MATCH (p:AIProvider {{{{id: {{id}}}}}})'
@@ -1228,7 +1279,7 @@ async def persist(
         f'AI provider with slug {node.slug!r} already exists'
     ):
         records = await db.execute(query, {**props, 'id': node.id}, ['p', 'o'])
-    if not records and insecure_http_was is not None:
+    if not records and read is not None:
         raise fastapi.HTTPException(
             status_code=409,
             detail=f'AI provider {node.id!r} changed during the update; '

@@ -31,7 +31,7 @@ built in. You cannot add one from the UI.
 | Anthropic | Optional. Defaults to `https://api.anthropic.com` | API key | Yes |
 | OpenAI | Optional. Defaults to `https://api.openai.com/v1` | API key | Yes |
 | OpenAI-compatible | **Required** | API key | Yes |
-| AWS Bedrock | Not used | API key, or the runtime IAM role | Yes |
+| AWS Bedrock | Not used | API key, or the runtime IAM role (platform administrators only) | Yes |
 | Google Vertex AI | Not used | API key, or the runtime IAM role | Yes, if the key is allowed |
 | TypeSafe | Optional. Defaults to `https://api.typesafe.ai/v1` | API key | No |
 
@@ -44,9 +44,17 @@ LiteLLM. An endpoint that serves only chat completions, such as
 tasks: their model calls fail.
 
 AWS Bedrock and Google Vertex AI can authenticate from the credentials of the
-process Imbi runs as. A provider on either driver with no stored key reports
-**IAM role**. Setting a key overrides the role for every model under that
-provider.
+process Imbi runs as. A Google Vertex AI provider with no stored key reports
+**IAM role**. An AWS Bedrock provider uses the AWS credentials of Imbi (its
+runtime IAM role) only when **Use the platform AWS credentials**
+(`use_platform_credentials`) is on. Those credentials belong to the
+installation, not to an organization, so only a
+[platform administrator](users-teams-organizations.md#platform-administrators)
+can change the switch. An
+organization administrator sees it, but cannot change it. With the switch
+off, an AWS Bedrock provider needs its own key or workload identity, and a
+call without one fails with `provider_misconfigured`. Setting a key
+overrides the role for every model under that provider.
 
 TypeSafe serves **decision models**, such as Jev (`jev-latest`). A decision
 model returns typed judgments and probabilities instead of text. TypeSafe has
@@ -285,7 +293,8 @@ AWS Bedrock lists the active text models of the provider's region. A model
 with on-demand inference shows by its model ID. A model that you can call only
 through a system inference profile, such as current Claude models, shows by
 its profile ID (for example `us.anthropic.claude-...`). Without a stored key,
-Imbi signs the calls with the runtime IAM role, which needs
+and with **Use the platform AWS credentials** on, Imbi signs the calls with
+the runtime IAM role, which needs
 `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`.
 
 Google Vertex AI lists the Gemini publisher models with the stored key. The
@@ -293,7 +302,8 @@ express mode API reference does not include this method, so Google can refuse
 it for an express mode key. Imbi then reports a 422 that tells you to add the
 Gemini models by ID. Vertex discovery needs a stored key.
 
-1. Set a credential on the provider (AWS Bedrock can use the IAM role).
+1. Set a credential on the provider (AWS Bedrock can use the IAM role, if a
+   platform administrator turned on **Use the platform AWS credentials**).
 2. Click the refresh icon on the provider row. You can also expand the
    provider and click **Import from** that provider.
 3. Wait for the list. Imbi calls the provider with its stored key.

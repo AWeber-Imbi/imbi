@@ -48,6 +48,7 @@ export interface ProviderFormValues {
   name: string
   project_id: null | string
   region: null | string
+  use_platform_credentials: boolean
 }
 
 interface ProviderDialogProps {
@@ -56,6 +57,8 @@ interface ProviderDialogProps {
    * the http:// flag, which control where the key goes.
    */
   canSetInsecureHttp?: boolean
+  /** The user is a platform administrator: may change the AWS flag. */
+  canSetPlatformCredentials?: boolean
   /** Preselected driver for a "Set up" ghost row. Create mode only. */
   defaultDriver?: string
   /** Why deletion is blocked, if it is. Renders as a tooltip. */
@@ -75,6 +78,7 @@ interface ProviderDialogProps {
 // fallow-ignore-next-line complexity
 export function ProviderDialog({
   canSetInsecureHttp = false,
+  canSetPlatformCredentials = false,
   defaultDriver,
   deleteBlockedReason,
   drivers,
@@ -109,6 +113,9 @@ export function ProviderDialog({
   const [insecureHttp, setInsecureHttp] = useState(
     provider?.allow_insecure_http ?? false,
   )
+  const [platformCredentials, setPlatformCredentials] = useState(
+    provider?.use_platform_credentials ?? false,
+  )
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   // The fields start from this value; a save sends only the fields that
   // the user changed from it, not values from a later list refresh.
@@ -128,6 +135,7 @@ export function ProviderDialog({
     setDriverSlug(slug)
     setBaseUrl('')
     if (slug !== 'openai_compatible') setInsecureHttp(false)
+    if (!next?.ambient_auth) setPlatformCredentials(false)
     if (name.trim() === '' || drivers.some((d) => d.name === name)) {
       setName(next?.name ?? '')
     }
@@ -145,6 +153,8 @@ export function ProviderDialog({
         name: name.trim(),
         project_id: needsProject ? projectId.trim() || null : null,
         region: needsRegion ? region.trim() || null : null,
+        use_platform_credentials:
+          (driver?.ambient_auth ?? false) && platformCredentials,
       },
       opened,
     )
@@ -255,6 +265,27 @@ export function ProviderDialog({
                 checked={insecureHttp}
                 disabled={!canSetInsecureHttp}
                 onCheckedChange={setInsecureHttp}
+              />
+            </div>
+          )}
+          {driver?.ambient_auth && (
+            <div className="border-tertiary flex items-center justify-between gap-3 rounded-md border p-3">
+              <div>
+                <div className="text-primary text-sm font-medium">
+                  Use the platform AWS credentials
+                </div>
+                <p className="text-tertiary text-sm">
+                  With no key, sign the calls with the AWS credentials of Imbi
+                  itself (its IAM role).
+                  {!canSetPlatformCredentials &&
+                    ' Only a platform administrator can change it.'}
+                </p>
+              </div>
+              <Switch
+                aria-label="Use the platform AWS credentials"
+                checked={platformCredentials}
+                disabled={!canSetPlatformCredentials}
+                onCheckedChange={setPlatformCredentials}
               />
             </div>
           )}

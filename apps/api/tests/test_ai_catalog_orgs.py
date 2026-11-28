@@ -174,6 +174,48 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(other.get('credential_hint'))
         self.assertIsNone(other.get('credential_updated_at'))
 
+    async def test_only_the_owner_keeps_the_platform_credentials(
+        self,
+    ) -> None:
+        """A Bedrock provider with no key used the AWS credentials of the
+        process. Only the owner copy keeps that, with the flag."""
+        for slug, key in (('aws-iam', None), ('aws-key', 'enc:key')):
+            await self.graph.execute(
+                'CREATE (p:AIProvider {{id: {id}, name: {name},'
+                " slug: {slug}, driver: 'bedrock', region: 'us-east-1',"
+                ' enabled: true, credentials_encrypted: {key}}})',
+                {
+                    'id': f'prv-{slug}-{self.suffix}',
+                    'name': self.name,
+                    'slug': slug,
+                    'key': key,
+                },
+            )
+        await self.migrate()
+        records = await self.graph.execute(
+            'MATCH (p:AIProvider {{name: {name}}})'
+            ' WHERE p.org_id IN {orgs} AND p.slug <> {skip}'
+            ' RETURN p.slug AS slug, p.org_id AS org,'
+            ' p.use_platform_credentials AS flag',
+            {'name': self.name, 'orgs': self.orgs, 'skip': 'anthropic'},
+            ['slug', 'org', 'flag'],
+        )
+        flags = {
+            (graph.parse_agtype(r['slug']), graph.parse_agtype(r['org'])): (
+                bool(graph.parse_agtype(r['flag']))
+            )
+            for r in records
+        }
+        self.assertEqual(
+            flags,
+            {
+                ('aws-iam', self.orgs[0]): True,
+                ('aws-iam', self.orgs[1]): False,
+                ('aws-key', self.orgs[0]): False,
+                ('aws-key', self.orgs[1]): False,
+            },
+        )
+
     async def test_an_owner_is_needed_with_more_than_one_org(self) -> None:
         """Nothing is copied without a known owner."""
         for owner in (None, 'no-such-org'):

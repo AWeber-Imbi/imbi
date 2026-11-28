@@ -78,8 +78,9 @@ masking the MCP server endpoints use. The step is deliberate. An operator who
 holds two keys for one vendor cannot otherwise tell which key is installed.
 
 `auth_kind` is derived, never stored. A stored key reports `api_key`. A driver
-that authenticates from ambient cloud credentials reports `iam`. Everything
-else reports `none`.
+that authenticates from ambient cloud credentials reports `iam`: `vertex`, and
+`bedrock` only with `use_platform_credentials` (see the security amendment).
+Everything else reports `none`.
 
 ### Credentials have their own permission
 
@@ -405,6 +406,22 @@ is fixed.
   by slug: a maintenance operation takes no parameters. With one
   organization, that organization is the owner. With more than one and no
   owner, the copy fails and copies nothing.
+- **A Bedrock provider could use the AWS credentials of the installation.**
+  Any organization admin could make a Bedrock provider with no key, and
+  imbi-api signed its calls (discovery, prompt runs) with the AWS credentials
+  of the process (SigV4). A new field, `use_platform_credentials` (default
+  `false`), now gates this. Only a platform administrator (`User.is_admin`,
+  which only the installation operator sets) can change it: the organization
+  `admin` role holds every `ai_model:*` permission, so a permission check
+  cannot tell the two apart. Without the flag, a Bedrock provider needs its
+  own key or workload identity, else the call fails with
+  `provider_misconfigured` (discovery: `409`). The agent model key never used
+  these credentials: the broker gives only a stored key or a workload
+  identity token. `ai-catalog-org-copy` sets the flag on the copy of a
+  provider that used them (Bedrock, no key, no workload identity) in the
+  owner organization only. The provider write is guarded on the flag, as on
+  `allow_insecure_http`, so a stale read cannot put back a flag that a
+  platform administrator changed.
 
 ## References
 

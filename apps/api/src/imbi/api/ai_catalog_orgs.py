@@ -6,8 +6,11 @@ provider (with its timestamps) and each global model to every
 organization, as new nodes with new ids, then deletes the global nodes.
 Only the copy in the owner organization keeps the stored key and its
 hint: a key that each organization holds is a key that each
-organization admin can spend and send elsewhere. The owner is the
-organization that :data:`OWNER_ENV` names, or the only organization.
+organization admin can spend and send elsewhere. The same holds for
+the AWS credentials of the process: a Bedrock provider with no key and
+no workload identity gets ``use_platform_credentials`` in the owner
+organization only. The owner is the organization that
+:data:`OWNER_ENV` names, or the only organization.
 A copy of a model keeps only the ``ALLOWED_FOR`` edges to the teams of
 its organization. Only the copy in the organization of a workload
 identity keeps it: each other organization sets up its own. Slugs do
@@ -28,6 +31,7 @@ import nanoid
 
 from imbi.api.graph_sql import props_template
 from imbi.common import graph
+from imbi.common.llm import drivers
 
 LOGGER = logging.getLogger(__name__)
 
@@ -205,10 +209,21 @@ def _provider_in(
 
     Only the copy in the owner organization keeps the stored key, and
     only the copy in the organization of a workload identity keeps it.
+    A provider that used the AWS credentials of the process (Bedrock
+    with no key and no workload identity) keeps them only in the owner
+    organization, with ``use_platform_credentials``.
     """
     copy = dict(props)
     if org_id != owner_id:
         copy.update(_KEY_PROPS)
+    else:
+        info = drivers.get_driver(str(props.get('driver')))
+        copy['use_platform_credentials'] = bool(
+            info is not None
+            and info.ambient_auth
+            and not props.get('credentials_encrypted')
+            and not props.get('workload_identity')
+        )
     raw = props.get('workload_identity')
     if raw:
         wif = json.loads(raw) if isinstance(raw, str) else raw

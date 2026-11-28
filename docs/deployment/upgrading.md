@@ -137,7 +137,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    the owner organization keeps the stored key. In each other
    organization, the copy has no key (the AI Models page shows that it
    needs credentials): set a key or workload identity there, or the
-   models of that copy cannot be called. The old ids then do not exist. The slugs do not change. A copy of a restricted
+   models of that copy cannot be called. An AWS Bedrock provider now uses
+   the AWS credentials of imbi-api (its IAM role) only when its new flag
+   **Use the platform AWS credentials** is on, and only a platform
+   administrator can change the flag. The copy turns the flag on for a
+   Bedrock provider with no key and no workload identity in the owner
+   organization only. In each other organization, the copy of that
+   provider needs a key or workload identity, or a platform administrator
+   to turn the flag on. The old ids then do not exist. The slugs do not change. A copy of a restricted
    model keeps only the teams of its organization: in an organization
    where no team was allowed, nobody can use the copy until you allow a
    team or delete it. A provider with workload identity keeps it only in
