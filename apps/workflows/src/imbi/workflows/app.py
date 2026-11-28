@@ -85,6 +85,7 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
                 await asyncio.gather(
                     loop, listener, sync, return_exceptions=True
                 )
+                await executors.drain_spend_writes(SHUTDOWN_DRAIN_TIMEOUT)
     finally:
         await pool.close()
         await db.close()

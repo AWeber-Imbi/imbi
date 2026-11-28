@@ -82,6 +82,18 @@ _UNITS = {'s': 1, 'm': 60, 'h': 3600, 'd': 86400}
 #: keeps a reference to each task until it completes.
 _spend_writes: set[asyncio.Task[None]] = set()
 
+
+async def drain_spend_writes(limit: float | None = None) -> None:
+    """Wait for the pending decision spend writes to complete.
+
+    Shutdown calls this before it closes the database, so that a paid
+    decision keeps its ledger row. ``limit`` is the maximum wait in
+    seconds.
+    """
+    if _spend_writes:
+        await asyncio.wait(set(_spend_writes), timeout=limit)
+
+
 #: Statuses of a deployment run that end it, and the port they take.
 _DEPLOYMENT_PORTS = {'success': 0, 'failure': 1, 'cancelled': 1}
 #: The same for the status of a ``Deployment`` node.

@@ -1761,7 +1761,7 @@ class ModelDecisionTestCase(EngineTestCase):
         usage = {'input_tokens': 10, 'output_tokens': 5}
         run = await self._decide(usage)
         self.assertEqual(run['status'], 'succeeded', run)
-        await asyncio.gather(*executors._spend_writes)
+        await executors.drain_spend_writes()
         async with self.graph.pool.connection() as conn:
             spend = await llm_resolve.month_spend(conn, [self.model])
         self.assertEqual(spend, {self.model: decimal.Decimal('0.00002')})
