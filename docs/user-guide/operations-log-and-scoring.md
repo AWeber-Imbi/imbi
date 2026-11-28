@@ -115,6 +115,10 @@ shows that entry.
 Imbi records who added the entry and when. The person who did the work is
 the same person, unless the API call sets another.
 
+To add an entry with the API, use
+`POST /organizations/{org_slug}/operations-log/`. The project of the entry
+must belong to that organization.
+
 ### Notes and #N links
 
 **Notes** are Markdown. Use the **Write** and **Preview** tabs to check
