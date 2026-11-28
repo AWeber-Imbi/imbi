@@ -353,10 +353,12 @@ RETURN cr.id AS component_release_id,
 """
 
 # Problem Packages, graph half: every version the organization governs,
-# with the display attributes the report renders. Each query starts
-# from one small anchor -- the organization's marks on components, its
-# marks on versions, its advisory edges -- rather than from every
-# component in the catalog, and the caller merges the three by version.
+# with the display attributes the report renders. The caller runs one
+# query per anchor -- the organization's marks on components, its marks
+# on versions, its advisory edges -- and merges them by version. The
+# marks start from the organization; the advisory query scans the
+# ``HAS_ADVISORY`` edges (AGE has no edge-property index), which people
+# record by hand and so stay few.
 # The deployment half is a separate, bounded read, and ClickHouse
 # intersects the two.
 _GOVERNED_RETURN: typing.LiteralString = """
@@ -446,7 +448,7 @@ RETURN n.id AS id,
        n.created_at AS created_at
 """
 
-_CREATE_NOTE: typing.LiteralString = """
+CREATE_NOTE: typing.LiteralString = """
 MATCH (cr:ComponentRelease {{id: {component_release_id}}})
 CREATE (n:ComponentNote {{id: {note_id},
                           org_id: {org_id},
@@ -1098,17 +1100,30 @@ async def get_component_usage(
 # ----- Governance marks ----------------------------------------------
 
 
+class _Mark(typing.NamedTuple):
+    """The queries of a mark on one label, and its noun for a 404."""
+
+    set_query: typing.LiteralString
+    clear_query: typing.LiteralString
+    noun: str
+
+
+_COMPONENT_MARK = _Mark(SET_COMPONENT_MARK, _CLEAR_COMPONENT_MARK, 'component')
+_RELEASE_MARK = _Mark(
+    SET_RELEASE_MARK, _CLEAR_RELEASE_MARK, 'component version'
+)
+
+
 async def _write_mark(
     db: graph.Graph,
-    queries: tuple[typing.LiteralString, typing.LiteralString],
+    mark: _Mark,
     org_id: str,
     target_id: str,
     status: models.ComponentStatus | None,
     actor: str | None,
 ) -> ComponentStatusResponse:
-    """Set (``queries[0]``) or clear (``queries[1]``) the organization's
-    mark on a component or version. The caller checked that the target
-    is in the organization.
+    """Set or clear the organization's mark on a component or version.
+    The caller checked that the target is in the organization.
 
     Raises:
         404: The set found no such target in the graph.
@@ -1117,12 +1132,12 @@ async def _write_mark(
     status_at = None
     if status is None:
         await db.execute(
-            queries[1], {'org_id': org_id, 'target_id': target_id}
+            mark.clear_query, {'org_id': org_id, 'target_id': target_id}
         )
     else:
         status_at = datetime.datetime.now(datetime.UTC)
         rows = await db.execute(
-            queries[0],
+            mark.set_query,
             {
                 'org_id': org_id,
                 'target_id': target_id,
@@ -1134,7 +1149,7 @@ async def _write_mark(
         )
         if not rows:
             raise fastapi.HTTPException(
-                status_code=404, detail=f'No component {target_id!r}'
+                status_code=404, detail=f'No {mark.noun} {target_id!r}'
             )
     return ComponentStatusResponse(
         id=target_id,
@@ -1142,10 +1157,6 @@ async def _write_mark(
         status_at=status_at,
         status_by=actor if status is not None else None,
     )
-
-
-_COMPONENT_MARK = (SET_COMPONENT_MARK, _CLEAR_COMPONENT_MARK)
-_RELEASE_MARK = (SET_RELEASE_MARK, _CLEAR_RELEASE_MARK)
 
 
 @components_router.put('/{component_id}/status')
@@ -1333,7 +1344,7 @@ async def create_component_note(
     now = datetime.datetime.now(datetime.UTC)
     note_id = nanoid.generate()
     rows = await db.execute(
-        _CREATE_NOTE,
+        CREATE_NOTE,
         {
             'component_release_id': component_release_id,
             'note_id': note_id,
@@ -1616,8 +1627,10 @@ async def get_problem_packages(
     ]
     findings = _problem_rows(rows)
     release_ids = sorted({f.component_release_id for f in findings.values()})
-    advisories = await _advisories_by_release(db, org_id, release_ids)
-    note_counts = await _note_counts_by_release(db, org_id, release_ids)
+    advisories, note_counts = await asyncio.gather(
+        _advisories_by_release(db, org_id, release_ids),
+        _note_counts_by_release(db, org_id, release_ids),
+    )
     for finding in findings.values():
         finding.advisories = advisories.get(finding.component_release_id, [])
         finding.note_count = note_counts.get(finding.component_release_id, 0)

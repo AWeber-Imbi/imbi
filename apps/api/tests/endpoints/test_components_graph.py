@@ -162,7 +162,7 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_notes_are_per_organization(self) -> None:
         await self.run_query(
-            components._CREATE_NOTE,
+            components.CREATE_NOTE,
             'a',
             ['id'],
             component_release_id=self.ids['release'],
@@ -295,6 +295,9 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
         async def in_org(projects: list[str], component_id: str, *_: str):
             return component_id in ours and bool(projects)
 
+        async def ids_in_org(projects: list[str], ids: list[str]) -> set[str]:
+            return set(ids) & ours if projects else set()
+
         with (
             mock.patch.object(
                 component_governance_orgs.component_facts,
@@ -303,8 +306,8 @@ class GovernanceGraphTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             mock.patch.object(
                 component_governance_orgs.component_facts,
-                'component_in_org',
-                side_effect=in_org,
+                'component_ids_in_org',
+                side_effect=ids_in_org,
             ),
             mock.patch.object(
                 component_governance_orgs.component_facts,
