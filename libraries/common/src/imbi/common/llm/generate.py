@@ -36,6 +36,7 @@ extras of imbi-common.
 
 import dataclasses
 import json
+import logging
 import typing
 import urllib.parse
 
@@ -49,6 +50,8 @@ from imbi.common.llm.discovery import OAUTH_BETA
 from imbi.common.workflows.registry import agent
 
 __all__ = ['GenerateError', 'Request', 'Result', 'Usage', 'generate']
+
+LOGGER = logging.getLogger(__name__)
 
 #: Anthropic needs ``max_tokens``; this is used when the prompt has none.
 DEFAULT_MAX_TOKENS = 4096
@@ -171,21 +174,28 @@ async def generate(
     ``transport`` is a test seam for :class:`httpx.MockTransport`.
 
     Raises:
-        GenerateError: The call failed.
+        GenerateError: The call failed. A base URL that
+            :func:`drivers.check_endpoint` refuses is
+            ``provider_misconfigured``.
 
     """
     schema = agent.output_schema(request.output_fields)
-    match request.driver:
-        case 'anthropic':
-            answer = await _anthropic(request, schema, transport)
-        case 'openai' | 'openai_compatible':
-            answer = await _openai(request, schema, transport)
-        case 'bedrock':
-            answer = await _bedrock(request, schema, transport)
-        case 'vertex':
-            answer = await _vertex(request, schema, transport)
-        case _:
-            raise GenerateError('provider_misconfigured')
+    try:
+        match request.driver:
+            case 'anthropic':
+                answer = await _anthropic(request, schema, transport)
+            case 'openai' | 'openai_compatible':
+                answer = await _openai(request, schema, transport)
+            case 'bedrock':
+                answer = await _bedrock(request, schema, transport)
+            case 'vertex':
+                answer = await _vertex(request, schema, transport)
+            case _:
+                raise GenerateError('provider_misconfigured')
+    except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
+        LOGGER.warning('Refused the model endpoint: %s', exc)
+        raise GenerateError('provider_misconfigured') from None
     if schema is None:
         return Result(answer.text, None, answer.usage, answer.request_id)
     value = answer.tool_input
@@ -364,8 +374,11 @@ async def _post(
     transport: httpx.AsyncBaseTransport | None,
 ) -> httpx.Response:
     try:
-        async with httpx.AsyncClient(
-            timeout=request.timeout, auth=request.auth, transport=transport
+        async with drivers.http_client(
+            url=url,
+            timeout=request.timeout,
+            auth=request.auth,
+            transport=transport,
         ) as client:
             response = await client.post(url, json=body, headers=headers)
     except httpx.HTTPError as exc:
@@ -487,9 +500,12 @@ async def _anthropic(
             timeout=request.timeout,
             # The caller retries; a retry here would be a second call.
             max_retries=0,
-            http_client=httpx.AsyncClient(transport=transport)
-            if transport
-            else None,
+            # The SDK's own client follows redirects.
+            http_client=drivers.http_client(
+                url=request.base_url,
+                timeout=request.timeout,
+                transport=transport,
+            ),
         ) as client:
             response = await client.messages.create(**kwargs)
     except anthropic.APIStatusError as exc:
@@ -497,7 +513,9 @@ async def _anthropic(
             exc.status_code, exc.message, schema is not None
         ) from None
     except anthropic.AnthropicError as exc:
-        # The SDK wraps the httpx error.
+        # The SDK wraps the httpx error, and the refusal of the address.
+        if isinstance(exc.__cause__, drivers.UnsafeEndpoint):
+            raise exc.__cause__ from None
         raise _transport_error(exc.__cause__) from None
     text = ''.join(b.text for b in response.content if b.type == 'text')
     tool_input = _one_tool_input(

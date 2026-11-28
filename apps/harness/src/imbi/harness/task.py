@@ -1141,6 +1141,8 @@ class TaskRun:
             meter=self.meter,
             allowed=self.allowed,
             refresh=self.refresh_after_401,
+            # imbi-api sends it from IMBI_AI_ALLOW_PRIVATE_ENDPOINTS.
+            allow_private=bool(upstream.get('allow_private_endpoints')),
         )
         await self.start_relay()
         await self.start_plugin_relays()

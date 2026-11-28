@@ -149,6 +149,8 @@ export interface AIProvider {
   region: null | string
   slug: string
   updated_at?: null | string
+  /** Bedrock signs with the AWS credentials of Imbi (platform admins). */
+  use_platform_credentials?: boolean
   workload_identity?: AIProviderWorkloadIdentity | null
 }
 
@@ -167,6 +169,7 @@ export interface AIProviderCreate {
   name: string
   project_id?: null | string
   region?: null | string
+  use_platform_credentials?: boolean
 }
 
 export interface AIProviderDriver {

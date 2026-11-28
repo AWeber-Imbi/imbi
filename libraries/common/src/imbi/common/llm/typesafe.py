@@ -15,6 +15,8 @@ import typing
 
 import httpx
 
+from imbi.common.llm import drivers
+
 __all__ = ['DecisionError', 'DecisionResult', 'decide']
 
 #: Seconds to wait for a decision.
@@ -54,14 +56,15 @@ async def decide(
         transport: Test seam for :class:`httpx.MockTransport`.
 
     Raises:
-        DecisionError: The call failed; the message is safe to show.
+        DecisionError: The call failed, or the base URL is not a public
+            address; the message is safe to show.
 
     """
     url = base_url.rstrip('/') + '/systemone'
     body = {'model': model, 'state': state, 'questions': questions}
     try:
-        async with httpx.AsyncClient(
-            timeout=TIMEOUT, transport=transport
+        async with drivers.http_client(
+            url=url, timeout=TIMEOUT, transport=transport
         ) as client:
             async with client.stream(
                 'POST',
@@ -76,6 +79,9 @@ async def decide(
                 content = await _read_capped(response)
     except DecisionError:
         raise
+    except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
+        raise DecisionError(str(exc)) from None
     except httpx.TimeoutException as e:
         raise DecisionError('TypeSafe did not answer in time') from e
     except httpx.HTTPError as e:

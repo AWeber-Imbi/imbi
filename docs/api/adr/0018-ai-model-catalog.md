@@ -78,8 +78,9 @@ masking the MCP server endpoints use. The step is deliberate. An operator who
 holds two keys for one vendor cannot otherwise tell which key is installed.
 
 `auth_kind` is derived, never stored. A stored key reports `api_key`. A driver
-that authenticates from ambient cloud credentials reports `iam`. Everything
-else reports `none`.
+that authenticates from ambient cloud credentials reports `iam`: `vertex`, and
+`bedrock` only with `use_platform_credentials` (see the security amendment).
+Everything else reports `none`.
 
 ### Credentials have their own permission
 
@@ -88,8 +89,10 @@ Five permissions guard the catalog: `ai_model:create`, `ai_model:read`,
 
 `ai_model:credentials` is separate from `ai_model:update` on purpose. Changing
 a model's default temperature must not imply the right to replace the
-organization's production API key. Only `PUT` and `DELETE` on
-`/ai-providers/{id}/credentials` require it.
+organization's production API key. `PUT` and `DELETE` on
+`/ai-providers/{id}/credentials` require it. A change of `base_url`,
+`driver`, or `allow_insecure_http` also requires it, because each one decides
+where the key goes (see the security amendment).
 
 `ai_model:read` is granted to the same default roles that hold
 `environment:read`. The other four are admin-only.
@@ -199,7 +202,8 @@ installed. Four characters of a key are not enough to use it.
   is an accepted disclosure. A four-character suffix is not a usable secret.
 - Discovery performs an outbound HTTP call to an address an admin supplied for
   `openai_compatible` providers. Scheme and host validation bound the obvious
-  cases. Runtime SSRF controls are not in place.
+  cases. A runtime SSRF check refuses a host that is not public (see the
+  security amendment).
 - Deleting a team leaves its `ALLOWED_FOR` edges behind. A restricted model can
   therefore end up pointing at a team that no longer exists.
 - Providers can be edited and deleted through the API only. The admin UI
@@ -232,9 +236,10 @@ decision above:
   `<org-slug>/<provider-slug>`, not by id.
 
 Migration: the `ai-catalog-org-copy` maintenance operation copies each
-global provider (with its encrypted
-key, hint, workload identity, and timestamps) and each global model to every
-organization, as new nodes with new ids. A copy of a model keeps the
+global provider (with its workload identity and timestamps) and each global
+model to every organization, as new nodes with new ids. Only the copy in the
+owner organization keeps the encrypted key and the hint (see the security
+amendment). A copy of a model keeps the
 `ALLOWED_FOR` edges only to the teams of its organization. Only the copy in
 the organization of a workload identity keeps it; each other organization
 sets up its own: the API sets the identity of the organization of the
@@ -256,7 +261,6 @@ its own copy of a model.
 - Pricing history.
 - A capability set on models, such as `tool_use`, `vision`, and
   `structured_output`, replacing the coarse `kind` field.
-- Runtime SSRF controls on outbound calls to custom base URLs.
 - Team deletion must remove or block on `ALLOWED_FOR` edges.
 
 ## Amendment: model resolution
@@ -382,6 +386,86 @@ counted, so concurrent calls can go over the cap by their cost. A reservation
 was not built: the overshoot is small for the call rates of today.
 
 `AgentSettings.monthly_cost_cap` stays advisory.
+
+## Amendment: security fixes (2026-11-28)
+
+A security review reported five gaps in the per-organization catalog. Four
+were real and are fixed. One was not a gap.
+
+- **The key target needs `ai_model:credentials`.** A user with only
+  `ai_model:update` could change the `base_url` or the `driver` of a provider
+  with a stored key, and so send the key to an endpoint of their choice.
+  Now a create with a `base_url`, and a patch that changes `base_url`,
+  `driver`, or `allow_insecure_http`, needs `ai_model:credentials` (else
+  `403`). Each provider write is an optimistic-concurrency write: it
+  applies only while the stored `updated_at` is the one that the check
+  read, else `409`. A concurrent change between the check and the write
+  cannot then be lost or put back.
+- **The migration copied each stored key to every organization.**
+  `ai-catalog-org-copy` gave the encrypted key and the hint of each global
+  provider to the copy in each organization, so each organization admin
+  could spend the key of the installation. Now only the copy in the owner
+  organization keeps the key. `IMBI_AI_CATALOG_OWNER_ORG` names the owner
+  by slug: a maintenance operation takes no parameters. With one
+  organization, that organization is the owner. With more than one and no
+  owner, the copy fails and copies nothing.
+- **A Bedrock provider could use the AWS credentials of the installation.**
+  Any organization admin could make a Bedrock provider with no key, and
+  imbi-api signed its calls (discovery, prompt runs) with the AWS credentials
+  of the process (SigV4). A new field, `use_platform_credentials` (default
+  `false`), now gates this. Only a platform administrator (`User.is_admin`,
+  which only the installation operator sets) can change it: the organization
+  `admin` role holds every `ai_model:*` permission, so a permission check
+  cannot tell the two apart. Without the flag, a Bedrock provider needs its
+  own key or workload identity, else the call fails with
+  `provider_misconfigured` (discovery: `409`). The agent model key never used
+  these credentials: the broker gives only a stored key or a workload
+  identity token. `ai-catalog-org-copy` sets the flag on the copy of a
+  provider that used them (Bedrock, no key, no workload identity) in the
+  owner organization only. The `updated_at` guard of the provider write
+  also stops a stale read from putting back a flag that a platform
+  administrator changed.
+- **SSRF through a custom base URL.** An organization admin sets
+  `base_url`, and imbi-api (discovery, prompt runs, decision prompts) and
+  imbi-workflows (decision steps) call it. Now each provider call uses
+  `imbi.common.llm.drivers.http_client`. Each of its connections resolves
+  the host one time, checks each address, and connects to a checked
+  address (the address is pinned, so DNS rebinding cannot change it
+  between the check and the connection). The connection keeps the host
+  name: TLS checks the certificate against it, and the `Host` header does
+  not change. The check refuses an address that is not global (private,
+  loopback, link-local including cloud metadata, unique-local, shared,
+  multicast; IPv4 and IPv6, and IPv4-mapped IPv6), an address in an IPv6
+  prefix that carries an IPv4 address (NAT64 `64:ff9b::/96` and
+  `64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo `2001::/32`), and a host that
+  does not resolve. The client follows no redirect (the Anthropic SDK
+  client follows them by default). A pinned call uses no proxy from the
+  environment (a proxy would resolve the host itself). A call to a vendor
+  host (a driver default URL, or the Bedrock or Vertex host of a checked
+  region) is not pinned and keeps the environment proxy: an admin does
+  not choose that host. The runner's model proxy applies the same rules
+  to each connection, from a byte-identical copy of the address rules in
+  imbi-harness, which does not depend on imbi-common. `drivers.check_endpoint` runs the
+  same check without a call, for a call that imbi-api does not make (the
+  agent runner, below); it does not check a driver default URL.
+  `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` turns the check off for an
+  installation with an in-cluster gateway. No setting of this kind existed
+  to reuse. The
+  assistant and the Slack bot call only the default base URL of the driver:
+  they refuse a provider with a custom base URL, also with a workload
+  identity token, and follow no redirect. An agent runner sends the model
+  key to the base URL of the pinned provider, and its pod can be without a
+  network policy, so the claim runs the same check on that base URL. A
+  refused one closes the task `failed_external` (`model_endpoint_refused`). Agent runners are outside this check; the egress allowlist of
+  the runner pod controls them.
+- **Checked, not a gap: the agent model key.** `secret://imbi/model` needs
+  no grant (ADR 0022 amendment). Only the runner gets its material: the
+  agent token that can ask for a resolution stays in the memory of the
+  runner process, the agent API token of the Imbi tool relay is refused on
+  the route, the broker gives the reference only for `model_inference` on a
+  file descriptor, only the executor credential materializes it, and the
+  executor gives `model_inference` material to the runner (`fetch`), never
+  to a command of the model (`run`). A regression test pins this.
 
 ## References
 

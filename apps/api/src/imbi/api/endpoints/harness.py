@@ -58,6 +58,7 @@ from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import custom_fields
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, models
+from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -858,7 +859,9 @@ async def _task_model(
     Raises:
         llm_resolve.ModelUnusable: The first level that names a model
             names one that cannot be used, the runner cannot call its
-            driver (:func:`platform.upstream`), or no level names a model
+            driver (:func:`platform.upstream`), the base URL of its
+            provider is not a public address (``endpoint_refused``, see
+            :func:`drivers.check_endpoint`), or no level names a model
             (``not_configured``).
 
     """
@@ -880,7 +883,16 @@ async def _task_model(
             'No AI model: set a model on the prompt version, or a default '
             'model for the team or the organization',
         )
-    return resolved.source, model, platform.upstream(model)
+    upstream = platform.upstream(model)
+    try:
+        # The runner sends the model key there. The runner pod can be
+        # without a network policy, so imbi-api checks it (SSRF).
+        await drivers.check_endpoint(model.provider.base_url)
+    except drivers.UnsafeEndpoint as err:
+        raise llm_resolve.ModelUnusable(
+            'endpoint_refused', model.slug, str(err)
+        ) from None
+    return resolved.source, model, upstream
 
 
 class _EgressTokenTooLarge(ValueError):

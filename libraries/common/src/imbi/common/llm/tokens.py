@@ -178,7 +178,10 @@ def bearer_client(
     return client_class(
         # BearerAuth replaces it on each request.
         auth_token='imbi-ai-provider',
-        http_client=anthropic.DefaultAsyncHttpxClient(auth=BearerAuth(source)),
+        # The default client of the SDK follows redirects.
+        http_client=anthropic.DefaultAsyncHttpxClient(
+            auth=BearerAuth(source), follow_redirects=False
+        ),
         **kwargs,
     )
 

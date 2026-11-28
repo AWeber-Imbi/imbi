@@ -515,6 +515,10 @@ def _bundle(task: Row) -> Row:
                 'base_url': PUBLIC_URL,
                 # The fake model API is in the same kind cluster.
                 'allow_insecure_http': True,
+                # It has a private address, so the proxy must allow it.
+                # imbi-api sends this when IMBI_AI_ALLOW_PRIVATE_ENDPOINTS
+                # is true.
+                'allow_private_endpoints': True,
                 'key_ref': MODEL_REFERENCE,
             },
             'plugins': plugins,

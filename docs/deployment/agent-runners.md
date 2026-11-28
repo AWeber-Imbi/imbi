@@ -449,6 +449,12 @@ The chart's Baseline policy denies the internal ranges. A `NetworkPolicy`
 in the runner namespace takes priority over it, so only cluster
 administrators must be able to create one there.
 
+We recommend `networkPolicy.enabled: true`. Without it, nothing stops the
+model's `Bash` from reaching internal addresses from the pod. imbi-api
+checks the provider base URL that the runner sends the model key to (see
+`model_endpoint_refused` in [Task failure reasons](#task-failure-reasons)),
+but that check does not limit the commands of the model.
+
 ### Egress chart values
 
 | Value | What it does |
@@ -684,6 +690,7 @@ Find the error code first:
 | `model_disabled`, `model_provider_disabled` | The resolved model or its provider is disabled. Imbi does not use the next level | Turn the model or the provider on, or change the model, then retry the task |
 | `model_spend_cap` | The month-to-date spend of the resolved model is at or over its monthly spend cap | Raise the cap, or wait for the next month (UTC), then retry the task |
 | `model_unsupported_driver` | The provider of the resolved model uses a driver other than `anthropic` or `openai_compatible` | Use a model of an `anthropic` or `openai_compatible` provider |
+| `model_endpoint_refused` | The base URL of the provider of the resolved model is not a public address (private, loopback, link-local, unique-local, site-local), or does not resolve. imbi-api checks it at the claim, because the runner sends the model key there | For an in-cluster gateway, set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on imbi-api. When `networkPolicy.enabled` is true, also let the runner connect to the gateway with `networkPolicy.required.litellm` (see [Egress chart values](#egress-chart-values)). Then retry the task. Else fix the base URL |
 | `prompt_render_failed` | The agent's pinned prompt version did not render, usually because the template uses a variable that its variable schema does not declare. The runner log (or, when no model resolves without the prompt, the API log) shows `Prompt of <task> did not render` with the error | Declare the variable in a new prompt version and point the agent at it |
 | `model_upstream_insecure` | The URL of the model's provider uses `http://` and the provider does not have **Allow http:// for agents**. The runner does not send the key without TLS | Change the provider URL to `https://`. For a protected in-cluster gateway only, turn on the flag. See [step 5](#5-configure-the-model) |
 | `model_key_refused` | The broker refused the `model_inference` request for `secret://imbi/model` | The audit event gives the reason. `model_not_pinned`: the runner has an older imbi-api claim; retry the task |

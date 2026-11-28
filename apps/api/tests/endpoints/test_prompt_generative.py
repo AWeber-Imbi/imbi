@@ -592,7 +592,13 @@ class GenerativeRunTestCase(base.PromptTestBase):
 
         self.decrypt.return_value = None
         self._patch(model_generate, 'sigv4', slow)
-        self.route_run(provider={'driver': 'bedrock', 'region': 'us-east-1'})
+        self.route_run(
+            provider={
+                'driver': 'bedrock',
+                'region': 'us-east-1',
+                'use_platform_credentials': True,
+            }
+        )
         with mock.patch.object(prompts, 'CALL_DEADLINE', 0.01):
             response = self.run_ref()
         # No request was sent: the retry is safe.
@@ -644,13 +650,32 @@ class GenerativeRunTestCase(base.PromptTestBase):
         )
         self.generate.assert_not_awaited()
 
+    def test_bedrock_needs_a_key_or_platform_credentials(self) -> None:
+        self.decrypt.return_value = None
+        sigv4 = mock.AsyncMock()
+        self._patch(model_generate, 'sigv4', sigv4)
+        self.route_run(provider={'driver': 'bedrock', 'region': 'us-east-1'})
+        response = self.run_ref()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()['detail']['error'], 'provider_misconfigured'
+        )
+        sigv4.assert_not_awaited()
+        self.generate.assert_not_awaited()
+
     def test_bedrock_without_a_key_signs_with_sigv4(self) -> None:
         self.decrypt.return_value = None
         signer = mock.Mock(spec=httpx.Auth)
         self._patch(
             model_generate, 'sigv4', mock.AsyncMock(return_value=signer)
         )
-        self.route_run(provider={'driver': 'bedrock', 'region': 'us-east-1'})
+        self.route_run(
+            provider={
+                'driver': 'bedrock',
+                'region': 'us-east-1',
+                'use_platform_credentials': True,
+            }
+        )
         self.assertEqual(self.run_ref().status_code, 200)
         sent: generate.Request = self.generate.await_args.args[0]
         self.assertIs(sent.auth, signer)

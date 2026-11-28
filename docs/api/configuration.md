@@ -182,6 +182,7 @@ unset.
 | `IMBI_CLIENT_API_BASE_URL` | HttpUrl | `http://imbi-api:8000/` | Imbi API URL for the `imbi.common.api` client |
 | `IMBI_CLIENT_API_TOKEN` | SecretStr | required | Bearer token for the `imbi.common.api` client |
 | `IMBI_CLIENT_USER_AGENT` | str | none | `User-Agent` for the `imbi.common.api` client. Unset: `imbi-common/<version>`. |
+| `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS` | str | `''` | `true` lets imbi-api and imbi-workflows call an AI provider base URL whose host is not a public address (private, loopback, link-local, unique-local), and imbi-api give it to an agent runner. Set it for an in-cluster gateway. Default: such a base URL is refused. |
 | `POSTHOG_HOST` | str | none | PostHog ingestion host. Default: `https://us.i.posthog.com`. |
 | `POSTHOG_AI_PRIVACY_MODE` | str | none | `false` puts prompt and output text in AI events. Default: `true`. |
 | `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
@@ -270,6 +271,7 @@ unset.
 | `IMBI_WORKFLOWS_SA_CLIENT_SECRET` | str | none | See `IMBI_WORKFLOWS_SA_CLIENT_ID`. |
 | `IMBI_ASSISTANT_API_TOKEN` | str | none | The same as `IMBI_GATEWAY_API_TOKEN`, for the `imbi-assistant` service account. |
 | `IMBI_SLACKBOT_API_TOKEN` | str | none | The same as `IMBI_GATEWAY_API_TOKEN`, for the `imbi-slackbot` service account. |
+| `IMBI_AI_CATALOG_OWNER_ORG` | str | none | The slug of the organization whose copy of each AI provider keeps the stored key when `ai-catalog-org-copy` runs. Needed with more than one organization. |
 | `IMBI_PLUGIN_CACHE_TTL` | int | `60` | Seconds that Valkey keeps the configuration key list of a project |
 | `IMBI_PLUGIN_TIMEOUT_SECONDS` | int | `10` | Timeout of one plugin call in seconds |
 | `IMBI_PLUGINS_INDEX_URL` | str | `https://pypi.org/simple` | Package index for plugin installs |

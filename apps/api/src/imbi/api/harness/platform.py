@@ -36,6 +36,11 @@ class ModelUpstream(pydantic.BaseModel):
     #: The ``allow_insecure_http`` of the AI provider: the runner sends
     #: the key to an ``http://`` base URL only with it.
     allow_insecure_http: bool = False
+    #: ``IMBI_AI_ALLOW_PRIVATE_ENDPOINTS`` of imbi-api: the runner may
+    #: connect to an upstream address that is not public. Without it,
+    #: the runner connects only to a checked public address. A runner of
+    #: a release before this field ignores it.
+    allow_private_endpoints: bool = False
     #: The ``secret://`` reference of the upstream key.
     key_ref: str | None = None
 
@@ -77,6 +82,7 @@ def upstream(model: models.AIModel) -> ModelUpstream:
         kind=kind,
         base_url=base_url,
         allow_insecure_http=provider.allow_insecure_http,
+        allow_private_endpoints=drivers.allow_private(),
         key_ref=model_key.REFERENCE,
     )
 
