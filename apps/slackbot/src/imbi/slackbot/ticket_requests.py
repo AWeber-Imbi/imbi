@@ -85,7 +85,7 @@ end
 return 0
 """
 #: Keeps the position where ``GROUP``, the shared group of an earlier
-#: slackbot, stopped, for the workspaces that start after it is removed.
+#: slackbot, stopped, for the workspaces that start after the migration.
 _MIGRATED_KEY = f'{valkey.TICKET_REQUESTS_STREAM}:migrated'
 #: Return the start of a new workspace group. The first time, when
 #: ``GROUP`` exists, add its pending entries to the stream again, so that
@@ -111,7 +111,6 @@ if redis.call('EXISTS', KEYS[1]) == 1 then
         end
       end
       redis.call('SET', KEYS[2], start)
-      redis.call('XGROUP', 'DESTROY', KEYS[1], ARGV[1])
     end
   end
 end
