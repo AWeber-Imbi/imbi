@@ -305,14 +305,22 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
      and this operation discards those entries.
    - That operation did not copy the entries of a release that no project
      owns. This operation discards them.
-10. Each Slack workspace bot now reads ticket requests with its own
+10. **Before you deploy imbi-slackbot**, scale each imbi-slackbot
+    Deployment to zero and wait until no pod of the old release runs. Do
+    not use a rolling update. An old bot recreates the old
+    `imbi-slackbot` consumer group at the start of the stream after a
+    new bot removes it, and then posts each open request again. While an
+    old and a new bot run at the same time, both also post each new
+    request.
+
+    Each Slack workspace bot now reads ticket requests with its own
     Valkey consumer group (`imbi-slackbot:<team ID>`), so more than one
-    bot can share a Valkey instance. No step is necessary. The new group
-    starts where the old `imbi-slackbot` group stopped, so no request is
-    posted again. The first bot that starts adds the pending entries of
-    the old group to the stream again, keeps the position of the old
-    group in `imbi:ticket-requests:migrated` for the other bots, and
-    removes the old group. A form that the bot posted before the upgrade does not
+    bot can share a Valkey instance. The new group starts where the old
+    `imbi-slackbot` group stopped, so no request is posted again. The
+    first bot that starts adds the pending entries of the old group to
+    the stream again, keeps the position of the old group in
+    `imbi:ticket-requests:migrated` for the other bots, and removes the
+    old group. A form that the bot posted before the upgrade does not
     change to show the decision when its request is resolved. An answer
     in that form still works, or tells the person that the request is
     resolved.

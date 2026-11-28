@@ -87,13 +87,17 @@ return 0
 #: Keeps the position where ``GROUP``, the shared group of an earlier
 #: slackbot, stopped, for the workspaces that start after it is removed.
 _MIGRATED_KEY = f'{valkey.TICKET_REQUESTS_STREAM}:migrated'
-#: Return the start of a new workspace group. When ``GROUP`` exists, add
-#: its pending entries to the stream again, so that the new groups read
-#: them, keep its position in ``_MIGRATED_KEY``, and remove it. One
-#: script, so that two bots do not migrate at the same time.
+#: Return the start of a new workspace group. The first time, when
+#: ``GROUP`` exists, add its pending entries to the stream again, so that
+#: the new groups read them, and keep its position in ``_MIGRATED_KEY``.
+#: ``GROUP`` is not removed: an earlier bot that still runs during a
+#: rolling upgrade creates a removed group again at ``0`` and posts
+#: every request of the stream again. One script, so that two bots do
+#: not migrate at the same time.
 #: ponytail: only the first 1000 pending entries are added again.
 _MIGRATE = """
 local start = redis.call('GET', KEYS[2])
+if start then return start end
 if redis.call('EXISTS', KEYS[1]) == 1 then
   for _, g in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
     local info = {}
