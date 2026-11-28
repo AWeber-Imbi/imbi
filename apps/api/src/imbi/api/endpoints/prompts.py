@@ -769,9 +769,13 @@ async def _require_read(
 
 
 def _check_route_org(prompt: models.Prompt, org_slug: str) -> None:
-    """Raise 422 when a workflow prompt is used in another organization."""
+    """Raise 422 when a prompt of one organization (a workflow prompt,
+    or an agent prompt with an organization prefix) is used in another
+    organization (#1044)."""
     org = _prompt_org(prompt.namespace, prompt.slug)
-    if prompt.namespace == WORKFLOWS_NAMESPACE and org != org_slug:
+    if (
+        prompt.namespace == WORKFLOWS_NAMESPACE or org is not None
+    ) and org != org_slug:
         raise _unprocessable(
             f'Prompt {prompt.namespace}/{prompt.slug} belongs to '
             f'organization {org!r}, not {org_slug!r}'

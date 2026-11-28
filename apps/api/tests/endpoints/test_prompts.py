@@ -837,6 +837,34 @@ class RenderTestCase(PromptTestBase):
         self.assertEqual(response.json()['system'], 'Team: Billing')
         self.assertEqual(fetch.await_args.args[1:3], (ORG, 'p-1'))
 
+    def test_agent_prompt_of_another_org_is_422(self) -> None:
+        """#1044: an org-scoped token cannot read the agent prompt of
+        another organization of its user through its own org path."""
+        self.route(
+            (GET_PROMPT, prompt_row(namespace='agents', slug='other.triage')),
+            (GET_VERSION, version_row(1)),
+        )
+        response = self.client.post(
+            RENDER_URL,
+            json={'ref': 'agents/other.triage@1', 'variables': {}},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('belongs to organization', response.json()['detail'])
+
+    def test_agent_prompt_without_org_prefix_renders(self) -> None:
+        self.route(
+            (GET_PROMPT, prompt_row(namespace='agents', slug='triage')),
+            (GET_VERSION, version_row(1)),
+        )
+        response = self.client.post(
+            RENDER_URL,
+            json={
+                'ref': 'agents/triage@1',
+                'variables': {'project_slug': 'x'},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_project_provider_needs_project_read(self) -> None:
         self.as_principal('prompt:read')
         self._route(
