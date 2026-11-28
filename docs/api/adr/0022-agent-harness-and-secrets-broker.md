@@ -406,8 +406,9 @@ imbi-api resolves the model of a task at each claim with the shared resolver
 The first level that names a model wins. When that model cannot be used,
 the claim does not try the next level. The task closes `failed_external`
 with the reason `model_<reason>`: `model_not_found`, `model_disabled`,
-`model_provider_disabled`, `model_not_allowed`, `model_spend_cap`, or
-`model_unsupported_driver`. When no level names a model, the reason is
+`model_provider_disabled`, `model_not_allowed`, `model_spend_cap`,
+`model_unsupported_driver`, or `model_endpoint_refused` (the base URL of the
+provider is not a public address; see the ADR 0018 security amendment). When no level names a model, the reason is
 `model_not_configured`. The harness has no environment level: an environment
 model has no catalog provider, so it has no key.
 

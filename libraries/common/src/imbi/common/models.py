@@ -927,8 +927,9 @@ def validate_provider_base_url(value: str) -> str:
     used verbatim as the target of an outbound call carrying the org's
     stored credential.  Requiring ``http``/``https`` with a host and no
     embedded userinfo keeps the obviously-wrong shapes (``file:``,
-    ``https://key@host``) out of the graph.  Runtime SSRF controls are
-    the consumer's job.
+    ``https://key@host``) out of the graph.  The runtime SSRF check is
+    :func:`imbi.common.llm.drivers.check_endpoint`, which each outbound
+    provider call runs.
     """
     parsed = urllib.parse.urlsplit(value.strip())
     if parsed.scheme.lower() not in ('http', 'https'):
@@ -991,6 +992,11 @@ class AIProvider(Node):
     #: controls where the key goes, so only a holder of
     #: ``ai_model:credentials`` can change it.
     allow_insecure_http: bool = False
+    #: Let a ``bedrock`` provider with no key and no workload identity
+    #: sign its calls with the AWS credentials of the Imbi process
+    #: (SigV4). Those credentials are the installation's, so only a
+    #: platform administrator can change it.
+    use_platform_credentials: bool = False
 
     @pydantic.field_validator('workload_identity', mode='before')
     @classmethod
@@ -1030,6 +1036,10 @@ class AIProvider(Node):
             raise ValueError(
                 "allow_insecure_http needs driver 'openai_compatible'"
             )
+        if self.use_platform_credentials and not (
+            info is not None and info.ambient_auth
+        ):
+            raise ValueError("use_platform_credentials needs driver 'bedrock'")
         if self.workload_identity is not None:
             # D8: the token goes only to the default vendor endpoint.
             # The driver check is in imbi-api: it needs the installed

@@ -32,6 +32,26 @@ class MaintenanceOperationTestCase(unittest.IsolatedAsyncioTestCase):
         migrate.assert_awaited_once_with(db)
         self.assertEqual(ctx.log.record.call_args.kwargs['copied'], 3)
 
+    async def test_an_unknown_owner_fails_the_run(self) -> None:
+        from imbi.api.maintenance import operations, registry
+
+        definition = registry.OPERATIONS['ai-catalog-org-copy']
+        with (
+            mock.patch.object(
+                ai_catalog_orgs,
+                'migrate',
+                mock.AsyncMock(
+                    side_effect=ai_catalog_orgs.OwnerUnknown('no owner')
+                ),
+            ),
+            self.assertRaisesRegex(
+                operations.MaintenanceItemFailed, 'no owner'
+            ),
+        ):
+            await definition.execute(
+                mock.AsyncMock(), mock.AsyncMock(), 'one', ctx=mock.Mock()
+            )
+
 
 class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
@@ -80,6 +100,10 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
     def name(self) -> str:
         return f'catalog-{self.suffix}'
 
+    async def migrate(self) -> int:
+        """Migrate with org A as the owner."""
+        return await ai_catalog_orgs.migrate(self.graph, self.orgs[0])
+
     async def _cleanup(self) -> None:
         # The migration copies to every organization of the database.
         for label in ('AIModel', 'AIProvider'):
@@ -112,7 +136,7 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_copies_to_each_org_and_removes_the_originals(
         self,
     ) -> None:
-        self.assertGreaterEqual(await ai_catalog_orgs.migrate(self.graph), 2)
+        self.assertGreaterEqual(await self.migrate(), 2)
         seen: set[str] = set()
         for org, team in zip(self.orgs, self.teams, strict=True):
             rows = await self._rows(org)
@@ -124,8 +148,6 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(model['org_id'], org)
             self.assertEqual(provider['slug'], 'anthropic')
             self.assertEqual(provider['org_id'], org)
-            self.assertEqual(provider['credentials_encrypted'], 'enc:key')
-            self.assertEqual(provider['credential_hint'], 'abcd')
             self.assertEqual(provider['created_at'], '2026-01-01T00:00:00Z')
             seen |= {model['id'], provider['id']}
         self.assertEqual(len(seen), 4)
@@ -137,11 +159,83 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(originals, [])
         # A second run has nothing to do.
-        self.assertEqual(await ai_catalog_orgs.migrate(self.graph), 0)
+        self.assertEqual(await self.migrate(), 0)
         self.assertEqual(len(await self._rows(self.orgs[0])), 1)
 
+    async def test_only_the_owner_keeps_the_stored_key(self) -> None:
+        """Each other organization sets its own key: its admins must not
+        spend, or send elsewhere, the key of the installation."""
+        await self.migrate()
+        owner = (await self._rows(self.orgs[0]))[0]['p']
+        self.assertEqual(owner['credentials_encrypted'], 'enc:key')
+        self.assertEqual(owner['credential_hint'], 'abcd')
+        other = (await self._rows(self.orgs[1]))[0]['p']
+        self.assertIsNone(other.get('credentials_encrypted'))
+        self.assertIsNone(other.get('credential_hint'))
+        self.assertIsNone(other.get('credential_updated_at'))
+
+    async def test_only_the_owner_keeps_the_platform_credentials(
+        self,
+    ) -> None:
+        """A Bedrock provider with no key used the AWS credentials of the
+        process. Only the owner copy keeps that, with the flag."""
+        for slug, key in (('aws-iam', None), ('aws-key', 'enc:key')):
+            await self.graph.execute(
+                'CREATE (p:AIProvider {{id: {id}, name: {name},'
+                " slug: {slug}, driver: 'bedrock', region: 'us-east-1',"
+                ' enabled: true, credentials_encrypted: {key}}})',
+                {
+                    'id': f'prv-{slug}-{self.suffix}',
+                    'name': self.name,
+                    'slug': slug,
+                    'key': key,
+                },
+            )
+        await self.migrate()
+        records = await self.graph.execute(
+            'MATCH (p:AIProvider {{name: {name}}})'
+            ' WHERE p.org_id IN {orgs} AND p.slug <> {skip}'
+            ' RETURN p.slug AS slug, p.org_id AS org,'
+            ' p.use_platform_credentials AS flag',
+            {'name': self.name, 'orgs': self.orgs, 'skip': 'anthropic'},
+            ['slug', 'org', 'flag'],
+        )
+        flags = {
+            (graph.parse_agtype(r['slug']), graph.parse_agtype(r['org'])): (
+                bool(graph.parse_agtype(r['flag']))
+            )
+            for r in records
+        }
+        self.assertEqual(
+            flags,
+            {
+                ('aws-iam', self.orgs[0]): True,
+                ('aws-iam', self.orgs[1]): False,
+                ('aws-key', self.orgs[0]): False,
+                ('aws-key', self.orgs[1]): False,
+            },
+        )
+
+    async def test_an_owner_is_needed_with_more_than_one_org(self) -> None:
+        """Nothing is copied without a known owner."""
+        for owner in (None, 'no-such-org'):
+            with (
+                self.subTest(owner=owner),
+                mock.patch.dict('os.environ', {ai_catalog_orgs.OWNER_ENV: ''}),
+                self.assertRaises(ai_catalog_orgs.OwnerUnknown),
+            ):
+                await ai_catalog_orgs.migrate(self.graph, owner)
+        self.assertEqual(await self._rows(self.orgs[0]), [])
+        # The environment names the owner.
+        with mock.patch.dict(
+            'os.environ', {ai_catalog_orgs.OWNER_ENV: self.orgs[1]}
+        ):
+            await ai_catalog_orgs.migrate(self.graph)
+        other = (await self._rows(self.orgs[1]))[0]['p']
+        self.assertEqual(other['credentials_encrypted'], 'enc:key')
+
     async def test_lookups_read_only_the_given_orgs(self) -> None:
-        await ai_catalog_orgs.migrate(self.graph)
+        await self.migrate()
         info = await resolve.model_info(
             self.graph, 'default-chat', org_ids=[self.orgs[0]]
         )
@@ -171,7 +265,7 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_prompt_model_query(self) -> None:
         """A prompt of an org reads its org; a global prompt any org."""
-        await ai_catalog_orgs.migrate(self.graph)
+        await self.migrate()
         for org, expected in ((self.orgs[0], 1), ('no-such-org', 0)):
             records = await self.graph.execute(
                 prompts._MODEL_QUERY,
@@ -189,7 +283,7 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_multi_org_lookup_prefers_an_enabled_model(self) -> None:
         """The same slug in two orgs: the enabled copy wins, whatever
         the order of the orgs."""
-        await ai_catalog_orgs.migrate(self.graph)
+        await self.migrate()
         await self.graph.execute(
             'MATCH (m:AIModel {{name: {name}, org_id: {org}}})'
             ' SET m.enabled = false, m.model_id = {model_id}',
@@ -229,7 +323,7 @@ class MigrateTestCase(unittest.IsolatedAsyncioTestCase):
                     'wif': {'organization_id': org, 'target': {}},
                 },
             )
-        await ai_catalog_orgs.migrate(self.graph)
+        await self.migrate()
         records = await self.graph.execute(
             'MATCH (p:AIProvider {{name: {name}}})'
             ' WHERE p.org_id IN {orgs} AND p.slug <> {skip}'

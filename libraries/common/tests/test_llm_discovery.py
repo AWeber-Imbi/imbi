@@ -13,6 +13,139 @@ from imbi.common import models
 from imbi.common.llm import discovery, drivers
 
 
+class CheckEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    """The SSRF guard of every outbound call to a provider base URL."""
+
+    def setUp(self) -> None:
+        patcher = unittest.mock.patch.dict(
+            'os.environ', {drivers.ALLOW_PRIVATE_ENV: ''}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_addresses_that_are_not_public_are_refused(self) -> None:
+        for host in (
+            '127.0.0.1',
+            '10.1.2.3',
+            '172.16.0.1',
+            '192.168.1.1',
+            '169.254.169.254',
+            '100.64.0.1',
+            '0.0.0.0',
+            '224.0.0.1',
+            '[::1]',
+            '[fe80::1]',
+            '[fd00:ec2::254]',
+            '[fec0::1]',
+            '[::ffff:127.0.0.1]',
+            # NAT64, 6to4, and Teredo, also with a public IPv4 inside.
+            '[64:ff9b::808:808]',
+            '[64:ff9b:1::a00:1]',
+            '[2002:a00:1::1]',
+            '[2001:0:4136:e378:8000:63bf:3fff:fdd2]',
+        ):
+            with (
+                self.subTest(host=host),
+                self.assertRaises(drivers.UnsafeEndpoint),
+            ):
+                await drivers.check_endpoint(f'http://{host}:4000/v1')
+
+    async def test_a_name_is_checked_by_its_addresses(self) -> None:
+        def resolve(*_: object, **__: object) -> list[typing.Any]:
+            return [
+                (2, 1, 6, '', ('8.8.8.8', 0)),
+                (2, 1, 6, '', ('10.0.0.5', 0)),
+            ]
+
+        with (
+            unittest.mock.patch('socket.getaddrinfo', resolve),
+            self.assertRaisesRegex(drivers.UnsafeEndpoint, 'not a public'),
+        ):
+            await drivers.check_endpoint('https://gw.example.com/v1')
+
+    async def test_a_name_that_does_not_resolve_is_refused(self) -> None:
+        with (
+            unittest.mock.patch(
+                'socket.getaddrinfo', side_effect=OSError('no such host')
+            ),
+            self.assertRaisesRegex(drivers.UnsafeEndpoint, 'Cannot resolve'),
+        ):
+            await drivers.check_endpoint('https://gw.invalid/v1')
+
+    async def test_public_addresses_and_defaults_pass(self) -> None:
+        await drivers.check_endpoint('https://8.8.8.8/v1')
+        await drivers.check_endpoint(None)
+        with unittest.mock.patch(
+            'socket.getaddrinfo', side_effect=AssertionError('no lookup')
+        ):
+            await drivers.check_endpoint('https://api.anthropic.com/')
+            await drivers.check_endpoint('https://api.openai.com/v1')
+
+    async def test_the_setting_allows_private_addresses(self) -> None:
+        with unittest.mock.patch.dict(
+            'os.environ', {drivers.ALLOW_PRIVATE_ENV: 'true'}
+        ):
+            await drivers.check_endpoint('http://litellm.imbi:4000')
+
+    async def test_discovery_follows_no_redirect(self) -> None:
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(
+                302, headers={'Location': 'http://169.254.169.254/latest'}
+            )
+
+        real = drivers.http_client
+
+        def client(**kwargs: typing.Any) -> httpx.AsyncClient:
+            return real(**kwargs, transport=httpx.MockTransport(handler))
+
+        with unittest.mock.patch.object(drivers, 'http_client', client):
+            for driver in ('anthropic', 'openai_compatible'):
+                with self.subTest(driver=driver):
+                    sent.clear()
+                    with self.assertRaises(discovery.DiscoveryError):
+                        await discovery.list_models(
+                            driver, 'k', 'https://1.1.1.1/v1'
+                        )
+                    # No retry and no redirect: one request.
+                    self.assertEqual(
+                        [str(r.url.host) for r in sent], ['1.1.1.1']
+                    )
+
+    async def test_decisions_follow_no_redirect(self) -> None:
+        from imbi.common.llm import typesafe
+
+        sent: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(
+                302, headers={'Location': 'http://169.254.169.254/latest'}
+            )
+
+        with self.assertRaises(typesafe.DecisionError):
+            await typesafe.decide(
+                'k',
+                'https://api.typesafe.ai/v1',
+                'jev',
+                'state',
+                {},
+                transport=httpx.MockTransport(handler),
+            )
+        self.assertEqual(len(sent), 1)
+
+    async def test_discovery_and_decisions_are_guarded(self) -> None:
+        from imbi.common.llm import typesafe
+
+        url = 'http://169.254.169.254/latest'
+        with self.assertRaisesRegex(discovery.DiscoveryError, 'not a public'):
+            await discovery.list_models('openai_compatible', 'k', url)
+        with self.assertRaisesRegex(typesafe.DecisionError, 'not a public'):
+            await typesafe.decide('k', url, 'jev', 'state', {})
+
+
 class DriverCatalogTestCase(unittest.TestCase):
     """The static driver catalog."""
 
@@ -54,7 +187,7 @@ def _transport(
 
     def factory(**kwargs: typing.Any) -> httpx.AsyncClient:
         kwargs.pop('timeout', None)
-        return original(transport=httpx.MockTransport(handler), **kwargs)
+        return original(**kwargs | {'transport': httpx.MockTransport(handler)})
 
     return unittest.mock.patch('httpx.AsyncClient', factory)
 
@@ -134,8 +267,12 @@ def _real_sdk(api: AnthropicAPI) -> tuple[typing.Any, list[dict[str, object]]]:
     def factory(**kwargs: typing.Any) -> anthropic.AsyncAnthropic:
         constructed.append(dict(kwargs))
         return real(
-            **kwargs,
-            http_client=httpx.AsyncClient(transport=httpx.MockTransport(api)),
+            **kwargs
+            | {
+                'http_client': drivers.http_client(
+                    url=None, transport=httpx.MockTransport(api)
+                )
+            },
         )
 
     return (

@@ -1157,10 +1157,14 @@ async def execute_ai_catalog_org_copy(
     ctx: log.MaintenanceContext,
 ) -> ExecuteOutcome:
     """Copy the AI catalog nodes that have no organization to each
-    organization."""
+    organization. Only the copies in the organization that
+    ``IMBI_AI_CATALOG_OWNER_ORG`` names keep the stored keys."""
     from imbi.api import ai_catalog_orgs
 
-    copied = await ai_catalog_orgs.migrate(db)
+    try:
+        copied = await ai_catalog_orgs.migrate(db)
+    except ai_catalog_orgs.OwnerUnknown as exc:
+        raise MaintenanceItemFailed(str(exc)) from exc
     ctx.log.record(
         'succeeded',
         'ai-catalog-org-copy',

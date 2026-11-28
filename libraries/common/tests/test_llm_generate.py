@@ -32,7 +32,8 @@ def _request(driver: str, **kwargs: typing.Any) -> generate.Request:
         'base_url': {
             'anthropic': 'https://api.anthropic.com',
             'openai': 'https://api.openai.com/v1',
-            'openai_compatible': 'https://llm.local/v1',
+            # A public address: the SSRF guard resolves no name.
+            'openai_compatible': 'https://1.1.1.1/v1',
         }.get(driver),
         'region': 'us-east-1',
     }
@@ -279,6 +280,33 @@ class GenerateTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.text, 'Hi')
         self.assertNotIn('authorization', self.sent[-1].headers)
         self.assertEqual(self._body()['max_tokens'], 50)
+
+    async def test_a_private_base_url_is_refused(self) -> None:
+        # No transport: the pinned client of drivers.http_client refuses
+        # the address before it connects.
+        for driver in ('anthropic', 'openai_compatible'):
+            with (
+                self.subTest(driver=driver),
+                self.assertRaises(generate.GenerateError) as ctx,
+            ):
+                await generate.generate(
+                    _request(driver, base_url='http://169.254.169.254/v1')
+                )
+            self.assertEqual(ctx.exception.code, 'provider_misconfigured')
+
+    async def test_a_redirect_is_not_followed(self) -> None:
+        """A checked host cannot send the call on to a private address."""
+        for driver in ('anthropic', 'openai_compatible'):
+            with self.subTest(driver=driver):
+                self.sent.clear()
+                with self.assertRaises(generate.GenerateError):
+                    await self._call(
+                        _request(driver),
+                        302,
+                        {},
+                        {'Location': 'http://169.254.169.254/latest'},
+                    )
+                self.assertEqual(len(self.sent), 1)
 
     async def test_openai_structured_nullable(self) -> None:
         result = await self._call(

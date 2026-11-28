@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useAIModels, useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -80,6 +81,7 @@ const PROVIDER_PATCH_FIELDS = [
   'name',
   'project_id',
   'region',
+  'use_platform_credentials',
 ]
 
 // The fields the edit dialog owns; anything else on the model node is
@@ -113,6 +115,8 @@ export function AIModelsManagement() {
   const orgSlug = selectedOrganization?.slug ?? ''
   // The http:// flag controls where the key goes (ADR 0022 amendment).
   const canSetInsecureHttp = useHasPermission('ai_model:credentials', orgSlug)
+  // The AWS credentials of Imbi belong to the installation, not the org.
+  const canSetPlatformCredentials = useAuth().user?.is_admin === true
   const navigate = useNavigate()
   const { action, slug } = useParams<{ action?: string; slug?: string }>()
   const [searchParams] = useSearchParams()
@@ -459,6 +463,7 @@ export function AIModelsManagement() {
       {providerDialogOpen && (
         <ProviderDialog
           canSetInsecureHttp={canSetInsecureHttp}
+          canSetPlatformCredentials={canSetPlatformCredentials}
           defaultDriver={searchParams.get('driver') ?? undefined}
           drivers={drivers}
           error={createProviderMutation.error}
@@ -474,6 +479,7 @@ export function AIModelsManagement() {
               name: values.name,
               project_id: values.project_id,
               region: values.region,
+              use_platform_credentials: values.use_platform_credentials,
             })
           }
           open
@@ -483,6 +489,7 @@ export function AIModelsManagement() {
       {providerEditOpen && editingProvider && (
         <ProviderDialog
           canSetInsecureHttp={canSetInsecureHttp}
+          canSetPlatformCredentials={canSetPlatformCredentials}
           deleteBlockedReason={
             editingProvider.model_count > 0
               ? 'Delete or move its models first'
@@ -690,6 +697,7 @@ function currentProviderState(
     name: provider.name,
     project_id: provider.project_id,
     region: provider.region,
+    use_platform_credentials: provider.use_platform_credentials ?? false,
   }
 }
 

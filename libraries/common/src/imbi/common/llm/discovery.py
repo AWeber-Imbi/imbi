@@ -96,22 +96,27 @@ async def list_models(
         The provider's models, in the order the provider returned them.
 
     Raises:
-        DiscoveryError: The driver cannot be discovered, or the call
-            failed. The message is safe to show an admin.
+        DiscoveryError: The driver cannot be discovered, the base URL
+            is not a public address, or the call failed. The message is
+            safe to show an admin.
 
     """
-    if driver == 'anthropic':
-        return await _list_anthropic(api_key, base_url, bearer=bearer)
-    if driver in ('openai', 'openai_compatible'):
-        if not base_url:
-            raise DiscoveryError(
-                f'Driver {driver!r} has no endpoint configured'
-            )
-        return await _list_openai(api_key, base_url)
-    if driver == 'bedrock':
-        return await _list_bedrock(api_key, region, auth)
-    if driver == 'vertex':
-        return await _list_vertex(api_key, base_url, bearer=bearer)
+    try:
+        if driver == 'anthropic':
+            return await _list_anthropic(api_key, base_url, bearer=bearer)
+        if driver in ('openai', 'openai_compatible'):
+            if not base_url:
+                raise DiscoveryError(
+                    f'Driver {driver!r} has no endpoint configured'
+                )
+            return await _list_openai(api_key, base_url)
+        if driver == 'bedrock':
+            return await _list_bedrock(api_key, region, auth)
+        if driver == 'vertex':
+            return await _list_vertex(api_key, base_url, bearer=bearer)
+    except drivers.UnsafeEndpoint as exc:
+        # drivers.http_client refused the address before it connected.
+        raise DiscoveryError(str(exc)) from None
     raise DiscoveryError(f'Driver {driver!r} does not support discovery')
 
 
@@ -151,6 +156,8 @@ async def _list_anthropic(
             base_url=base_url,
             timeout=TIMEOUT,
             max_retries=1,
+            # The SDK's own client follows redirects.
+            http_client=drivers.http_client(url=base_url, timeout=TIMEOUT),
         ) as client:
             async for model in client.models.list(limit=100):
                 found.append(
@@ -174,6 +181,8 @@ async def _list_anthropic(
             exc.status_code,
         ) from exc
     except anthropic.AnthropicError as exc:
+        if isinstance(exc.__cause__, drivers.UnsafeEndpoint):
+            raise exc.__cause__ from None
         LOGGER.warning(
             'Model discovery failure for anthropic: %s', type(exc).__name__
         )
@@ -413,7 +422,7 @@ async def _get_json(
 
     """
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        async with drivers.http_client(url=url, timeout=TIMEOUT) as client:
             response = await client.get(
                 url, headers=headers, auth=auth or httpx.USE_CLIENT_DEFAULT
             )

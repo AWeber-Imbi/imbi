@@ -31,7 +31,7 @@ built in. You cannot add one from the UI.
 | Anthropic | Optional. Defaults to `https://api.anthropic.com` | API key | Yes |
 | OpenAI | Optional. Defaults to `https://api.openai.com/v1` | API key | Yes |
 | OpenAI-compatible | **Required** | API key | Yes |
-| AWS Bedrock | Not used | API key, or the runtime IAM role | Yes |
+| AWS Bedrock | Not used | API key, or the runtime IAM role (platform administrators only) | Yes |
 | Google Vertex AI | Not used | API key, or the runtime IAM role | Yes, if the key is allowed |
 | TypeSafe | Optional. Defaults to `https://api.typesafe.ai/v1` | API key | No |
 
@@ -44,9 +44,17 @@ LiteLLM. An endpoint that serves only chat completions, such as
 tasks: their model calls fail.
 
 AWS Bedrock and Google Vertex AI can authenticate from the credentials of the
-process Imbi runs as. A provider on either driver with no stored key reports
-**IAM role**. Setting a key overrides the role for every model under that
-provider.
+process Imbi runs as. A Google Vertex AI provider with no stored key reports
+**IAM role**. An AWS Bedrock provider uses the AWS credentials of Imbi (its
+runtime IAM role) only when **Use the platform AWS credentials**
+(`use_platform_credentials`) is on. Those credentials belong to the
+installation, not to an organization, so only a
+[platform administrator](users-teams-organizations.md#platform-administrators)
+can change the switch. An
+organization administrator sees it, but cannot change it. With the switch
+off, an AWS Bedrock provider needs its own key or workload identity, and a
+call without one fails with `provider_misconfigured`. Setting a key
+overrides the role for every model under that provider.
 
 TypeSafe serves **decision models**, such as Jev (`jev-latest`). A decision
 model returns typed judgments and probabilities instead of text. TypeSafe has
@@ -72,6 +80,27 @@ The base URL must use `http` or `https`, must include a host, and must not
 embed a username or a password. Imbi rejects any other URL. Imbi stores
 the driver default as no base URL, and the provider row shows it with
 `(default)`.
+
+For each connection to a provider with a custom base URL (model
+discovery, prompt runs, and decision steps), imbi-api and imbi-workflows
+resolve the host one time and connect only to an address that they
+checked. If an address of the host is not public (private, loopback,
+link-local such as the cloud metadata address, unique-local, multicast, or
+an IPv6 NAT64, 6to4, or Teredo address), or the host does not resolve, Imbi
+refuses the call. TLS still checks the certificate against the host name.
+These calls do not go through a proxy from `HTTPS_PROXY`, because a proxy
+would resolve the host itself. Calls to a vendor host (the driver default,
+or the Bedrock or Vertex host of a checked region) are not checked and still
+use `HTTPS_PROXY`. Imbi does not follow a redirect from any provider. This
+stops an organization admin from using a provider to reach internal
+services. For a gateway in your own network, such
+as LiteLLM in the cluster, set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on
+imbi-api and imbi-workflows. For an agent runner, imbi-api checks the base
+URL when the runner claims a task (`model_endpoint_refused`). The runner's
+model proxy then applies the same address rules to each connection and
+connects only to a checked address, unless imbi-api has
+`IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` (it sends the setting with the task).
+A `networkPolicy` on the runner pods is still recommended.
 
 Configure one provider for each credential. To run two Anthropic keys, create
 two Anthropic providers, such as "Anthropic Production" and "Anthropic
@@ -188,6 +217,10 @@ service uses the credential of the provider of that model, in this order:
 
 A stored provider key never leaves imbi-api.
 
+The assistant and the Slack bot call only the default base URL of the
+driver, with each credential. They refuse a provider with a custom base URL
+(`provider_credentials_unavailable`), and they do not follow a redirect.
+
 ## Add a model manually
 
 Click **Add model**, or click the plus icon on a provider row. The dialog has
@@ -285,7 +318,8 @@ AWS Bedrock lists the active text models of the provider's region. A model
 with on-demand inference shows by its model ID. A model that you can call only
 through a system inference profile, such as current Claude models, shows by
 its profile ID (for example `us.anthropic.claude-...`). Without a stored key,
-Imbi signs the calls with the runtime IAM role, which needs
+and with **Use the platform AWS credentials** on, Imbi signs the calls with
+the runtime IAM role, which needs
 `bedrock:ListFoundationModels` and `bedrock:ListInferenceProfiles`.
 
 Google Vertex AI lists the Gemini publisher models with the stored key. The
@@ -293,7 +327,8 @@ express mode API reference does not include this method, so Google can refuse
 it for an express mode key. Imbi then reports a 422 that tells you to add the
 Gemini models by ID. Vertex discovery needs a stored key.
 
-1. Set a credential on the provider (AWS Bedrock can use the IAM role).
+1. Set a credential on the provider (AWS Bedrock can use the IAM role, if a
+   platform administrator turned on **Use the platform AWS credentials**).
 2. Click the refresh icon on the provider row. You can also expand the
    provider and click **Import from** that provider.
 3. Wait for the list. Imbi calls the provider with its stored key.
@@ -383,7 +418,9 @@ team of the agent:
   organization. There is no environment level. The provider must use the
   `anthropic` or `openai_compatible` driver. A task whose model cannot be
   used closes with `failed_external` (`model_<reason>`, for example
-  `model_not_allowed` or `model_spend_cap`) and does not run. The runner gets
+  `model_not_allowed` or `model_spend_cap`) and does not run. A provider base
+  URL that is not a public address gives `model_endpoint_refused`, unless
+  `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` is set on imbi-api. The runner gets
   the key of the model's provider, and the usage of the task is priced from
   the models of that provider. See
   [Agent runners](../deployment/agent-runners.md#5-configure-the-model).
@@ -521,7 +558,7 @@ names the organizations and teams. Select another default first.
 | `ai_model:create` | Add providers and models. Run discovery and import discovered models. |
 | `ai_model:update` | Change a provider or a model, including the enabled flag. Sync prices from LiteLLM. |
 | `ai_model:delete` | Delete providers and models. |
-| `ai_model:credentials` | Set and remove provider credentials. |
+| `ai_model:credentials` | Set and remove provider credentials. Set or change the base URL, the driver, or **Allow http:// for agents** of a provider. |
 | `ai_provider:token` | Get the token of the AI provider of the calling service. The `imbi-assistant`, `imbi-slackbot`, and `admin` roles have it. |
 
 Administrators hold all six. The Developer, Default, and Read Only roles hold
@@ -533,7 +570,10 @@ This is expected, not a fault.
 
 `ai_model:credentials` is deliberately separate from `ai_model:update`.
 Changing a model's temperature must not imply the right to replace the
-production key.
+production key. The base URL, the driver, and **Allow http:// for agents**
+decide where the stored key goes, so a change of one of them also needs
+`ai_model:credentials`. Without it, the API refuses the change with `403`
+and the dialog disables the base URL field.
 
 See [Roles and Permissions](roles-and-permissions.md) to grant these to a
 custom role.

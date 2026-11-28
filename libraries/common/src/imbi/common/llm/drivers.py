@@ -7,17 +7,32 @@ unconfigured driver as a "Set up" row and hide actions the driver does
 not support.
 """
 
+import asyncio
+import os
 import re
+import socket
+import ssl
 import typing
+import urllib.parse
+from collections import abc
 
+import httpcore
+import httpx
 import pydantic
 
+from imbi.common import addresses
+
 __all__ = [
+    'ALLOW_PRIVATE_ENV',
     'DRIVERS',
     'DRIVERS_BY_SLUG',
     'DriverInfo',
+    'UnsafeEndpoint',
+    'check_endpoint',
     'check_location',
+    'checked_addresses',
     'get_driver',
+    'http_client',
     'resolve_base_url',
 ]
 
@@ -141,6 +156,11 @@ def resolve_base_url(driver: str, base_url: str | None) -> str | None:
     return info.default_base_url if info else None
 
 
+#: The driver defaults: vendor endpoints, not set by an admin.
+_DEFAULT_URLS = frozenset(
+    d.default_base_url.rstrip('/') for d in DRIVERS if d.default_base_url
+)
+
 #: ``region`` and ``project_id`` become part of a host name or a path.
 #: Only these shapes are allowed, so that a value cannot send the
 #: credential to a different host.
@@ -168,3 +188,198 @@ def check_location(
         raise ValueError(
             f'{project_id!r} is not a valid Google Cloud project ID'
         )
+
+
+#: ``true`` lets a provider base URL resolve to an address that is not
+#: public, for example an in-cluster gateway.
+ALLOW_PRIVATE_ENV = 'IMBI_AI_ALLOW_PRIVATE_ENDPOINTS'
+
+
+#: Raised for an address that :mod:`imbi.common.addresses` refuses.
+UnsafeEndpoint = addresses.UnsafeEndpoint
+
+
+def allow_private() -> bool:
+    """:data:`ALLOW_PRIVATE_ENV` is ``true``."""
+    return os.environ.get(ALLOW_PRIVATE_ENV, '').lower() == 'true'
+
+
+async def checked_addresses(
+    host: str,
+    timeout: float | None = None,  # noqa: ASYNC109 - the connect timeout
+) -> list[str]:
+    """Resolve ``host`` one time and return its addresses, after the
+    SSRF check of each one (:func:`imbi.common.addresses.checked`).
+
+    Raises:
+        UnsafeEndpoint: An address is refused, or the host does not
+            resolve.
+        TimeoutError: The lookup took longer than ``timeout``.
+        socket.gaierror: A temporary DNS failure (``EAI_AGAIN``). A
+            later try can pass.
+
+    """
+    try:
+        found = await asyncio.wait_for(
+            asyncio.get_running_loop().getaddrinfo(
+                host, None, type=socket.SOCK_STREAM
+            ),
+            timeout,
+        )
+    except TimeoutError:
+        raise
+    except socket.gaierror as exc:
+        if exc.errno == socket.EAI_AGAIN:
+            raise
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None
+    except OSError:
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None
+    return addresses.checked(host, found)
+
+
+class _PinnedBackend(httpcore.AsyncNetworkBackend):
+    """Connect to an address that :func:`checked_addresses` gave for
+    the host, from the same lookup (no DNS rebinding).
+
+    The connection keeps the host name: httpcore sends it as the TLS
+    server name and checks the certificate against it, and the
+    request keeps its ``Host`` header.
+    """
+
+    def __init__(self) -> None:
+        self._backend = httpcore.AnyIOBackend()
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,  # noqa: ASYNC109 - httpcore API
+        local_address: str | None = None,
+        socket_options: abc.Iterable[typing.Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        targets = [host]
+        if not allow_private():
+            # A refused address is UnsafeEndpoint: never a retry.
+            try:
+                targets = await checked_addresses(host, timeout)
+            except TimeoutError:
+                raise httpcore.ConnectTimeout(
+                    f'Cannot resolve {host} in time'
+                ) from None
+            except OSError as exc:
+                raise httpcore.ConnectError(
+                    f'Cannot resolve {host} now: {exc}'
+                ) from None
+        error: Exception | None = None
+        for address in targets:
+            try:
+                return await self._backend.connect_tcp(
+                    address, port, timeout, local_address, socket_options
+                )
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                error = exc
+        raise error or httpcore.ConnectError(f'No address for {host}')
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,  # noqa: ASYNC109 - httpcore API
+        socket_options: abc.Iterable[typing.Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise httpcore.ConnectError('A provider call uses no Unix socket')
+
+    async def sleep(self, seconds: float) -> None:
+        await self._backend.sleep(seconds)
+
+
+class _PinnedTransport(httpx.AsyncHTTPTransport):
+    """An httpx transport with :class:`_PinnedBackend`. httpx takes no
+    network backend, so the pool is made again with one (httpx 0.28)."""
+
+    def __init__(self, verify: ssl.SSLContext | bool = True) -> None:
+        super().__init__()
+        limits = httpx.Limits()
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=httpx.create_ssl_context(verify=verify),
+            max_connections=limits.max_connections,
+            max_keepalive_connections=limits.max_keepalive_connections,
+            keepalive_expiry=limits.keepalive_expiry,
+            network_backend=_PinnedBackend(),
+        )
+
+
+#: Vendor hosts: a driver default, or a Bedrock or Vertex host built
+#: from a checked region. An admin does not choose these hosts, so they
+#: need no pinning and keep the environment proxy (``HTTPS_PROXY``).
+_VENDOR_HOST = re.compile(
+    '|'.join(
+        [
+            *(
+                re.escape(urllib.parse.urlsplit(url).hostname or '')
+                for url in _DEFAULT_URLS
+            ),
+            rf'bedrock(-runtime)?\.{_AWS_REGION.pattern}\.amazonaws\.com',
+            rf'({_GCP_REGION.pattern}-)?aiplatform\.googleapis\.com',
+        ]
+    )
+)
+
+
+def http_client(
+    *,
+    url: str | None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    verify: ssl.SSLContext | bool = True,
+    **kwargs: typing.Any,
+) -> httpx.AsyncClient:
+    """The HTTP client of a call to a provider at ``url`` (``None`` is
+    the driver default). It follows no redirect.
+
+    A vendor host (:data:`_VENDOR_HOST`) gets an ordinary client that
+    uses the environment proxy. Any other host, such as an admin's
+    ``base_url``, is pinned: each connection resolves its host one time,
+    checks each address (:func:`checked_addresses`), and connects to a
+    checked address, with no proxy, because a proxy would resolve the
+    host itself. ``transport`` replaces all of this (a test seam).
+    """
+    host = urllib.parse.urlsplit(url).hostname if url else None
+    if transport is None and (
+        host is None or _VENDOR_HOST.fullmatch(host) is not None
+    ):
+        return httpx.AsyncClient(
+            follow_redirects=False, verify=verify, **kwargs
+        )
+    return httpx.AsyncClient(
+        follow_redirects=False,
+        trust_env=False,
+        transport=transport or _PinnedTransport(verify),
+        **kwargs,
+    )
+
+
+async def check_endpoint(base_url: str | None) -> None:
+    """Refuse a base URL whose host is not a public address (SSRF),
+    before a call: :func:`checked_addresses`. A driver default is not
+    checked, and :data:`ALLOW_PRIVATE_ENV` turns the check off.
+
+    A provider call itself needs no check first: :func:`http_client`
+    checks the address that it connects to. This is for a call that
+    imbi-api does not make itself, such as the model calls of an agent
+    runner.
+
+    Raises:
+        UnsafeEndpoint: The host is not public, or does not resolve.
+
+    """
+    if not base_url or base_url.rstrip('/') in _DEFAULT_URLS:
+        return
+    if allow_private():
+        return
+    host = urllib.parse.urlsplit(base_url).hostname
+    if not host:
+        raise UnsafeEndpoint('The base URL has no host')
+    try:
+        await checked_addresses(host)
+    except OSError:
+        # A temporary DNS failure: refused now, as before.
+        raise UnsafeEndpoint(f'Cannot resolve {host}') from None

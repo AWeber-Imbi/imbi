@@ -125,17 +125,38 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    example, a rollback), first remove these values from its
    configuration, or set the provider ids again if the copy below has
    not run (the copy deletes the old ids). The AI model catalog is now per organization
-   (ADR 0018). **Right after you deploy**, run the maintenance operation
+   (ADR 0018). **Before you deploy**, if an AI provider has a base URL
+   whose host is not a public address (for example an in-cluster LiteLLM
+   gateway), set `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS=true` on imbi-api and
+   imbi-workflows. Imbi now refuses calls to such a base URL (model
+   discovery, prompt runs, and decision steps fail), and imbi-api closes an
+   agent task whose model uses it (`model_endpoint_refused`): agent
+   runners that use an in-cluster gateway need the setting on imbi-api
+   too. Also, if the installation has more than
+   one organization, set `IMBI_AI_CATALOG_OWNER_ORG` on imbi-api to the
+   slug of the organization that keeps the stored provider keys. Without
+   it, the copy fails and copies nothing. **Right after you deploy**, run
+   the maintenance operation
    **Copy the AI Model Catalog to Each Organization**
    (`ai-catalog-org-copy`). Until it runs, the AI features see an empty
    catalog. It copies each provider and model to every organization, with
-   new ids, and deletes the global ones. The old ids then do not exist. The slugs do not change. A copy of a restricted
+   new ids, and deletes the global ones. Only the copy of a provider in
+   the owner organization keeps the stored key. In each other
+   organization, the copy has no key (the AI Models page shows that it
+   needs credentials): set a key or workload identity there, or the
+   models of that copy cannot be called. An AWS Bedrock provider now uses
+   the AWS credentials of imbi-api (its IAM role) only when its new flag
+   **Use the platform AWS credentials** is on, and only a platform
+   administrator can change the flag. The copy turns the flag on for a
+   Bedrock provider with no key and no workload identity in the owner
+   organization only. In each other organization, the copy of that
+   provider needs a key or workload identity, or a platform administrator
+   to turn the flag on. The old ids then do not exist. The slugs do not change. A copy of a restricted
    model keeps only the teams of its organization: in an organization
    where no team was allowed, nobody can use the copy until you allow a
    team or delete it. A provider with workload identity keeps it only in
    the organization of the identity. In each other organization, the
-   copy has no credentials (unless the original had a stored key): set
-   up workload identity or a key there. If the organization of the
+   copy has no credentials: set up workload identity or a key there. If the organization of the
    identity no longer exists, no copy keeps the identity. The AI Models
    page is now at **Admin > &lt;Org&gt; Admin > AI Models**. If the
    operation fails, run it again: the copy is one transaction. If you

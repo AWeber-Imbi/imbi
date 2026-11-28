@@ -21,6 +21,7 @@ from imbi.api.harness import auth as harness_auth
 from imbi.api.harness import sweeper, tokens
 from imbi.api.secret_broker import broker, providers, store
 from imbi.api.tickets import store as task_store
+from imbi.common.auth import encryption
 
 REFERENCE = 'secret://production/github/token'
 
@@ -384,6 +385,97 @@ class RouteTests(SecretRunnerTestCase):
         # The handle is still unused.
         response = await self.materialize_route(created['handle'])
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_only_the_runner_gets_the_model_key(self) -> None:
+        """``secret://imbi/model`` needs no grant, so pin who can use it.
+
+        The agent API token, which the runner's Imbi tool relay uses for
+        the model, cannot use the route. The agent token, which
+        only the runner process holds, can ask only for a
+        ``model_inference`` resolution on a file descriptor. Only the
+        executor credential materializes it, and the executor gives
+        ``model_inference`` material to the runner only (``fetch``),
+        never to a command of the model (``run``).
+        """
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET ai_provider_id = %s WHERE id = %s',
+                ('prv-model', self.task['id']),
+            )
+        ai_provider = {
+            'id': 'prv-model',
+            'org_id': self.org,
+            'slug': 'anthropic',
+            'name': 'Anthropic',
+            'driver': 'anthropic',
+            'enabled': True,
+            'credentials_encrypted': encryption.encrypt_config_value(
+                'sk-model'
+            ),
+        }
+
+        async def records(
+            _query: str, params: dict[str, str], _columns: list[str]
+        ) -> list[dict[str, typing.Any]]:
+            if (params['id'], params['org_id']) != ('prv-model', self.org):
+                return []
+            org = {'id': self.org, 'name': self.org, 'slug': self.org}
+            return [{'p': ai_provider, 'o': org}]
+
+        model_graph = mock.Mock()
+        model_graph.execute = mock.AsyncMock(side_effect=records)
+        patcher = mock.patch.object(
+            providers._Host,  # pyright: ignore[reportPrivateUsage]
+            'graph',
+            return_value=model_graph,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        model_key = {
+            'reference': 'secret://imbi/model',
+            'purpose': 'model_inference',
+            'delivery': {'mode': 'file_descriptor', 'target': '3'},
+        }
+        overrides = self.test_app.dependency_overrides
+        del overrides[permissions.get_current_user]
+        del overrides[harness_auth.harness_caller]
+        _, grant = tokens.verify_agent_token(self.token)
+        api_token, _ = tokens.mint_agent_api_token(
+            self.account.slug,
+            grant,
+            organization_slug=self.org,
+            agent_id=self.agent_id,
+            task_id=self.task['id'],
+            lease_seconds=60,
+        )
+        response = await self.create(token=api_token, **model_key)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'agent_api_forbidden'
+        )
+        for change in (
+            {'purpose': 'github_write'},
+            {'delivery': {'mode': 'environment', 'target': 'KEY'}},
+        ):
+            with self.subTest(change=change):
+                response = await self.create(**(model_key | change))
+                self.assertEqual(response.status_code, 403, response.text)
+        created = await self.created(**model_key)
+        for credential in (self.token, api_token, self.runner['runner_token']):
+            response = await self.materialize_route(
+                created['handle'], credential, purpose='model_inference'
+            )
+            self.assertIn(response.status_code, (401, 403), response.text)
+        # The denied attempts did not use the handle: the executor
+        # credential gets the key.
+        response = await self.materialize_route(
+            created['handle'], purpose='model_inference'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(
+            (body['encoding'], body['material']), ('utf8', 'sk-model')
+        )
 
     async def test_executor_credential_cannot_manage_policy(self) -> None:
         overrides = self.test_app.dependency_overrides
