@@ -65,6 +65,7 @@ from .project_incidents import project_incidents_router
 from .project_lifecycle import project_lifecycle_router
 from .project_logs import project_logs_router
 from .project_pr_sync import project_pr_sync_router
+from .project_stars import project_stars_router
 from .project_types import project_types_router
 from .projects import projects_router
 from .prompts import (
@@ -157,6 +158,11 @@ organizations_router.include_router(
     projects_router,
     prefix='/{org_slug}/projects',
     dependencies=[fastapi.Depends(org_auth.member_org_id)],
+)
+organizations_router.include_router(
+    project_stars_router,
+    prefix='/{org_slug}/projects/{project_id}',
+    dependencies=org_auth.PROJECT_MEMBER,
 )
 organizations_router.include_router(
     integrations_router,

@@ -3621,6 +3621,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Star Project
+         * @description Star the project as the calling principal. Idempotent.
+         */
+        put: operations["star_project_api_organizations__org_slug__projects__project_id__star_put"];
+        post?: never;
+        /**
+         * Unstar Project
+         * @description Remove the caller's star. Idempotent.
+         */
+        delete: operations["unstar_project_api_organizations__org_slug__projects__project_id__star_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/integrations/": {
         parameters: {
             query?: never;
@@ -19511,6 +19535,11 @@ export interface components {
              * @default false
              */
             has_deployment_plugin: boolean;
+            /**
+             * Starred
+             * @default false
+             */
+            starred: boolean;
         };
         /**
          * ProjectListProjectTypeRef
@@ -30533,6 +30562,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectMutationResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    star_project_api_organizations__org_slug__projects__project_id__star_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unstar_project_api_organizations__org_slug__projects__project_id__star_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -15,7 +15,12 @@ import { ProjectsView } from '../ProjectsView'
 vi.mock('@/api/endpoints', async () => {
   const actual =
     await vi.importActual<typeof import('@/api/endpoints')>('@/api/endpoints')
-  return { ...actual, getProjectsSlim: vi.fn() }
+  return {
+    ...actual,
+    getProjectsSlim: vi.fn(),
+    starProject: vi.fn(),
+    unstarProject: vi.fn(),
+  }
 })
 
 // fallow-ignore-next-line unresolved-import
@@ -70,6 +75,7 @@ function project(overrides: Partial<ProjectListItem> = {}): ProjectListItem {
     release_summary: null,
     score: 90,
     slug: 'project-one',
+    starred: false,
     team: { name: 'Platform', slug: 'platform' },
     viewer_closed_pr_count: 0,
     viewer_open_pr_count: 0,
@@ -429,5 +435,48 @@ describe('ProjectsView waiting age', () => {
     sortButton.focus()
     await user.keyboard('{Enter}')
     expect(names()).toEqual(['India', 'Juliet', 'Hotel'])
+  })
+})
+
+describe('ProjectsView stars', () => {
+  const names = () =>
+    screen.getAllByText(/^(Alpha|Bravo|Charlie)$/).map((el) => el.textContent)
+
+  beforeEach(() => {
+    vi.mocked(endpoints.getProjectsSlim).mockResolvedValue([
+      project({ id: 'p1', name: 'Alpha' }),
+      project({ id: 'p2', name: 'Bravo' }),
+      project({ id: 'p3', name: 'Charlie', starred: true }),
+    ])
+    vi.mocked(endpoints.starProject).mockResolvedValue(undefined)
+  })
+
+  it('sorts starred projects first in either direction', async () => {
+    renderView()
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument())
+    expect(names()).toEqual(['Charlie', 'Alpha', 'Bravo'])
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Project' }))
+    expect(names()).toEqual(['Charlie', 'Bravo', 'Alpha'])
+  })
+
+  it('filters to starred projects', async () => {
+    renderView()
+    await waitFor(() => expect(screen.getByText('Alpha')).toBeInTheDocument())
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: /1\s*Starred/ }))
+    expect(names()).toEqual(['Charlie'])
+  })
+
+  it('stars a project and moves it up at once', async () => {
+    renderView()
+    await waitFor(() => expect(screen.getByText('Bravo')).toBeInTheDocument())
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Star Bravo' }))
+    expect(endpoints.starProject).toHaveBeenCalledWith('acme', 'p2')
+    expect(names()).toEqual(['Bravo', 'Charlie', 'Alpha'])
   })
 })

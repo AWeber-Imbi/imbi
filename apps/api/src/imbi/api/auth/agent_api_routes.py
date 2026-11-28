@@ -28,6 +28,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'DELETE /organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers/{blocker_id}',
         'DELETE /organizations/{org_slug}/projects/{project_id}/documents/{document_id}',
         'DELETE /organizations/{org_slug}/projects/{project_id}/relationships/{target_id}',
+        'DELETE /organizations/{org_slug}/projects/{project_id}/star',
         'DELETE /organizations/{org_slug}/projects/{project_id}/services/{service_slug}',
         'DELETE /organizations/{org_slug}/tags/{tag_slug}',
         'GET /blueprints/',
@@ -225,6 +226,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/environments/{slug}/edges/{rel_type}',
         'PUT /organizations/{org_slug}/projects/{project_id}/releases/{release_id}/sbom',
         'PUT /organizations/{org_slug}/projects/{project_id}/services/{service_slug}',
+        'PUT /organizations/{org_slug}/projects/{project_id}/star',
     }
 )
 
