@@ -1752,19 +1752,78 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             if 'SET p.archived' in call.args[0]
         )
 
-    def test_archive_success(self) -> None:
-        """Archiving a project marks it archived and returns it."""
+    def _seed_archive(self, unlinked: tuple[str, ...] = ()) -> None:
+        """Answer the archive statements; *unlinked* are edge sources."""
         archived = self._project_data(
             archived=True,
             archived_at='2026-05-11T20:00:00Z',
         )
-        self.mock_db.execute.return_value = [
-            {
-                'project': archived,
-                'outbound_count': 0,
-                'inbound_count': 0,
-            },
+
+        def execute(
+            query: str, *_args: typing.Any, **_kwargs: typing.Any
+        ) -> list[dict[str, typing.Any]]:
+            if 'DELETE r' in query:
+                return [{'source_id': s} for s in unlinked]
+            return [
+                {
+                    'project': archived,
+                    'outbound_count': 0,
+                    'inbound_count': 0,
+                },
+            ]
+
+        self.mock_db.execute.side_effect = execute
+
+    def test_archive_unlinks_dependencies(self) -> None:
+        """Archiving drops every dependency edge and re-scores sources."""
+        # Two edges have the archived project as source; one has
+        # another project as source.
+        self._seed_archive(unlinked=(PROJECT_ID, PROJECT_ID, 'dependent1'))
+
+        with (
+            mock.patch(
+                'imbi.common.graph.parse_agtype',
+                side_effect=lambda x: x,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.projects.dispatch_lifecycle',
+                new=mock.AsyncMock(return_value=[]),
+            ) as mock_dispatch,
+            mock.patch(
+                'imbi.api.endpoints.projects.score_queue'
+                '.condition_policies_exist',
+                new=mock.AsyncMock(return_value=True),
+            ),
+            mock.patch(
+                'imbi.api.endpoints.projects.score_queue'
+                '.enqueue_recompute_bulk',
+                new=mock.AsyncMock(return_value=2),
+            ) as mock_enqueue,
+        ):
+            response = self.client.post(
+                f'/organizations/engineering/projects/{PROJECT_ID}/archive',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        dispatched = [
+            (c.args[1], c.args[3]) for c in mock_dispatch.await_args_list
         ]
+        self.assertEqual(
+            dispatched,
+            [
+                (PROJECT_ID, 'dependencies_changed'),
+                (PROJECT_ID, 'archived'),
+            ],
+        )
+        mock_enqueue.assert_awaited_once()
+        self.assertEqual(
+            mock_enqueue.await_args.args[1:],
+            ([PROJECT_ID, 'dependent1'], 'dependency_change'),
+        )
+
+    def test_archive_success(self) -> None:
+        """Archiving a project marks it archived and returns it."""
+        self._seed_archive()
 
         with (
             mock.patch(
@@ -1827,17 +1886,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
 
     def test_archive_succeeds_when_dispatch_raises(self) -> None:
         """Dispatch failure must not poison a committed archive."""
-        archived = self._project_data(
-            archived=True,
-            archived_at='2026-05-11T20:00:00Z',
-        )
-        self.mock_db.execute.return_value = [
-            {
-                'project': archived,
-                'outbound_count': 0,
-                'inbound_count': 0,
-            },
-        ]
+        self._seed_archive()
 
         with (
             mock.patch(
@@ -1894,6 +1943,13 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         write_params = self._archived_write_params()
         self.assertIs(write_params['archived'], False)
         self.assertIsNone(write_params['archived_at'])
+        # Unarchive never touches dependency edges.
+        self.assertFalse(
+            any(
+                'DELETE r' in call.args[0]
+                for call in self.mock_db.execute.call_args_list
+            )
+        )
 
     def test_unarchive_not_found(self) -> None:
         """Unarchiving a missing project returns 404."""

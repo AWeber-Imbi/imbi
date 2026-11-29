@@ -153,6 +153,10 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
       setShowArchiveConfirm(false)
       invalidateProject()
       queryClient.invalidateQueries({ queryKey: ['projects', orgSlug] })
+      // Archiving removes the dependency edges in both directions.
+      queryClient.invalidateQueries({
+        queryKey: ['project-relationships', orgSlug],
+      })
     },
   })
 
@@ -293,7 +297,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
           <CardDescription className="text-secondary">
             {isArchived
               ? 'This project is archived. Restoring will return it to the dashboard and search results.'
-              : 'Archiving the project will hide it from the dashboard and search results. Existing data is preserved and the project can be restored at any time.'}
+              : 'Archiving the project will hide it from the dashboard and search results and remove its dependency relationships. Other data is preserved and the project can be restored at any time.'}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -322,7 +326,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
 
       <ConfirmDialog
         confirmLabel="Archive project"
-        description={`Archiving ${project.slug} will hide it from the dashboard and search results until it is restored.`}
+        description={`Archiving ${project.slug} will hide it from the dashboard and search results until it is restored. It also removes every dependency relationship to and from the project. Restoring the project does not add them back.`}
         onCancel={() => setShowArchiveConfirm(false)}
         onConfirm={() => archiveMutation.mutate('archive')}
         open={showArchiveConfirm}
