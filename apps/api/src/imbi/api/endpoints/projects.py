@@ -4132,15 +4132,53 @@ async def _safe_resolve_target(
         return None
 
 
+_UNLINK_DEPENDENCIES_QUERY: typing.LiteralString = """
+    MATCH (p:Project {{id: {project_id}}})-[r:DEPENDS_ON]-(other:Project)
+    WITH r, CASE WHEN startNode(r) = p THEN p.id ELSE other.id END AS src
+    DELETE r
+    RETURN src AS source_id
+"""
+
+
+async def _unlink_dependencies(
+    db: graph.Pool,
+    org_slug: str,
+    project_id: str,
+    valkey_client: OptionalValkeyClient,
+    auth: permissions.AuthContext,
+) -> None:
+    """Remove every ``DEPENDS_ON`` edge into or out of an archived project.
+
+    One lifecycle dispatch for the archived project is enough: its
+    plugin reconciles each removed pair in both directions.  Every
+    project that lost an edge as the source is re-scored.
+    """
+    records = await db.execute(
+        _UNLINK_DEPENDENCIES_QUERY, {'project_id': project_id}, ['source_id']
+    )
+    source_ids = sorted({graph.parse_agtype(r['source_id']) for r in records})
+    if not source_ids:
+        return
+    await _dispatch_dependencies_changed(db, org_slug, project_id, auth)
+    if await score_queue.condition_policies_exist(db):
+        await score_queue.enqueue_recompute_bulk(
+            valkey_client, source_ids, 'dependency_change'
+        )
+
+
 async def _set_archived_state(
     org_slug: str,
     project_id: str,
     archived: bool,
     request: fastapi.Request,
     db: graph.Pool,
+    valkey_client: OptionalValkeyClient,
     auth: permissions.AuthContext,
 ) -> ProjectResponse:
-    """Toggle archived state on a project and return the updated entity."""
+    """Toggle archived state on a project and return the updated entity.
+
+    Archiving also removes the project's dependency edges.
+    """
     # The lifecycle hooks run after the write; refuse first when a
     # remote would refuse them, so Imbi and the remote stay in step.
     # Find the project in this organization first: the check runs the
@@ -4187,6 +4225,10 @@ async def _set_archived_state(
             status_code=404,
             detail=f'Project {project_id!r} not found',
         )
+    if archived:
+        await _unlink_dependencies(
+            db, org_slug, project_id, valkey_client, auth
+        )
     records = await db.execute(
         _UPDATE_MATCH_FRAGMENT + _RETURN_FRAGMENT,
         {'project_id': project_id, 'org_slug': org_slug},
@@ -4217,6 +4259,7 @@ async def archive_project(
     project_id: str,
     request: fastapi.Request,
     db: graph.Pool,
+    valkey_client: OptionalValkeyClient,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -4226,7 +4269,7 @@ async def archive_project(
 ) -> ArchiveProjectResponse:
     """Archive a project (soft-hide from default listings)."""
     project = await _set_archived_state(
-        org_slug, project_id, True, request, db, auth
+        org_slug, project_id, True, request, db, valkey_client, auth
     )
     # State change is already committed; never let an unexpected
     # dispatcher failure turn a successful archive into a 500.
@@ -4263,7 +4306,7 @@ async def unarchive_project(
 ) -> ArchiveProjectResponse:
     """Restore an archived project to the active state."""
     project = await _set_archived_state(
-        org_slug, project_id, False, request, db, auth
+        org_slug, project_id, False, request, db, None, auth
     )
     # State change is already committed; never let an unexpected
     # dispatcher failure turn a successful unarchive into a 500.

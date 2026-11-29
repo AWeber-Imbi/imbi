@@ -449,18 +449,24 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - A new assistant conversation stores its AI model; each message uses
       that model. Conversations from before the upgrade need no step:
       they find the model by its model id, as before.
-15. **Deploy imbi-api before imbi-assistant.** The assistant gets two new
-    tools: `count_projects_organizations` (`GET
+15. **Deploy imbi-api before imbi-assistant and imbi-slackbot.** The
+    assistant and the Slack bot get two new tools:
+    `count_projects_organizations` (`GET
     /organizations/{org_slug}/projects/count`) and
     `bulk_update_projects_organizations` (`POST
     /organizations/{org_slug}/projects/bulk-update`). The packaged
-    assistant prompt now tells the model to use them to count and to
+    prompts of both now tell the model to use them to count and to
     change many projects. `setup-prompts` does not change a prompt that is
-    already in the CMS. To get the new rule, open the
-    `imbi-assistant/system` prompt on **Agents > Platform** and add the
-    **Changing or Counting Many Projects** section from
-    `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
-    to a new version.
+    already in the CMS. To get the new rule, open each prompt on
+    **Agents > Platform** and add its **Changing or Counting Many
+    Projects** section to a new version:
+    - `imbi-assistant/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
+    - `imbi-slackbot/system`, from
+      `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`.
+      The Slack section differs: the bot posts the project IDs in the
+      thread, because it sees only the text of the thread in later
+      messages.
 16. **Optional: turn on the drift classifier** (ADR 0033). `imbi-api
     setup-clickhouse` adds the `source` column to `commit_drift`. Run
     `imbi-api setup-permissions` so `imbi-scheduler` gets

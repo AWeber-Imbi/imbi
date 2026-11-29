@@ -109,6 +109,59 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(headers)
         self.assertIsNone(http_auth)
 
+    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
+    async def test_strict_raises_on_incomplete_auth(
+        self, mock_decrypt: mock.MagicMock
+    ) -> None:
+        mock_decrypt.return_value = None
+        for server in (
+            _make_server(
+                auth_type='static',
+                static_header='X-API-Key',
+                static_value_encrypted='bad',
+            ),
+            _make_server(
+                auth_type='oauth_client_credentials',
+                oauth_token_url='https://auth.example.com/token',
+                oauth_client_id='client-id',
+                oauth_client_secret_encrypted='bad',
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                await external_mcp._build_auth(server, strict=True)
+
+    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
+    async def test_strict_raises_on_empty_oauth_secret(
+        self, mock_decrypt: mock.MagicMock
+    ) -> None:
+        mock_decrypt.return_value = ''
+        server = _make_server(
+            auth_type='oauth_client_credentials',
+            oauth_token_url='https://auth.example.com/token',
+            oauth_client_id='client-id',
+            oauth_client_secret_encrypted='ciphertext',
+        )
+        with self.assertRaises(ValueError):
+            await external_mcp._build_auth(server, strict=True)
+
+    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
+    async def test_oauth_auth_uses_server_tls_and_timeout(
+        self, mock_decrypt: mock.MagicMock
+    ) -> None:
+        mock_decrypt.return_value = 'client-secret'
+        server = _make_server(
+            auth_type='oauth_client_credentials',
+            oauth_token_url='https://auth.example.com/token',
+            oauth_client_id='client-id',
+            oauth_client_secret_encrypted='ciphertext',
+            verify_ssl=False,
+            timeout=7,
+        )
+        _, http_auth = await external_mcp._build_auth(server)
+        assert isinstance(http_auth, external_mcp.OAuthClientCredentialsAuth)
+        self.assertFalse(http_auth._verify_ssl)
+        self.assertEqual(http_auth._timeout_s, 7.0)
+
     async def test_static_ref_uses_the_resolver(self) -> None:
         server = _make_server(
             auth_type='static',
@@ -183,6 +236,7 @@ class OAuthClientCredentialsAuthTestCase(
             client_id='id',
             client_secret='secret',
             scope='read',
+            verify_ssl=False,
         )
 
         mock_response = mock.MagicMock()
@@ -199,7 +253,7 @@ class OAuthClientCredentialsAuthTestCase(
         with mock.patch(
             'imbi.common.external_mcp.httpx2.AsyncClient',
             return_value=mock_client,
-        ):
+        ) as mock_client_cls:
             request = httpx2.Request('GET', 'https://mcp.example.com')
             flow = auth.async_auth_flow(request)
             sent = await flow.__anext__()
@@ -207,6 +261,8 @@ class OAuthClientCredentialsAuthTestCase(
             with self.assertRaises(StopAsyncIteration):
                 await flow.__anext__()
 
+        # The token request uses the server's TLS check and timeout.
+        self.assertFalse(mock_client_cls.call_args.kwargs['verify'])
         # Posted with scope and client credentials.
         posted = mock_client.post.call_args.kwargs['data']
         self.assertEqual(posted['grant_type'], 'client_credentials')
@@ -952,7 +1008,7 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         manager = external_mcp.ExternalMCPManager('org-1')
 
         async def build_auth(
-            server: common_models.MCPServer,
+            server: common_models.MCPServer, *, strict: bool = False
         ) -> tuple[None, None]:
             await manager.aclose()  # a reload runs during the connect
             return None, None
@@ -974,7 +1030,7 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         resume = asyncio.Event()
 
         async def build_auth(
-            server: common_models.MCPServer,
+            server: common_models.MCPServer, *, strict: bool = False
         ) -> tuple[None, None]:
             in_auth.set()
             await resume.wait()
