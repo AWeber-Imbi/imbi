@@ -464,9 +464,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
     - `imbi-slackbot/system`, from
       `libraries/common/src/imbi/common/prompts/defaults/imbi-slackbot-system.md`.
-      The Slack section differs: the bot posts the project IDs in the
-      thread, because it sees only the text of the thread in later
-      messages.
+      The Slack section differs: the bot posts the filters, the change,
+      and the `match_token` in the thread, because it sees only the text of the thread
+      in later messages.
 16. **Optional: turn on the drift classifier** (ADR 0033). `imbi-api
     setup-clickhouse` adds the `source` column to `commit_drift`. Run
     `imbi-api setup-permissions` so `imbi-scheduler` gets

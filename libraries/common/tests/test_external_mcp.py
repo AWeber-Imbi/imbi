@@ -63,20 +63,6 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
         mock_decrypt.assert_called_once_with('ciphertext')
 
     @mock.patch('imbi.common.external_mcp.decrypt_config_value')
-    async def test_static_auth_missing_value(
-        self, mock_decrypt: mock.MagicMock
-    ) -> None:
-        mock_decrypt.return_value = None
-        server = _make_server(
-            auth_type='static',
-            static_header='X-API-Key',
-            static_value_encrypted='bad',
-        )
-        headers, http_auth = await external_mcp._build_auth(server)
-        self.assertIsNone(headers)
-        self.assertIsNone(http_auth)
-
-    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
     async def test_oauth_auth(self, mock_decrypt: mock.MagicMock) -> None:
         mock_decrypt.return_value = 'client-secret'
         server = _make_server(
@@ -95,54 +81,25 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
         mock_decrypt.assert_called_once_with('ciphertext')
 
     @mock.patch('imbi.common.external_mcp.decrypt_config_value')
-    async def test_oauth_auth_missing_secret(
+    async def test_incomplete_auth_raises(
         self, mock_decrypt: mock.MagicMock
     ) -> None:
-        mock_decrypt.return_value = None
-        server = _make_server(
+        oauth = _make_server(
             auth_type='oauth_client_credentials',
             oauth_token_url='https://auth.example.com/token',
             oauth_client_id='client-id',
             oauth_client_secret_encrypted='bad',
         )
-        headers, http_auth = await external_mcp._build_auth(server)
-        self.assertIsNone(headers)
-        self.assertIsNone(http_auth)
-
-    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
-    async def test_strict_raises_on_incomplete_auth(
-        self, mock_decrypt: mock.MagicMock
-    ) -> None:
-        mock_decrypt.return_value = None
-        for server in (
-            _make_server(
-                auth_type='static',
-                static_header='X-API-Key',
-                static_value_encrypted='bad',
-            ),
-            _make_server(
-                auth_type='oauth_client_credentials',
-                oauth_token_url='https://auth.example.com/token',
-                oauth_client_id='client-id',
-                oauth_client_secret_encrypted='bad',
-            ),
-        ):
-            with self.assertRaises(ValueError):
-                await external_mcp._build_auth(server, strict=True)
-
-    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
-    async def test_strict_raises_on_empty_oauth_secret(
-        self, mock_decrypt: mock.MagicMock
-    ) -> None:
-        mock_decrypt.return_value = ''
-        server = _make_server(
-            auth_type='oauth_client_credentials',
-            oauth_token_url='https://auth.example.com/token',
-            oauth_client_id='client-id',
-            oauth_client_secret_encrypted='ciphertext',
+        static = _make_server(
+            auth_type='static',
+            static_header='X-API-Key',
+            static_value_encrypted='bad',
         )
-        with self.assertRaises(ValueError):
-            await external_mcp._build_auth(server, strict=True)
+        # A missing value, or an empty OAuth secret.
+        for server, decrypted in ((static, None), (oauth, None), (oauth, '')):
+            mock_decrypt.return_value = decrypted
+            with self.assertRaises(ValueError):
+                await external_mcp._build_auth(server)
 
     @mock.patch('imbi.common.external_mcp.decrypt_config_value')
     async def test_oauth_auth_uses_server_tls_and_timeout(
@@ -212,17 +169,18 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-    async def test_ref_without_resolver_connects_without_secret(self) -> None:
+    async def test_ref_without_resolver_raises(self) -> None:
         server = _make_server(
             auth_type='static',
             static_header='Authorization',
             static_value_ref='secret://production/mcp/token',
         )
         external_mcp.set_credential_resolver(None)
-        with self.assertLogs('imbi.common.external_mcp', 'WARNING'):
-            headers, auth = await external_mcp._build_auth(server)
-        self.assertIsNone(headers)
-        self.assertIsNone(auth)
+        with (
+            self.assertLogs('imbi.common.external_mcp', 'WARNING'),
+            self.assertRaises(ValueError),
+        ):
+            await external_mcp._build_auth(server)
 
 
 class OAuthClientCredentialsAuthTestCase(
@@ -1008,7 +966,7 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         manager = external_mcp.ExternalMCPManager('org-1')
 
         async def build_auth(
-            server: common_models.MCPServer, *, strict: bool = False
+            server: common_models.MCPServer,
         ) -> tuple[None, None]:
             await manager.aclose()  # a reload runs during the connect
             return None, None
@@ -1030,7 +988,7 @@ class SyncEnabledTestCase(unittest.IsolatedAsyncioTestCase):
         resume = asyncio.Event()
 
         async def build_auth(
-            server: common_models.MCPServer, *, strict: bool = False
+            server: common_models.MCPServer,
         ) -> tuple[None, None]:
             in_auth.set()
             await resume.wait()
