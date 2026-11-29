@@ -65,9 +65,7 @@ async def list_tools(
     """
     if timeout_s is None:
         timeout_s = float(server.timeout)
-    http_client = await external_mcp.build_http_client(
-        server, timeout_s, strict=True
-    )
+    http_client = await external_mcp.build_http_client(server, timeout_s)
     async with contextlib.AsyncExitStack() as stack:
         streams = await stack.enter_async_context(
             streamable_http.streamable_http_client(
