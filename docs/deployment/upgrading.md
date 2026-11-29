@@ -449,6 +449,18 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - A new assistant conversation stores its AI model; each message uses
       that model. Conversations from before the upgrade need no step:
       they find the model by its model id, as before.
+15. **Deploy imbi-api before imbi-assistant.** The assistant gets two new
+    tools: `count_projects_organizations` (`GET
+    /organizations/{org_slug}/projects/count`) and
+    `bulk_update_projects_organizations` (`POST
+    /organizations/{org_slug}/projects/bulk-update`). The packaged
+    assistant prompt now tells the model to use them to count and to
+    change many projects. `setup-prompts` does not change a prompt that is
+    already in the CMS. To get the new rule, open the
+    `imbi-assistant/system` prompt on **Agents > Platform** and add the
+    **Changing or Counting Many Projects** section from
+    `libraries/common/src/imbi/common/prompts/defaults/imbi-assistant-system.md`
+    to a new version.
 
 ## 2.65.0
 

@@ -2155,15 +2155,36 @@ async def _resolve_release_display_names(
 
 
 def _list_where_clause(
-    include_archived: bool, by_team: bool
+    include_archived: bool, by_team: bool, by_ids: bool = False
 ) -> typing.LiteralString:
-    """The ``WHERE`` of the projects-list match: archived and team."""
+    """The ``WHERE`` of the projects-list match: archived, team, ids."""
     conditions: list[typing.LiteralString] = []
     if not include_archived:
         conditions.append('coalesce(p.archived, false) = false')
     if by_team:
         conditions.append('owner.slug IN {teams}')
+    if by_ids:
+        conditions.append('p.id IN {project_ids}')
     return 'WHERE ' + ' AND '.join(conditions) if conditions else ''
+
+
+async def _type_and_attribute_filter(
+    db: graph.Graph, project_type: str | None, filters: list[str] | None
+) -> tuple[str, dict[str, typing.Any]]:
+    """The project-type ``MATCH`` and the blueprint attribute ``WHERE``
+    that follow ``WITH DISTINCT p, o``, with their bound params."""
+    query = (
+        'MATCH (p)-[:TYPE]->(filter_pt:ProjectType {{slug: {project_type}}})'
+        if project_type
+        else ''
+    )
+    if not filters:
+        return query, {}
+    whitelist = blueprint_attributes.resolve(
+        await blueprint_attributes.project_blueprints(db), project_type
+    )
+    fragment, params = _build_attribute_filter(filters, whitelist)
+    return query + ('\n    ' + fragment + '\n' if fragment else ''), params
 
 
 def _build_attribute_filter(
@@ -2349,24 +2370,13 @@ async def list_projects(
             + identifier_clause
             + 'WITH DISTINCT p, o\n'
         )
-    type_filter: typing.LiteralString = (
-        'MATCH (p)-[:TYPE]->(filter_pt:ProjectType {{slug: {project_type}}})'
-        if project_type
-        else ''
-    )
     where_clause = _list_where_clause(include_archived, bool(team))
     return_fragment: typing.LiteralString = (
         _SLIM_RETURN_FRAGMENT if slim else _RETURN_FRAGMENT
     )
-    attr_filter = ''
-    attr_params: dict[str, typing.Any] = {}
-    if filters:
-        whitelist = blueprint_attributes.resolve(
-            await blueprint_attributes.project_blueprints(db),
-            project_type,
-        )
-        fragment, attr_params = _build_attribute_filter(filters, whitelist)
-        attr_filter = '\n    ' + fragment + '\n' if fragment else ''
+    type_attr_filter, attr_params = await _type_and_attribute_filter(
+        db, project_type, filters
+    )
     project_pattern: typing.LiteralString = (
         '(p:Project {{id: {project_id}}})' if project_id else '(p:Project)'
     )
@@ -2382,8 +2392,7 @@ async def list_projects(
     WITH DISTINCT p, o
     """
         + service_filter
-        + type_filter
-        + attr_filter
+        + type_attr_filter
         + return_fragment
         + """
     ORDER BY p.name
@@ -2597,6 +2606,54 @@ async def get_new_project_schema(
     return await _schema_for(
         db, set(project_type or []), set(environment or [])
     )
+
+
+class ProjectCount(pydantic.BaseModel):
+    count: int
+
+
+@projects_router.get('/count')
+async def count_projects(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('project:read'),
+        ),
+    ],
+    project_type: str | None = None,
+    team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
+    filters: typing.Annotated[
+        list[str] | None,
+        fastapi.Query(
+            alias='filter',
+            description=(
+                'Blueprint attribute predicates as ``field:op[:value]``, '
+                'the same syntax as ``filter`` on ``list_projects``.'
+            ),
+        ),
+    ] = None,
+    include_archived: bool = False,
+) -> ProjectCount:
+    """Count the projects that match the filters.
+
+    The filters are the ones of ``list_projects`` and
+    ``bulk-update``, and combine with AND. Report ``count`` as given;
+    do not count list items instead.
+
+    """
+    projects = await _bulk_match(
+        db,
+        org_slug,
+        BulkProjectUpdate(
+            project_type=project_type,
+            team=team,
+            filters=filters,
+            include_archived=include_archived,
+        ),
+    )
+    return ProjectCount(count=len(projects))
 
 
 @projects_router.get(
@@ -3770,6 +3827,183 @@ async def patch_project(
     return ProjectMutationResponse(
         **response.model_dump(),
         lifecycle_results=lifecycle_results,
+    )
+
+
+class BulkProjectUpdate(pydantic.BaseModel):
+    """Select projects with a filter and apply one JSON Patch to each."""
+
+    project_type: str | None = None
+    team: list[str] | None = None
+    filters: list[str] | None = pydantic.Field(
+        default=None,
+        description=(
+            'Blueprint attribute predicates as ``field:op[:value]``, '
+            'the same syntax as the ``filter`` parameter of '
+            '``list_projects``.'
+        ),
+    )
+    project_ids: list[str] | None = None
+    include_archived: bool = False
+    operations: list[json_patch.PatchOperation] = pydantic.Field(
+        default_factory=list[json_patch.PatchOperation],
+        description=(
+            'JSON Patch operations applied to every match. Required when '
+            '``dry_run`` is false; omit them to only count the matches.'
+        ),
+    )
+    dry_run: bool = pydantic.Field(
+        default=True,
+        description=(
+            'When true (the default), only return the matching projects. '
+            'Set false to apply the patch.'
+        ),
+    )
+
+    @pydantic.model_validator(mode='after')
+    def _operations_to_apply(self) -> typing.Self:
+        if not self.dry_run and not self.operations:
+            raise ValueError('operations are required when dry_run is false')
+        return self
+
+
+class BulkProjectRef(pydantic.BaseModel):
+    id: str
+    slug: str
+    name: str
+
+
+class BulkProjectFailure(BulkProjectRef):
+    error: str
+
+
+class BulkProjectUpdateResponse(pydantic.BaseModel):
+    dry_run: bool
+    matched: int
+    updated: int
+    failed: list[BulkProjectFailure]
+    projects: list[BulkProjectRef]
+
+
+async def _bulk_match(
+    db: graph.Graph, org_slug: str, data: BulkProjectUpdate
+) -> list[BulkProjectRef]:
+    """The projects of ``org_slug`` that match the filters of ``data``."""
+    type_attr_filter, attr_params = await _type_and_attribute_filter(
+        db, data.project_type, data.filters
+    )
+    query: str = (
+        """
+    MATCH (p:Project)-[:OWNED_BY]->(owner:Team)
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    """
+        + _list_where_clause(
+            # An empty list matches nothing; only None means no filter.
+            data.include_archived,
+            data.team is not None,
+            data.project_ids is not None,
+        )
+        + """
+    WITH DISTINCT p, o
+    """
+        + type_attr_filter
+        + """
+    RETURN p.id AS id, p.slug AS slug, p.name AS name
+    ORDER BY p.name
+    """
+    )
+    records = await db.execute(
+        query,
+        {
+            'org_slug': org_slug,
+            'project_type': data.project_type,
+            'project_ids': data.project_ids or [],
+            'teams': data.team or [],
+            **attr_params,
+        },
+        ['id', 'slug', 'name'],
+    )
+    return [
+        BulkProjectRef(
+            id=graph.parse_agtype(r['id']),
+            slug=graph.parse_agtype(r['slug']),
+            name=graph.parse_agtype(r['name']),
+        )
+        for r in records
+    ]
+
+
+@projects_router.post('/bulk-update')
+async def bulk_update_projects(
+    org_slug: str,
+    data: BulkProjectUpdate,
+    request: fastapi.Request,
+    background: fastapi.BackgroundTasks,
+    db: graph.Pool,
+    valkey_client: OptionalValkeyClient,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('project:write'),
+        ),
+    ],
+) -> BulkProjectUpdateResponse:
+    """Apply one JSON Patch to every project that matches a filter.
+
+    All filters combine with AND. With no filter, every project in the
+    organization matches. ``dry_run`` defaults to true: check
+    ``matched`` and the project list before you apply. The counts in
+    the response come from the server; report them as given.
+
+    Each project is patched as ``PATCH /projects/{project_id}`` does.
+    A project that fails does not stop the others; it is listed in
+    ``failed`` with the error.
+
+    """
+    projects = await _bulk_match(db, org_slug, data)
+    failed: list[BulkProjectFailure] = []
+    if not data.dry_run:
+        # ponytail: in-request fan-out sized for the assistant's 30s
+        # tool timeout; move to a background job if orgs outgrow it.
+        semaphore = asyncio.Semaphore(8)
+
+        async def apply(project_id: str) -> str | None:
+            """Patch one project; return its error, or None."""
+            async with semaphore:
+                try:
+                    await patch_project(
+                        org_slug=org_slug,
+                        project_id=project_id,
+                        operations=data.operations,
+                        request=request,
+                        background=background,
+                        db=db,
+                        valkey_client=valkey_client,
+                        auth=auth,
+                    )
+                except fastapi.HTTPException as exc:
+                    return str(exc.detail)
+                except Exception:  # keep the counts exact
+                    # The write can commit before a later step fails.
+                    LOGGER.exception('Bulk update of %s failed', project_id)
+                    return (
+                        'Internal error; the patch may have been applied. '
+                        'Check the project before you retry.'
+                    )
+                return None
+
+        errors = await asyncio.gather(*(apply(p.id) for p in projects))
+        failed = [
+            BulkProjectFailure(**p.model_dump(), error=e)
+            for p, e in zip(projects, errors, strict=True)
+            if e is not None
+        ]
+    return BulkProjectUpdateResponse(
+        dry_run=data.dry_run,
+        matched=len(projects),
+        updated=0 if data.dry_run else len(projects) - len(failed),
+        failed=failed,
+        projects=projects,
     )
 
 

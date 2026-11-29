@@ -1633,6 +1633,72 @@ class StreamResponseTestCase(
         mock_update.assert_called_once()
         self.assertTrue(any('title_updated' in c for c in chunks))
 
+    async def test_stream_tool_rounds_exhausted(self) -> None:
+        """Running out of tool rounds tells the user and does not
+        store the last round's tool_use blocks a second time."""
+        settings._assistant_settings = settings.Assistant(max_tool_rounds=2)
+
+        def tool_round(*_args: object, **_kwargs: object) -> mock.MagicMock:
+            start = mock.MagicMock()
+            start.type = 'content_block_start'
+            start.content_block.type = 'tool_use'
+            start.content_block.id = 'tu-1'
+            start.content_block.name = 'list_projects'
+            stop = mock.MagicMock()
+            stop.type = 'content_block_stop'
+            done = mock.MagicMock()
+            done.type = 'message_delta'
+            done.delta.stop_reason = 'tool_use'
+            done.usage = None
+            return self._make_stream_ctx([start, stop, done])
+
+        mock_api_client = mock.MagicMock()
+        mock_api_client.messages.stream.side_effect = tool_round
+
+        async def no_dispatch(*_args: object, **_kwargs: object):
+            return
+            yield
+
+        msg = models.Message(
+            id='msg-resp',
+            conversation_id='conv-123',
+            role='assistant',
+            content='',
+            created_at=datetime.datetime.now(datetime.UTC),
+            sequence=1,
+        )
+        with (
+            mock.patch(
+                'imbi.assistant.age_ops.add_message', return_value=msg
+            ) as add,
+            mock.patch.object(endpoints, '_dispatch_tool_uses', no_dispatch),
+            mock.patch.object(endpoints, '_persist_tool_round'),
+        ):
+            chunks = [
+                c
+                async for c in endpoints._stream_response(
+                    org_id='org-1',
+                    api_client=mock_api_client,
+                    db=mock.AsyncMock(),
+                    conversation_id='conv-123',
+                    auth_ctx=_make_auth_context(),
+                    api_messages=[{'role': 'user', 'content': 'Hi'}],
+                    system='System prompt',
+                    model='claude-sonnet-4-20250514',
+                    max_tokens=4096,
+                    is_first_exchange=False,
+                    user_message_content='Hi',
+                )
+            ]
+
+        self.assertEqual(mock_api_client.messages.stream.call_count, 2)
+        self.assertTrue(
+            any('Stopped after 2 tool rounds' in c for c in chunks)
+        )
+        final = add.call_args.kwargs
+        self.assertIsNone(final['tool_use'])
+        self.assertIn('Stopped after 2 tool rounds', final['content'])
+
     async def test_persist_tool_round_writes_pair_in_order(self) -> None:
         """``_persist_tool_round`` writes the assistant tool_use
         message and its matching tool_result user message in order,

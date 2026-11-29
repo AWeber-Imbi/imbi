@@ -13,7 +13,17 @@ The assistant runs on port 8002. The all-in-one image serves it under
 For each message, the assistant sends the conversation to the model with a
 system prompt and a set of tools. The model can call tools for up to
 `IMBI_ASSISTANT_MAX_TOOL_ROUNDS` rounds. Then the assistant streams the
-answer to the browser as server-sent events.
+answer to the browser as server-sent events. When the rounds run out
+before the model is done, the answer ends with a notice that the work is
+not complete.
+
+To count projects, the prompt tells the model to use
+`count_projects_organizations`, which returns the count from the server.
+To change many projects, it tells the model to use
+`bulk_update_projects_organizations`. It applies one JSON Patch to each
+project that matches a filter, and returns the counts from the server.
+It runs as a dry run first, and the model asks the person to confirm
+before it applies the change.
 
 The tools come from four sources:
 
