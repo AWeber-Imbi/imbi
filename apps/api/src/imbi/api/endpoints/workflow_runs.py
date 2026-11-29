@@ -786,8 +786,9 @@ async def _task_description(
     state: dict[str, typing.Any] = step['state'] or {}
     note: str | None = state.get('retry_note')
     by: str = state.get('retry_by', '')
-    if earlier is None:
-        # A person deleted the earlier task: the note still goes in.
+    if earlier is None or earlier['status'] != 'closed':
+        # A person deleted the earlier task, or its cancel failed and it
+        # has no outcome yet: the note still goes in.
         return (
             f'{instruction}\n\n## Note from {by}\n\n{note}'
             if note

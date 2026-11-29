@@ -2262,6 +2262,10 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         }
         self.assertIn(earlier, orphans)
         self.assertNotIn(current, orphans)
+        # The open task has no outcome, so the description claims none.
+        task = await self.tasks.get(self.org, current)
+        assert task is not None
+        self.assertEqual(task['description'], 'Go.')
 
     async def test_note_stays_when_the_earlier_task_is_gone(self) -> None:
         first = await self._fail_with_task()
