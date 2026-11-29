@@ -80,10 +80,14 @@ If the result of step 1 is too large to return, do not apply the
 change. Narrow the filters (for example, add `team` or `project_type`)
 and do step 1 again. Do the change in batches, one batch for each set of
 filters, and do steps 1 to 4 for each batch. Apply the change to each
-project ID one time only: in step 3, remove the IDs that an earlier
-batch applied. If no filter makes the result small enough, do not apply
-the change. Tell the user that you cannot list the matched projects in
-batches, and ask the user to make the change smaller another way. If the
+project ID one time only: in step 3, remove each ID that an earlier
+batch sent, also the IDs in `failed`. A failed patch can have run. Tell
+the user to examine those projects before they try the change again. If
+no filter makes the result small enough, do not apply the change. Tell
+the user that you cannot list the matched projects in batches, and ask
+the user to make the change smaller another way. If an earlier batch
+was applied, stop and tell the user which batches were applied: those
+changes stay. If the
 result of step 3 is too large to return, the change can have run: do not
 call the tool again. Tell the user that you cannot see the counts.
 

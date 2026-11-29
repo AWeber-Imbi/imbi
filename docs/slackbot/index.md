@@ -201,9 +201,13 @@ with the matching projects and their IDs, and applies the change only
 after you confirm in the thread. If the list of matching projects is
 longer than `IMBI_SLACKBOT_MAX_TOOL_RESULT_CHARS`, the bot narrows the
 filters and makes the change in batches. Each project changes one time
-only, also when it matches more than one batch. If no filter makes the
+only, also when it matches more than one batch. A later batch does not
+send a project that an earlier batch sent, also when that project
+failed, because a failed patch can have run. The bot tells you to
+examine those projects before you try again. If no filter makes the
 list small enough, the bot does not make the change and asks you to make
-it smaller another way.
+it smaller another way. If an earlier batch was applied, the bot stops
+and tells you which batches were applied. Those changes stay.
 
 The bot also has the tools of each enabled MCP server at
 **Admin > &lt;Org&gt; Admin > MCP Servers**, the same as the
