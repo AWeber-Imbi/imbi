@@ -221,6 +221,35 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.decide.assert_not_awaited()
         self.assertIs(True, self.written()[DIRECT]['drift_detected'])
 
+    async def test_a_runtime_path_is_never_cleared(self) -> None:
+        # The allowlist, not the model, decides: text planted in a
+        # commit message cannot clear a change to runtime code.
+        self.query.return_value = [_row(DIRECT, 1)]
+        result = _compare(DIRECT)
+        result.files.append(base.CompareFile(path='src/app.py', patch='+x'))
+        self.handler.compare.return_value = result
+
+        await self.classify()
+
+        self.decide.assert_not_awaited()
+        self.assertIs(True, self.written()[DIRECT]['drift_detected'])
+
+    async def test_a_cut_diff_is_never_cleared(self) -> None:
+        self.query.return_value = [_row(DIRECT, 1)]
+        result = _compare(DIRECT)
+        result.files = [
+            base.CompareFile(
+                path='README.md',
+                patch='x' * (drift_classifier.MAX_PATCH_CHARS + 1),
+            )
+        ]
+        self.handler.compare.return_value = result
+
+        await self.classify()
+
+        self.decide.assert_not_awaited()
+        self.assertIs(True, self.written()[DIRECT]['drift_detected'])
+
     async def test_the_spend_cap_stops_the_run(self) -> None:
         self.model.monthly_spend_cap = 1
         self.query.return_value = [_row(DIRECT, 1)]
@@ -288,11 +317,52 @@ class ChangeStateTests(unittest.TestCase):
             base.CompareFile(path=f'f{i}.py', patch=big) for i in range(20)
         ]
 
-        state = drift_classifier.change_state('msg', result)
+        state, complete = drift_classifier.change_state('msg', result)
 
+        self.assertFalse(complete)
         self.assertEqual(20, len(state['files']))
         total = sum(len(f['patch']) for f in state['files'])
         self.assertEqual(drift_classifier.MAX_TOTAL_PATCH_CHARS, total)
         self.assertEqual(
             drift_classifier.MAX_PATCH_CHARS, len(state['files'][0]['patch'])
         )
+
+    def test_a_whole_diff_is_complete(self) -> None:
+        _state, complete = drift_classifier.change_state(
+            'msg', _compare(DIRECT)
+        )
+        self.assertTrue(complete)
+
+    def test_changed_lines_with_no_patch_are_incomplete(self) -> None:
+        result = _compare(DIRECT)
+        result.files = [base.CompareFile(path='big.md', additions=5000)]
+        _state, complete = drift_classifier.change_state('msg', result)
+        self.assertFalse(complete)
+
+
+class NonRuntimeTests(unittest.TestCase):
+    def test_allowlisted_paths(self) -> None:
+        for path in (
+            'README.md',
+            'docs/guide/index.md',
+            '.github/workflows/ci.yml',
+            'tests/test_app.py',
+            'src/pkg/tests/conftest.py',
+            'acceptance/playwright/config.json',
+            'ui/src/App.test.tsx',
+            'CODEOWNERS',
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(drift_classifier.is_non_runtime(path))
+
+    def test_runtime_paths(self) -> None:
+        for path in (
+            'src/app.py',
+            'pyproject.toml',
+            'requirements.txt',
+            'Dockerfile',
+            'terraform/main.tf',
+            'ui/src/App.tsx',
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(drift_classifier.is_non_runtime(path))

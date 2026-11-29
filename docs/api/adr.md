@@ -585,6 +585,7 @@ Asks a TypeSafe decision model whether a commit with no CI drift note can change
 - A new verdict writer with `source = 'classifier'`; only an `ecosystem` answer at or above `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` (default `0.9`) writes `false`, and the readers do not change
 - A CI note always wins: classifier rows carry the commit's `pushed_at` as `recorded_at`, and `known_verdicts` reads only note rows, so a classifier verdict never stamps a release or files a blocker
 - One `sha^...sha` comparison per mainline change; for a merge commit it answers every commit of the pull request
+- The model can clear only a change whose every path is on a fixed non-runtime allowlist and whose whole diff it can see; its input is treated as untrusted
 - `drift-classify` runs hourly over the last 24 hours; `drift-classify-all` backfills; both are off until `IMBI_DRIFT_CLASSIFIER_MODEL` names a catalog decision model
 
 ---

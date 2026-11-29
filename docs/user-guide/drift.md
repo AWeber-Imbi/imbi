@@ -88,6 +88,11 @@ Rules:
   verdict.
 - A classifier verdict never changes the **Drift** badge of a release and
   never files a `drift` blocker. Those come only from CI notes.
+- The model can clear a change only when every changed file is a
+  documentation, CI (`.github/`), test, or repository metadata file, and
+  only when it can see the whole diff. Any other change shows drift and
+  the model is not asked. Thus text in a commit message or a diff
+  cannot clear a change to application code.
 - Imbi compares each commit with its first parent. For a merge commit,
   that comparison is the whole pull request, so one answer covers the
   merge commit and every commit of the pull request.
