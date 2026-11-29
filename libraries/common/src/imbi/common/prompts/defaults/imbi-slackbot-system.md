@@ -75,7 +75,7 @@ a time.
    changed: do step 1 again and ask again.
 4. Report `matched`, `updated`, `failed_count`, and the entries in
    `failed` exactly as the tool returns them. When `truncated` is true,
-   say that the lists are cut and the counts are complete.
+   say that the project list is cut and the counts are complete.
 
 ## Agent Tasks
 

@@ -14063,7 +14063,7 @@ export interface components {
             failed_count: number;
             /**
              * Failed
-             * @description The first 100 failures.
+             * @description Every project that failed, with its error.
              */
             failed: components["schemas"]["BulkProjectFailure"][];
             /**
@@ -14073,7 +14073,7 @@ export interface components {
             projects: components["schemas"]["BulkProjectRef"][];
             /**
              * Truncated
-             * @description ``true`` when ``projects`` or ``failed`` holds only the first 100 entries. The counts are always complete.
+             * @description ``true`` when ``projects`` holds only the first 100 entries. The counts are always complete.
              */
             truncated: boolean;
         };

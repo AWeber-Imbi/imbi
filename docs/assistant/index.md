@@ -27,8 +27,8 @@ before it applies the change. The apply sends the dry run's
 `match_token`, a hash of the matched project IDs and the patch: if the
 filters now match other projects, or the patch differs, nothing changes
 (`409`). The response lists only the first
-projects and failures, and `truncated` tells when a list is cut. The
-counts are always complete.
+projects, and `truncated` tells when that list is cut. It lists every
+failure. The counts are always complete.
 
 The tools come from four sources:
 

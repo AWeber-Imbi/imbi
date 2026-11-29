@@ -3886,8 +3886,9 @@ class BulkProjectFailure(BulkProjectRef):
     error: str
 
 
-#: The most entries ``projects`` and ``failed`` return, so the response
-#: fits in the tool-result limit of the assistant and the Slack bot.
+#: The most entries ``projects`` returns, so the response fits in the
+#: tool-result limit of the assistant and the Slack bot. ``failed`` is
+#: always complete, because the user must act on each failure.
 BULK_LIST_LIMIT = 100
 
 
@@ -3903,14 +3904,14 @@ class BulkProjectUpdateResponse(pydantic.BaseModel):
     updated: int
     failed_count: int
     failed: list[BulkProjectFailure] = pydantic.Field(
-        description=f'The first {BULK_LIST_LIMIT} failures.'
+        description='Every project that failed, with its error.'
     )
     projects: list[BulkProjectRef] = pydantic.Field(
         description=f'The first {BULK_LIST_LIMIT} matched projects.'
     )
     truncated: bool = pydantic.Field(
         description=(
-            '``true`` when ``projects`` or ``failed`` holds only the first '
+            '``true`` when ``projects`` holds only the first '
             f'{BULK_LIST_LIMIT} entries. The counts are always complete.'
         )
     )
@@ -4063,7 +4064,7 @@ async def bulk_update_projects(
         match_token=match_token,
         updated=0 if data.dry_run else len(projects) - len(failed),
         failed_count=len(failed),
-        failed=failed[:BULK_LIST_LIMIT],
+        failed=failed,
         projects=projects[:BULK_LIST_LIMIT],
         truncated=len(projects) > BULK_LIST_LIMIT,
     )

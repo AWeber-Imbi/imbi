@@ -892,7 +892,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             (150, 0, 150),
         )
         self.assertEqual(len(data['projects']), 100)
-        self.assertEqual(len(data['failed']), 100)
+        self.assertEqual(len(data['failed']), 150)
         self.assertTrue(data['truncated'])
 
     def test_bulk_update_match_token(self) -> None:
