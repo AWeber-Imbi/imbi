@@ -74,7 +74,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.66.0
 
 1. **Before you upgrade from a release older than 2.65.0**, upgrade to
    2.65.0 first. If your install is on 2.28.x or older and did not run
