@@ -790,12 +790,12 @@ async def _task_description(
         {**earlier, 'description': instruction},
         await tasks.last_agent_turn(earlier),
         state.get('retry_note'),
-        state.get('retry_by') or 'an operator',
+        state.get('retry_by', ''),
     )
 
 
 async def _step_owner(
-    db: graph.Graph, org_slug: str, run: workflows.Row
+    db: graph.Graph, org_slug: str, run: workflows.Row, step: workflows.Row
 ) -> str | None:
     """Return the owner of the task of an agent step, or ``None``.
 
@@ -806,10 +806,22 @@ async def _step_owner(
     also make agent tasks: the person who started a manual run, or the
     person who caused a webhook delivery, as the gateway resolved them.
     Otherwise the activator owns them.
+
+    An operator who retried the step with a note owns its task: the
+    agent acts on the note as the person who wrote it, never as another
+    person. ``None`` when the operator can no longer make agent tasks.
     """
     activator: str = run['activated_by']
     if not await tickets.may_create(db, org_slug, activator):
         return None
+    state: dict[str, typing.Any] = step['state'] or {}
+    operator: str | None = state.get('retry_by')
+    if operator:
+        return (
+            operator
+            if await tickets.may_create(db, org_slug, operator)
+            else None
+        )
     origin: dict[str, typing.Any] = run['origin'] or {}
     person: str | None = origin.get('user')
     if person and person != activator:
@@ -1924,7 +1936,7 @@ async def step_agent_task(
                 status_code=409,
                 detail=f'Step {node_id!r} is not a running agent step',
             )
-        owner = await _step_owner(db, org_slug, run)
+        owner = await _step_owner(db, org_slug, run, step)
         if owner is None:
             raise fastapi.HTTPException(
                 status_code=403, detail={'error': 'owner_forbidden'}
@@ -2030,10 +2042,12 @@ async def cancel_step_agent_task(
     '/{slug}/runs/{run_id}/steps/{node_id}/retry', status_code=204
 )
 async def retry_agent_step(
+    org_slug: str,
     org_id: OrgId,
     slug: str,
     run_id: uuid.UUID,
     node_id: str,
+    db: graph.Pool,
     store: workflows.Store,
     runs: workflows.Runs,
     auth: RecoverAuth,
@@ -2047,7 +2061,13 @@ async def retry_agent_step(
     again from now. The description of the new task adds what happened
     to the task before it, and ``note``.
 
+    A note is an instruction to the agent, so the caller who sends one
+    owns the new task (see :func:`_step_owner`), and must be a person
+    who can make agent tasks. Without a note, the step owner owns it.
+
     Raises:
+        403: A note from a caller who is not a person, or who cannot
+            make agent tasks in the org.
         404: No such workflow or run.
         409: The run is not failed, is archived, has a cancel request,
             or has a running run of its concurrency key; or the step is
@@ -2056,9 +2076,16 @@ async def retry_agent_step(
     """
     workflow = await _workflow(store, org_id, slug)
     await _run(runs, workflow, run_id)
-    if not await runs.retry_agent_step(
-        run_id, node_id, data.note if data else None, auth.principal_name
-    ):
+    note = data.note if data else None
+    by = None
+    if note is not None:
+        by = auth.require_user.email
+        if not await tickets.may_create(db, org_slug, by):
+            raise fastapi.HTTPException(
+                status_code=403,
+                detail='A note needs ticket:create: its author owns the task',
+            )
+    if not await runs.retry_agent_step(run_id, node_id, note, by):
         raise fastapi.HTTPException(
             status_code=409, detail=f'Step {node_id!r} cannot run again'
         )

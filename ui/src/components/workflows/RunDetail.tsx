@@ -422,7 +422,8 @@ function RetryStepButton({
         <p className="text-secondary text-sm">
           Imbi runs step <span className="font-mono">{step.node_key}</span>{' '}
           again with a new ticket, and adds the outcome and the last agent
-          message of the failed ticket. The run then goes on from this step.
+          message of the failed ticket. The run then goes on from this step. If
+          you add a note, you own the new ticket.
         </p>
         <form
           className="flex flex-col gap-3"

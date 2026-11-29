@@ -1187,7 +1187,10 @@ with the same inputs. Only a manual run can be retried.
 **Retry step** runs the failed agent step of a failed run again, and the
 run goes on from that step. You need `workflow:recover`. The step makes a
 new ticket. Its description adds the outcome and the last agent message
-of the failed ticket, and your note. The steps that the failure cancelled
+of the failed ticket, and your note. A note is an instruction to the
+agent, so when you add one, you own the new ticket and need
+`ticket:create`. Without a note, the step owner owns it, as before. The
+steps that the failure cancelled
 run again, and the max run time counts again from the retry. The button
 shows only for 7 days after the run failed: after that, Imbi archives the
 run and only **Retry run** remains. The retry returns `409` when the run

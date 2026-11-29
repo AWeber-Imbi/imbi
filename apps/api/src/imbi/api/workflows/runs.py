@@ -613,21 +613,25 @@ class RunStore:
         return True
 
     async def retry_agent_step(
-        self, run_id: uuid.UUID, node_id: str, note: str | None, by: str
+        self,
+        run_id: uuid.UUID,
+        node_id: str,
+        note: str | None,
+        by: str | None,
     ) -> bool:
         """Open a failed run again and run its failed agent step again,
         with a new task (ADR 0021, retry a failed agent step).
 
-        ``note`` and ``by`` go in the description of the new task.
+        ``note`` goes in the description of the new task, and ``by``,
+        the person who wrote it, owns the task.
 
         Return ``False`` and change nothing when the run or the step
         cannot retry (see :func:`_reopen`).
         """
+        state = {'retry_note': note, 'retry_by': by} if note else {}
         try:
             async with self._pool.connection() as conn, conn.transaction():
-                seq = await _reopen(
-                    conn, run_id, node_id, {'retry_note': note, 'retry_by': by}
-                )
+                seq = await _reopen(conn, run_id, node_id, state)
         except _ChangedError:
             return False
         await history.publish_since(self._pool, run_id, seq)

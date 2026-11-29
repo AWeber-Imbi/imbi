@@ -2124,12 +2124,15 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         ]
         self.retry_url = f'{self.url}/runs/{self.run_id}/steps/ask/retry'
 
-    def _as_operator(self, *extra: str) -> None:
+    def _as_operator(self, *extra: str, email: str | None = None) -> None:
         user_auth = self.user_auth
 
         async def operator() -> permissions.AuthContext:
             auth = await user_auth()
             auth.permissions = set(PERMISSIONS) | set(extra)
+            if email is not None:
+                assert auth.user is not None
+                auth.user = auth.user.model_copy(update={'email': email})
             return auth
 
         overrides = self.test_app.dependency_overrides
@@ -2186,7 +2189,8 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
 
     async def test_retry_makes_a_new_task_with_the_history(self) -> None:
         first = await self._fail_with_task()
-        self._as_operator('workflow:recover')
+        # The author of a note owns the task, not the step owner.
+        self._as_operator('workflow:recover', email=self.starter)
         response = await self.client.post(
             self.retry_url, json={'note': 'CI is readable now.'}
         )
@@ -2210,10 +2214,33 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         self.assertIn(f'retries {first}', description)
         self.assertIn('`failed_external`: ci_unreadable', description)
         self.assertIn('CI is readable now.', description)
-        self.assertIn(self.email, description)
+        self.assertIn(self.starter, description)
+        self.assertEqual(task['owner'], self.starter)
         # A poll finds the same task.
         again = await self.client.post(self.step_url)
         self.assertEqual(again.json()['task_id'], second)
+
+    async def test_retry_without_a_note_keeps_the_step_owner(self) -> None:
+        await self._fail_with_task()
+        self._as_operator('workflow:recover', email=self.starter)
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 204, response.text)
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(task['owner'], self.admin)
+        self.assertNotIn('## Note from', task['description'])
+
+    async def test_note_needs_an_author_who_can_make_tasks(self) -> None:
+        await self._fail_with_task()
+        # self.email is a developer with no ticket:create in the graph.
+        self._as_operator('workflow:recover')
+        response = await self.client.post(
+            self.retry_url, json={'note': 'Do it my way.'}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual((await self._state())[0], 'failed')
 
     async def test_refusals(self) -> None:
         await self._fail_with_task()

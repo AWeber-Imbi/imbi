@@ -7361,7 +7361,13 @@ export interface paths {
          *     again from now. The description of the new task adds what happened
          *     to the task before it, and ``note``.
          *
+         *     A note is an instruction to the agent, so the caller who sends one
+         *     owns the new task (see :func:`_step_owner`), and must be a person
+         *     who can make agent tasks. Without a note, the step owner owns it.
+         *
          *     Raises:
+         *         403: A note from a caller who is not a person, or who cannot
+         *             make agent tasks in the org.
          *         404: No such workflow or run.
          *         409: The run is not failed, is archived, has a cancel request,
          *             or has a running run of its concurrency key; or the step is
@@ -36862,10 +36868,10 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                org_slug: string;
                 slug: string;
                 run_id: string;
                 node_id: string;
-                org_slug: string;
             };
             cookie?: never;
         };
