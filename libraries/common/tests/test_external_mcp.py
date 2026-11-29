@@ -95,8 +95,13 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
             static_header='X-API-Key',
             static_value_encrypted='bad',
         )
-        # A missing value, or an empty OAuth secret.
-        for server, decrypted in ((static, None), (oauth, None), (oauth, '')):
+        # A missing value, or an empty one.
+        for server, decrypted in (
+            (static, None),
+            (static, ''),
+            (oauth, None),
+            (oauth, ''),
+        ):
             mock_decrypt.return_value = decrypted
             with self.assertRaises(ValueError):
                 await external_mcp._build_auth(server)
@@ -149,7 +154,7 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
             oauth_client_id='client-id',
             oauth_client_secret_ref='secret://production/mcp/token',
         )
-        response = mock.MagicMock()
+        response = mock.MagicMock(is_error=False)
         response.json.return_value = {'oauth_client_secret': 's'}
         client = mock.AsyncMock()
         client.post.return_value = response
@@ -176,10 +181,51 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
             static_value_ref='secret://production/mcp/token',
         )
         external_mcp.set_credential_resolver(None)
-        with (
-            self.assertLogs('imbi.common.external_mcp', 'WARNING'),
-            self.assertRaises(ValueError),
-        ):
+        with self.assertRaisesRegex(RuntimeError, 'no API token'):
+            await external_mcp._build_auth(server)
+
+    async def test_resolver_error_gives_the_api_detail(self) -> None:
+        server = _make_server(
+            id='srv-1',
+            auth_type='static',
+            static_header='Authorization',
+            static_value_ref='secret://production/mcp/token',
+        )
+        response = mock.MagicMock(is_error=True, status_code=403)
+        response.json.return_value = {'detail': 'binding does not list it'}
+        client = mock.AsyncMock()
+        client.post.return_value = response
+        client.__aenter__.return_value = client
+        with mock.patch.object(external_mcp.api, 'Imbi', return_value=client):
+            external_mcp.install_credential_resolver('http://api', 'ik_x')
+            self.addCleanup(external_mcp.set_credential_resolver, None)
+            with self.assertRaisesRegex(
+                RuntimeError, '403: binding does not list it'
+            ):
+                await external_mcp._build_auth(server)
+
+    async def test_unused_ref_is_not_resolved(self) -> None:
+        server = _make_server(
+            auth_type='none',
+            static_header='Authorization',
+            static_value_ref='secret://production/mcp/token',
+        )
+        resolver = mock.AsyncMock()
+        external_mcp.set_credential_resolver(resolver)
+        self.addCleanup(external_mcp.set_credential_resolver, None)
+        self.assertEqual((None, None), await external_mcp._build_auth(server))
+        resolver.assert_not_awaited()
+
+    async def test_resolver_failure_raises_the_cause(self) -> None:
+        server = _make_server(
+            auth_type='static',
+            static_header='Authorization',
+            static_value_ref='secret://production/mcp/token',
+        )
+        resolver = mock.AsyncMock(side_effect=OSError('403 Forbidden'))
+        external_mcp.set_credential_resolver(resolver)
+        self.addCleanup(external_mcp.set_credential_resolver, None)
+        with self.assertRaisesRegex(RuntimeError, '403 Forbidden'):
             await external_mcp._build_auth(server)
 
 
