@@ -296,6 +296,8 @@ async def _build_auth(
             if server.oauth_client_secret_ref
             else decrypt_config_value(server.oauth_client_secret_encrypted)
         )
+        if strict and not secret:
+            raise ValueError('OAuth auth is missing configuration')
         if (
             server.oauth_token_url
             and server.oauth_client_id

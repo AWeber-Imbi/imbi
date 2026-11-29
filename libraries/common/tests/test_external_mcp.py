@@ -131,6 +131,20 @@ class BuildAuthTestCase(unittest.IsolatedAsyncioTestCase):
                 await external_mcp._build_auth(server, strict=True)
 
     @mock.patch('imbi.common.external_mcp.decrypt_config_value')
+    async def test_strict_raises_on_empty_oauth_secret(
+        self, mock_decrypt: mock.MagicMock
+    ) -> None:
+        mock_decrypt.return_value = ''
+        server = _make_server(
+            auth_type='oauth_client_credentials',
+            oauth_token_url='https://auth.example.com/token',
+            oauth_client_id='client-id',
+            oauth_client_secret_encrypted='ciphertext',
+        )
+        with self.assertRaises(ValueError):
+            await external_mcp._build_auth(server, strict=True)
+
+    @mock.patch('imbi.common.external_mcp.decrypt_config_value')
     async def test_oauth_auth_uses_server_tls_and_timeout(
         self, mock_decrypt: mock.MagicMock
     ) -> None:
