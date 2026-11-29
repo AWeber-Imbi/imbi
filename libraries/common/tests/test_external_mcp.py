@@ -546,17 +546,19 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(passed_url, str)
         self.assertEqual(passed_url, str(server.url))
 
-    @mock.patch(
-        'imbi.common.external_mcp.create_mcp_http_client',
-    )
-    async def test_verify_ssl(self, mock_factory: mock.MagicMock) -> None:
-        await self._run(_make_server(verify_ssl=True))
-        mock_factory.assert_called_once()
+    async def test_verify_ssl_sets_client_verify(self) -> None:
+        for verify_ssl in (True, False):
+            with mock.patch(
+                'imbi.common.external_mcp.httpx2.AsyncClient'
+            ) as mock_client:
+                await self._run(_make_server(verify_ssl=verify_ssl))
+            mock_client.assert_called_once()
+            self.assertIs(mock_client.call_args.kwargs['verify'], verify_ssl)
 
     @mock.patch('imbi.common.external_mcp.decrypt_config_value')
-    @mock.patch('imbi.common.external_mcp.create_mcp_http_client')
+    @mock.patch('imbi.common.external_mcp.httpx2.AsyncClient')
     async def test_extra_headers_sent_auth_header_wins(
-        self, mock_factory: mock.MagicMock, mock_decrypt: mock.MagicMock
+        self, mock_client: mock.MagicMock, mock_decrypt: mock.MagicMock
     ) -> None:
         mock_decrypt.return_value = 'secret-token'
         await self._run(
@@ -568,18 +570,13 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(
-            mock_factory.call_args.args[0],
+            mock_client.call_args.kwargs['headers'],
             {'X-Tenant': 'acme', 'X-API-Key': 'secret-token'},
         )
 
     def test_extra_headers_parse_from_json_string(self) -> None:
         server = _make_server(extra_headers='{"X-Tenant": "acme"}')
         self.assertEqual(server.extra_headers, {'X-Tenant': 'acme'})
-
-    @mock.patch('imbi.common.external_mcp.httpx2.AsyncClient')
-    async def test_no_verify_ssl(self, mock_client: mock.MagicMock) -> None:
-        await self._run(_make_server(verify_ssl=False))
-        mock_client.assert_called_once()
 
     async def test_initialize_failure_propagates(self) -> None:
         manager = external_mcp.ExternalMCPManager('org-1')

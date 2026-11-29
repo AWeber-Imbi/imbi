@@ -31,7 +31,6 @@ import mcp
 import pydantic
 from mcp import types as mcp_types
 from mcp.client import streamable_http
-from mcp.shared._httpx_utils import create_mcp_http_client
 
 from imbi.common import api, graph
 from imbi.common import models as common_models
@@ -317,15 +316,17 @@ async def build_http_client(
     timeout = httpx2.Timeout(
         float(server.timeout) if timeout_s is None else timeout_s
     )
-    if server.verify_ssl:
-        return create_mcp_http_client(headers, timeout, http_auth)
-    LOGGER.warning('SSL verification disabled for MCP server %r', server.slug)
+    if not server.verify_ssl:  # opt-in for in-cluster endpoints
+        LOGGER.warning(
+            'SSL verification disabled for MCP server %r', server.slug
+        )
+    # The MCP transport follows same-origin redirects itself and does not
+    # use the client's follow_redirects setting.
     return httpx2.AsyncClient(
         headers=headers,
         timeout=timeout,
         auth=http_auth,
-        follow_redirects=True,
-        verify=False,  # opt-in for in-cluster endpoints
+        verify=server.verify_ssl,
     )
 
 
