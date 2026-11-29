@@ -162,7 +162,11 @@ def parse_note(body: str | None) -> bool | None:
 
 
 async def record_verdicts(
-    project_id: str, verdicts: dict[str, NoteVerdict]
+    project_id: str,
+    verdicts: dict[str, NoteVerdict],
+    *,
+    source: str = 'note',
+    recorded_at: collections.abc.Mapping[str, datetime.datetime] | None = None,
 ) -> int | None:
     """Persist per-commit verdicts, one publish for the whole batch.
 
@@ -180,19 +184,28 @@ async def record_verdicts(
     writes nothing and must not let a caller record the work as done.
     Failures are logged rather than raised -- the graph write has already
     succeeded, and the next push or backfill rewrites the rows.
+
+    ``source`` and ``recorded_at`` (by lowercase sha, default now) are
+    for the drift classifier (ADR 0033).  A ``note`` row leaves the
+    ``source`` column to its default, so CI's writes keep working on a
+    table that ``setup-clickhouse`` has not given the column yet.
     """
     now = datetime.datetime.now(datetime.UTC)
-    rows = [
-        {
+    stamps = recorded_at or {}
+    rows: list[dict[str, object]] = []
+    for sha, verdict in verdicts.items():
+        if verdict.drift_detected is None:
+            continue
+        row: dict[str, object] = {
             'project_id': project_id,
             'sha': sha.lower(),
             'drift_detected': verdict.drift_detected,
             'paths': verdict.paths,
-            'recorded_at': now,
+            'recorded_at': stamps.get(sha.lower(), now),
         }
-        for sha, verdict in verdicts.items()
-        if verdict.drift_detected is not None
-    ]
+        if source != 'note':
+            row['source'] = source
+        rows.append(row)
     if not rows:
         return 0
     try:
@@ -642,12 +655,18 @@ async def known_verdicts(project_id: str) -> dict[str, bool] | None:
     every note rather than treat nothing as known: skipping on an
     unavailable verdict store would report the ref as ingested while
     ingesting none of it.
+
+    Only CI's own verdicts count (``source = 'note'``).  A commit the
+    drift classifier answered still has its note read: the note is the
+    authority, and the classifier's verdict must not stamp a Release or
+    file a blocker.
     """
     try:
         rows = await clickhouse.query(
             # Table name is a module constant; values are bound params.
             f'SELECT sha, drift_detected FROM {VERDICT_TABLE} FINAL '  # noqa: S608
-            'WHERE project_id = {project_id:String}',
+            'WHERE project_id = {project_id:String} '
+            "AND source = 'note'",
             {'project_id': project_id},
         )
     except Exception:

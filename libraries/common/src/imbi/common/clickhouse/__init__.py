@@ -35,6 +35,13 @@ def as_utc(value: datetime.datetime) -> datetime.datetime:
     )
 
 
+def ch_time(value: datetime.datetime) -> str:
+    """Format a time for a ``DateTime64(3)`` parameter or TSV column, in
+    UTC (a naive value is taken as UTC)."""
+    utc = as_utc(value).astimezone(datetime.UTC)
+    return utc.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+
+
 def as_utc_or_none(value: typing.Any) -> datetime.datetime | None:
     """``as_utc`` for optional row values; ``None`` when absent.
 

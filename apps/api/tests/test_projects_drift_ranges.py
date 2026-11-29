@@ -376,7 +376,7 @@ class FetchActionableCommitTimesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('c.short_sha AS short_sha', sql)
         self.assertIn('c.pushed_at AS landed', sql)
         self.assertEqual(
-            [('p1', projects._ch_time(_at(10)), projects._ch_time(_at(20)))],
+            [('p1', clickhouse.ch_time(_at(10)), clickhouse.ch_time(_at(20)))],
             query.await_args.kwargs['project_ids'],
         )
 

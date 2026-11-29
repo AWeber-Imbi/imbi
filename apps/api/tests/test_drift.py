@@ -131,6 +131,17 @@ class RecordVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(written)
 
 
+class KnownVerdictsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_ci_notes_count(self) -> None:
+        # A commit the drift classifier answered still has its note
+        # read, and the classifier's verdict never stamps a Release.
+        with mock.patch.object(
+            drift.clickhouse, 'query', mock.AsyncMock(return_value=[])
+        ) as query:
+            await drift.known_verdicts('p1')
+        self.assertIn("source = 'note'", query.await_args.args[0])
+
+
 class VerdictsByShaTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.query = mock.AsyncMock(return_value=[])

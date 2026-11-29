@@ -46,7 +46,7 @@ shows drift. Imbi does this so that a missing note can never hide work.
 Thus a project whose CI writes no drift notes shows drift for every
 difference. To hide drift for commits that do not matter (for example,
 documentation or CI configuration), make your CI write a `false` note for
-those commits.
+those commits, or turn on the drift classifier (see below).
 
 When Imbi cannot read the verdict store, it also shows drift.
 
@@ -67,6 +67,43 @@ commit sync.
 
 A removed note does not remove the verdict. Imbi keeps the last verdict
 that it recorded.
+
+## Drift verdicts from the classifier
+
+When an administrator sets `IMBI_DRIFT_CLASSIFIER_MODEL`, Imbi also asks a
+TypeSafe decision model about each commit that has no verdict. The model
+decides if the change can alter how the deployed application behaves
+(`application`) or not (`ecosystem`, for example documentation, CI
+configuration, or tests).
+
+| Answer | Verdict that Imbi records |
+|---|---|
+| `ecosystem` with a probability of at least `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` (default `0.9`) | `false`: the commit no longer shows drift |
+| Any other answer | `true`: the commit shows drift, the same as with no verdict |
+
+Rules:
+
+- A CI note always wins. The classifier asks only about commits with no
+  verdict, and a note that Imbi reads later replaces the classifier's
+  verdict.
+- A classifier verdict never changes the **Drift** badge of a release and
+  never files a `drift` blocker. Those come only from CI notes.
+- The model can clear a change only when every changed file is a
+  documentation, CI (`.github/`), test, or repository metadata file, and
+  only when it can see the whole diff. Any other change shows drift and
+  the model is not asked. Thus text in a commit message or a diff
+  cannot clear a change to application code.
+- Imbi compares each commit with its first parent. For a merge commit,
+  that comparison is the whole pull request, so one answer covers the
+  merge commit and every commit of the pull request.
+
+| Path | When it runs |
+|---|---|
+| **Classify Recent Commits for Drift** (`drift-classify`) | Every hour, as a system job. It asks about commits that Imbi recorded in the last 24 hours |
+| **Classify All Commits for Drift** (`drift-classify-all`) | When an administrator runs it. It asks about every commit with no verdict, at most 200 changes for each project on each run |
+
+Both operations skip projects that have no deployment integration. They
+find no work when `IMBI_DRIFT_CLASSIFIER_MODEL` is not set.
 
 ## Environment drift
 

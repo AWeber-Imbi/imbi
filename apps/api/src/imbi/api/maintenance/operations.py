@@ -502,6 +502,81 @@ async def execute_deployment_sweep(
     return 'succeeded'
 
 
+async def enumerate_drift_classify_projects(db: graph.Graph) -> list[str]:
+    """Active projects that recorded a commit in the classifier's
+    lookback window; none when the classifier is off."""
+    from imbi.api import drift_classifier
+
+    if not drift_classifier.enabled():
+        return []
+    recent = await drift_classifier.projects_with_recent_commits()
+    return [pid for pid in await enumerate_all_projects(db) if pid in recent]
+
+
+async def enumerate_drift_classify_all_projects(db: graph.Graph) -> list[str]:
+    """Every active project; none when the classifier is off."""
+    from imbi.api import drift_classifier
+
+    if not drift_classifier.enabled():
+        return []
+    return await enumerate_all_projects(db)
+
+
+async def execute_drift_classify(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Classify the project's recent unanswered commits (ADR 0033)."""
+    return await _drift_classify(db, project_id, ctx=ctx, recent=True)
+
+
+async def execute_drift_classify_all(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Classify every unanswered commit of the project (ADR 0033)."""
+    return await _drift_classify(db, project_id, ctx=ctx, recent=False)
+
+
+async def _drift_classify(
+    db: graph.Graph,
+    project_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+    recent: bool,
+) -> ExecuteOutcome:
+    from imbi.api import drift_classifier
+
+    org_slug = await _org_slug_for(db, project_id)
+    if org_slug is None:
+        return _skip(ctx, 'drift-classify', 'Project has no organization.')
+    written = await drift_classifier.classify_project(
+        db, org_slug=org_slug, project_id=project_id, recent=recent
+    )
+    if written is None:
+        return _skip(
+            ctx,
+            'drift-classify',
+            'No deployment integration, or the classifier model '
+            'cannot be used.',
+        )
+    if not written:
+        return _skip(ctx, 'drift-classify', 'No unanswered commits.')
+    ctx.log.record(
+        'succeeded',
+        'drift-classify',
+        f'Recorded {written} classifier verdict(s).',
+        recorded=written,
+    )
+    return 'succeeded'
+
+
 async def execute_deployment_state_check(
     db: graph.Graph,
     client: valkey.Valkey,

@@ -27,6 +27,8 @@ MaintenanceSlug = typing.Literal[
     'rescore',
     'deployment-resync',
     'deployment-sweep',
+    'drift-classify',
+    'drift-classify-all',
     'deployment-state-check',
     'deployment-state-backfill',
     'opslog-backfill',
@@ -172,6 +174,38 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=deployment_sync_queue.PAUSE_KEY,
             enumerate=operations.enumerate_all_projects,
             execute=operations.execute_deployment_sweep,
+        ),
+        OperationDefinition(
+            slug='drift-classify',
+            label='Classify Recent Commits for Drift',
+            description=(
+                'Ask the drift classifier model whether each commit '
+                'recorded in the last 24 hours with no drift verdict can '
+                'change how the application behaves. A change that the '
+                'model is sufficiently confident cannot (documentation, '
+                'CI, tests) no longer shows as drift. Does nothing when '
+                'IMBI_DRIFT_CLASSIFIER_MODEL is not set. Projects '
+                'without a deployment integration are skipped. Safe to '
+                're-run. The scheduler runs this every hour.'
+            ),
+            # Its comparisons go through the deployment capability.
+            pause_key=deployment_sync_queue.PAUSE_KEY,
+            enumerate=operations.enumerate_drift_classify_projects,
+            execute=operations.execute_drift_classify,
+        ),
+        OperationDefinition(
+            slug='drift-classify-all',
+            label='Classify All Commits for Drift',
+            description=(
+                'The same as Classify Recent Commits for Drift, for every '
+                'commit with no drift verdict, however old. Use it once '
+                'to backfill. Asks about at most 200 changes per project '
+                'on each run; run it again to continue. Does nothing '
+                'when IMBI_DRIFT_CLASSIFIER_MODEL is not set.'
+            ),
+            pause_key=deployment_sync_queue.PAUSE_KEY,
+            enumerate=operations.enumerate_drift_classify_all_projects,
+            execute=operations.execute_drift_classify_all,
         ),
         OperationDefinition(
             slug='deployment-state-check',

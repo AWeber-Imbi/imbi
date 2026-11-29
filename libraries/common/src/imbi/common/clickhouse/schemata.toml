@@ -227,9 +227,20 @@ CREATE TABLE IF NOT EXISTS imbi.commit_drift {on_cluster}(
   sha             String,
   drift_detected  Bool,
   paths           Array(String),
-  recorded_at     DateTime64(3, 'UTC')
+  recorded_at     DateTime64(3, 'UTC'),
+  source          LowCardinality(String) DEFAULT 'note'
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 ORDER BY (project_id, sha);
+"""
+enabled = true
+
+# Adds `source` to a `commit_drift` made before the column: `note` for a
+# verdict CI wrote as a git note, `classifier` for one the drift
+# classifier wrote (ADR 0033).
+[commit_drift_source]
+query = """
+ALTER TABLE imbi.commit_drift {on_cluster}
+ADD COLUMN IF NOT EXISTS source LowCardinality(String) DEFAULT 'note';
 """
 enabled = true
 

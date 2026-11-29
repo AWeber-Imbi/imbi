@@ -94,6 +94,21 @@ SYSTEM_TASKS: tuple[dict[str, typing.Any], ...] = (
             'path': '/maintenance/operations/deployment-sweep/run',
         },
     },
+    {
+        'slug': 'drift-classify',
+        'name': 'Classify recent commits for drift',
+        'description': (
+            'Starts the drift-classify maintenance operation, which asks '
+            'the drift classifier model about each recent commit with no '
+            'drift verdict.'
+        ),
+        'trigger': {'kind': 'interval', 'hours': 1},
+        'target': {
+            'kind': 'api',
+            'method': 'POST',
+            'path': '/maintenance/operations/drift-classify/run',
+        },
+    },
 )
 
 

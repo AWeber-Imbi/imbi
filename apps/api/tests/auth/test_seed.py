@@ -314,9 +314,9 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
         Both can start agent tasks (ADR 0020) and workflow runs (ADR
         0021), with their own origin. The scheduler can also start the
         marketplace-sync, cve-sync, ai-model-calls-prune,
-        plugin-step-calls-prune, and deployment-sweep maintenance
-        operations, which its system tasks call. Widening either is a
-        deliberate decision, not a drive-by edit.
+        plugin-step-calls-prune, deployment-sweep, and drift-classify
+        maintenance operations, which its system tasks call. Widening
+        either is a deliberate decision, not a drive-by edit.
         """
         scheduler = next(
             r for r in seed.DEFAULT_ROLES if r[0] == 'imbi-scheduler'
@@ -336,6 +336,7 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
                 'admin:maintenance:ai-model-calls-prune',
                 'admin:maintenance:plugin-step-calls-prune',
                 'admin:maintenance:deployment-sweep',
+                'admin:maintenance:drift-classify',
             },
         )
 

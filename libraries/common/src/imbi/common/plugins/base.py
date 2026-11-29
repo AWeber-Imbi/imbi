@@ -884,6 +884,21 @@ class Commit(pydantic.BaseModel):
     tag: str | None = None
 
 
+class CompareFile(pydantic.BaseModel):
+    """One file a comparison changed, with its diff when the host sends
+    one."""
+
+    path: str
+    #: The path before a rename or copy; ``None`` otherwise.
+    previous_path: str | None = None
+    status: str = 'modified'
+    additions: int = 0
+    deletions: int = 0
+    #: The unified diff hunk.  ``None`` when the host leaves it out,
+    #: for example for a binary or a very large file.
+    patch: str | None = None
+
+
 class CompareResult(pydantic.BaseModel):
     """Result of comparing two commit-ish refs (``base..head``)."""
 
@@ -896,6 +911,12 @@ class CompareResult(pydantic.BaseModel):
     additions: int = 0
     deletions: int = 0
     pr_numbers: list[int] = []
+    #: The changed files with their diffs, for server-side readers such
+    #: as the drift classifier.  Left out of the API response: the
+    #: patches can be large and no client reads them.
+    files: list[CompareFile] = pydantic.Field(default=[], exclude=True)
+    #: ``True`` when the host may have left files out of :attr:`files`.
+    files_truncated: bool = pydantic.Field(default=False, exclude=True)
 
 
 class RefInfo(pydantic.BaseModel):

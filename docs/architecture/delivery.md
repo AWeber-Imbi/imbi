@@ -166,7 +166,7 @@ each environment. Two writers set it:
 | Pull request reviews | `pull_request_review` deliveries run `sync_pull_request_reviews` | **Sync Pull Requests** reads the reviews of open pull requests | `pr-sync` |
 | Releases | `create_release`, `publish_release`, and `block_release` actions | Promote | `orphan-release-check`, `orphan-release-purge` |
 | Deployments | `add_deployment_event` (for example from `deployment_status`) | **Sync Deployments** on a project, and the promote watcher | `deployment-resync`, `deployment-sweep` |
-| Drift verdicts | `update_release_drift` (a push to the notes ref) | Commit sync reads the notes of the commits it records | `deployment-sweep` |
+| Drift verdicts | `update_release_drift` (a push to the notes ref) | Commit sync reads the notes of the commits it records | `deployment-sweep`; `drift-classify` and `drift-classify-all` for commits with no note (ADR 0033) |
 | SBOM components | `ingest_sbom` | | |
 
 - An on-demand sync puts a job on a Valkey stream. A worker in imbi-api

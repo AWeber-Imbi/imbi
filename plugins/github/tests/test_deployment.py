@@ -725,14 +725,38 @@ class CompareTestCase(unittest.IsolatedAsyncioTestCase):
                         },
                     ],
                     'files': [
-                        {'additions': 3, 'deletions': 1},
-                        {'additions': 0, 'deletions': 2},
+                        {
+                            'filename': 'app.py',
+                            'status': 'modified',
+                            'additions': 3,
+                            'deletions': 1,
+                            'patch': '@@ -1 +1 @@',
+                        },
+                        {
+                            'filename': 'docs/b.md',
+                            'previous_filename': 'b.md',
+                            'status': 'renamed',
+                            'additions': 0,
+                            'deletions': 2,
+                        },
                     ],
                 },
             )
         )
         plugin = GitHubDeployment()
         result = await plugin.compare(_ctx(), _CREDS, 'base', 'head')
+        self.assertEqual(
+            [
+                ('app.py', None, 'modified', '@@ -1 +1 @@'),
+                ('docs/b.md', 'b.md', 'renamed', None),
+            ],
+            [
+                (f.path, f.previous_path, f.status, f.patch)
+                for f in result.files
+            ],
+        )
+        # The patches are for server-side readers, not the API response.
+        self.assertNotIn('files', result.model_dump())
         self.assertEqual(result.ahead, 2)
         self.assertEqual(result.behind, 0)
         self.assertEqual(len(result.commits), 2)

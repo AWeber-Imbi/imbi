@@ -49,6 +49,7 @@ from imbi.common.plugins.base import (
     ArtifactRun,
     CheckStatus,
     Commit,
+    CompareFile,
     CompareResult,
     DeploymentCapability,
     DeploymentEventStatus,
@@ -1177,6 +1178,18 @@ class GitHubDeployment(DeploymentCapability):
                 files_changed=len(files),
                 additions=additions,
                 deletions=deletions,
+                files_truncated=len(files) >= _COMPARE_FILES_CAP,
+                files=[
+                    CompareFile(
+                        path=str(f.get('filename') or ''),
+                        previous_path=f.get('previous_filename'),
+                        status=str(f.get('status') or 'modified'),
+                        additions=int(f.get('additions') or 0),
+                        deletions=int(f.get('deletions') or 0),
+                        patch=f.get('patch'),
+                    )
+                    for f in files
+                ],
             )
 
     # -- Git notes ----------------------------------------------------------

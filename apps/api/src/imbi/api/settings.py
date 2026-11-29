@@ -361,6 +361,39 @@ class HarnessEgressProxy(pydantic_settings.BaseSettings):
     secret: pydantic.SecretStr = pydantic.SecretStr('')
 
 
+class DriftClassifier(pydantic_settings.BaseSettings):
+    """The drift classifier (ADR 0033).
+
+    ``IMBI_DRIFT_CLASSIFIER_MODEL`` is the slug or id of a TypeSafe
+    decision model in the AI model catalog. Empty: the classifier is
+    off and its operations find no work.
+    ``IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY`` is the lowest probability
+    of an ``ecosystem`` answer that clears a commit.
+    """
+
+    model_config = settings.base_settings_config(
+        env_prefix='IMBI_DRIFT_CLASSIFIER_'
+    )
+
+    model: str = pydantic.Field(
+        default='',
+        description=(
+            'Slug or id of the TypeSafe decision model the drift '
+            'classifier asks. Unset: the classifier is off. See '
+            '[Drift](../user-guide/drift.md).'
+        ),
+    )
+    min_probability: float = pydantic.Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description=(
+            'Lowest probability of an `ecosystem` answer that clears a '
+            'commit of drift'
+        ),
+    )
+
+
 # Module-level singletons for extended settings
 _auth_settings: Auth | None = None
 _server_config: ServerConfig | None = None
@@ -371,6 +404,7 @@ _ai_providers: AIProviders | None = None
 _anthropic_settings: llm.AnthropicSettings | None = None
 _harness_egress_proxy: HarnessEgressProxy | None = None
 _slack_settings: Slack | None = None
+_drift_classifier: DriftClassifier | None = None
 
 
 def get_auth_settings() -> Auth:
@@ -449,6 +483,14 @@ def get_anthropic_settings() -> llm.AnthropicSettings:
     return _anthropic_settings
 
 
+def get_drift_classifier_settings() -> DriftClassifier:
+    """Get the singleton DriftClassifier settings instance."""
+    global _drift_classifier
+    if _drift_classifier is None:
+        _drift_classifier = DriftClassifier()
+    return _drift_classifier
+
+
 def get_harness_egress_proxy() -> HarnessEgressProxy:
     """Get the singleton HarnessEgressProxy settings instance."""
     global _harness_egress_proxy
@@ -466,6 +508,7 @@ def clear_caches() -> None:
     global _auth_settings, _server_config, _storage_settings
     global _internal_services, _iggy_connectors, _ai_providers
     global _harness_egress_proxy, _slack_settings, _anthropic_settings
+    global _drift_classifier
     _auth_settings = None
     _server_config = None
     _storage_settings = None
@@ -475,6 +518,7 @@ def clear_caches() -> None:
     _harness_egress_proxy = None
     _slack_settings = None
     _anthropic_settings = None
+    _drift_classifier = None
 
 
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:
