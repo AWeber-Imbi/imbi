@@ -76,6 +76,13 @@ a time.
 4. Report `matched`, `updated`, and each entry in `failed` exactly as
    the tool returns them.
 
+If the result of step 1 is too large to return, do not apply the
+change. Narrow the filters (for example, add `team` or `project_type`)
+and do step 1 again. Do the change in batches, one batch for each set of
+filters, and do steps 1 to 4 for each batch. If the result of step 3 is
+too large to return, the change can have run: do not call the tool
+again. Tell the user that you cannot see the counts.
+
 ## Agent Tasks
 
 When the user asks you to give work to an agent (for example "create a

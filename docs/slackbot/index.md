@@ -198,7 +198,9 @@ To count projects, the prompt tells the model to use
 `count_projects_organizations`. To change many projects, it tells the
 model to use `bulk_update_projects_organizations`: the bot first replies
 with the matching projects and their IDs, and applies the change only
-after you confirm in the thread.
+after you confirm in the thread. If the list of matching projects is
+longer than `IMBI_SLACKBOT_MAX_TOOL_RESULT_CHARS`, the bot narrows the
+filters and makes the change in batches.
 
 The bot also has the tools of each enabled MCP server at
 **Admin > &lt;Org&gt; Admin > MCP Servers**, the same as the
