@@ -449,6 +449,22 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - A new assistant conversation stores its AI model; each message uses
       that model. Conversations from before the upgrade need no step:
       they find the model by its model id, as before.
+15. **Optional: turn on the drift classifier** (ADR 0033). `imbi-api
+    setup-clickhouse` adds the `source` column to `commit_drift`. Run `imbi-api setup-permissions`
+    so `imbi-scheduler` gets `admin:maintenance:drift-classify`; the
+    scheduler then creates the hourly `drift-classify` system task at
+    its next start. Then:
+    1. Add a TypeSafe decision model to the AI model catalog.
+    2. Set `IMBI_DRIFT_CLASSIFIER_MODEL` on imbi-api to its slug, and
+       optionally `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` (default
+       `0.9`). Redeploy imbi-api.
+    3. Run **Classify All Commits for Drift** (`drift-classify-all`)
+       from **Admin > Global Admin > Maintenance** to classify older
+       commits. It asks about at most 200 changes for each project on
+       each run; run it again until no project records verdicts.
+
+    With `IMBI_DRIFT_CLASSIFIER_MODEL` unset, nothing changes.
+
 
 ## 2.65.0
 

@@ -574,6 +574,21 @@ Lets a plugin's MCP server authenticate with a header credential from the secret
 
 ---
 
+#### [ADR 0033: Drift Classifier](adr/0033-drift-classifier.md)
+
+*Date: 2026-11-28 | Status: Accepted*
+
+Asks a TypeSafe decision model whether a commit with no CI drift note can change how the deployed application behaves, and writes the answer to `commit_drift` so that documentation, CI, and test changes stop showing as drift.
+
+**Key Decisions:**
+
+- A new verdict writer with `source = 'classifier'`; only an `ecosystem` answer at or above `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` (default `0.9`) writes `false`, and the readers do not change
+- A CI note always wins: classifier rows carry the commit's `pushed_at` as `recorded_at`, and `known_verdicts` reads only note rows, so a classifier verdict never stamps a release or files a blocker
+- One `sha^...sha` comparison per mainline change; for a merge commit it answers every commit of the pull request
+- `drift-classify` runs hourly over the last 24 hours; `drift-classify-all` backfills; both are off until `IMBI_DRIFT_CLASSIFIER_MODEL` names a catalog decision model
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:

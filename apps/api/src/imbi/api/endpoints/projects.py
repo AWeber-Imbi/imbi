@@ -941,12 +941,6 @@ async def _fetch_current_releases(
     return CurrentReleaseState(current, latest)
 
 
-def _ch_time(value: datetime.datetime) -> str:
-    """Format a UTC time for a ``DateTime64(3, 'UTC')`` TSV column."""
-    utc = clickhouse.as_utc(value).astimezone(datetime.UTC)
-    return utc.strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
-
-
 class ActionableCommit(typing.NamedTuple):
     """One commit :func:`_fetch_actionable_commit_times` returned.
 
@@ -1014,7 +1008,7 @@ async def _fetch_actionable_commit_times(
             ' AND COALESCE(c.committed_at, c.authored_at) >= w.lo'
             ' AND COALESCE(c.committed_at, c.authored_at) <= w.hi',
             project_ids=[
-                (pid, _ch_time(lo), _ch_time(hi))
+                (pid, clickhouse.ch_time(lo), clickhouse.ch_time(hi))
                 for pid, (lo, hi) in windows.items()
             ],
             columns=(
