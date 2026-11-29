@@ -3378,6 +3378,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/count": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Projects
+         * @description Count the projects that match the filters.
+         *
+         *     The filters are the ones of ``list_projects`` and
+         *     ``bulk-update``, and combine with AND. Report ``count`` as given;
+         *     do not count list items instead.
+         */
+        get: operations["count_projects_api_organizations__org_slug__projects_count_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/schema": {
         parameters: {
             query?: never;
@@ -3543,6 +3567,35 @@ export interface paths {
          *             itself may be missing).
          */
         delete: operations["delete_project_relationship_api_organizations__org_slug__projects__project_id__relationships__target_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/bulk-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Update Projects
+         * @description Apply one JSON Patch to every project that matches a filter.
+         *
+         *     All filters combine with AND. With no filter, every project in the
+         *     organization matches. ``dry_run`` defaults to true: check
+         *     ``matched`` and the project list before you apply. The counts in
+         *     the response come from the server; report them as given.
+         *
+         *     Each project is patched as ``PATCH /projects/{project_id}`` does.
+         *     A project that fails does not stop the others; it is listed in
+         *     ``failed`` with the error.
+         */
+        post: operations["bulk_update_projects_api_organizations__org_slug__projects_bulk_update_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7286,7 +7339,9 @@ export interface paths {
          * @description Make the task of a running agent step, or return it. Engine only.
          *
          *     A repeat, after a crash or for a retry of the step, returns the
-         *     first task: the key is the same. The owner of the task (see
+         *     first task: the key is the same. An operator retry of the step
+         *     (:func:`retry_agent_step`) changes the key, so the step makes a new
+         *     task. The owner of the task (see
          *     :func:`_step_owner`) must still be able to make agent tasks in the
          *     org. The engine polls this route until the task is closed.
          *
@@ -7334,6 +7389,44 @@ export interface paths {
          *         409: The step is not an agent step.
          */
         post: operations["cancel_step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Agent Step
+         * @description Run the failed agent step of a failed run again, with a new task
+         *     (ADR 0021, retry a failed agent step).
+         *
+         *     The run opens again and goes on from the step. The steps that the
+         *     failure cancelled are pending again, and the max run time counts
+         *     again from now. The description of the new task adds what happened
+         *     to the task before it, and ``note``.
+         *
+         *     A note is an instruction to the agent, so the caller who sends one
+         *     owns the new task (see :func:`_step_owner`), and must be a person
+         *     who can make agent tasks. Without a note, the step owner owns it.
+         *
+         *     Raises:
+         *         403: A note from a caller who is not a person, or who cannot
+         *             make agent tasks in the org.
+         *         404: No such workflow or run.
+         *         409: The run is not failed, is archived, has a cancel request,
+         *             or has a running run of its concurrency key; or the step is
+         *             not the agent step that failed the run.
+         */
+        post: operations["retry_agent_step_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13895,6 +13988,72 @@ export interface components {
             /** Refresh Token */
             refresh_token?: string | null;
         };
+        /** BulkProjectFailure */
+        BulkProjectFailure: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Error */
+            error: string;
+        };
+        /** BulkProjectRef */
+        BulkProjectRef: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * BulkProjectUpdate
+         * @description Select projects with a filter and apply one JSON Patch to each.
+         */
+        BulkProjectUpdate: {
+            /** Project Type */
+            project_type?: string | null;
+            /** Team */
+            team?: string[] | null;
+            /**
+             * Filters
+             * @description Blueprint attribute predicates as ``field:op[:value]``, the same syntax as the ``filter`` parameter of ``list_projects``.
+             */
+            filters?: string[] | null;
+            /** Project Ids */
+            project_ids?: string[] | null;
+            /**
+             * Include Archived
+             * @default false
+             */
+            include_archived: boolean;
+            /**
+             * Operations
+             * @description JSON Patch operations applied to every match. Required when ``dry_run`` is false; omit them to only count the matches.
+             */
+            operations?: components["schemas"]["PatchOperation"][];
+            /**
+             * Dry Run
+             * @description When true (the default), only return the matching projects. Set false to apply the patch.
+             * @default true
+             */
+            dry_run: boolean;
+        };
+        /** BulkProjectUpdateResponse */
+        BulkProjectUpdateResponse: {
+            /** Dry Run */
+            dry_run: boolean;
+            /** Matched */
+            matched: number;
+            /** Updated */
+            updated: number;
+            /** Failed */
+            failed: components["schemas"]["BulkProjectFailure"][];
+            /** Projects */
+            projects: components["schemas"]["BulkProjectRef"][];
+        };
         /**
          * BundleModel
          * @description The catalog model of a task, resolved at claim (ADR 0022
@@ -19318,6 +19477,11 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** ProjectCount */
+        ProjectCount: {
+            /** Count */
+            count: number;
+        };
         /**
          * ProjectCreate
          * @description Request body for creating a project.
@@ -23149,6 +23313,14 @@ export interface components {
             state: {
                 [key: string]: unknown;
             };
+        };
+        /** StepRetry */
+        StepRetry: {
+            /**
+             * Note
+             * @description What the agent should do differently this time.
+             */
+            note?: string | null;
         };
         /** StepRun */
         StepRun: {
@@ -30204,6 +30376,43 @@ export interface operations {
             };
         };
     };
+    count_projects_api_organizations__org_slug__projects_count_get: {
+        parameters: {
+            query?: {
+                project_type?: string | null;
+                team?: string[] | null;
+                /** @description Blueprint attribute predicates as ``field:op[:value]``, the same syntax as ``filter`` on ``list_projects``. */
+                filter?: string[] | null;
+                include_archived?: boolean;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectCount"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_schema_api_organizations__org_slug__projects__project_id__schema_get: {
         parameters: {
             query?: never;
@@ -30463,6 +30672,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_update_projects_api_organizations__org_slug__projects_bulk_update_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkProjectUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkProjectUpdateResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -36796,6 +37040,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_agent_step_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StepRetry"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {

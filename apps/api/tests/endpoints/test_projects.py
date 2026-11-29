@@ -844,6 +844,84 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(data['name'], 'New Name')
         self.assertIn('relationships', data)
 
+    def _bulk_update(
+        self, dry_run: bool, patch: mock.AsyncMock | None = None
+    ) -> typing.Any:
+        self.mock_db.execute.return_value = [
+            {'id': 'p1', 'slug': 'one', 'name': 'One'},
+            {'id': 'p2', 'slug': 'two', 'name': 'Two'},
+        ]
+        with (
+            mock.patch(
+                'imbi.api.endpoints.projects.patch_project',
+                patch or mock.AsyncMock(),
+            ),
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+        ):
+            return self.client.post(
+                '/organizations/engineering/projects/bulk-update',
+                json={
+                    'project_type': 'api-service',
+                    'operations': [
+                        {'op': 'replace', 'path': '/icon', 'value': 'x'}
+                    ],
+                    'dry_run': dry_run,
+                },
+            )
+
+    def test_bulk_update_dry_run_patches_nothing(self) -> None:
+        patch = mock.AsyncMock()
+        response = self._bulk_update(True, patch)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual((data['matched'], data['updated']), (2, 0))
+        self.assertEqual([p['id'] for p in data['projects']], ['p1', 'p2'])
+        patch.assert_not_awaited()
+        query, params, _ = self.mock_db.execute.call_args.args
+        self.assertIn('ProjectType', query)
+        self.assertEqual(params['project_type'], 'api-service')
+
+    def test_bulk_update_counts_failures(self) -> None:
+        async def patch(project_id: str, **_kwargs: object) -> None:
+            if project_id == 'p2':
+                raise fastapi.HTTPException(400, 'bad value')
+
+        response = self._bulk_update(False, mock.AsyncMock(side_effect=patch))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual((data['matched'], data['updated']), (2, 1))
+        self.assertEqual(
+            data['failed'],
+            [{'id': 'p2', 'slug': 'two', 'name': 'Two', 'error': 'bad value'}],
+        )
+
+    def test_count_projects(self) -> None:
+        self.mock_db.execute.return_value = [
+            {'id': 'p1', 'slug': 'one', 'name': 'One'},
+            {'id': 'p2', 'slug': 'two', 'name': 'Two'},
+        ]
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.get(
+                '/organizations/engineering/projects/count',
+                params={'project_type': 'api-service', 'team': 'platform'},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'count': 2})
+        _, params, _ = self.mock_db.execute.call_args.args
+        self.assertEqual(params['project_type'], 'api-service')
+        self.assertEqual(params['teams'], ['platform'])
+
+    def test_bulk_update_apply_needs_operations(self) -> None:
+        response = self.client.post(
+            '/organizations/engineering/projects/bulk-update',
+            json={'dry_run': False},
+        )
+        self.assertEqual(response.status_code, 422)
+
     def _patch_delivery_mode(
         self, value: object, updated: dict[str, typing.Any] | None = None
     ) -> typing.Any:

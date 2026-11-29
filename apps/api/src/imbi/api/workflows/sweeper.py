@@ -33,6 +33,7 @@ run.
 
 import asyncio
 import dataclasses
+import datetime
 import itertools
 import logging
 import uuid
@@ -102,8 +103,15 @@ async def _sweep_run(
         complete = False
         await history.publish(run, [], summary=True)
         result.republished_summaries += 1
+    # A failed run in its hold is not archived: skip the UPDATE that
+    # would not match. ``archive`` still checks it.
+    held = run['status'] == 'failed' and (
+        run['closed_at']
+        > datetime.datetime.now(datetime.UTC) - run_store.FAILED_RUN_HOLD
+    )
     if (
         complete
+        and not held
         and run['status'] in runtime.CLOSED
         and await store.archive(run['id'], last_seq)
     ):

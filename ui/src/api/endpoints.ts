@@ -4470,6 +4470,19 @@ export const cancelWorkflowRun = (
     {},
   )
 
+/** Run the failed agent step of a failed run again, with a new task. */
+export const retryWorkflowStep = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  nodeId: string,
+  note: null | string,
+) =>
+  apiClient.post<void>(
+    `${workflowPath(orgSlug, slug)}/runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(nodeId)}/retry`,
+    { note },
+  )
+
 /** Run a script step's code with sample inputs (ADR 0027). Stores nothing. */
 export const previewScript = (orgSlug: string, body: ScriptPreviewRequest) =>
   apiClient.post<ScriptPreviewResult>(

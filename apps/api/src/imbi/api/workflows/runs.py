@@ -5,6 +5,7 @@ A change to a run and its event commit in one transaction.
 """
 
 import dataclasses
+import datetime
 import json
 import typing
 import uuid
@@ -22,6 +23,11 @@ from imbi.common.workflows import history, runtime
 #: A side effect with no response for this long is stale: its call has
 #: stopped (ADR 0021, unknown-outcome reconciliation).
 STALE_AFTER = '15 minutes'
+
+#: A failed run is not archived for this long after it closed, so an
+#: operator can retry its failed agent step (ADR 0021, retry a failed
+#: agent step).
+FAILED_RUN_HOLD = datetime.timedelta(days=7)
 
 #: An open run that no engine works on: its lease expired and no worker
 #: took it again, or it is overdue by 5 minutes when nothing (no other
@@ -47,9 +53,11 @@ ENGINE_PRINCIPAL = permissions.WORKFLOWS_ACCOUNT
 #: with a run ID.
 #: ``retryable``: the step failed the run with ``outcome_unknown``, the
 #: run is not archived, has no cancel request, and its deadline has not
-#: passed. Only the step that failed the run can run again: its
-#: failure took no wired edge. A step whose ``Failed`` edge the run
-#: took is not retryable, because a retry would reset only that step
+#: passed. The deadline counts from the run's start, as in the engine,
+#: and a retry starts it again. Only the step that failed the run can
+#: run again: its failure took no wired edge. A step whose ``Failed``
+#: edge the run took is not retryable, because a retry would reset only
+#: that step
 #: and the step that failed the run would close it again. An operator
 #: can still clear such a key, or mark it done, with no retry.
 #: ``step-assign-ticket`` is not retryable: a person may have moved the
@@ -77,7 +85,8 @@ SELECT e.key, e.action, e.created_at, r.id AS run_id,
            SELECT 1 FROM jsonb_array_elements(v.graph -> 'edges') AS ed
             WHERE ed ->> 'source' = s.node_id
               AND (ed ->> 'port')::int = s.port)
-         AND r.created_at + make_interval(secs => COALESCE(
+         AND COALESCE(r.started_at, r.created_at)
+             + make_interval(secs => COALESCE(
                (v.settings ->> 'max_run_time_seconds')::int, 7200))
              > NOW(), FALSE) AS retryable
   FROM e
@@ -394,8 +403,11 @@ class RunStore:
 
         An agent step writes its run id and node key in the origin of
         its task (ADR 0021). A task is an orphan when its run is closed
-        or gone, or its step is not ``running``. The engine cancels the
-        task when the step ends, but only as best effort. A task that
+        or gone, or its step is not ``running``, or it is the task of an
+        earlier attempt of the step: an operator retry gives the step a
+        new task key, so a task whose cancel failed before the retry is
+        still found. The engine cancels the task when the step ends, but
+        only as best effort. A task that
         waits for a cancel already is left out, and so is a task that a
         person reopened (ADR 0028): it is no longer the step's work. An
         open task keeps its events, so its ``reopened`` event is there.
@@ -411,7 +423,10 @@ class RunStore:
             " WHERE t.status <> 'closed' AND t.control <> 'cancel'"
             " AND t.origin ? 'workflow_run_id'"
             ' AND (r.id IS NULL OR r.status = ANY(%s)'
-            " OR s.status IS DISTINCT FROM 'running')"
+            " OR s.status IS DISTINCT FROM 'running'"
+            " OR t.idempotency_key IS DISTINCT FROM s.run_id::text || ':'"
+            ' || s.node_key || CASE WHEN s.task_attempt > 0'
+            " THEN ':r' || s.task_attempt ELSE '' END)"
             ' AND NOT EXISTS (SELECT 1 FROM tickets.events AS e'
             " WHERE e.ticket_id = t.id AND e.type = 'reopened')",
             (list(runtime.CLOSED),),
@@ -434,8 +449,9 @@ class RunStore:
         Do this only after ClickHouse has every seq up to ``last_seq``
         and the terminal summary row. Return ``False`` and change nothing
         when the run is open, is archived, has events after
-        ``last_seq``, or failed with ``outcome_unknown`` and has a side
-        effect with no response.
+        ``last_seq``, failed less than :data:`FAILED_RUN_HOLD` ago, or
+        failed with ``outcome_unknown`` and has a side effect with no
+        response.
         """
         async with self._pool.connection() as conn, conn.transaction():
             # A run that an unknown outcome failed keeps its step rows
@@ -445,6 +461,8 @@ class RunStore:
                 'UPDATE workflow_runtime.runs SET log_archived_at = NOW()'
                 ' WHERE id = %s AND status = ANY(%s)'
                 ' AND log_archived_at IS NULL AND last_seq = %s'
+                " AND NOT (status = 'failed'"
+                ' AND closed_at > NOW() - %s)'
                 " AND (error IS DISTINCT FROM 'outcome_unknown'"
                 ' OR NOT EXISTS (SELECT 1 FROM workflow_runtime.side_effects'
                 " WHERE response IS NULL AND CASE WHEN key LIKE '[%%'"
@@ -454,6 +472,7 @@ class RunStore:
                     run_id,
                     list(runtime.CLOSED),
                     last_seq,
+                    FAILED_RUN_HOLD,
                     ENGINE_PRINCIPAL,
                     str(run_id),
                 ),
@@ -602,6 +621,31 @@ class RunStore:
         await history.publish_since(self._pool, retry[0], seq)
         return True
 
+    async def retry_agent_step(
+        self,
+        run_id: uuid.UUID,
+        node_id: str,
+        note: str | None,
+        by: str | None,
+    ) -> bool:
+        """Open a failed run again and run its failed agent step again,
+        with a new task (ADR 0021, retry a failed agent step).
+
+        ``note`` goes in the description of the new task, and ``by``,
+        the person who wrote it, owns the task.
+
+        Return ``False`` and change nothing when the run or the step
+        cannot retry (see :func:`_reopen`).
+        """
+        state = {'retry_note': note, 'retry_by': by} if note else {}
+        try:
+            async with self._pool.connection() as conn, conn.transaction():
+                seq = await _reopen(conn, run_id, node_id, state)
+        except _ChangedError:
+            return False
+        await history.publish_since(self._pool, run_id, seq)
+        return True
+
 
 async def _duplicate_of(
     cur: psycopg.AsyncCursor[store.Row], run: NewRun
@@ -653,15 +697,27 @@ async def _duplicate_of(
     return None if found is None else found['id']
 
 
-async def _reopen(conn: typing.Any, run_id: uuid.UUID, node_id: str) -> int:
-    """Open a failed run again and run its ``outcome_unknown`` step again.
+async def _reopen(
+    conn: typing.Any,
+    run_id: uuid.UUID,
+    node_id: str,
+    agent_retry: dict[str, typing.Any] | None = None,
+) -> int:
+    """Open a failed run again and run the step that failed it again.
+
+    The step failed with ``outcome_unknown``, or, with ``agent_retry``,
+    it is an agent step. An agent step gets the next ``task_attempt``,
+    so it makes a new task, and ``agent_retry`` is its state: the note
+    of the operator for the description of that task. The max run time
+    counts again from now.
 
     Return the run's ``last_seq`` before the change.
 
     Raises:
         _ChangedError: The run is not failed, is archived, has a cancel
             request, has a running run of its concurrency key, or the
-            step did not fail with ``outcome_unknown``.
+            step did not fail the run that way. A step whose ``Failed``
+            edge the run took did not fail the run.
 
     """
     # Serialize the transitions to ``running`` of one concurrency key:
@@ -677,7 +733,7 @@ async def _reopen(conn: typing.Any, run_id: uuid.UUID, node_id: str) -> int:
     )
     cur = await conn.execute(
         "UPDATE workflow_runtime.runs AS r SET status = 'running',"
-        ' error = NULL, closed_at = NULL, due_at = NOW()'
+        ' error = NULL, closed_at = NULL, due_at = NOW(), started_at = NOW()'
         " WHERE r.id = %s AND r.status = 'failed'"
         ' AND r.log_archived_at IS NULL AND NOT r.cancel_requested'
         # The engine claims a running run before it checks the
@@ -690,13 +746,30 @@ async def _reopen(conn: typing.Any, run_id: uuid.UUID, node_id: str) -> int:
     )
     seq = await cur.fetchone()
     step = await conn.execute(
-        "UPDATE workflow_runtime.step_runs SET status = 'running',"
-        " error = NULL, port = NULL, state = '{}',"
+        "UPDATE workflow_runtime.step_runs AS s SET status = 'running',"
+        ' error = NULL, port = NULL, state = %(state)s,'
         ' call_started_at = NULL, finished_at = NULL, started_at = NOW(),'
-        ' used_seconds = 0'
-        ' WHERE run_id = %s AND node_id = %s'
-        " AND status = 'failed' AND error = 'outcome_unknown'",
-        (run_id, node_id),
+        ' used_seconds = 0,'
+        # An agent retry is a new task: its retries and output start over.
+        ' attempt = CASE WHEN %(agent)s THEN 1 ELSE s.attempt END,'
+        ' output = CASE WHEN %(agent)s THEN NULL ELSE s.output END,'
+        ' task_attempt = s.task_attempt + %(agent)s::int'
+        ' WHERE s.run_id = %(run)s AND s.node_id = %(node)s'
+        " AND s.status = 'failed' AND CASE WHEN %(agent)s"
+        " THEN s.node_type = 'agent' ELSE s.error = 'outcome_unknown' END"
+        # A step that took its Failed edge did not fail the run.
+        ' AND NOT EXISTS (SELECT 1 FROM workflow_runtime.runs AS r'
+        ' JOIN workflows.workflow_versions AS v'
+        ' ON v.workflow_id = r.workflow_id AND v.version = r.version'
+        " CROSS JOIN jsonb_array_elements(v.graph -> 'edges') AS ed"
+        " WHERE r.id = s.run_id AND ed ->> 'source' = s.node_id"
+        " AND (ed ->> 'port')::int = s.port)",
+        {
+            'state': pg_json.Jsonb(agent_retry or {}),
+            'agent': agent_retry is not None,
+            'run': run_id,
+            'node': node_id,
+        },
     )
     if seq is None or not step.rowcount:
         raise _ChangedError
@@ -710,7 +783,11 @@ async def _reopen(conn: typing.Any, run_id: uuid.UUID, node_id: str) -> int:
         conn, run_id, 'run.retried', {'node_id': node_id}
     )
     await runtime.append_step_event(
-        conn, run_id, node_id, 'step.started', retry_of='outcome_unknown'
+        conn,
+        run_id,
+        node_id,
+        'step.started',
+        retry_of='outcome_unknown' if agent_retry is None else 'operator',
     )
     for (pending,) in await reopened.fetchall():
         await runtime.append_step_event(conn, run_id, pending, 'step.pending')
