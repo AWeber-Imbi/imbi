@@ -119,7 +119,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
       mutationErrorHandler(
         action === 'unarchive' ? 'unarchive project' : 'archive project',
       )(error),
-    onSuccess: (data, action) => {
+    onSuccess: async (data, action) => {
       const base =
         action === 'unarchive' ? 'Project restored' : 'Project archived'
       // The Imbi state change always succeeds here; per-plugin lifecycle
@@ -154,6 +154,11 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
       invalidateProject()
       queryClient.invalidateQueries({ queryKey: ['projects', orgSlug] })
       // Archiving removes the dependency edges in both directions.
+      // Cancel reads that started before the archive, so that they cannot
+      // put the old edges back in the cache.
+      await queryClient.cancelQueries({
+        queryKey: ['project-relationships', orgSlug],
+      })
       queryClient.invalidateQueries({
         queryKey: ['project-relationships', orgSlug],
       })
