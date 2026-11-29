@@ -315,8 +315,12 @@ class OrgRunsTestCase(RunHistoryTestCase):
         'result': None,
     }
 
-    async def _fail(self, run_id: str) -> None:
-        """Do what the engine does when an agent step fails a run."""
+    async def _fail(self, run_id: str, *, held: bool = True) -> None:
+        """Do what the engine does when an agent step fails a run.
+
+        ``held=False`` closes it before the hold of a failed run
+        (``FAILED_RUN_HOLD``), so the sweep can archive it.
+        """
         async with self.pool.connection() as conn, conn.transaction():
             await conn.execute(
                 'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
@@ -345,8 +349,9 @@ class OrgRunsTestCase(RunHistoryTestCase):
             )
             await conn.execute(
                 "UPDATE workflow_runtime.runs SET status = 'failed',"
-                ' started_at = NOW(), closed_at = NOW() WHERE id = %s',
-                (run_id,),
+                ' started_at = NOW(), closed_at = NOW() - %s::interval'
+                ' WHERE id = %s',
+                ('0' if held else '8 days', run_id),
             )
             await runtime.append_event(
                 conn, uuid.UUID(run_id), 'run.closed', {'status': 'failed'}
@@ -363,7 +368,7 @@ class OrgRunsTestCase(RunHistoryTestCase):
         url = await self._workflow()
         with support.sink_to_clickhouse():
             live, archived, ok = [await self._start(url) for _ in range(3)]
-            await self._fail(archived)
+            await self._fail(archived, held=False)
             with mock.patch.object(
                 sweeper, '_try_sweep_lock', return_value=True
             ):
@@ -516,7 +521,7 @@ class OrgRunsTestCase(RunHistoryTestCase):
         url = await self._workflow()
         with support.sink_to_clickhouse():
             run_id = await self._start(url)
-            await self._fail(run_id)
+            await self._fail(run_id, held=False)
             with mock.patch.object(
                 sweeper, '_try_sweep_lock', return_value=True
             ):

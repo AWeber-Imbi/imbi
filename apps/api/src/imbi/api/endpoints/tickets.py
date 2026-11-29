@@ -93,9 +93,11 @@ SERVICE_ORIGINS: dict[str, typing.Literal['schedule', 'webhook']] = {
 
 
 #: The key shape of the task of a workflow agent step,
-#: ``<run_id>:<node_key>``. Only that step makes it.
+#: ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after an
+#: operator retry. Only that step makes it.
 _STEP_KEY = re.compile(
-    r'^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}:[a-z][a-z0-9_]*$'
+    r'^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}:[a-z][a-z0-9_]*'
+    r'(:r[0-9]+)?$'
 )
 
 
@@ -2580,9 +2582,8 @@ def _workflow_step_task(
             'message': (
                 f'Task {short_id} belongs to step {node_key!r} of workflow'
                 f' run {run_id}. A retry would not belong to the run, so'
-                ' the run would not continue. Start a new run of the'
-                ' workflow instead, for example with Retry run on the'
-                ' page of the run.'
+                ' the run would not continue. Use Retry step on the page'
+                ' of the run instead: the run continues from this step.'
             ),
             'workflow_run_id': run_id,
             'node_key': node_key,

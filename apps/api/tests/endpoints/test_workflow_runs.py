@@ -2114,6 +2114,250 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         )
 
 
+class AgentStepRetryTestCase(EngineAgentTaskTestCase):
+    """An operator retry of a failed agent step (#856)."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.engine_auth = self.test_app.dependency_overrides[
+            permissions.get_current_user
+        ]
+        self.retry_url = f'{self.url}/runs/{self.run_id}/steps/ask/retry'
+
+    def _as_operator(self, *extra: str, email: str | None = None) -> None:
+        user_auth = self.user_auth
+
+        async def operator() -> permissions.AuthContext:
+            auth = await user_auth()
+            auth.permissions = set(PERMISSIONS) | set(extra)
+            if email is not None:
+                assert auth.user is not None
+                auth.user = auth.user.model_copy(update={'email': email})
+            return auth
+
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = operator
+
+    def _as_engine(self) -> None:
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.engine_auth
+
+    async def _fail_with_task(self, *, close: bool = True) -> str:
+        """Make the step's task, close it as failed, and fail the run as
+        the engine does. Return the task's short id. ``close=False``
+        leaves the task open, as when the engine's cancel failed."""
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        short_id = response.json()['task_id']
+        if close:
+            async with self.task_pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE tickets.tickets SET status = 'closed',"
+                    " outcome = 'failed_external',"
+                    " outcome_reason = 'ci_unreadable', closed_at = NOW()"
+                    ' WHERE organization_id = %s AND short_id = %s',
+                    (self.org, short_id),
+                )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed',"
+                ' port = 1, output = \'{"outcome": "failed_external"}\','
+                ' attempt = 3, finished_at = NOW()'
+                " WHERE run_id = %s AND node_id = 'ask'",
+                (self.run_id,),
+            )
+            await conn.execute(
+                "UPDATE workflow_runtime.runs SET status = 'failed',"
+                " started_at = NOW() - INTERVAL '1 day', closed_at = NOW()"
+                ' WHERE id = %s',
+                (self.run_id,),
+            )
+        return short_id
+
+    async def _state(self) -> tuple[typing.Any, ...]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT r.status, r.started_at > NOW() - INTERVAL '1 minute',"
+                ' s.status, s.task_attempt, s.attempt, s.output'
+                ' FROM workflow_runtime.runs AS r'
+                ' JOIN workflow_runtime.step_runs AS s ON s.run_id = r.id'
+                " WHERE r.id = %s AND s.node_id = 'ask'",
+                (self.run_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return tuple(row)
+
+    async def test_retry_makes_a_new_task_with_the_history(self) -> None:
+        first = await self._fail_with_task()
+        # The author of a note owns the task, not the step owner.
+        self._as_operator('workflow:recover', email=self.starter)
+        response = await self.client.post(
+            self.retry_url, json={'note': 'CI is readable now.'}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(
+            await self._state(), ('running', True, 'running', 1, 1, None)
+        )
+
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        second = response.json()['task_id']
+        self.assertNotEqual(second, first)
+        task = await self.tasks.get(self.org, second)
+        assert task is not None
+        self.assertEqual(task['idempotency_key'], f'{self.run_id}:ask:r1')
+        self.assertEqual(task['origin']['workflow_run_id'], self.run_id)
+        self.assertEqual(task['origin']['node_key'], 'ask')
+        description: str = task['description']
+        self.assertTrue(description.startswith('Go.'), description)
+        self.assertIn(f'retries {first}', description)
+        self.assertIn('`failed_external`: ci_unreadable', description)
+        self.assertIn('CI is readable now.', description)
+        self.assertIn(self.starter, description)
+        self.assertEqual(task['owner'], self.starter)
+        # A poll finds the same task.
+        again = await self.client.post(self.step_url)
+        self.assertEqual(again.json()['task_id'], second)
+
+    async def test_retry_without_a_note_keeps_the_step_owner(self) -> None:
+        await self._fail_with_task()
+        self._as_operator('workflow:recover', email=self.starter)
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 204, response.text)
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(task['owner'], self.admin)
+        self.assertNotIn('## Note from', task['description'])
+
+    async def test_note_needs_an_author_who_can_make_tasks(self) -> None:
+        await self._fail_with_task()
+        # self.email is a developer with no ticket:create in the graph.
+        self._as_operator('workflow:recover')
+        response = await self.client.post(
+            self.retry_url, json={'note': 'Do it my way.'}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual((await self._state())[0], 'failed')
+
+    async def test_open_earlier_task_stays_an_orphan(self) -> None:
+        """A task whose cancel failed before the retry is still found by
+        the orphan sweep after the step runs again."""
+        earlier = await self._fail_with_task(close=False)
+        self._as_operator('workflow:recover')
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual((await self._state())[2], 'running')
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        current = response.json()['task_id']
+        orphans = {
+            row['short_id']
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        }
+        self.assertIn(earlier, orphans)
+        self.assertNotIn(current, orphans)
+        # The open task has no outcome, so the description claims none.
+        task = await self.tasks.get(self.org, current)
+        assert task is not None
+        self.assertEqual(task['description'], 'Go.')
+
+    async def test_note_stays_when_the_earlier_task_is_gone(self) -> None:
+        first = await self._fail_with_task()
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.tickets'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, first),
+            )
+        self._as_operator('workflow:recover', email=self.starter)
+        response = await self.client.post(
+            self.retry_url, json={'note': 'Use the new token.'}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(
+            task['description'],
+            f'Go.\n\n## Note from {self.starter}\n\nUse the new token.',
+        )
+
+    def test_retry_keys_are_reserved(self) -> None:
+        step_key = workflow_runs.tickets._STEP_KEY
+        run_id = uuid.uuid4()
+        self.assertTrue(step_key.match(f'{run_id}:ask'))
+        self.assertTrue(step_key.match(f'{run_id}:ask:r12'))
+        self.assertFalse(step_key.match(f'{run_id}:ask:x1'))
+        self.assertFalse(step_key.match('deploy-42'))
+
+    async def test_refusals(self) -> None:
+        await self._fail_with_task()
+        self._as_operator()
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 403)
+
+        self._as_operator('workflow:recover')
+        response = await self.client.post(
+            f'{self.url}/runs/{self.run_id}/steps/start/retry'
+        )
+        self.assertEqual(response.status_code, 409)
+        response = await self.client.post(
+            f'{self.url}/runs/{uuid.uuid4()}/steps/ask/retry'
+        )
+        self.assertEqual(response.status_code, 404)
+
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 204, response.text)
+        # The run is running again: a second retry has nothing to retry.
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 409)
+
+    async def test_step_whose_failed_edge_was_taken_cannot_retry(
+        self,
+    ) -> None:
+        await self._fail_with_task()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflows.workflow_versions AS v SET graph ='
+                " jsonb_set(v.graph, '{edges}', v.graph -> 'edges'"
+                ' || \'[{"source": "ask", "port": 1,'
+                ' "target": "start"}]\'::jsonb)'
+                ' FROM workflow_runtime.runs AS r'
+                ' WHERE r.id = %s AND v.workflow_id = r.workflow_id'
+                ' AND v.version = r.version',
+                (self.run_id,),
+            )
+        self._as_operator('workflow:recover')
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 409)
+
+    async def test_failed_run_is_held_from_archive(self) -> None:
+        await self._fail_with_task()
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT last_seq FROM workflow_runtime.runs WHERE id = %s',
+                (self.run_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        run_id = uuid.UUID(self.run_id)
+        self.assertFalse(await self.runs.archive(run_id, row[0]))
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs'
+                " SET closed_at = NOW() - INTERVAL '8 days' WHERE id = %s",
+                (self.run_id,),
+            )
+        self.assertTrue(await self.runs.archive(run_id, row[0]))
+
+
 class SideEffectRecoveryTestCase(WorkflowRunTestCase):
     """Operator recovery of ``outcome_unknown`` side effects (#392)."""
 
@@ -2129,9 +2373,12 @@ class SideEffectRecoveryTestCase(WorkflowRunTestCase):
         )
         self.addAsyncCleanup(self._forget, str(self.run_id))
         async with self.pool.connection() as conn:
+            # Closed before FAILED_RUN_HOLD, so only the key holds the
+            # run from archive.
             await conn.execute(
                 "UPDATE workflow_runtime.runs SET status = 'failed',"
-                " error = 'outcome_unknown', closed_at = NOW()"
+                " error = 'outcome_unknown',"
+                " closed_at = NOW() - INTERVAL '8 days'"
                 ' WHERE id = %s',
                 (self.run_id,),
             )

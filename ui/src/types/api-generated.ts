@@ -7339,7 +7339,9 @@ export interface paths {
          * @description Make the task of a running agent step, or return it. Engine only.
          *
          *     A repeat, after a crash or for a retry of the step, returns the
-         *     first task: the key is the same. The owner of the task (see
+         *     first task: the key is the same. An operator retry of the step
+         *     (:func:`retry_agent_step`) changes the key, so the step makes a new
+         *     task. The owner of the task (see
          *     :func:`_step_owner`) must still be able to make agent tasks in the
          *     org. The engine polls this route until the task is closed.
          *
@@ -7387,6 +7389,44 @@ export interface paths {
          *         409: The step is not an agent step.
          */
         post: operations["cancel_step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Agent Step
+         * @description Run the failed agent step of a failed run again, with a new task
+         *     (ADR 0021, retry a failed agent step).
+         *
+         *     The run opens again and goes on from the step. The steps that the
+         *     failure cancelled are pending again, and the max run time counts
+         *     again from now. The description of the new task adds what happened
+         *     to the task before it, and ``note``.
+         *
+         *     A note is an instruction to the agent, so the caller who sends one
+         *     owns the new task (see :func:`_step_owner`), and must be a person
+         *     who can make agent tasks. Without a note, the step owner owns it.
+         *
+         *     Raises:
+         *         403: A note from a caller who is not a person, or who cannot
+         *             make agent tasks in the org.
+         *         404: No such workflow or run.
+         *         409: The run is not failed, is archived, has a cancel request,
+         *             or has a running run of its concurrency key; or the step is
+         *             not the agent step that failed the run.
+         */
+        post: operations["retry_agent_step_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -23274,6 +23314,14 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** StepRetry */
+        StepRetry: {
+            /**
+             * Note
+             * @description What the agent should do differently this time.
+             */
+            note?: string | null;
+        };
         /** StepRun */
         StepRun: {
             /** Node Id */
@@ -36992,6 +37040,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_agent_step_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StepRetry"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             204: {

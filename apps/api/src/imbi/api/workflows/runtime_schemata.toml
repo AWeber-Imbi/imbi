@@ -153,6 +153,10 @@ finished_at = "TIMESTAMP WITH TIME ZONE"
 # timeout counts them; it does not count the retry backoff. Only the
 # engine writes it, so a step cannot change its timeout.
 used_seconds = "DOUBLE PRECISION NOT NULL DEFAULT 0"
+# The operator retries of an agent step (ADR 0021, retry a failed agent
+# step). Retry n makes its task with the key `<run_id>:<node_key>:r<n>`.
+# Not in `state`: the engine replaces `state` on each poll.
+task_attempt = "INTEGER NOT NULL DEFAULT 0"
 
 [tables.primary_key]
 columns = ["run_id", "node_id"]

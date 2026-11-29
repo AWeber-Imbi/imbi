@@ -805,8 +805,8 @@ You cannot retry the task of an agent step from its ticket. A copy of the
 task would not belong to the run, so the run would not see its outcome and
 its later steps would not run. The retry returns `409` with
 `workflow_step_task`, and the ticket page explains this in place of the
-retry form. To do the work again, start a new run of the workflow, for
-example with **Retry run** on the page of the failed run.
+retry form. To do the work again, use **Retry step** on the page of the
+failed run (see [Runs](#runs)).
 
 You cannot delete an agent that a workflow uses. The delete returns `409`
 with "used in N workflow(s)".
@@ -1184,6 +1184,22 @@ reason, the outcome, and the summary of the agent. The steps list also
 shows the steps that the run did not reach. **Retry run** starts a new run
 with the same inputs. Only a manual run can be retried.
 
+**Retry step** runs the failed agent step of a failed run again, and the
+run goes on from that step. You need `workflow:recover`. The step makes a
+new ticket. Its description adds the outcome and the last agent message
+of the failed ticket, and your note. A note is an instruction to the
+agent, so when you add one, you own the new ticket and need
+`ticket:create`. Without a note, the step owner owns it, as before. The
+steps that the failure cancelled
+run again, and the max run time counts again from the retry. The button
+shows until Imbi archives the run, which is at least 7 days after the run
+failed. After that, only **Retry run** remains, which is for a manual run of the
+active version only. A scheduled or webhook run then has no retry. The
+retry returns `409` when the run
+is running again, has a cancel request, or another run with its
+concurrency key is running, or when the step took its `Failed`
+connection.
+
 The list comes from `GET /organizations/{org}/workflow-runs/`. If
 ClickHouse is not available, the archived runs in the list have no failed
 step.
@@ -1204,8 +1220,9 @@ step.
 - **Step timeout.** The timeout limits all the attempts of a step in
   total, without the waits between them. A step that uses all of its
   timeout fails with `timeout` and is not retried.
-- **Max run time.** The engine counts it from when Imbi made the run. A run
-  that passes it closes as `timed_out`.
+- **Max run time.** The engine counts it from when the run started, or
+  from the last **Retry step**. A run that passes it closes as
+  `timed_out`.
 
 Deploy, release, rollback, email, and Slack send the idempotency key
 `<run_id>:<node_key>` to imbi-api. After a crash, imbi-api returns the first

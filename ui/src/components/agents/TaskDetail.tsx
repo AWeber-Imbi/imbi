@@ -1017,8 +1017,8 @@ function TaskRetry({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
             </span>{' '}
             of workflow run <span className="font-mono">{stepRunId}</span> made
             this ticket. A retry would not belong to the run, so the run would
-            not continue. Start a new run of the workflow instead, for example
-            with Retry run on the page of the run.
+            not continue. Use Retry step on the page of the run instead: the run
+            continues from this step.
           </p>
         </PopoverContent>
       </Popover>

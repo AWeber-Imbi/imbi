@@ -34,6 +34,7 @@ vi.mock('@/api/endpoints', () => ({
   pauseWorkflow: vi.fn(),
   resolvePrompt: vi.fn(),
   resolveSideEffect: vi.fn(),
+  retryWorkflowStep: vi.fn(),
   runPrompt: vi.fn(),
   startWorkflowRun: vi.fn(),
   testRunWorkflow: vi.fn(),
@@ -346,6 +347,26 @@ describe('WorkflowsManagement', () => {
     expect(
       screen.getByText('2 steps: 1 failed, 1 not reached'),
     ).toBeInTheDocument()
+
+    vi.mocked(endpoints.retryWorkflowStep).mockResolvedValue(undefined)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry step' }))
+    fireEvent.change(await screen.findByLabelText('Note for the retry'), {
+      target: { value: 'The token works now.' },
+    })
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Retry step',
+      }),
+    )
+    await waitFor(() =>
+      expect(endpoints.retryWorkflowStep).toHaveBeenCalledWith(
+        'acme',
+        'deploy-guard',
+        RUN.id,
+        'b',
+        'The token works now.',
+      ),
+    )
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry run' }))
     await waitFor(() =>
