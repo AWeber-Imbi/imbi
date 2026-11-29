@@ -1192,8 +1192,10 @@ agent, so when you add one, you own the new ticket and need
 `ticket:create`. Without a note, the step owner owns it, as before. The
 steps that the failure cancelled
 run again, and the max run time counts again from the retry. The button
-shows only for 7 days after the run failed: after that, Imbi archives the
-run and only **Retry run** remains. The retry returns `409` when the run
+shows only for 7 days after the run failed. After that, Imbi archives the
+run, and only **Retry run** remains, which is for a manual run of the
+active version only. A scheduled or webhook run then has no retry. The
+retry returns `409` when the run
 is running again, has a cancel request, or another run with its
 concurrency key is running, or when the step took its `Failed`
 connection.

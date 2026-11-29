@@ -53,9 +53,11 @@ ENGINE_PRINCIPAL = permissions.WORKFLOWS_ACCOUNT
 #: with a run ID.
 #: ``retryable``: the step failed the run with ``outcome_unknown``, the
 #: run is not archived, has no cancel request, and its deadline has not
-#: passed. Only the step that failed the run can run again: its
-#: failure took no wired edge. A step whose ``Failed`` edge the run
-#: took is not retryable, because a retry would reset only that step
+#: passed. The deadline counts from the run's start, as in the engine,
+#: and a retry starts it again. Only the step that failed the run can
+#: run again: its failure took no wired edge. A step whose ``Failed``
+#: edge the run took is not retryable, because a retry would reset only
+#: that step
 #: and the step that failed the run would close it again. An operator
 #: can still clear such a key, or mark it done, with no retry.
 #: ``step-assign-ticket`` is not retryable: a person may have moved the
@@ -83,7 +85,8 @@ SELECT e.key, e.action, e.created_at, r.id AS run_id,
            SELECT 1 FROM jsonb_array_elements(v.graph -> 'edges') AS ed
             WHERE ed ->> 'source' = s.node_id
               AND (ed ->> 'port')::int = s.port)
-         AND r.created_at + make_interval(secs => COALESCE(
+         AND COALESCE(r.started_at, r.created_at)
+             + make_interval(secs => COALESCE(
                (v.settings ->> 'max_run_time_seconds')::int, 7200))
              > NOW(), FALSE) AS retryable
   FROM e
@@ -400,8 +403,11 @@ class RunStore:
 
         An agent step writes its run id and node key in the origin of
         its task (ADR 0021). A task is an orphan when its run is closed
-        or gone, or its step is not ``running``. The engine cancels the
-        task when the step ends, but only as best effort. A task that
+        or gone, or its step is not ``running``, or it is the task of an
+        earlier attempt of the step: an operator retry gives the step a
+        new task key, so a task whose cancel failed before the retry is
+        still found. The engine cancels the task when the step ends, but
+        only as best effort. A task that
         waits for a cancel already is left out, and so is a task that a
         person reopened (ADR 0028): it is no longer the step's work. An
         open task keeps its events, so its ``reopened`` event is there.
@@ -417,7 +423,10 @@ class RunStore:
             " WHERE t.status <> 'closed' AND t.control <> 'cancel'"
             " AND t.origin ? 'workflow_run_id'"
             ' AND (r.id IS NULL OR r.status = ANY(%s)'
-            " OR s.status IS DISTINCT FROM 'running')"
+            " OR s.status IS DISTINCT FROM 'running'"
+            " OR t.idempotency_key IS DISTINCT FROM s.run_id::text || ':'"
+            ' || s.node_key || CASE WHEN s.task_attempt > 0'
+            " THEN ':r' || s.task_attempt ELSE '' END)"
             ' AND NOT EXISTS (SELECT 1 FROM tickets.events AS e'
             " WHERE e.ticket_id = t.id AND e.type = 'reopened')",
             (list(runtime.CLOSED),),

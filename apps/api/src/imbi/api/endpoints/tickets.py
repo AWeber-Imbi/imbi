@@ -93,9 +93,11 @@ SERVICE_ORIGINS: dict[str, typing.Literal['schedule', 'webhook']] = {
 
 
 #: The key shape of the task of a workflow agent step,
-#: ``<run_id>:<node_key>``. Only that step makes it.
+#: ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after an
+#: operator retry. Only that step makes it.
 _STEP_KEY = re.compile(
-    r'^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}:[a-z][a-z0-9_]*$'
+    r'^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}:[a-z][a-z0-9_]*'
+    r'(:r[0-9]+)?$'
 )
 
 

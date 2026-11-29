@@ -783,14 +783,21 @@ async def _task_description(
         origin.id,
         _task_key(run_id, step['node_key'], attempt - 1),
     )
-    if earlier is None:
-        return instruction
     state: dict[str, typing.Any] = step['state'] or {}
+    note: str | None = state.get('retry_note')
+    by: str = state.get('retry_by', '')
+    if earlier is None:
+        # A person deleted the earlier task: the note still goes in.
+        return (
+            f'{instruction}\n\n## Note from {by}\n\n{note}'
+            if note
+            else instruction
+        )
     return tickets.retry_description(
         {**earlier, 'description': instruction},
         await tasks.last_agent_turn(earlier),
-        state.get('retry_note'),
-        state.get('retry_by', ''),
+        note,
+        by,
     )
 
 

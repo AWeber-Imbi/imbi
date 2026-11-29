@@ -159,6 +159,8 @@ export function RunDetail({
             !detail.log_archived_at &&
             failed?.node_type === 'agent' && (
               <RetryStepButton
+                // A new run or step starts with an empty note.
+                key={`${detail.id}:${failed.node_id}`}
                 orgSlug={orgSlug}
                 runId={detail.id}
                 slug={slug}
@@ -404,12 +406,15 @@ function RetryStepButton({
         step.node_id,
         note.trim() || null,
       ),
+    // An error can come after the run opened again (a lost response),
+    // so read the run again either way.
+    onSettled: () =>
+      queryClient.invalidateQueries({
+        queryKey: queryKeys.workflowRun(orgSlug, slug, runId),
+      }),
     onSuccess: () => {
       setOpen(false)
       setNote('')
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.workflowRun(orgSlug, slug, runId),
-      })
     },
   })
   if (!canRecover) return null

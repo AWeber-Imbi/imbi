@@ -2142,21 +2142,23 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = self.engine_auth
 
-    async def _fail_with_task(self) -> str:
+    async def _fail_with_task(self, *, close: bool = True) -> str:
         """Make the step's task, close it as failed, and fail the run as
-        the engine does. Return the task's short id."""
+        the engine does. Return the task's short id. ``close=False``
+        leaves the task open, as when the engine's cancel failed."""
         self._as_engine()
         response = await self.client.post(self.step_url)
         self.assertEqual(response.status_code, 200, response.text)
         short_id = response.json()['task_id']
-        async with self.task_pool.connection() as conn:
-            await conn.execute(
-                "UPDATE tickets.tickets SET status = 'closed',"
-                " outcome = 'failed_external',"
-                " outcome_reason = 'ci_unreadable', closed_at = NOW()"
-                ' WHERE organization_id = %s AND short_id = %s',
-                (self.org, short_id),
-            )
+        if close:
+            async with self.task_pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE tickets.tickets SET status = 'closed',"
+                    " outcome = 'failed_external',"
+                    " outcome_reason = 'ci_unreadable', closed_at = NOW()"
+                    ' WHERE organization_id = %s AND short_id = %s',
+                    (self.org, short_id),
+                )
         async with self.pool.connection() as conn:
             await conn.execute(
                 "UPDATE workflow_runtime.step_runs SET status = 'failed',"
@@ -2241,6 +2243,55 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         )
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual((await self._state())[0], 'failed')
+
+    async def test_open_earlier_task_stays_an_orphan(self) -> None:
+        """A task whose cancel failed before the retry is still found by
+        the orphan sweep after the step runs again."""
+        earlier = await self._fail_with_task(close=False)
+        self._as_operator('workflow:recover')
+        response = await self.client.post(self.retry_url)
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual((await self._state())[2], 'running')
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        current = response.json()['task_id']
+        orphans = {
+            row['short_id']
+            for row in await self.runs.orphan_agent_tasks()
+            if row['organization_id'] == self.org
+        }
+        self.assertIn(earlier, orphans)
+        self.assertNotIn(current, orphans)
+
+    async def test_note_stays_when_the_earlier_task_is_gone(self) -> None:
+        first = await self._fail_with_task()
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.tickets'
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, first),
+            )
+        self._as_operator('workflow:recover', email=self.starter)
+        response = await self.client.post(
+            self.retry_url, json={'note': 'Use the new token.'}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self._as_engine()
+        response = await self.client.post(self.step_url)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(
+            task['description'],
+            f'Go.\n\n## Note from {self.starter}\n\nUse the new token.',
+        )
+
+    def test_retry_keys_are_reserved(self) -> None:
+        step_key = workflow_runs.tickets._STEP_KEY
+        run_id = uuid.uuid4()
+        self.assertTrue(step_key.match(f'{run_id}:ask'))
+        self.assertTrue(step_key.match(f'{run_id}:ask:r12'))
+        self.assertFalse(step_key.match(f'{run_id}:ask:x1'))
+        self.assertFalse(step_key.match('deploy-42'))
 
     async def test_refusals(self) -> None:
         await self._fail_with_task()
