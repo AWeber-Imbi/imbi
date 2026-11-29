@@ -60,8 +60,8 @@ MAX_COMPARES = 200
 #: merge commit's comparison answers all of its branch commits.
 MAX_CANDIDATES = 10 * MAX_COMPARES
 
-# ponytail: fixed caps keep a very large change inside one request. The
-# file list stays complete; only the patches are cut.
+# ponytail: fixed caps keep a very large change inside one request. Only
+# the patches are cut.  A file list the host truncated is never cleared.
 MAX_PATCH_CHARS = 3_000
 MAX_TOTAL_PATCH_CHARS = 30_000
 MAX_MESSAGE_CHARS = 4_000
@@ -197,38 +197,53 @@ async def classify_project(
                 )
             except httpx.HTTPStatusError as exc:
                 # A root commit has no parent to compare with, and a
-                # commit the host lost cannot be compared.  Nothing is
-                # written, so a later run asks again.
+                # commit the host lost cannot be compared.  Record drift
+                # (shown the same as no verdict) so later runs do not
+                # spend a comparison on it again.
                 if exc.response.status_code in (404, 422):
                     answered.add(candidate.sha)
+                    verdicts[candidate.sha] = drift.NoteVerdict(
+                        drift_detected=True, paths=[]
+                    )
                     continue
                 raise
-            try:
-                decision = await typesafe.decide(
-                    decider.api_key,
-                    decider.base_url,
-                    decider.model.model_id,
-                    change_state(candidate.message, result),
-                    QUESTIONS,
+            if result.files_truncated:
+                # Files the model cannot see may change behavior.
+                verdict = drift.NoteVerdict(drift_detected=True, paths=[])
+            else:
+                if await _over_cap(db, decider.model):
+                    LOGGER.warning(
+                        'drift classifier model %s reached its monthly '
+                        'spend cap',
+                        decider.model.model_id,
+                    )
+                    break
+                try:
+                    decision = await typesafe.decide(
+                        decider.api_key,
+                        decider.base_url,
+                        decider.model.model_id,
+                        change_state(candidate.message, result),
+                        QUESTIONS,
+                    )
+                except typesafe.DecisionError:
+                    LOGGER.warning(
+                        'drift classifier call failed for %s in project %s',
+                        candidate.sha,
+                        project_id,
+                        exc_info=True,
+                    )
+                    continue
+                await spend.record_decision(
+                    db, org_id, decider.model, decision['usage']
                 )
-            except typesafe.DecisionError:
-                LOGGER.warning(
-                    'drift classifier call failed for %s in project %s',
-                    candidate.sha,
-                    project_id,
-                    exc_info=True,
+                verdict = drift.NoteVerdict(
+                    drift_detected=not is_clean(
+                        decision['answers'].get(QUESTION_ID, {}),
+                        config.min_probability,
+                    ),
+                    paths=[],
                 )
-                continue
-            await spend.record_decision(
-                db, org_id, decider.model, decision['usage']
-            )
-            verdict = drift.NoteVerdict(
-                drift_detected=not is_clean(
-                    decision['answers'].get(QUESTION_ID, {}),
-                    config.min_probability,
-                ),
-                paths=[],
-            )
             covered = (
                 {candidate.sha}
                 | ({c.sha.lower() for c in result.commits} & by_sha.keys())
@@ -283,6 +298,17 @@ def change_state(message: str, result: CompareResult) -> dict[str, typing.Any]:
             }
         )
     return {'message': message[:MAX_MESSAGE_CHARS], 'files': files}
+
+
+async def _over_cap(db: graph.Graph, model: models.AIModel) -> bool:
+    """Whether the model's spend this month reached its cap."""
+    if model.monthly_spend_cap is None:
+        return False
+    async with db.pool.connection() as conn:
+        spent = await llm_resolve.over_cap(
+            conn, model.id, model.monthly_spend_cap
+        )
+    return spent is not None
 
 
 async def _decision_model(

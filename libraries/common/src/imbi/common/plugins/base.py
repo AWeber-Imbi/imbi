@@ -913,6 +913,8 @@ class CompareResult(pydantic.BaseModel):
     #: as the drift classifier.  Left out of the API response: the
     #: patches can be large and no client reads them.
     files: list[CompareFile] = pydantic.Field(default=[], exclude=True)
+    #: ``True`` when the host may have left files out of :attr:`files`.
+    files_truncated: bool = pydantic.Field(default=False, exclude=True)
 
 
 class RefInfo(pydantic.BaseModel):

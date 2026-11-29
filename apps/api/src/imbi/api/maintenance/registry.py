@@ -181,12 +181,12 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             description=(
                 'Ask the drift classifier model whether each commit '
                 'recorded in the last 24 hours with no drift verdict can '
-                'change how the application behaves. A change that '
-                'cannot (documentation, CI, tests) no longer shows as '
-                'drift. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is '
-                'not set. Projects without a deployment integration are '
-                'skipped. Safe to re-run. The scheduler runs this every '
-                'hour.'
+                'change how the application behaves. A change that the '
+                'model is sufficiently confident cannot (documentation, '
+                'CI, tests) no longer shows as drift. Does nothing when '
+                'IMBI_DRIFT_CLASSIFIER_MODEL is not set. Projects '
+                'without a deployment integration are skipped. Safe to '
+                're-run. The scheduler runs this every hour.'
             ),
             # Its comparisons go through the deployment capability.
             pause_key=deployment_sync_queue.PAUSE_KEY,

@@ -1178,6 +1178,7 @@ class GitHubDeployment(DeploymentCapability):
                 files_changed=len(files),
                 additions=additions,
                 deletions=deletions,
+                files_truncated=len(files) >= _COMPARE_FILES_CAP,
                 files=[
                     CompareFile(
                         path=str(f.get('filename') or ''),

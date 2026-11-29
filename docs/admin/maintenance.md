@@ -55,7 +55,7 @@ The page has two tabs: **Operations** and **Activity**.
 | **Recompute Scores** | `rescore` | Enqueue a score recomputation for every project; the scoring workers process the queue. Completion means all projects were enqueued. |
 | **Sync Deployments** | `deployment-resync` | Backfill recent remote deployments for every project with a deployment integration; projects without one are skipped. |
 | **Close Out Stuck Deployments** | `deployment-sweep` | Ask the remote what happened to every deployment still running after 30 minutes, and record the answer. Deployments nothing can resolve for a week are marked failed; a deployment recorded before its release was known is attached to it. Also backfills release drift verdicts from git notes for releases without an existing verdict. Projects without a deployment integration are skipped. Safe to re-run. The scheduler runs this every 6 hours. |
-| **Classify Recent Commits for Drift** | `drift-classify` | Ask the drift classifier model whether each commit recorded in the last 24 hours with no drift verdict can change how the application behaves. A change that cannot (documentation, CI, tests) no longer shows as drift. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is not set. Projects without a deployment integration are skipped. Safe to re-run. The scheduler runs this every hour. |
+| **Classify Recent Commits for Drift** | `drift-classify` | Ask the drift classifier model whether each commit recorded in the last 24 hours with no drift verdict can change how the application behaves. A change that the model is sufficiently confident cannot (documentation, CI, tests) no longer shows as drift. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is not set. Projects without a deployment integration are skipped. Safe to re-run. The scheduler runs this every hour. |
 | **Classify All Commits for Drift** | `drift-classify-all` | The same as Classify Recent Commits for Drift, for every commit with no drift verdict, however old. Use it once to backfill. Asks about at most 200 changes per project on each run; run it again to continue. Does nothing when IMBI_DRIFT_CLASSIFIER_MODEL is not set. |
 | **Report Stale Deployment State (dry run)** | `deployment-state-check` | Count the projects whose stored deployment state -- the current and latest deployment of each environment -- differs from what the Deployment nodes say now. Changes nothing. Succeeded means the project differs. |
 | **Backfill Deployment State** | `deployment-state-backfill` | Store the current and latest deployment of each environment on every project whose stored state is missing or stale. Every deployment write keeps the state current after this has run once. A deployment write that cannot refresh the state logs the failure and leaves the state stale; run Report Stale Deployment State and this again to repair it. Reads only the graph, so it makes no API calls. Safe to re-run. |
@@ -79,9 +79,9 @@ The page has two tabs: **Operations** and **Activity**.
 
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
-**Prune Plugin Step Calls**, and **Close Out Stuck Deployments** on a
-schedule, as system jobs (see [Scheduled jobs](scheduled-jobs.md)). It
-runs no other operation on a schedule. To run one now, see
+**Prune Plugin Step Calls**, **Close Out Stuck Deployments**, and
+**Classify Recent Commits for Drift** on a schedule, as system jobs
+(see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).
 
 The **Report ... (dry run)** operations change nothing. Run them before
@@ -126,8 +126,9 @@ caller needs `admin:maintenance:manage`, or `admin:maintenance:<slug>`
 for that one operation. The `imbi-scheduler` role has only
 `admin:maintenance:marketplace-sync`, `admin:maintenance:cve-sync`,
 `admin:maintenance:ai-model-calls-prune`,
-`admin:maintenance:plugin-step-calls-prune`, and
-`admin:maintenance:deployment-sweep`, for its system jobs. To run
+`admin:maintenance:plugin-step-calls-prune`,
+`admin:maintenance:deployment-sweep`, and
+`admin:maintenance:drift-classify`, for its system jobs. To run
 another operation on a schedule, an administrator makes a scheduled job
 that calls this endpoint: a scheduled job runs with the permissions of
 the person accountable for it, so the job works only when that person

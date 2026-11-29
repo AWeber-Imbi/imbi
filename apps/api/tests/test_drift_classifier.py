@@ -63,7 +63,11 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.config = settings.DriftClassifier(
             model='jev', min_probability=0.9
         )
-        model = mock.Mock(model_type='decision', model_id='jev-latest')
+        self.model = model = mock.Mock(
+            model_type='decision',
+            model_id='jev-latest',
+            monthly_spend_cap=None,
+        )
         model.provider = mock.Mock(
             slug='typesafe',
             driver='typesafe',
@@ -183,7 +187,7 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIs(True, self.written()[DIRECT]['drift_detected'])
 
-    async def test_an_uncomparable_commit_is_left_unanswered(self) -> None:
+    async def test_an_uncomparable_commit_is_recorded_as_drift(self) -> None:
         self.query.return_value = [_row(MERGE, 1), _row(DIRECT, 2)]
         request = httpx.Request('GET', 'https://example.com')
         self.handler.compare.side_effect = [
@@ -196,9 +200,37 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
         ]
         self.decide.return_value = _answer('ecosystem', 0.95)
 
-        self.assertEqual(1, await self.classify())
+        self.assertEqual(2, await self.classify())
 
-        self.assertEqual({DIRECT}, set(self.written()))
+        self.assertEqual(
+            {MERGE: True, DIRECT: False},
+            {
+                sha: row['drift_detected']
+                for sha, row in self.written().items()
+            },
+        )
+
+    async def test_a_truncated_file_list_is_never_cleared(self) -> None:
+        self.query.return_value = [_row(DIRECT, 1)]
+        result = _compare(DIRECT)
+        result.files_truncated = True
+        self.handler.compare.return_value = result
+
+        await self.classify()
+
+        self.decide.assert_not_awaited()
+        self.assertIs(True, self.written()[DIRECT]['drift_detected'])
+
+    async def test_the_spend_cap_stops_the_run(self) -> None:
+        self.model.monthly_spend_cap = 1
+        self.query.return_value = [_row(DIRECT, 1)]
+        self.handler.compare.return_value = _compare(DIRECT)
+        with mock.patch.object(
+            drift_classifier, '_over_cap', mock.AsyncMock(return_value=True)
+        ):
+            self.assertEqual(0, await self.classify())
+
+        self.decide.assert_not_awaited()
 
     async def test_no_deployment_capability_is_nothing_to_ask(self) -> None:
         self.query.return_value = [_row(DIRECT, 1)]
