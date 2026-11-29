@@ -18,7 +18,8 @@ Rules:
   show that the same as no verdict, and the row stops the commit from
   being asked again.
 - The model can clear only a change whose every path matches
-  :data:`NON_RUNTIME_PATHS` and whose whole diff it can see.  Any other
+  :data:`NON_RUNTIME_NAMES` (or a non-runtime directory), before and
+  after a rename, and whose whole diff it can see.  Any other
   change stays drift without a model call, so text planted in a commit
   message or patch cannot clear a change to runtime code.
 - One comparison of a commit with its first parent (``sha^...sha``)
@@ -34,7 +35,6 @@ from __future__ import annotations
 import datetime
 import fnmatch
 import logging
-import posixpath
 import typing
 
 import fastapi
@@ -73,18 +73,13 @@ MAX_TOTAL_PATCH_CHARS = 30_000
 MAX_MESSAGE_CHARS = 4_000
 
 # ponytail: a fixed allowlist; make it a setting when a project needs
-# its own paths. A pattern is matched against the whole path and the
-# file name, and ``*`` matches across ``/``.
-#: The only paths the model can clear.  A change that touches any other
-#: path stays drift without asking the model, so text planted in a
-#: commit message or patch cannot clear a change to runtime code.
-NON_RUNTIME_PATHS = (
-    '.github/*',
-    '.gitlab-ci.yml',
-    '.vscode/*',
-    '.idea/*',
-    'docs/*',
-    'doc/*',
+# its own paths.
+#: The only paths the model can clear (with :data:`NON_RUNTIME_ROOTS`
+#: and :data:`NON_RUNTIME_DIRS`).  A change that touches any other path
+#: stays drift without asking the model, so text planted in a commit
+#: message or patch cannot clear a change to runtime code.  These match
+#: the file name only.
+NON_RUNTIME_NAMES = (
     '*.md',
     '*.rst',
     'LICENSE',
@@ -93,22 +88,25 @@ NON_RUNTIME_PATHS = (
     '.gitignore',
     '.gitattributes',
     '.editorconfig',
+    '.gitlab-ci.yml',
     '.pre-commit-config.yaml',
     '.coderabbit.yaml',
     'renovate.json',
     'mkdocs.yml',
-    'tests/*',
-    'test/*',
-    '*/tests/*',
-    '*/test/*',
-    '*/__tests__/*',
-    'acceptance/*',
     'test_*.py',
     '*_test.py',
     '*_test.go',
     '*.test.*',
     '*.spec.*',
 )
+
+#: Top-level directories whose files cannot change the application.
+NON_RUNTIME_ROOTS = frozenset(
+    {'.github', '.vscode', '.idea', 'docs', 'doc', 'acceptance'}
+)
+
+#: Directories, at any depth, whose files cannot change the application.
+NON_RUNTIME_DIRS = frozenset({'tests', 'test', '__tests__'})
 
 QUESTION_ID = 'classification'
 
@@ -258,7 +256,12 @@ async def classify_project(
             if not (
                 complete
                 and not result.files_truncated
-                and all(is_non_runtime(f.path) for f in result.files)
+                and all(
+                    is_non_runtime(path)
+                    for f in result.files
+                    for path in (f.path, f.previous_path)
+                    if path is not None
+                )
             ):
                 # A path outside the allowlist, or content the model
                 # cannot see, may change behavior: drift, no model call.
@@ -334,12 +337,19 @@ def is_clean(answer: dict[str, typing.Any], min_probability: float) -> bool:
 
 
 def is_non_runtime(path: str) -> bool:
-    """Whether ``path`` matches :data:`NON_RUNTIME_PATHS`."""
-    name = posixpath.basename(path)
-    return any(
-        fnmatch.fnmatchcase(path, pattern)
-        or fnmatch.fnmatchcase(name, pattern)
-        for pattern in NON_RUNTIME_PATHS
+    """Whether ``path`` is on the non-runtime allowlist.
+
+    A name pattern is matched against the file name alone, and a
+    directory against whole path segments, so ``*`` never crosses a
+    ``/``: ``test_utils/app.py`` is not a test file.
+    """
+    *dirs, name = path.split('/')
+    return (
+        any(
+            fnmatch.fnmatchcase(name, pattern) for pattern in NON_RUNTIME_NAMES
+        )
+        or (bool(dirs) and dirs[0] in NON_RUNTIME_ROOTS)
+        or any(d in NON_RUNTIME_DIRS for d in dirs)
     )
 
 

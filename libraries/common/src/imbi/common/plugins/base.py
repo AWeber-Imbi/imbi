@@ -889,6 +889,8 @@ class CompareFile(pydantic.BaseModel):
     one."""
 
     path: str
+    #: The path before a rename or copy; ``None`` otherwise.
+    previous_path: str | None = None
     status: str = 'modified'
     additions: int = 0
     deletions: int = 0

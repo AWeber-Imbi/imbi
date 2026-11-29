@@ -234,6 +234,25 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.decide.assert_not_awaited()
         self.assertIs(True, self.written()[DIRECT]['drift_detected'])
 
+    async def test_a_rename_out_of_runtime_code_is_never_cleared(
+        self,
+    ) -> None:
+        self.query.return_value = [_row(DIRECT, 1)]
+        result = _compare(DIRECT)
+        result.files = [
+            base.CompareFile(
+                path='docs/app.py',
+                previous_path='src/app.py',
+                status='renamed',
+            )
+        ]
+        self.handler.compare.return_value = result
+
+        await self.classify()
+
+        self.decide.assert_not_awaited()
+        self.assertIs(True, self.written()[DIRECT]['drift_detected'])
+
     async def test_a_cut_diff_is_never_cleared(self) -> None:
         self.query.return_value = [_row(DIRECT, 1)]
         result = _compare(DIRECT)
@@ -363,6 +382,10 @@ class NonRuntimeTests(unittest.TestCase):
             'Dockerfile',
             'terraform/main.tf',
             'ui/src/App.tsx',
+            # ``*`` never crosses ``/``:
+            'test_utils/app.py',
+            'src/a.spec.b/main.py',
+            'src/docs/app.py',
         ):
             with self.subTest(path=path):
                 self.assertFalse(drift_classifier.is_non_runtime(path))

@@ -1182,6 +1182,7 @@ class GitHubDeployment(DeploymentCapability):
                 files=[
                     CompareFile(
                         path=str(f.get('filename') or ''),
+                        previous_path=f.get('previous_filename'),
                         status=str(f.get('status') or 'modified'),
                         additions=int(f.get('additions') or 0),
                         deletions=int(f.get('deletions') or 0),
