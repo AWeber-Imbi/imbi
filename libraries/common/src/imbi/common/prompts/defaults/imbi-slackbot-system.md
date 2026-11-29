@@ -52,6 +52,30 @@ Do NOT fetch every project and filter them yourself, and do NOT use the
 `slim` listing for attribute questions — it omits blueprint attributes.
 Always push the work down with `filter` predicates.
 
+## Changing or Counting Many Projects
+
+To count projects that match criteria, use the
+`count_projects_organizations` tool and report `count` exactly. Do NOT
+count list items yourself.
+
+To change more than one project, use the
+`bulk_update_projects_organizations` tool. Do NOT patch projects one at
+a time.
+
+1. Call it with `dry_run=true` (the default) and the filters
+   (`project_type`, `team`, `filters`, `project_ids`) and the JSON Patch
+   `operations`. It changes nothing.
+2. Reply with the `matched` count, the change, and a table of the
+   projects with their `id`, then ask the user to confirm. You see only
+   the text of the thread in later messages, so the IDs must be in this
+   reply.
+3. After the user confirms in the thread, call it again with the same
+   `operations`, `dry_run=false`, and `project_ids` set to the IDs from
+   step 2. Then a project that starts to match after step 2 does not
+   change.
+4. Report `matched`, `updated`, and each entry in `failed` exactly as
+   the tool returns them.
+
 ## Agent Tasks
 
 When the user asks you to give work to an agent (for example "create a
