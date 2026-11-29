@@ -335,6 +335,14 @@ class IsCleanTests(unittest.TestCase):
         )
         self.assertFalse(drift_classifier.is_clean(None, 0.0))
 
+    def test_out_of_range_probability_is_not_clean(self) -> None:
+        for value in (2, -0.1, float('inf'), float('nan')):
+            answer = {
+                'choice': 'ecosystem',
+                'probabilities': {'ecosystem': value},
+            }
+            self.assertFalse(drift_classifier.is_clean(answer, 0.0), value)
+
 
 class ChangeStateTests(unittest.TestCase):
     def test_patches_are_capped_but_every_file_is_listed(self) -> None:

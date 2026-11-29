@@ -342,9 +342,11 @@ def is_clean(answer: object, min_probability: float) -> bool:
         'dict[str, typing.Any]', probabilities
     ).get('ecosystem')
     try:
-        return float(probability) >= min_probability
+        value = float(probability)
     except (TypeError, ValueError):
         return False
+    # NaN fails both comparisons, so it is rejected here too.
+    return 0.0 <= value <= 1.0 and value >= min_probability
 
 
 def is_non_runtime(path: str) -> bool:
