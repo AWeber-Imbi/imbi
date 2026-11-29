@@ -169,9 +169,9 @@ class ClassifyProjectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {'classifier'}, {row['source'] for row in rows.values()}
         )
-        # Stamped with the push time, so a later CI note outranks it.
+        # Stamped older than any note, so every CI note outranks it.
         self.assertEqual(
-            T0 - datetime.timedelta(minutes=2),
+            drift_classifier.CLASSIFIER_RECORDED_AT,
             rows[BRANCH_1]['recorded_at'],
         )
         state = self.decide.await_args_list[0].args[3]

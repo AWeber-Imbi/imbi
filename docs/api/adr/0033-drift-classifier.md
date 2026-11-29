@@ -55,10 +55,10 @@ error or an unsure answer leaves the commit shown as drift.
 ### A CI note always wins
 
 - The classifier asks only about commits with no verdict of any source.
-- A classifier row has the commit's `pushed_at` as its `recorded_at`. A
-  note is recorded after the push, so under
-  `ReplacingMergeTree(recorded_at)` the note replaces the classifier row,
-  also when the two writes race.
+- A classifier row has the Unix epoch as its `recorded_at`. Every note
+  is recorded later, so under `ReplacingMergeTree(recorded_at)` the note
+  replaces the classifier row, also when the note was written before the
+  commit was synced. No reader uses `recorded_at`.
 - `drift.known_verdicts` reads only `source = 'note'` rows. Thus the
   notes resync still reads the note of a commit that the classifier
   answered, and a classifier verdict never stamps

@@ -10,8 +10,9 @@ Rules:
 
 - Only a commit with no verdict is classified.  A CI note always wins:
   :func:`imbi.api.drift.known_verdicts` reads only ``source = 'note'``
-  rows, and a classifier row is stamped with the commit's ``pushed_at``
-  as its ``recorded_at``, so a note recorded later replaces it.
+  rows, and a classifier row is stamped with
+  :data:`CLASSIFIER_RECORDED_AT` as its ``recorded_at``, so a note
+  replaces it whenever the note was recorded.
 - An ``ecosystem`` answer at or above the configured probability writes
   ``drift_detected = false``.  Any other answer writes ``true``: the
   model found, or could not rule out, a change to behavior.  Readers
@@ -108,6 +109,12 @@ NON_RUNTIME_ROOTS = frozenset(
 #: Directories, at any depth, whose files cannot change the application.
 NON_RUNTIME_DIRS = frozenset({'tests', 'test', '__tests__'})
 
+#: The ``recorded_at`` of every classifier row.  It is older than any
+#: note, so under ``ReplacingMergeTree(recorded_at)`` a note always
+#: replaces a classifier row, also a note written before the commit
+#: was synced.  No reader uses ``recorded_at``.
+CLASSIFIER_RECORDED_AT = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+
 QUESTION_ID = 'classification'
 
 PROMPT = """\
@@ -148,7 +155,6 @@ QUESTIONS = {
 class Candidate(typing.NamedTuple):
     sha: str
     message: str
-    pushed_at: datetime.datetime
 
 
 class DecisionModel(typing.NamedTuple):
@@ -313,10 +319,7 @@ async def classify_project(
             project_id,
             verdicts,
             source='classifier',
-            recorded_at={
-                sha: clickhouse.as_utc(by_sha[sha].pushed_at)
-                for sha in verdicts
-            },
+            recorded_at=dict.fromkeys(verdicts, CLASSIFIER_RECORDED_AT),
         )
     if recorded is None:
         raise RuntimeError(
@@ -439,8 +442,7 @@ async def _candidates(
         # version of a verdict row answers a commit, so the anti-join
         # needs no FINAL.
         'SELECT c.sha AS sha,'  # noqa: S608
-        f' substring(c.message, 1, {MAX_MESSAGE_CHARS}) AS message,'
-        ' c.pushed_at AS pushed_at'
+        f' substring(c.message, 1, {MAX_MESSAGE_CHARS}) AS message'
         ' FROM commits AS c FINAL'
         f' LEFT ANTI JOIN (SELECT sha FROM {drift.VERDICT_TABLE}'
         ' WHERE project_id = {project_id:String}) AS d'
@@ -457,7 +459,6 @@ async def _candidates(
         Candidate(
             sha=str(row['sha']).lower(),
             message=str(row['message'] or ''),
-            pushed_at=row['pushed_at'],
         )
         for row in rows
     ]
