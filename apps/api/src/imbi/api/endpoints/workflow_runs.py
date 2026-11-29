@@ -22,7 +22,8 @@ Agent tasks from workflows).
 
 The side-effect routes let an operator (``workflow:recover``) find the
 calls that started and did not finish, resolve each one, and retry its
-step (ADR 0021, unknown-outcome reconciliation).
+step (ADR 0021, unknown-outcome reconciliation). The step retry route
+lets the operator run a failed agent step again, with a new task.
 
 Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
@@ -238,6 +239,15 @@ class SideEffectResolve(pydantic.BaseModel):
         '``GET side-effects/deployments``, that the operator confirmed. '
         'Imbi stores it as the result of the call, so a retried step '
         'follows that deployment.',
+    )
+
+
+class StepRetry(pydantic.BaseModel):
+    note: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=tickets.MAX_TEXT_LENGTH,
+        description='What the agent should do differently this time.',
     )
 
 
@@ -705,7 +715,9 @@ async def _agent_step(
 
     The task has the root origin of the run, and its origin record
     names the run and the node (ADR 0021). The key is
-    ``<run_id>:<node_key>``, as for every side effect of a step.
+    ``<run_id>:<node_key>``, as for every side effect of a step, and
+    ``<run_id>:<node_key>:r<n>`` after operator retry ``n``
+    (:func:`_task_key`).
 
     Raises:
         404: No such run or step.
@@ -735,7 +747,51 @@ async def _agent_step(
             'node_key': step['node_key'],
         },
     )
-    return run, step, origin, f'{run_id}:{step["node_key"]}'
+    return (
+        run,
+        step,
+        origin,
+        _task_key(run_id, step['node_key'], step['task_attempt']),
+    )
+
+
+def _task_key(run_id: uuid.UUID, node_key: str, attempt: int) -> str:
+    """Return the key of the task of an agent step, for an attempt."""
+    return f'{run_id}:{node_key}' + (f':r{attempt}' if attempt else '')
+
+
+async def _task_description(
+    tasks: ticket_rows.TicketStore,
+    org_id: str,
+    origin: tickets.TaskOrigin,
+    run_id: uuid.UUID,
+    step: workflows.Row,
+    instruction: str,
+) -> str:
+    """Return the description of the task of an agent step.
+
+    After an operator retry, it adds what happened to the task of the
+    attempt before, and the note of the operator, as a ticket retry
+    does (:func:`tickets.retry_description`).
+    """
+    attempt: int = step['task_attempt']
+    if not attempt:
+        return instruction
+    earlier = await tasks.find_by_idempotency_key(
+        org_id,
+        origin.kind,
+        origin.id,
+        _task_key(run_id, step['node_key'], attempt - 1),
+    )
+    if earlier is None:
+        return instruction
+    state: dict[str, typing.Any] = step['state'] or {}
+    return tickets.retry_description(
+        {**earlier, 'description': instruction},
+        await tasks.last_agent_turn(earlier),
+        state.get('retry_note'),
+        state.get('retry_by') or 'an operator',
+    )
 
 
 async def _step_owner(
@@ -1832,7 +1888,9 @@ async def step_agent_task(
     """Make the task of a running agent step, or return it. Engine only.
 
     A repeat, after a crash or for a retry of the step, returns the
-    first task: the key is the same. The owner of the task (see
+    first task: the key is the same. An operator retry of the step
+    (:func:`retry_agent_step`) changes the key, so the step makes a new
+    task. The owner of the task (see
     :func:`_step_owner`) must still be able to make agent tasks in the
     org. The engine polls this route until the task is closed.
 
@@ -1884,7 +1942,9 @@ async def step_agent_task(
                 agent_slug=str(graph.parse_agtype(records[0]['slug'])),
                 title=params.task_title
                 or f'{workflow["name"]}: {step["title"]}',
-                description=params.instruction,
+                description=await _task_description(
+                    tasks, org_id, origin, run_id, step, params.instruction
+                ),
                 project_ids=[project_id] if project_id else [],
                 budget=params.budget,
                 custom_fields=params.custom_fields,
@@ -1964,6 +2024,44 @@ async def cancel_step_agent_task(
         )
     except (ticket_store.TaskClosed, ticket_store.CancelPending):
         pass
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/retry', status_code=204
+)
+async def retry_agent_step(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    auth: RecoverAuth,
+    data: StepRetry | None = None,
+) -> None:
+    """Run the failed agent step of a failed run again, with a new task
+    (ADR 0021, retry a failed agent step).
+
+    The run opens again and goes on from the step. The steps that the
+    failure cancelled are pending again, and the max run time counts
+    again from now. The description of the new task adds what happened
+    to the task before it, and ``note``.
+
+    Raises:
+        404: No such workflow or run.
+        409: The run is not failed, is archived, has a cancel request,
+            or has a running run of its concurrency key; or the step is
+            not the agent step that failed the run.
+
+    """
+    workflow = await _workflow(store, org_id, slug)
+    await _run(runs, workflow, run_id)
+    if not await runs.retry_agent_step(
+        run_id, node_id, data.note if data else None, auth.principal_name
+    ):
+        raise fastapi.HTTPException(
+            status_code=409, detail=f'Step {node_id!r} cannot run again'
+        )
 
 
 @workflow_runs_router.post('/{slug}/test-runs', response_model=TestRunResult)

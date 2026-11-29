@@ -2,20 +2,27 @@ import { type ReactNode, useState } from 'react'
 
 import { Link, useNavigate } from 'react-router-dom'
 
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { startWorkflowRun } from '@/api/endpoints'
+import { retryWorkflowStep, startWorkflowRun } from '@/api/endpoints'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { Sk } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
+import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
 import { JsonBlock } from './JsonBlock'
@@ -148,6 +155,16 @@ export function RunDetail({
               </Link>
             </Button>
           )}
+          {detail.status === 'failed' &&
+            !detail.log_archived_at &&
+            failed?.node_type === 'agent' && (
+              <RetryStepButton
+                orgSlug={orgSlug}
+                runId={detail.id}
+                slug={slug}
+                step={failed}
+              />
+            )}
           {detail.origin_kind === 'human' &&
             !isOpen(detail.status) &&
             workflow.data.status === 'active' &&
@@ -355,6 +372,90 @@ function RetryButton({
     >
       Retry run
     </Button>
+  )
+}
+
+/**
+ * Run the failed agent step again with a new task, and an optional
+ * note for the agent. The run goes on from the step (ADR 0021). Hidden
+ * without `workflow:recover`.
+ */
+function RetryStepButton({
+  orgSlug,
+  runId,
+  slug,
+  step,
+}: {
+  orgSlug: string
+  runId: string
+  slug: string
+  step: StepRun
+}) {
+  const canRecover = useHasPermission('workflow:recover', orgSlug)
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const retry = useMutation({
+    mutationFn: () =>
+      retryWorkflowStep(
+        orgSlug,
+        slug,
+        runId,
+        step.node_id,
+        note.trim() || null,
+      ),
+    onSuccess: () => {
+      setOpen(false)
+      setNote('')
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.workflowRun(orgSlug, slug, runId),
+      })
+    },
+  })
+  if (!canRecover) return null
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button variant="outline">Retry step</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="flex w-96 flex-col gap-3">
+        <p className="text-secondary text-sm">
+          Imbi runs step <span className="font-mono">{step.node_key}</span>{' '}
+          again with a new ticket, and adds the outcome and the last agent
+          message of the failed ticket. The run then goes on from this step.
+        </p>
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            retry.mutate()
+          }}
+        >
+          <Textarea
+            aria-label="Note for the retry"
+            maxLength={64 * 1024}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="What should the agent do differently? (optional)"
+            readOnly={retry.isPending}
+            rows={4}
+            value={note}
+          />
+          <Button
+            className="self-end"
+            disabled={retry.isPending}
+            size="sm"
+            type="submit"
+          >
+            Retry step
+          </Button>
+        </form>
+        {retry.error && (
+          <p className="text-danger text-xs" role="alert">
+            {extractApiErrorDetail(retry.error)}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
   )
 }
 

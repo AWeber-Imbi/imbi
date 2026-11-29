@@ -2580,9 +2580,8 @@ def _workflow_step_task(
             'message': (
                 f'Task {short_id} belongs to step {node_key!r} of workflow'
                 f' run {run_id}. A retry would not belong to the run, so'
-                ' the run would not continue. Start a new run of the'
-                ' workflow instead, for example with Retry run on the'
-                ' page of the run.'
+                ' the run would not continue. Use Retry step on the page'
+                ' of the run instead: the run continues from this step.'
             ),
             'workflow_run_id': run_id,
             'node_key': node_key,

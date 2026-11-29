@@ -1562,8 +1562,8 @@ describe('Tasks', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry ticket' }))
     const note = await screen.findByRole('note')
     expect(note).toHaveTextContent('Step fixup of workflow run run-1')
-    expect(note).toHaveTextContent('Start a new run of the workflow instead')
-    expect(note).toHaveTextContent('Retry run')
+    expect(note).toHaveTextContent('Use Retry step on the page of the run')
+    expect(note).toHaveTextContent('the run continues from this step')
     expect(
       screen.queryByRole('button', { name: 'Retry' }),
     ).not.toBeInTheDocument()
