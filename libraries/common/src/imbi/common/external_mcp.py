@@ -253,25 +253,17 @@ async def _referenced_secrets(
 
 async def _build_auth(
     server: common_models.MCPServer,
-    *,
-    strict: bool = False,
 ) -> tuple[dict[str, str] | None, httpx2.Auth | None]:
     """Build the headers and httpx auth for a server.
 
     Decrypts any ``*_encrypted`` secrets, and gets the values of any
     secret references, at connect time.
 
-    Args:
-        server: The server to connect to.
-        strict: Raise when the auth configuration is incomplete. If
-            false, log a warning and connect with no auth.
-
     Returns:
         Tuple of (static headers or None, httpx2.Auth or None).
 
     Raises:
-        ValueError: ``strict`` is true and the auth configuration is
-            incomplete.
+        ValueError: The auth configuration is incomplete.
 
     """
     referenced = await _referenced_secrets(server)
@@ -283,26 +275,14 @@ async def _build_auth(
         )
         if server.static_header and value is not None:
             return {server.static_header: value}, None
-        if strict:
-            raise ValueError('Static auth is missing a header or value')
-        LOGGER.warning(
-            'Static auth for MCP server %r is missing a header or value',
-            server.slug,
-        )
-        return None, None
+        raise ValueError('Static auth is missing a header or value')
     if server.auth_type == 'oauth_client_credentials':
         secret = (
             referenced.get('oauth_client_secret')
             if server.oauth_client_secret_ref
             else decrypt_config_value(server.oauth_client_secret_encrypted)
         )
-        if strict and not secret:
-            raise ValueError('OAuth auth is missing configuration')
-        if (
-            server.oauth_token_url
-            and server.oauth_client_id
-            and secret is not None
-        ):
+        if server.oauth_token_url and server.oauth_client_id and secret:
             return None, OAuthClientCredentialsAuth(
                 token_url=str(server.oauth_token_url),
                 client_id=server.oauth_client_id,
@@ -311,21 +291,13 @@ async def _build_auth(
                 verify_ssl=server.verify_ssl,
                 timeout_s=float(server.timeout),
             )
-        if strict:
-            raise ValueError('OAuth auth is missing configuration')
-        LOGGER.warning(
-            'OAuth auth for MCP server %r is missing configuration',
-            server.slug,
-        )
-        return None, None
+        raise ValueError('OAuth auth is missing configuration')
     return None, None
 
 
 async def build_http_client(
     server: common_models.MCPServer,
     timeout_s: float | None = None,
-    *,
-    strict: bool = False,
 ) -> httpx2.AsyncClient:
     """Build the HTTP client for an MCP session with a server.
 
@@ -335,15 +307,12 @@ async def build_http_client(
         server: The server to connect to.
         timeout_s: The request timeout, in seconds. The default is
             ``server.timeout``.
-        strict: Raise when the auth configuration is incomplete. If
-            false, log a warning and connect with no auth.
 
     Raises:
-        ValueError: ``strict`` is true and the auth configuration is
-            incomplete.
+        ValueError: The auth configuration is incomplete.
 
     """
-    auth_headers, http_auth = await _build_auth(server, strict=strict)
+    auth_headers, http_auth = await _build_auth(server)
     headers = server.request_headers(auth_headers)
     timeout = httpx2.Timeout(
         float(server.timeout) if timeout_s is None else timeout_s
