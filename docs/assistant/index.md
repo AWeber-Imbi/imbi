@@ -23,7 +23,12 @@ To change many projects, it tells the model to use
 `bulk_update_projects_organizations`. It applies one JSON Patch to each
 project that matches a filter, and returns the counts from the server.
 It runs as a dry run first, and the model asks the person to confirm
-before it applies the change.
+before it applies the change. The apply sends the dry run's
+`match_token`, a hash of the matched project IDs and the patch: if the
+filters now match other projects, or the patch differs, nothing changes
+(`409`). The response lists only the first
+projects, and `truncated` tells when that list is cut. It lists every
+failure. The counts are always complete.
 
 The tools come from four sources:
 

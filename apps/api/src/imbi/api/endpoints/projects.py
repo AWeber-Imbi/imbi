@@ -7,6 +7,7 @@ belong to multiple project types.  See ADR-0006 for rationale.
 import asyncio
 import collections.abc
 import datetime
+import hashlib
 import json
 import logging
 import time
@@ -3859,6 +3860,14 @@ class BulkProjectUpdate(pydantic.BaseModel):
             'Set false to apply the patch.'
         ),
     )
+    match_token: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'The ``match_token`` of the dry run. When set and the filters '
+            'now match other projects, or ``operations`` differ, nothing '
+            'is changed and the response is ``409``.'
+        ),
+    )
 
     @pydantic.model_validator(mode='after')
     def _operations_to_apply(self) -> typing.Self:
@@ -3877,12 +3886,35 @@ class BulkProjectFailure(BulkProjectRef):
     error: str
 
 
+#: The most entries ``projects`` returns, so the response fits in the
+#: tool-result limit of the assistant and the Slack bot. ``failed`` is
+#: always complete, because the user must act on each failure.
+BULK_LIST_LIMIT = 100
+
+
 class BulkProjectUpdateResponse(pydantic.BaseModel):
     dry_run: bool
     matched: int
+    match_token: str = pydantic.Field(
+        description=(
+            'A hash of the matched project IDs and the operations. Send it '
+            'as ``match_token`` to apply exactly what the dry run showed.'
+        )
+    )
     updated: int
-    failed: list[BulkProjectFailure]
-    projects: list[BulkProjectRef]
+    failed_count: int
+    failed: list[BulkProjectFailure] = pydantic.Field(
+        description='Every project that failed, with its error.'
+    )
+    projects: list[BulkProjectRef] = pydantic.Field(
+        description=f'The first {BULK_LIST_LIMIT} matched projects.'
+    )
+    truncated: bool = pydantic.Field(
+        description=(
+            '``true`` when ``projects`` holds only the first '
+            f'{BULK_LIST_LIMIT} entries. The counts are always complete.'
+        )
+    )
 
 
 async def _bulk_match(
@@ -3933,6 +3965,21 @@ async def _bulk_match(
     ]
 
 
+def _bulk_match_token(
+    projects: list[BulkProjectRef],
+    operations: list[json_patch.PatchOperation],
+) -> str:
+    """A short hash of the matched project IDs and the operations."""
+    payload = json.dumps(
+        [
+            sorted(p.id for p in projects),
+            [op.model_dump(mode='json') for op in operations],
+        ],
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
 @projects_router.post('/bulk-update')
 async def bulk_update_projects(
     org_slug: str,
@@ -3961,6 +4008,19 @@ async def bulk_update_projects(
 
     """
     projects = await _bulk_match(db, org_slug, data)
+    match_token = _bulk_match_token(projects, data.operations)
+    if (
+        not data.dry_run
+        and data.match_token is not None
+        and data.match_token != match_token
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                'The matched projects or the operations differ from the '
+                'dry run. Nothing was changed. Run the dry run again.'
+            ),
+        )
     failed: list[BulkProjectFailure] = []
     if not data.dry_run:
         # ponytail: in-request fan-out sized for the assistant's 30s
@@ -4001,9 +4061,12 @@ async def bulk_update_projects(
     return BulkProjectUpdateResponse(
         dry_run=data.dry_run,
         matched=len(projects),
+        match_token=match_token,
         updated=0 if data.dry_run else len(projects) - len(failed),
+        failed_count=len(failed),
         failed=failed,
-        projects=projects,
+        projects=projects[:BULK_LIST_LIMIT],
+        truncated=len(projects) > BULK_LIST_LIMIT,
     )
 
 

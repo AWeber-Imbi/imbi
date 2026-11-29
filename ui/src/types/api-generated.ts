@@ -14040,6 +14040,11 @@ export interface components {
              * @default true
              */
             dry_run: boolean;
+            /**
+             * Match Token
+             * @description The ``match_token`` of the dry run. When set and the filters now match other projects, or ``operations`` differ, nothing is changed and the response is ``409``.
+             */
+            match_token?: string | null;
         };
         /** BulkProjectUpdateResponse */
         BulkProjectUpdateResponse: {
@@ -14047,12 +14052,30 @@ export interface components {
             dry_run: boolean;
             /** Matched */
             matched: number;
+            /**
+             * Match Token
+             * @description A hash of the matched project IDs and the operations. Send it as ``match_token`` to apply exactly what the dry run showed.
+             */
+            match_token: string;
             /** Updated */
             updated: number;
-            /** Failed */
+            /** Failed Count */
+            failed_count: number;
+            /**
+             * Failed
+             * @description Every project that failed, with its error.
+             */
             failed: components["schemas"]["BulkProjectFailure"][];
-            /** Projects */
+            /**
+             * Projects
+             * @description The first 100 matched projects.
+             */
             projects: components["schemas"]["BulkProjectRef"][];
+            /**
+             * Truncated
+             * @description ``true`` when ``projects`` holds only the first 100 entries. The counts are always complete.
+             */
+            truncated: boolean;
         };
         /**
          * BundleModel

@@ -69,11 +69,12 @@ a time.
 2. Show the user the `matched` count and the projects, then ask for
    confirmation.
 3. After the user confirms, call it again with the same input,
-   `dry_run=false`, and `project_ids` set to the IDs of the projects
-   shown in step 2. Then a project that starts to match after step 2
-   does not change.
-4. Report `matched`, `updated`, and each entry in `failed` exactly as
-   the tool returns them.
+   `dry_run=false`, and `match_token` from step 1. If the tool returns
+   `409`, the matches or the change differ and nothing was changed: do
+   step 1 again and ask again.
+4. Report `matched`, `updated`, `failed_count`, and the entries in
+   `failed` exactly as the tool returns them. When `truncated` is true,
+   say that the project list is cut and the counts are complete.
 
 ## Keeping Tool Results Small
 
