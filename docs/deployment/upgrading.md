@@ -467,8 +467,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       The Slack section differs: the bot posts the filters, the change,
       and the `match_token` in the thread, because it sees only the text of the thread
       in later messages.
-16. **Optional: turn on the drift classifier** (ADR 0033). `imbi-api
-    setup-clickhouse` adds the `source` column to `commit_drift`. Run
+16. **Drift classifier** (ADR 0033). Run `imbi-api setup-clickhouse`
+    to add the `source` column to `commit_drift`. This step is
+    required: without the column, the read of known drift verdicts
+    fails, imbi-api logs the error, and it reads every note again on
+    each call. Drift results stay correct.
+
+    **Optional: turn on the classifier.** Run
     `imbi-api setup-permissions` so `imbi-scheduler` gets
     `admin:maintenance:drift-classify`; the scheduler then creates the
     hourly `drift-classify` system task at its next start. Then:
@@ -481,7 +486,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        commits. It asks about at most 200 changes for each project on
        each run; run it again until no project records verdicts.
 
-    With `IMBI_DRIFT_CLASSIFIER_MODEL` unset, nothing changes.
+    With `IMBI_DRIFT_CLASSIFIER_MODEL` unset, the classifier does not
+    run.
 
 ## 2.65.0
 
