@@ -108,11 +108,16 @@ class OAuthClientCredentialsAuth(httpx2.Auth):
         client_id: str,
         client_secret: str,
         scope: str | None = None,
+        *,
+        verify_ssl: bool = True,
+        timeout_s: float = _OAUTH_TOKEN_TIMEOUT,
     ) -> None:
         self._token_url = token_url
         self._client_id = client_id
         self._client_secret = client_secret
         self._scope = scope
+        self._verify_ssl = verify_ssl
+        self._timeout_s = timeout_s
         self._access_token: str | None = None
         self._expires_at: float = 0.0
         self._lock = asyncio.Lock()
@@ -132,7 +137,7 @@ class OAuthClientCredentialsAuth(httpx2.Auth):
         if self._scope:
             data['scope'] = self._scope
         async with httpx2.AsyncClient(
-            timeout=httpx2.Timeout(_OAUTH_TOKEN_TIMEOUT)
+            timeout=httpx2.Timeout(self._timeout_s), verify=self._verify_ssl
         ) as client:
             response = await client.post(self._token_url, data=data)
             response.raise_for_status()
@@ -248,14 +253,25 @@ async def _referenced_secrets(
 
 async def _build_auth(
     server: common_models.MCPServer,
+    *,
+    strict: bool = False,
 ) -> tuple[dict[str, str] | None, httpx2.Auth | None]:
     """Build the headers and httpx auth for a server.
 
     Decrypts any ``*_encrypted`` secrets, and gets the values of any
     secret references, at connect time.
 
+    Args:
+        server: The server to connect to.
+        strict: Raise when the auth configuration is incomplete. If
+            false, log a warning and connect with no auth.
+
     Returns:
         Tuple of (static headers or None, httpx2.Auth or None).
+
+    Raises:
+        ValueError: ``strict`` is true and the auth configuration is
+            incomplete.
 
     """
     referenced = await _referenced_secrets(server)
@@ -267,6 +283,8 @@ async def _build_auth(
         )
         if server.static_header and value is not None:
             return {server.static_header: value}, None
+        if strict:
+            raise ValueError('Static auth is missing a header or value')
         LOGGER.warning(
             'Static auth for MCP server %r is missing a header or value',
             server.slug,
@@ -288,13 +306,56 @@ async def _build_auth(
                 client_id=server.oauth_client_id,
                 client_secret=secret,
                 scope=server.oauth_scope,
+                verify_ssl=server.verify_ssl,
+                timeout_s=float(server.timeout),
             )
+        if strict:
+            raise ValueError('OAuth auth is missing configuration')
         LOGGER.warning(
             'OAuth auth for MCP server %r is missing configuration',
             server.slug,
         )
         return None, None
     return None, None
+
+
+async def build_http_client(
+    server: common_models.MCPServer,
+    timeout_s: float | None = None,
+    *,
+    strict: bool = False,
+) -> httpx2.AsyncClient:
+    """Build the HTTP client for an MCP session with a server.
+
+    Applies the server's auth, extra headers, and ``verify_ssl``.
+
+    Args:
+        server: The server to connect to.
+        timeout_s: The request timeout, in seconds. The default is
+            ``server.timeout``.
+        strict: Raise when the auth configuration is incomplete. If
+            false, log a warning and connect with no auth.
+
+    Raises:
+        ValueError: ``strict`` is true and the auth configuration is
+            incomplete.
+
+    """
+    auth_headers, http_auth = await _build_auth(server, strict=strict)
+    headers = server.request_headers(auth_headers)
+    timeout = httpx2.Timeout(
+        float(server.timeout) if timeout_s is None else timeout_s
+    )
+    if server.verify_ssl:
+        return create_mcp_http_client(headers, timeout, http_auth)
+    LOGGER.warning('SSL verification disabled for MCP server %r', server.slug)
+    return httpx2.AsyncClient(
+        headers=headers,
+        timeout=timeout,
+        auth=http_auth,
+        follow_redirects=True,
+        verify=False,  # opt-in for in-cluster endpoints
+    )
 
 
 def _tool_prefix(server: common_models.MCPServer) -> str:
@@ -482,27 +543,12 @@ class ExternalMCPManager:
         """
         if generation is None:
             generation = self._generation
-        auth_headers, http_auth = await _build_auth(server)
+        http_client = await build_http_client(server)
         # After this check, the session task is in self._tasks before the
         # next await, so a later aclose() cancels it.
         if generation != self._generation:
+            await http_client.aclose()
             raise RuntimeError('MCP servers reloaded during the connect')
-        headers = server.request_headers(auth_headers)
-        timeout = httpx2.Timeout(float(server.timeout))
-        if server.verify_ssl:
-            http_client = create_mcp_http_client(headers, timeout, http_auth)
-        else:
-            LOGGER.warning(
-                'SSL verification disabled for MCP server %r',
-                server.slug,
-            )
-            http_client = httpx2.AsyncClient(
-                headers=headers,
-                timeout=timeout,
-                auth=http_auth,
-                follow_redirects=True,
-                verify=False,
-            )
 
         self._tasks = [task for task in self._tasks if not task.done()]
         loop = asyncio.get_running_loop()
