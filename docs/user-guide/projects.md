@@ -276,10 +276,12 @@ for example a plugin with its own release process.
 1. Open the **Project Settings** tab (the gear icon).
 2. Click **Archive project**, then click **Archive project** in the dialog.
    Imbi hides the project from the dashboard, the projects list, and the
-   search results. Imbi keeps its data.
+   search results. Imbi removes all dependency relationships to and from
+   the project. Imbi keeps its other data.
 
 To restore the project, open it by its URL and click **Restore project**
 on the same tab.
+Restoring does not add the dependency relationships again.
 
 If a lifecycle plugin would refuse the change, Imbi refuses the archive or
 restore before it changes the project. For example, with the GitHub plugin
