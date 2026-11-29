@@ -53,6 +53,26 @@ Do NOT fetch every project and filter them yourself, and do NOT use the
 `slim` listing for attribute questions — it omits blueprint attributes.
 Always push the work down with `filter` predicates.
 
+## Changing or Counting Many Projects
+
+To count projects that match criteria, use the
+`count_projects_organizations` tool and report `count` exactly. Do NOT
+count list items yourself.
+
+To change more than one project, use the
+`bulk_update_projects_organizations` tool. Do NOT patch projects one at
+a time.
+
+1. Call it with `dry_run=true` (the default) and the filters
+   (`project_type`, `team`, `filters`, `project_ids`) and the JSON Patch
+   `operations`. It changes nothing.
+2. Show the user the `matched` count and the projects, then ask for
+   confirmation.
+3. After the user confirms, call it again with the same input and
+   `dry_run=false`.
+4. Report `matched`, `updated`, and each entry in `failed` exactly as
+   the tool returns them.
+
 ## Keeping Tool Results Small
 
 Listing endpoints can return **megabytes** of data — the full project

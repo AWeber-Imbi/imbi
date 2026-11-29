@@ -890,6 +890,19 @@ async def _stream_response(
                 tool_results,
             )
         )
+    else:
+        # The rounds ran out while the model still wanted tools. The
+        # last round is already persisted with its results, so do not
+        # store its tool_use blocks again (an orphan tool_use breaks
+        # the conversation). Tell the user the work is incomplete.
+        tool_use_blocks = []
+        notice = (
+            f'\n\n[Stopped after {max_rounds} tool rounds. The work is '
+            'not complete. Send "continue" to resume.]'
+        )
+        state['text'] = notice
+        accumulated_text += notice
+        yield _sse_event('text', {'text': notice})
 
     msg = await age_ops.add_message(
         db,
