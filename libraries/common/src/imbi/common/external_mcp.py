@@ -221,7 +221,16 @@ def install_credential_resolver(api_url: str, api_token: str) -> None:
                     'verify_ssl': verify_ssl,
                 },
             )
-        response.raise_for_status()
+        if response.is_error:
+            # imbi-api gives the reason (binding, mismatch) in detail.
+            try:
+                detail = response.json().get('detail')
+            except (ValueError, AttributeError):
+                detail = None
+            raise RuntimeError(
+                f'imbi-api returned {response.status_code}: '
+                f'{detail or response.reason_phrase}'
+            )
         return typing.cast('dict[str, str | None]', response.json())
 
     set_credential_resolver(resolve)
@@ -230,25 +239,32 @@ def install_credential_resolver(api_url: str, api_token: str) -> None:
 async def _referenced_secrets(
     server: common_models.MCPServer,
 ) -> dict[str, str | None]:
-    """Return the values of a server's secret references. With no
-    resolver or on a failure, log it and return none: the connection
-    then fails as with a missing secret."""
-    if not (server.static_value_ref or server.oauth_client_secret_ref):
+    """Return the values of a server's secret references.
+
+    Raises:
+        RuntimeError: This service has no resolver, or the resolver
+            failed. The message gives the cause.
+
+    """
+    # Only the reference that the auth type uses: an old one from another
+    # auth type must not fail the connect.
+    ref = {
+        'static': server.static_value_ref,
+        'oauth_client_credentials': server.oauth_client_secret_ref,
+    }.get(server.auth_type)
+    if not ref:
         return {}
     if _credential_resolver is None:
-        LOGGER.warning(
-            'MCP server %r uses a secret binding, but this service has no '
-            'API token to get it',
-            server.slug,
+        raise RuntimeError(
+            'The server uses a secret binding, but this service has no '
+            'API token to get it'
         )
-        return {}
     try:
         return await _credential_resolver(server)
-    except Exception:
-        LOGGER.exception(
-            'Could not get the secrets of MCP server %r', server.slug
-        )
-        return {}
+    except Exception as err:
+        raise RuntimeError(
+            f'Could not get the secrets of the server: {err}'
+        ) from err
 
 
 async def _build_auth(
@@ -264,6 +280,7 @@ async def _build_auth(
 
     Raises:
         ValueError: The auth configuration is incomplete.
+        RuntimeError: The secret references could not be resolved.
 
     """
     referenced = await _referenced_secrets(server)
@@ -273,7 +290,7 @@ async def _build_auth(
             if server.static_value_ref
             else decrypt_config_value(server.static_value_encrypted)
         )
-        if server.static_header and value is not None:
+        if server.static_header and value:
             return {server.static_header: value}, None
         raise ValueError('Static auth is missing a header or value')
     if server.auth_type == 'oauth_client_credentials':
@@ -310,6 +327,7 @@ async def build_http_client(
 
     Raises:
         ValueError: The auth configuration is incomplete.
+        RuntimeError: The secret references could not be resolved.
 
     """
     auth_headers, http_auth = await _build_auth(server)
