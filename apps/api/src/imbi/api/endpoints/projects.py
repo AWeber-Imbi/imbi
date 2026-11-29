@@ -3898,7 +3898,10 @@ async def _bulk_match(
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
         + _list_where_clause(
-            data.include_archived, bool(data.team), bool(data.project_ids)
+            # An empty list matches nothing; only None means no filter.
+            data.include_archived,
+            data.team is not None,
+            data.project_ids is not None,
         )
         + """
     WITH DISTINCT p, o
@@ -3981,8 +3984,12 @@ async def bulk_update_projects(
                 except fastapi.HTTPException as exc:
                     return str(exc.detail)
                 except Exception:  # keep the counts exact
+                    # The write can commit before a later step fails.
                     LOGGER.exception('Bulk update of %s failed', project_id)
-                    return 'Internal error'
+                    return (
+                        'Internal error; the patch may have been applied. '
+                        'Check the project before you retry.'
+                    )
                 return None
 
         errors = await asyncio.gather(*(apply(p.id) for p in projects))

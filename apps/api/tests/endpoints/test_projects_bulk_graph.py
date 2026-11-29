@@ -116,3 +116,7 @@ class BulkMatchGraphTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             ['a'],
         )
+
+    async def test_empty_selectors_match_nothing(self) -> None:
+        self.assertEqual(await self.match(project_ids=[]), [])
+        self.assertEqual(await self.match(team=[]), [])

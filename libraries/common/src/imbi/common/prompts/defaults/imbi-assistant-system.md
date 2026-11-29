@@ -68,8 +68,10 @@ a time.
    `operations`. It changes nothing.
 2. Show the user the `matched` count and the projects, then ask for
    confirmation.
-3. After the user confirms, call it again with the same input and
-   `dry_run=false`.
+3. After the user confirms, call it again with the same input,
+   `dry_run=false`, and `project_ids` set to the IDs of the projects
+   shown in step 2. Then a project that starts to match after step 2
+   does not change.
 4. Report `matched`, `updated`, and each entry in `failed` exactly as
    the tool returns them.
 
