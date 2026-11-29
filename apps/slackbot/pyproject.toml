@@ -1,6 +1,6 @@
 [project]
 name = "imbi-slackbot"
-version = "2.65.0"
+version = "2.66.0"
 description = "Imbi Slack bot"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -15,7 +15,7 @@ dependencies = [
   "fastmcp>=4.2.3",
   "httpx>=0.28.1",
   "httpx2>=2.16.2",
-  "imbi-common[databases,mcp,server]==2.65.0",
+  "imbi-common[databases,mcp,server]==2.66.0",
   "pydantic~=2.12",
   "sentry-sdk>=2.48.0",
   "slack-bolt>=1.21",
