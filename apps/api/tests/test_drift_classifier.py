@@ -333,7 +333,7 @@ class IsCleanTests(unittest.TestCase):
                 {'choice': 'ecosystem', 'probabilities': None}, 0.0
             )
         )
-        self.assertFalse(drift_classifier.is_clean(None, 0.0))  # type: ignore[arg-type]
+        self.assertFalse(drift_classifier.is_clean(None, 0.0))
 
 
 class ChangeStateTests(unittest.TestCase):
