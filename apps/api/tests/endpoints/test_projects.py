@@ -845,9 +845,13 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.assertIn('relationships', data)
 
     def _bulk_update(
-        self, dry_run: bool, patch: mock.AsyncMock | None = None
+        self,
+        dry_run: bool,
+        patch: mock.AsyncMock | None = None,
+        rows: list[dict[str, str]] | None = None,
+        **extra: object,
     ) -> typing.Any:
-        self.mock_db.execute.return_value = [
+        self.mock_db.execute.return_value = rows or [
             {'id': 'p1', 'slug': 'one', 'name': 'One'},
             {'id': 'p2', 'slug': 'two', 'name': 'Two'},
         ]
@@ -868,8 +872,47 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
                         {'op': 'replace', 'path': '/icon', 'value': 'x'}
                     ],
                     'dry_run': dry_run,
+                    **extra,
                 },
             )
+
+    def test_bulk_update_truncates_lists(self) -> None:
+        rows = [
+            {'id': f'p{i}', 'slug': f's{i}', 'name': f'N{i}'}
+            for i in range(150)
+        ]
+        response = self._bulk_update(
+            False,
+            mock.AsyncMock(side_effect=fastapi.HTTPException(400, 'bad')),
+            rows,
+        )
+        data = response.json()
+        self.assertEqual(
+            (data['matched'], data['updated'], data['failed_count']),
+            (150, 0, 150),
+        )
+        self.assertEqual(len(data['projects']), 100)
+        self.assertEqual(len(data['failed']), 100)
+        self.assertTrue(data['truncated'])
+
+    def test_bulk_update_match_token(self) -> None:
+        token = self._bulk_update(True).json()['match_token']
+        patch = mock.AsyncMock()
+        response = self._bulk_update(False, patch, match_token=token)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(patch.await_count, 2)
+        self.assertFalse(response.json()['truncated'])
+
+    def test_bulk_update_match_token_mismatch(self) -> None:
+        token = self._bulk_update(True).json()['match_token']
+        patch = mock.AsyncMock()
+        rows = [
+            {'id': 'p1', 'slug': 'one', 'name': 'One'},
+            {'id': 'p3', 'slug': 'three', 'name': 'Three'},
+        ]
+        response = self._bulk_update(False, patch, rows, match_token=token)
+        self.assertEqual(response.status_code, 409)
+        patch.assert_not_awaited()
 
     def test_bulk_update_dry_run_patches_nothing(self) -> None:
         patch = mock.AsyncMock()
