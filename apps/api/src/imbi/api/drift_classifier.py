@@ -330,9 +330,12 @@ async def classify_project(
 
 def is_clean(answer: dict[str, typing.Any], min_probability: float) -> bool:
     """Whether a decision answer clears a commit."""
-    if answer.get('choice') != 'ecosystem':
+    if not isinstance(answer, dict) or answer.get('choice') != 'ecosystem':
         return False
-    probability = answer.get('probabilities', {}).get('ecosystem')
+    probabilities = answer.get('probabilities')
+    if not isinstance(probabilities, dict):
+        return False
+    probability: typing.Any = probabilities.get('ecosystem')
     try:
         return float(probability) >= min_probability
     except (TypeError, ValueError):

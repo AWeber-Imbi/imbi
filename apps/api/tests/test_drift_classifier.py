@@ -327,6 +327,14 @@ class IsCleanTests(unittest.TestCase):
             drift_classifier.is_clean({'choice': 'ecosystem'}, 0.5)
         )
 
+    def test_malformed_containers_are_not_clean(self) -> None:
+        self.assertFalse(
+            drift_classifier.is_clean(
+                {'choice': 'ecosystem', 'probabilities': None}, 0.0
+            )
+        )
+        self.assertFalse(drift_classifier.is_clean(None, 0.0))  # type: ignore[arg-type]
+
 
 class ChangeStateTests(unittest.TestCase):
     def test_patches_are_capped_but_every_file_is_listed(self) -> None:
