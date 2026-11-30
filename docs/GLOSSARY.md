@@ -370,6 +370,12 @@ _Avoid_: agent task
 **Workflow Version**:
 An immutable saved revision of a workflow. Only the active version runs.
 
+**Activator**:
+The person who activated a workflow or automation version. Their permissions cap what it can do.
+
+**Accountable Principal**:
+The person or service account whose permissions cap what work running on its own can do. It is the activator of a workflow or automation, and the creator of a webhook or scheduled task.
+
 **Run**:
 One execution of something. Always say what ran, such as a workflow run or a scheduled task run.
 
