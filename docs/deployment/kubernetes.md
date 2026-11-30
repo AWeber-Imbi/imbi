@@ -15,6 +15,9 @@ them with their respective Kubernetes operators:
 - Helm 3.x
 - The [CloudNativePG operator](https://cloudnative-pg.io/documentation/current/installation_upgrade/)
   installed in the cluster (or another AGE-enabled PostgreSQL)
+- PostgreSQL 15 or later. The graph schema uses unique indexes with
+  `NULLS NOT DISTINCT`, and schema initialization fails on an older
+  server.
 - The [Altinity ClickHouse operator](https://github.com/Altinity/clickhouse-operator)
   installed in the cluster (or another ClickHouse instance)
 

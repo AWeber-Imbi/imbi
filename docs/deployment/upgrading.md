@@ -172,6 +172,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    skills) for their organization only, through
    `/organizations/{org_slug}/prompts`. An installation administrator
    still owns the default prompts.
+8. **Before you upgrade**, make sure that PostgreSQL is version 15 or
+   later. The new unique index on prompts uses `NULLS NOT DISTINCT`. On
+   PostgreSQL 14 or older, schema initialization fails when imbi-api
+   starts. The `ghcr.io/aweber-imbi/postgres` image is PostgreSQL 18.
 
 ## 2.66.0
 
