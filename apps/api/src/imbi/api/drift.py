@@ -285,10 +285,14 @@ async def _stamp_release(
     tag: object,
     value: bool | None,
 ) -> None:
-    """Write one verdict: the Release fields, then the blocker cleanup."""
+    """Write one verdict: the blocker cleanup, then the Release fields.
+
+    The cleanup runs first.  A stamped verdict takes the Release out of
+    the sweep's unanswered selection, so a cleanup that failed after the
+    stamp would never be retried, and a stale blocker would stay open.
+    """
     from imbi.api.endpoints import project_deployments
 
-    await _set_drift(db, project_id, release_id, value)
     if tag:
         await project_deployments.resolve_drift_blocker(
             db,
@@ -297,6 +301,7 @@ async def _stamp_release(
             tag=str(tag),
             requested_by=REQUESTED_BY,
         )
+    await _set_drift(db, project_id, release_id, value)
 
 
 async def apply_note(

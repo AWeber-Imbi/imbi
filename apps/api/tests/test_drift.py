@@ -374,6 +374,25 @@ class ApplyNoteTests(unittest.IsolatedAsyncioTestCase):
         # A null verdict still reaches the blocker cleanup.
         self.sync_blocker.assert_awaited_once()
 
+    async def test_failed_cleanup_leaves_the_verdict_unstamped(
+        self,
+    ) -> None:
+        self.db.execute.side_effect = [
+            [{'id': '"rel-1"', 'tag': '"v1.0.0"'}],
+        ]
+        self.sync_blocker.side_effect = RuntimeError('graph down')
+        with self.assertRaises(RuntimeError):
+            await drift.apply_note(
+                self.db,
+                org_slug='org',
+                project_id='p1',
+                full_sha=FULL_SHA,
+                body='{"drift_detected": true}',
+            )
+        # Only the lookup ran: with no verdict stamped, the Release stays
+        # unanswered and the next sweep retries the cleanup.
+        self.assertEqual(1, self.db.execute.await_count)
+
     async def test_no_matching_release_is_zero(self) -> None:
         self.db.execute.return_value = []
         self.db.execute.side_effect = None
