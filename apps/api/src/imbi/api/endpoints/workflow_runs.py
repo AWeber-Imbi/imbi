@@ -921,16 +921,17 @@ def _can_read_tasks(auth: permissions.AuthContext) -> bool:
     )
 
 
-#: The payload fields of a run that a ticket started which a caller
-#: without ``ticket:read`` can see: what changed, not what the ticket
-#: says or who works on it.
-_TICKET_PAYLOAD_VISIBLE = frozenset(
+#: The payload keys of a ticket-started run that a caller without
+#: ``ticket:read`` can see: what changed, not what the ticket says or
+#: who works on it. An allowlist, so a field added to the trigger
+#: output stays hidden until it is listed here.
+_TICKET_PAYLOAD_PUBLIC = frozenset(
     {'task_id', 'agent_id', 'outcome', 'from_state', 'to_state', 'status'}
 )
 
 
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_VISIBLE}
+    return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
 
 _ERROR_CODE = re.compile(r'[a-z][a-z0-9_]*')
@@ -956,8 +957,9 @@ def _run_for(
     hold task content in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
-    the code of the run and step errors. Remove the ticket attributes
-    from the payload of a run that a task started. The keys come only
+    the code of the run and step errors. Keep only the keys in
+    :data:`_TICKET_PAYLOAD_PUBLIC` in the payload of a run that a task
+    started. The keys come only
     from the payload (:func:`validation.dedupe_key`), so a list
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list

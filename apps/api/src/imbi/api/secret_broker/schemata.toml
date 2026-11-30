@@ -156,6 +156,12 @@ project_id = "TEXT"
 # task must have the same projects when the resolution materializes.
 project_ids = "TEXT[] NOT NULL DEFAULT '{}'"
 task_id = "UUID NOT NULL"
+# The `period_started_at` of the task when the resolution was made, or
+# the epoch when the task had none. Each handoff and reopen sets a new
+# one, so a different value means a new assignment: the resolution is
+# released, also when the task is back with the same agent. NULL: made
+# before this column, and not checked.
+period_started_at = "TIMESTAMP WITH TIME ZONE"
 runner_id = "TEXT NOT NULL"
 purpose = "TEXT NOT NULL"
 delivery_mode = "TEXT NOT NULL"

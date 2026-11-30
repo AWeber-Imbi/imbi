@@ -2077,6 +2077,60 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             ],
         )
 
+    async def test_ticket_state_changed_run_hides_people_and_description(
+        self,
+    ) -> None:
+        payload = {
+            'task_id': 'T-1',
+            'agent_id': self.agent,
+            'outcome': 'done_acted',
+            'reason': 'secret_reason',
+            'from_state': 'running',
+            'to_state': 'needs_review',
+            'origin_kind': 'human',
+            'owner': 'owner@example.com',
+            'assignee_kind': 'person',
+            'assignee': 'assignee@example.com',
+            'from_assignee_kind': 'agent',
+            'from_assignee': 'secret-agent',
+            'description': 'Secret description.',
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET payload = %s,'
+                " origin_kind = 'ticket_state_changed' WHERE id = %s",
+                (workflows.runs.pg_json.Jsonb(payload), self.run_id),
+            )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.user_auth
+        url = f'{self.url}/runs/{self.run_id}'
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['payload'],
+            {
+                'task_id': 'T-1',
+                'agent_id': self.agent,
+                'outcome': 'done_acted',
+                'from_state': 'running',
+                'to_state': 'needs_review',
+            },
+        )
+        user = await self.user_auth()
+
+        async def reader() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=user.user,
+                session_id='test-session',
+                auth_method='jwt',
+                permissions={*user.permissions, 'ticket:read'},
+            )
+
+        overrides[permissions.get_current_user] = reader
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['payload'], payload)
+
     async def test_open_run_keeps_the_agent_in_use(self) -> None:
         # The run is open on version 1. Version 2 has no agent step.
         slug = self.url.rsplit('/', 1)[1]

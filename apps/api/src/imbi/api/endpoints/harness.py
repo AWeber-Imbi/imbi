@@ -62,6 +62,7 @@ from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
+from imbi.common.workflows.registry import agent as agent_step
 
 LOGGER = logging.getLogger(__name__)
 
@@ -365,6 +366,13 @@ class TicketHistory(pydantic.BaseModel):
 
 class ChildTaskCreate(pydantic.BaseModel):
     agent_slug: str = pydantic.Field(min_length=1)
+    agent_id: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='The id of the child agent. When set, it names the '
+        'agent instead of ``agent_slug``, so a rename of the agent '
+        'while the parent runs does not break the call.',
+    )
     title: str = pydantic.Field(min_length=1)
     description: str = pydantic.Field(
         min_length=1, description='The instruction for the agent.'
@@ -385,6 +393,20 @@ class ChildTaskCreate(pydantic.BaseModel):
         'child also gets the values of the parent for the fields that '
         'its blueprints declare; a value here wins.',
     )
+    output_fields: list[agent_step.OutputField] = pydantic.Field(
+        default_factory=list[agent_step.OutputField],
+        max_length=agent_step.MAX_FIELDS,
+        description='The structured output that the child must return, '
+        'as the ``output_fields`` of a workflow agent step. The harness '
+        'gives it to the parent in the ``output`` of the result.',
+    )
+
+    @pydantic.field_validator('output_fields')
+    @classmethod
+    def _check_output_fields(
+        cls, fields: list[agent_step.OutputField]
+    ) -> list[agent_step.OutputField]:
+        return agent_step.check_output_fields(fields)
 
 
 class ToolCallCheck(pydantic.BaseModel):
@@ -481,6 +503,12 @@ RETURN a.id AS id, a.enabled AS enabled, a.settings AS settings
 
 _AGENT_QUERY: typing.LiteralString = """
 MATCH (a:Agent {{slug: {slug}}})
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+RETURN a
+"""
+
+_AGENT_BY_ID_QUERY: typing.LiteralString = """
+MATCH (a:Agent {{id: {id}}})
       -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
 RETURN a
 """
@@ -647,6 +675,15 @@ async def _subagents(
         )
         for entry in entries
     ]
+
+
+async def _subagent_slugs(
+    db: graph.Graph, snapshot: dict[str, typing.Any]
+) -> str:
+    """The slugs that the subagents of a snapshot have now, for an
+    error message."""
+    slugs = sorted(s.slug for s in await _subagents(db, snapshot) if s.slug)
+    return ', '.join(slugs) or 'none'
 
 
 async def _rendered_prompt(
@@ -2199,7 +2236,9 @@ async def create_harness_child_task(
     """Make a child ticket (origin ``ticket``) in the chain of a ticket.
 
     The child agent must be a subagent of the parent's pinned agent
-    version.
+    version. ``agent_id``, when set, names it instead of ``agent_slug``.
+    With ``output_fields``, the child must return structured output, as
+    the agent of a workflow agent step does.
 
     The child has the owner and the project of its parent. Only the
     runner of the chain can claim it, so its agent must not need a
@@ -2251,25 +2290,30 @@ async def create_harness_child_task(
         if existing is not None:
             response.status_code = 200
             return existing
+    if data.agent_id is not None:
+        query, params = _AGENT_BY_ID_QUERY, {'id': data.agent_id}
+    else:
+        query, params = _AGENT_QUERY, {'slug': data.agent_slug}
     records = await db.execute(
-        _AGENT_QUERY,
-        {'slug': data.agent_slug, 'org_id': parent['organization_id']},
-        ['a'],
+        query, params | {'org_id': parent['organization_id']}, ['a']
     )
     agent: typing.Any = (
         graph.parse_agtype(records[0]['a']) if records else None
     )
+    snapshot = (await _bundle(db, parent)).snapshot
     if not isinstance(agent, dict):
-        raise _unprocessable(f'Agent {data.agent_slug!r} not found')
+        raise _unprocessable(
+            f'Agent {data.agent_slug!r} not found; the subagents of this '
+            f'agent are: {await _subagent_slugs(db, snapshot)}'
+        )
     agent = typing.cast('dict[str, typing.Any]', agent)
-    subagents: list[dict[str, typing.Any]] = (
-        await _bundle(db, parent)
-    ).snapshot.get('subagents') or []
+    subagents: list[dict[str, typing.Any]] = snapshot.get('subagents') or []
     if str(agent['id']) not in {str(s.get('agent_id')) for s in subagents}:
         raise autonomous.forbidden(
             'subagent_forbidden',
             f'Agent {data.agent_slug!r} is not a subagent of the pinned '
-            f'version of the agent of task {parent["short_id"]}.',
+            f'version of the agent of task {parent["short_id"]}; its '
+            f'subagents are: {await _subagent_slugs(db, snapshot)}',
         )
     if not agent.get('enabled', True):
         raise _conflict(
@@ -2321,6 +2365,7 @@ async def create_harness_child_task(
         owner=parent['owner'],
         budget=budget,
         chain_id=chain_id,
+        output_schema=agent_step.output_schema(data.output_fields),
     )
     # The child gets the values of the parent that its blueprints
     # declare, then the values that it sends, then the defaults.

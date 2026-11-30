@@ -142,7 +142,7 @@ def index(app: fastapi.FastAPI) -> None:
         for route in app.routes
         if isinstance(route, fastapi.routing.APIRoute)
         for method in route.methods
-        if keys.get((route.endpoint, method)) in DEFAULT_ROUTES
+        if keys.get((route.endpoint, route.path, method)) in DEFAULT_ROUTES
     )
 
 

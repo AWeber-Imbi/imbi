@@ -104,6 +104,7 @@ describe('LLMCallPanel', () => {
     )
     expect(screen.getByLabelText('Max tokens')).toHaveValue(800)
     expect(endpoints.resolvePrompt).toHaveBeenCalledWith(
+      'acme',
       'workflows/acme.deploy-guard.summarize@2',
       expect.anything(),
     )
@@ -191,6 +192,7 @@ describe('LLMCallPanel', () => {
         slug: 'acme.deploy-guard.summarize',
         version,
       }),
+      'acme',
     )
     expect(endpoints.runPrompt).toHaveBeenCalledWith('acme', {
       draft: {

@@ -131,15 +131,18 @@ def refused(module: str, method: str, key: str | None = None) -> bool:
 
 def route_keys(
     app: fastapi.FastAPI, prefix: str
-) -> dict[tuple[typing.Any, str], str]:
-    """``(endpoint, method)`` to ``"METHOD /template"`` (the template
-    without the API prefix) for every mounted API route."""
-    keys: dict[tuple[typing.Any, str], str] = {}
+) -> dict[tuple[typing.Any, str, str], str]:
+    """``(endpoint, path, method)`` to ``"METHOD /template"`` (the
+    template without the API prefix) for every mounted API route. The
+    path is in the key because routes can share one endpoint."""
+    keys: dict[tuple[typing.Any, str, str], str] = {}
     for route in app.routes:
         if isinstance(route, routing.APIRoute):
             template = route.path.removeprefix(prefix) or '/'
             for method in route.methods:
-                keys[(route.endpoint, method)] = f'{method} {template}'
+                keys[(route.endpoint, route.path, method)] = (
+                    f'{method} {template}'
+                )
     return keys
 
 
@@ -256,10 +259,11 @@ async def guard(
         return
     endpoint = request.scope.get('endpoint')
     module = str(getattr(endpoint, '__module__', ''))
-    keys: dict[tuple[typing.Any, str], str] = getattr(
+    keys: dict[tuple[typing.Any, str, str], str] = getattr(
         request.app.state, 'agent_api_routes', {}
     )
-    key = keys.get((endpoint, request.method))
+    path = getattr(request.scope.get('route'), 'path', '')
+    key = keys.get((endpoint, path, request.method))
     org_slug: str | None
     if core.is_agent_api_token(token):
         error = 'agent_api_forbidden'

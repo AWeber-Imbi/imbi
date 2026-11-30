@@ -1,7 +1,7 @@
 """Advisory "currently editing" presence markers for documents.
 
 Editors are tracked in a Valkey sorted set per document
-(``imbi:document:editing:<org_slug>:<document_id>``) whose members are
+(``imbi:document:editing:<org_id>:<document_id>``) whose members are
 principal names (emails) scored by their expiry timestamp. A heartbeat
 refreshes the caller's entry; stale entries are pruned on every read. Presence
 is purely advisory — it never blocks an edit — so every operation
@@ -21,7 +21,7 @@ import fastapi
 import pydantic
 from valkey import asyncio as valkey_asyncio
 
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.common import valkey
 
 LOGGER = logging.getLogger(__name__)
@@ -39,10 +39,11 @@ class DocumentEditorsResponse(pydantic.BaseModel):
     ttl_seconds: int = PRESENCE_TTL_SECONDS
 
 
-def _key(org_slug: str, document_id: str) -> str:
+def _key(org_id: str, document_id: str) -> str:
     # Keyed by org so presence for one org's documents can never be
-    # read or written through another org's URL space.
-    return f'{PRESENCE_KEY_PREFIX}:{org_slug}:{document_id}'
+    # read or written through another org's URL space. By ID, not
+    # slug: a slug changes when the org is renamed.
+    return f'{PRESENCE_KEY_PREFIX}:{org_id}:{document_id}'
 
 
 def _decode_members(raw: typing.Any) -> list[str]:
@@ -51,13 +52,13 @@ def _decode_members(raw: typing.Any) -> list[str]:
 
 
 async def _active_editors(
-    client: valkey_asyncio.Valkey, org_slug: str, document_id: str
+    client: valkey_asyncio.Valkey, org_id: str, document_id: str
 ) -> list[str]:
     """Prune expired entries and return the remaining editors, sorted.
 
     Batched in a single pipeline so a read costs one round-trip.
     """
-    key = _key(org_slug, document_id)
+    key = _key(org_id, document_id)
     pipe = client.pipeline(transaction=False)
     pipe.zremrangebyscore(key, '-inf', time.time())
     pipe.zrange(key, 0, -1)  # pyright: ignore[reportUnknownMemberType]
@@ -67,7 +68,7 @@ async def _active_editors(
 
 @document_presence_router.get('', response_model=DocumentEditorsResponse)
 async def get_document_editors(
-    org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     client: valkey.Client,
     _auth: typing.Annotated[
@@ -77,7 +78,7 @@ async def get_document_editors(
 ) -> DocumentEditorsResponse:
     """List who is currently editing the document."""
     try:
-        editors = await _active_editors(client, org_slug, document_id)
+        editors = await _active_editors(client, org_id, document_id)
     except Exception:
         LOGGER.exception(
             'failed to read editing presence for document %s', document_id
@@ -88,7 +89,7 @@ async def get_document_editors(
 
 @document_presence_router.put('', response_model=DocumentEditorsResponse)
 async def heartbeat_document_editing(
-    org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     client: valkey.Client,
     auth: typing.Annotated[
@@ -103,7 +104,7 @@ async def heartbeat_document_editing(
     caller) so the editing client needs no separate GET poll. All four
     Valkey commands are batched in one pipeline (one round-trip).
     """
-    key = _key(org_slug, document_id)
+    key = _key(org_id, document_id)
     now = time.time()
     try:
         pipe = client.pipeline(transaction=False)
@@ -125,7 +126,7 @@ async def heartbeat_document_editing(
 
 @document_presence_router.delete('', status_code=204)
 async def clear_document_editing(
-    org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     client: valkey.Client,
     auth: typing.Annotated[
@@ -139,7 +140,7 @@ async def clear_document_editing(
     ``PRESENCE_TTL_SECONDS`` regardless.
     """
     try:
-        await client.zrem(_key(org_slug, document_id), auth.principal_name)
+        await client.zrem(_key(org_id, document_id), auth.principal_name)
     except Exception:
         LOGGER.exception(
             'failed to clear editing presence for document %s', document_id

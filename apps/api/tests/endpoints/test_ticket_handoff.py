@@ -564,6 +564,44 @@ class ReviewTests(HandOffTestCase):
         )
         self.assertEqual(response.json()['status'], 'closed')
 
+    async def test_review_outbox_row_keeps_the_outcome_and_agent(
+        self,
+    ) -> None:
+        """The ticket keeps no outcome in review and no agent after the
+        hand-off, so the outbox row of the change keeps them, and who
+        held the ticket before."""
+        agent_id = (await self.task_row())['agent_id']
+        await self.bind(states=['needs_review'])
+        with mock.patch.object(tickets.store, '_change_hooks', []):
+            response = await self.post(
+                'outcome', {'outcome': 'done_acted', 'reason': 'pr_opened'}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        [change] = await self.store.state_changes(uuid.UUID(self.task['id']))
+        self.assertEqual(
+            {
+                k: change[k]
+                for k in (
+                    'from_state',
+                    'to_state',
+                    'outcome',
+                    'reason',
+                    'agent_id',
+                    'from_assignee_kind',
+                    'from_assignee',
+                )
+            },
+            {
+                'from_state': 'queued',
+                'to_state': 'needs_review',
+                'outcome': 'done_acted',
+                'reason': 'pr_opened',
+                'agent_id': agent_id,
+                'from_assignee_kind': 'agent',
+                'from_assignee': agent_id,
+            },
+        )
+
     async def test_owner_hands_it_back_to_the_agent(self) -> None:
         await self.post('outcome', {'outcome': 'done_acted'})
         response = await self.to_agent()

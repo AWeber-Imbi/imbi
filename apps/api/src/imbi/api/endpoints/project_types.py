@@ -9,6 +9,7 @@ import pydantic
 
 from imbi.api import blueprint_attributes
 from imbi.api.auth import permissions
+from imbi.api.endpoints import documents
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.api.relationships import relationship_link
@@ -449,15 +450,20 @@ async def delete_project_type(
         404: Project type not found
 
     """
-    query = """
+    records = await documents.delete_attached(
+        db,
+        """
+    MATCH (target:ProjectType {{slug: {slug}}})
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    """,
+        {'slug': slug, 'org_slug': org_slug},
+        """
     MATCH (pt:ProjectType {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     DETACH DELETE pt
     RETURN pt
-    """
-    records = await db.execute(
-        query,
-        {'slug': slug, 'org_slug': org_slug},
+    """,
+        ['pt'],
     )
 
     if not records:

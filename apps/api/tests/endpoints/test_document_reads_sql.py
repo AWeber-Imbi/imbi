@@ -23,8 +23,9 @@ import unittest
 import uuid
 
 from apps.api.tests import support
+from imbi.api import document_orgs
 from imbi.api.endpoints import _document_reads, document_analytics
-from imbi.common import clickhouse, iggy
+from imbi.common import clickhouse, graph, iggy
 from imbi.common.clickhouse import client
 
 
@@ -60,6 +61,7 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
             {
                 'session_ids': ['no-such-session'],
                 'org_slug': 'no-such-org',
+                'org_id': 'no-such-org-id',
                 'document_id': 'no-such-document',
                 'principal': 'nobody@example.com',
             },
@@ -84,6 +86,7 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
         """
         params = {
             'org_slug': 'no-such-org',
+            'org_id': 'no-such-org-id',
             'document_id': 'no-such-document',
             'surface': 'web',
             'author': 'nobody@example.com',
@@ -137,12 +140,13 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
         """The org report's statements analyze and run, every mode."""
         params = {
             'org_slug': 'no-such-org',
+            'org_id': 'no-such-org-id',
             'surface': 'web',
             'row_limit': 25,
             'stale_days': 90,
         }
         source = document_analytics._session_source(
-            'org_slug = {org_slug:String}'
+            _document_reads.ORG_FILTER
             + document_analytics._surface_filter('web')
         )
         stale_having = (
@@ -161,7 +165,8 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
             [],
             await clickhouse.query(
                 document_analytics._READ_DOCUMENT_IDS_SQL.format(
-                    surface_filter=document_analytics._surface_filter('web')
+                    org_filter=_document_reads.ORG_FILTER,
+                    surface_filter=document_analytics._surface_filter('web'),
                 ),
                 params,
             ),
@@ -204,6 +209,7 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
                         max_scroll_pct=50,
                         clamped=0,
                         is_final=1,
+                        org_id='',
                     )
                     for session_id in (partial, covered, unfinalized)
                 ],
@@ -227,6 +233,7 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
                         is_view=1,
                         is_read=0,
                         finalized_at=now,
+                        org_id='',
                     )
                     for session_id, ended_at in (
                         # Finalized before the last beat landed in the sink.
@@ -248,3 +255,199 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn(partial, swept)
         self.assertIn(unfinalized, swept)
         self.assertNotIn(covered, swept)
+
+
+def _session(
+    org_slug: str, org_id: str, document_id: str
+) -> _document_reads.DocumentReadSessionRow:
+    now = datetime.datetime.now(datetime.UTC)
+    return _document_reads.DocumentReadSessionRow(
+        org_slug=org_slug,
+        document_id=document_id,
+        session_id=f'org-test-{uuid.uuid4()}',
+        principal='nobody@example.com',
+        surface='web',
+        project_id='',
+        document_version=1,
+        started_at=now,
+        ended_at=now,
+        engaged_ms=10_000,
+        max_scroll_pct=90,
+        is_view=1,
+        is_read=1,
+        finalized_at=now,
+        org_id=org_id,
+    )
+
+
+class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
+    """Rows are read by ``org_id``, and by ``org_slug`` when they have
+    none, and the backfill fills ``org_id`` in."""
+
+    async def asyncSetUp(self) -> None:
+        self._previous = client.Clickhouse._instance
+        client.Clickhouse._instance = None
+        self.addAsyncCleanup(self._restore_singleton)
+        await clickhouse.initialize()
+        await clickhouse.setup_schema()
+        s = uuid.uuid4().hex[:10]
+        self.slug, self.org_id = f'oid-{s}', f'oid-id-{s}'
+
+    async def _restore_singleton(self) -> None:
+        await clickhouse.aclose()
+        client.Clickhouse._instance = self._previous
+
+    async def test_reads_old_rows_by_slug(self) -> None:
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_sessions',
+                'documents',
+                [
+                    # Written before the column: no org_id, the slug.
+                    _session(self.slug, '', 'old'),
+                    # Written after the org was renamed.
+                    _session('renamed', self.org_id, 'new'),
+                    # Another org that had the same slug once.
+                    _session(self.slug, 'other-org', 'foreign'),
+                ],
+            )
+        read = await document_analytics._read_document_ids(
+            self.slug, self.org_id, 'web'
+        )
+        self.assertEqual({'old', 'new'}, read)
+
+    async def test_backfill_fills_org_id(self) -> None:
+        await graph.initialize()
+        db = graph.Graph()
+        await db.open()
+        self.addAsyncCleanup(db.close)
+        await db.execute(
+            'CREATE (:Organization {{id: {org_id}, slug: {slug},'
+            ' name: {slug}}}) RETURN 1 AS ok',
+            {'org_id': self.org_id, 'slug': self.slug},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            db.execute,
+            'MATCH (o:Organization {{id: {org_id}}}) DETACH DELETE o'
+            ' RETURN 1 AS ok',
+            {'org_id': self.org_id},
+            ['ok'],
+        )
+        session = _session(self.slug, '', 'doc')
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_sessions', 'documents', [session]
+            )
+
+        async def org_ids() -> list[dict[str, str]]:
+            return await clickhouse.query(
+                'SELECT org_id FROM imbi.document_read_sessions'
+                ' WHERE session_id = {session_id:String}',
+                {'session_id': session.session_id},
+            )
+
+        filled = [{'org_id': self.org_id}]
+        self.assertGreaterEqual(await document_orgs.clickhouse_backfill(db), 1)
+        self.assertEqual(filled, await org_ids())
+        # A second run changes nothing of these rows.
+        await document_orgs.clickhouse_backfill(db)
+        self.assertEqual(filled, await org_ids())
+
+    async def test_session_across_a_rename_is_one_row(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        session_id = f'org-test-{uuid.uuid4()}'
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_events',
+                'documents',
+                [
+                    _document_reads.DocumentReadEventRow(
+                        org_slug=slug,
+                        document_id='doc',
+                        session_id=session_id,
+                        seq=seq,
+                        principal='nobody@example.com',
+                        surface='web',
+                        project_id='',
+                        document_version=1,
+                        estimated_read_ms=1000,
+                        session_started_at=now,
+                        recorded_at=now + datetime.timedelta(seconds=seq),
+                        engaged_ms=4000,
+                        max_scroll_pct=50,
+                        clamped=0,
+                        is_final=0,
+                        org_id=self.org_id,
+                    )
+                    for seq, slug in ((1, self.slug), (2, 'renamed'))
+                ],
+            )
+        rows = await clickhouse.query(
+            _document_reads._SESSION_AGGREGATE_SQL,
+            {'session_ids': [session_id]},
+        )
+        self.assertEqual(1, len(rows))
+        self.assertEqual('renamed', rows[0]['org_slug'])
+        self.assertEqual(8000, int(rows[0]['engaged_ms']))
+
+    async def test_legacy_row_and_rename_in_one_session(self) -> None:
+        """A legacy row with the old slug counts in both aggregates."""
+        now = datetime.datetime.now(datetime.UTC)
+        session_id = f'org-test-{uuid.uuid4()}'
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_events',
+                'documents',
+                [
+                    _document_reads.DocumentReadEventRow(
+                        org_slug=slug,
+                        document_id='doc',
+                        session_id=session_id,
+                        seq=seq,
+                        principal='nobody@example.com',
+                        surface='web',
+                        project_id='',
+                        document_version=1,
+                        estimated_read_ms=1000,
+                        session_started_at=now,
+                        recorded_at=now + datetime.timedelta(seconds=seq),
+                        engaged_ms=4000,
+                        max_scroll_pct=50,
+                        clamped=0,
+                        is_final=0,
+                        org_id=org_id,
+                    )
+                    # Before the upgrade, then after a rename.
+                    for seq, slug, org_id in (
+                        (1, self.slug, ''),
+                        (2, 'renamed', self.org_id),
+                    )
+                ],
+            )
+        scope = {
+            'org_slug': 'renamed',
+            'org_id': self.org_id,
+            'document_id': 'doc',
+            'principal': 'nobody@example.com',
+        }
+        for name, sql, params in (
+            ('unscoped', _document_reads._SESSION_AGGREGATE_SQL, {}),
+            ('scoped', _document_reads._SCOPED_SESSION_AGGREGATE_SQL, scope),
+        ):
+            with self.subTest(name):
+                rows = await clickhouse.query(
+                    sql, {'session_ids': [session_id], **params}
+                )
+                self.assertEqual(1, len(rows))
+                self.assertEqual(self.org_id, rows[0]['org_id'])
+                self.assertEqual(8000, int(rows[0]['engaged_ms']))
+        # Another organization does not finalize the session.
+        other = {**scope, 'org_slug': 'other', 'org_id': 'other-org'}
+        self.assertEqual(
+            [],
+            await clickhouse.query(
+                _document_reads._SCOPED_SESSION_AGGREGATE_SQL,
+                {'session_ids': [session_id], **other},
+            ),
+        )

@@ -27,7 +27,7 @@ import fastapi
 import fastapi.responses
 import pydantic
 
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import _document_reads, _document_scope
 from imbi.api.endpoints._pagination import (
     build_link_header,
@@ -209,6 +209,7 @@ def _may_see_identities(
 @document_analytics_router.post('/read-events', status_code=202)
 async def record_read_events(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     batch: ReadEventBatch,
     db: graph.Pool,
@@ -233,7 +234,11 @@ async def record_read_events(
         )
 
     meta = await _document_reads.load_document_meta(
-        db, client, org_slug, document_id
+        db,
+        client,
+        org_slug=org_slug,
+        org_id=org_id,
+        document_id=document_id,
     )
     if meta is None:
         raise fastapi.HTTPException(
@@ -262,6 +267,7 @@ async def record_read_events(
                 max_scroll_pct=event.max_scroll_pct,
                 clamped=int(clamped),
                 is_final=int(event.is_final),
+                org_id=org_id,
             )
         )
         if event.is_final:
@@ -275,7 +281,7 @@ async def record_read_events(
             _document_reads.finalize_sessions,
             sorted(set(finalize)),
             _document_reads.SessionScope(
-                org_slug, document_id, auth.principal_name
+                org_slug, org_id, document_id, auth.principal_name
             ),
         )
     return fastapi.Response(status_code=202)
@@ -312,7 +318,8 @@ ORDER BY day
 
 def _document_filters(surface: str, include_self: bool) -> str:
     return (
-        'org_slug = {org_slug:String} AND document_id = {document_id:String}'
+        _document_reads.ORG_FILTER
+        + ' AND document_id = {document_id:String}'
         + _surface_filter(surface)
         + _self_filter(include_self)
     )
@@ -323,6 +330,7 @@ def _document_filters(surface: str, include_self: bool) -> str:
 )
 async def get_document_analytics(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     db: graph.Pool,
     client: valkey.Client,
@@ -345,7 +353,13 @@ async def get_document_analytics(
     # they cost one round trip rather than two. The meta lookup doubles
     # as the org-scoped existence check and carries the author.
     meta, setting = await asyncio.gather(
-        _document_reads.load_document_meta(db, client, org_slug, document_id),
+        _document_reads.load_document_meta(
+            db,
+            client,
+            org_slug=org_slug,
+            org_id=org_id,
+            document_id=document_id,
+        ),
         _identities_setting(db, org_slug),
     )
     if meta is None:
@@ -356,6 +370,7 @@ async def get_document_analytics(
 
     params: dict[str, typing.Any] = {
         'org_slug': org_slug,
+        'org_id': org_id,
         'document_id': document_id,
         'surface': surface,
         'author': author,
@@ -468,6 +483,7 @@ def _readers_having(paginated: bool) -> str:
 async def list_document_readers(
     request: fastapi.Request,
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     db: graph.Pool,
     client: valkey.Client,
@@ -493,7 +509,13 @@ async def list_document_readers(
             status_code=400, detail=f'limit must be 1..{MAX_LIMIT}'
         )
     meta, setting = await asyncio.gather(
-        _document_reads.load_document_meta(db, client, org_slug, document_id),
+        _document_reads.load_document_meta(
+            db,
+            client,
+            org_slug=org_slug,
+            org_id=org_id,
+            document_id=document_id,
+        ),
         _identities_setting(db, org_slug),
     )
     if meta is None:
@@ -509,6 +531,7 @@ async def list_document_readers(
 
     params: dict[str, typing.Any] = {
         'org_slug': org_slug,
+        'org_id': org_id,
         'document_id': document_id,
         'surface': surface,
         'author': author,
@@ -588,6 +611,7 @@ OrgMode = typing.Literal['most-read', 'least-read', 'stale', 'never-read']
 @document_analytics_org_router.get('', response_model=OrgAnalyticsResponse)
 async def get_org_document_analytics(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     db: graph.Pool,
     _auth: typing.Annotated[
         permissions.AuthContext,
@@ -616,7 +640,7 @@ async def get_org_document_analytics(
         # reports is the ones ClickHouse has never heard of.
         titles, read_ids = await asyncio.gather(
             _org_document_titles(db, org_slug),
-            _read_document_ids(org_slug, surface),
+            _read_document_ids(org_slug, org_id, surface),
         )
         never = [
             DocumentReadSummary(document_id=doc_id, title=title)
@@ -627,10 +651,11 @@ async def get_org_document_analytics(
             data=sorted(never, key=lambda d: d.title)[:limit]
         )
 
-    filters = 'org_slug = {org_slug:String}' + _surface_filter(surface)
+    filters = _document_reads.ORG_FILTER + _surface_filter(surface)
     having = ''
     params: dict[str, typing.Any] = {
         'org_slug': org_slug,
+        'org_id': org_id,
         'surface': surface,
         'row_limit': limit,
     }
@@ -735,22 +760,25 @@ def _parse_titles(
 _READ_DOCUMENT_IDS_SQL = """
 SELECT DISTINCT document_id
 FROM imbi.document_read_sessions
-WHERE org_slug = {{org_slug:String}} AND is_view = 1
+WHERE {org_filter} AND is_view = 1
 {surface_filter}
 """
 
 
-async def _read_document_ids(org_slug: str, surface: str) -> set[str]:
+async def _read_document_ids(
+    org_slug: str, org_id: str, surface: str
+) -> set[str]:
     """Ids of documents with at least one view, for ``never-read``."""
-    # The only interpolated value is a module literal from
-    # ``_surface_filter``; ``org_slug`` and ``surface`` reach ClickHouse
-    # as bound parameters, never as interpolated text.
+    # The only interpolated values are module literals; ``org_slug``,
+    # ``org_id``, and ``surface`` reach ClickHouse as bound parameters,
+    # never as interpolated text.
     sql = _READ_DOCUMENT_IDS_SQL.format(
-        surface_filter=_surface_filter(surface)
+        org_filter=_document_reads.ORG_FILTER,
+        surface_filter=_surface_filter(surface),
     )
     try:
         rows = await clickhouse.query(
-            sql, {'org_slug': org_slug, 'surface': surface}
+            sql, {'org_slug': org_slug, 'org_id': org_id, 'surface': surface}
         )
     except Exception:
         LOGGER.exception('failed to list read documents for %s', org_slug)

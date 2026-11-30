@@ -45,23 +45,46 @@ class Params(pydantic.BaseModel):
     )
     outcomes: list[agent.Outcome] = pydantic.Field(
         default=[],
-        description='Start a run for a close only when the ticket closes '
-        'with one of these outcomes. Changes to other states ignore it. '
-        'Empty means any outcome.',
+        description='Start a run for a close, or for a ticket that goes '
+        'to its owner for review, only when the agent ended with one of '
+        'these outcomes. Changes to other states ignore it. Empty means '
+        'any outcome.',
     )
 
 
 class Output(agent.TicketAttributes):
     #: The short id of the ticket, such as ``T-12``.
     task_id: str
-    #: ``None`` on a ticket assigned to a person.
+    #: The agent that held the ticket at the change: the agent before a
+    #: hand-off to a person. ``None`` on a person ticket.
     agent_id: str | None
-    #: ``None`` unless the new state is ``closed``.
+    #: ``None`` unless the new state is ``closed``, or ``needs_review``
+    #: (the outcome of the agent that the owner reviews).
     outcome: agent.Outcome | None
+    #: The reason of ``outcome``. ``None`` when it has none.
+    reason: str | None = None
     #: The previous status. ``None`` when the ticket was created.
     from_state: str | None
     #: The new status. On creation, the first status of the ticket.
     to_state: str
+    #: How the ticket was made: ``human``, ``schedule``, ``webhook``, a
+    #: workflow run, or a parent ticket. ``None`` in a run that started
+    #: before it was added.
+    origin_kind: str | None = None
+    #: The email of the person accountable for the ticket.
+    owner: str | None = None
+    #: ``agent`` or ``person``: who holds the ticket after the change.
+    assignee_kind: str | None = None
+    #: The email of the person who holds the ticket. ``None`` when an
+    #: agent holds it.
+    assignee: str | None = None
+    #: ``agent`` or ``person``: who held the ticket before the change.
+    #: ``None`` on creation.
+    from_assignee_kind: str | None = None
+    #: The email of the person, or the id of the agent, that held the
+    #: ticket before the change. ``None`` on creation.
+    from_assignee: str | None = None
+    description: str | None = None
 
 
 def required_permissions(_params: dict[str, typing.Any]) -> set[str]:
@@ -82,8 +105,16 @@ STEP = step_type.StepType(
         'task_id': 'T-1',
         'agent_id': 'agent-1',
         'outcome': 'done_acted',
+        'reason': 'pr_opened',
         'from_state': 'running',
-        'to_state': 'closed',
+        'to_state': 'needs_review',
+        'origin_kind': 'human',
+        'owner': 'person@example.com',
+        'assignee_kind': 'person',
+        'assignee': 'person@example.com',
+        'from_assignee_kind': 'agent',
+        'from_assignee': 'agent-1',
+        'description': 'Fix the sample bug.',
         **agent.SAMPLE_ATTRIBUTES,
     },
     trigger=True,
