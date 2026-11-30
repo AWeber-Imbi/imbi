@@ -43,7 +43,11 @@ export function HandOffControl({
   const [assignee, setAssignee] = useState('')
   const [agentSlug, setAgentSlug] = useState('')
   const [note, setNote] = useState('')
-  const { isError: peopleError, people } = usePeople(orgSlug)
+  const {
+    isError: peopleError,
+    isLoading: peopleLoading,
+    people,
+  } = usePeople(orgSlug)
   const isPerson = task.assignee_kind === 'person'
   const { data: agentList = [] } = useAgentList(
     open && isPerson ? orgSlug : undefined,
@@ -125,6 +129,7 @@ export function HandOffControl({
             <PersonPicker
               ariaLabel="Assignee"
               loadError={peopleError}
+              loading={peopleLoading}
               onChange={setAssignee}
               people={people}
               value={assignee}

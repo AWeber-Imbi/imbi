@@ -349,6 +349,7 @@ export function PersonPicker({
   className,
   disabled,
   loadError,
+  loading,
   onChange,
   people,
   placeholder = 'Search people by name or email',
@@ -357,15 +358,26 @@ export function PersonPicker({
   ariaLabel: string
   className?: string
   disabled?: boolean
-  /** The people of the org could not load. */
+  /**
+   * The people of the org could not load. The picker then accepts a
+   * typed email address, because a user can lack `organization:read`.
+   */
   loadError?: boolean
+  /** The people of the org are loading. */
+  loading?: boolean
   onChange: (email: string) => void
   people: Person[]
   placeholder?: string
   value: string
 }) {
   const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
   const picked = people.find((p) => p.email === value)
+  const typed = search.trim()
+  const pick = (email: string) => {
+    onChange(email)
+    setOpen(false)
+  }
   return (
     <Popover modal onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
@@ -413,19 +425,29 @@ export function PersonPicker({
         style={{ width: 'var(--radix-popover-trigger-width)' }}
       >
         <Command>
-          <CommandInput placeholder={placeholder} />
+          <CommandInput
+            onValueChange={setSearch}
+            placeholder={placeholder}
+            value={search}
+          />
           <CommandList>
             <CommandEmpty>
-              {loadError ? 'Could not load the people.' : 'No people match.'}
+              {loadError
+                ? 'Could not load the people. Type an email address.'
+                : loading
+                  ? 'Loading people…'
+                  : 'No people match.'}
             </CommandEmpty>
             <CommandGroup>
+              {loadError && typed.includes('@') && (
+                <CommandItem onSelect={() => pick(typed)} value={typed}>
+                  Use {typed}
+                </CommandItem>
+              )}
               {people.map((p) => (
                 <CommandItem
                   key={p.email}
-                  onSelect={() => {
-                    onChange(p.email)
-                    setOpen(false)
-                  }}
+                  onSelect={() => pick(p.email)}
                   value={`${p.display_name ?? ''} ${p.email}`}
                 >
                   <span className="truncate font-medium">
@@ -656,7 +678,11 @@ export function TypePicker({
  * name. The org roster needs only `organization:read`.
  */
 export function usePeople(orgSlug: string) {
-  const { data: members = [], isError } = useQuery({
+  const {
+    data: members = [],
+    isError,
+    isLoading,
+  } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listOrganizationMembers(orgSlug, signal),
     queryKey: queryKeys.organizationMembers(orgSlug),
@@ -673,7 +699,7 @@ export function usePeople(orgSlug: string) {
   )
   const nameOf = (email: string) =>
     people.find((p) => p.email === email)?.display_name || email
-  return { isError, nameOf, people }
+  return { isError, isLoading, nameOf, people }
 }
 
 function formatDue(due: string): string {

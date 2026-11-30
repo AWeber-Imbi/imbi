@@ -673,7 +673,11 @@ export function TaskControls({
   const [owner, setOwner] = useState('')
   const [open, setOpen] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const { isError: peopleError, people } = usePeople(orgSlug)
+  const {
+    isError: peopleError,
+    isLoading: peopleLoading,
+    people,
+  } = usePeople(orgSlug)
   const paused = task.control === 'pause'
   const control = useTicketMutation(orgSlug, task.short_id, () =>
     controlTicket(orgSlug, task.short_id, paused ? 'resume' : 'pause'),
@@ -759,6 +763,7 @@ export function TaskControls({
             <PersonPicker
               ariaLabel="New owner"
               loadError={peopleError}
+              loading={peopleLoading}
               onChange={setOwner}
               people={people}
               value={owner}
