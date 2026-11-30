@@ -825,6 +825,26 @@ GitHub App installation.
 When the log of a closed ticket moves to the archive, its relations and
 projects cannot change.
 
+## Links
+
+A ticket has a list of links: the pull requests that an agent opened, and
+reference URLs that people add. Each link has a URL (`http` or `https`), an
+optional title, and a kind, `pull_request` or `reference`. A ticket has
+each URL one time.
+
+- A running agent adds a link with the `add_link` tool.
+- A person with `ticket:manage` adds and removes links on the ticket page,
+  or with the API:
+
+```text
+GET    /organizations/{org}/tickets/{id}/links
+POST   /organizations/{org}/tickets/{id}/links   {"url": "https://...", "title": "Runbook", "kind": "reference"}
+DELETE /organizations/{org}/tickets/{id}/links?url=https://...
+```
+
+A new link writes `link.added`, and a removal writes `link.removed`. A
+repeat of a URL that the ticket has returns `200` and changes nothing.
+
 ## Budgets
 
 The budget of a ticket is a hard limit in USD.

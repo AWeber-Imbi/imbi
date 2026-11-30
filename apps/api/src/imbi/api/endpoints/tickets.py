@@ -27,6 +27,7 @@ import inspect
 import logging
 import re
 import typing
+import urllib.parse
 import uuid
 from collections import abc
 
@@ -397,6 +398,55 @@ class AgentTaskOrigin(pydantic.BaseModel):
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None
+
+
+#: The most UTF-8 bytes in a link URL. The URL is in the primary key
+#: of ``ticket_links``, and a btree entry must stay below about 2.7 KB.
+MAX_LINK_URL_BYTES = 2048
+
+
+def _link_url(url: str) -> str:
+    """Return ``url`` unchanged when it has a host and fits the index."""
+    if not urllib.parse.urlsplit(url).hostname:
+        raise ValueError('the URL has no host')
+    if len(url.encode()) > MAX_LINK_URL_BYTES:
+        raise ValueError(f'the URL is longer than {MAX_LINK_URL_BYTES} bytes')
+    return url
+
+
+#: An ``http`` or ``https`` URL, as given: a delete names it the same way.
+LinkUrl = typing.Annotated[
+    str,
+    pydantic.StringConstraints(
+        strip_whitespace=True, max_length=2048, pattern=r'^https?://\S+$'
+    ),
+    pydantic.AfterValidator(_link_url),
+]
+
+
+class TicketLinkSet(pydantic.BaseModel):
+    """A link to add to a ticket."""
+
+    url: LinkUrl
+    title: (
+        typing.Annotated[
+            str,
+            pydantic.StringConstraints(
+                strip_whitespace=True, min_length=1, max_length=200
+            ),
+        ]
+        | None
+    ) = None
+    kind: tickets.LinkKind = 'reference'
+
+
+class TicketLink(pydantic.BaseModel):
+    url: str
+    title: str | None = None
+    kind: tickets.LinkKind
+    added_by_kind: str
+    added_by: str
+    added_at: datetime.datetime
 
 
 class TaskProject(pydantic.BaseModel):
@@ -3305,6 +3355,79 @@ async def get_agent_task_relations(
     task's agent: the relations show other tasks.
     """
     return await store.relations(task)
+
+
+@tickets_router.get('/{short_id}/links', response_model=list[TicketLink])
+async def list_ticket_links(
+    task: ReadableTask, store: tickets.Store, _auth: TaskReader
+) -> list[dict[str, typing.Any]]:
+    """List the links of a ticket, oldest first: pull requests and
+    reference URLs."""
+    return await store.links(task['organization_id'], task['id'])
+
+
+#: The response of an add-link route when the ticket has the URL.
+LINK_EXISTS_RESPONSE: dict[int | str, dict[str, typing.Any]] = {
+    200: {'model': TicketLink, 'description': 'The ticket has the URL'}
+}
+
+
+@tickets_router.post(
+    '/{short_id}/links',
+    response_model=TicketLink,
+    status_code=201,
+    responses=LINK_EXISTS_RESPONSE,
+)
+async def add_ticket_link(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketLinkSet,
+    response: fastapi.Response,
+    store: tickets.Store,
+    auth: ManagingPerson,
+) -> dict[str, typing.Any]:
+    """Add a link to a ticket; it gets a ``link.added`` event. When the
+    ticket has the URL, nothing changes and the status is 200.
+
+    Raises:
+        403: The caller is not a person, has no ``ticket:manage``,
+            or is not a member of the org.
+        404: No such task.
+        409: ``task_archived``.
+
+    """
+    _ = auth.require_user  # raises 403 for a caller that is not a person
+    link = tickets.Link(data.url, data.title, data.kind)
+    with relation_errors():
+        row, created = await store.add_link(
+            org_id, short_id.upper(), link, _actor(auth)
+        )
+    if not created:
+        response.status_code = 200
+    return row
+
+
+@tickets_router.delete('/{short_id}/links', status_code=204)
+async def remove_ticket_link(
+    org_id: OrgId,
+    short_id: str,
+    url: typing.Annotated[str, fastapi.Query(max_length=2048)],
+    store: tickets.Store,
+    auth: ManagingPerson,
+) -> None:
+    """Remove a link, by its URL; the ticket gets a ``link.removed``
+    event. When the ticket has no such link, nothing changes.
+
+    Raises:
+        403: The caller is not a person, has no ``ticket:manage``,
+            or is not a member of the org.
+        404: No such task.
+        409: ``task_archived``.
+
+    """
+    _ = auth.require_user  # raises 403 for a caller that is not a person
+    with relation_errors():
+        await store.remove_link(org_id, short_id.upper(), url, _actor(auth))
 
 
 @tickets_router.put('/{short_id}/requires/{prerequisite}', status_code=204)

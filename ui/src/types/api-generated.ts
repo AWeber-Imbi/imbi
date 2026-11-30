@@ -1334,6 +1334,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/harness/tickets/{short_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Harness Ticket Link
+         * @description Add a link, for example a pull request, to a task of the chain.
+         *
+         *     The task gets a ``link.added`` event, with the agent as the actor.
+         *     When the task has the URL, nothing changes and the status is 200.
+         *
+         *     Raises:
+         *         401: Not a current agent token.
+         *         403: Another chain or another agent.
+         *         404: No such task.
+         *         409: ``task_closed`` or ``task_archived``.
+         */
+        post: operations["add_harness_ticket_link_api_harness_tickets__short_id__links_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/harness/tickets/{short_id}/projects/{project}": {
         parameters: {
             query?: never;
@@ -6522,6 +6551,49 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ticket Links
+         * @description List the links of a ticket, oldest first: pull requests and
+         *     reference URLs.
+         */
+        get: operations["list_ticket_links_api_organizations__org_slug__tickets__short_id__links_get"];
+        put?: never;
+        /**
+         * Add Ticket Link
+         * @description Add a link to a ticket; it gets a ``link.added`` event. When the
+         *     ticket has the URL, nothing changes and the status is 200.
+         *
+         *     Raises:
+         *         403: The caller is not a person, has no ``ticket:manage``,
+         *             or is not a member of the org.
+         *         404: No such task.
+         *         409: ``task_archived``.
+         */
+        post: operations["add_ticket_link_api_organizations__org_slug__tickets__short_id__links_post"];
+        /**
+         * Remove Ticket Link
+         * @description Remove a link, by its URL; the ticket gets a ``link.removed``
+         *     event. When the ticket has no such link, nothing changes.
+         *
+         *     Raises:
+         *         403: The caller is not a person, has no ``ticket:manage``,
+         *             or is not a member of the org.
+         *         404: No such task.
+         *         409: ``task_archived``.
+         */
+        delete: operations["remove_ticket_link_api_organizations__org_slug__tickets__short_id__links_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -24189,6 +24261,43 @@ export interface components {
             /** Count */
             count: number;
         };
+        /** TicketLink */
+        TicketLink: {
+            /** Url */
+            url: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pull_request" | "reference";
+            /** Added By Kind */
+            added_by_kind: string;
+            /** Added By */
+            added_by: string;
+            /**
+             * Added At
+             * Format: date-time
+             */
+            added_at: string;
+        };
+        /**
+         * TicketLinkSet
+         * @description A link to add to a ticket.
+         */
+        TicketLinkSet: {
+            /** Url */
+            url: string;
+            /** Title */
+            title?: string | null;
+            /**
+             * Kind
+             * @default reference
+             * @enum {string}
+             */
+            kind: "pull_request" | "reference";
+        };
         /**
          * TicketParentSet
          * @description The new parent of a ticket.
@@ -27944,6 +28053,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_harness_ticket_link_api_harness_tickets__short_id__links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketLinkSet"];
+            };
+        };
+        responses: {
+            /** @description The ticket has the URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
                 };
             };
             /** @description Validation Error */
@@ -36508,6 +36661,115 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AgentTaskRelations"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ticket_links_api_organizations__org_slug__tickets__short_id__links_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_ticket_link_api_organizations__org_slug__tickets__short_id__links_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketLinkSet"];
+            };
+        };
+        responses: {
+            /** @description The ticket has the URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_ticket_link_api_organizations__org_slug__tickets__short_id__links_delete: {
+        parameters: {
+            query: {
+                url: string;
+            };
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

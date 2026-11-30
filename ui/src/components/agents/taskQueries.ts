@@ -16,6 +16,7 @@ import {
   getTicket,
   getTicketRelations,
   listTicketEvents,
+  listTicketLinks,
   listTicketProjects,
   listTickets,
   listWaitingTickets,
@@ -168,8 +169,9 @@ export function useTicketEvents(
   })
   // A new event can change the task (status, phase, totals), so the
   // task, the inbox, and the waiting count read it again; a relation
-  // event, also the relations. Before the first event read, the task
-  // reference is the `last_seq` of the cached task, because the task
+  // event, also the relations; a link event, also the links. Before
+  // the first event read, the task reference is the `last_seq` of the
+  // cached task, because the task
   // can change between the two reads. The relations do not use that
   // reference: they are a different read, so the first event read
   // refreshes them if it contains a relation event. A move changes the
@@ -199,6 +201,8 @@ export function useTicketEvents(
           : queryKeys.ticketRelations(orgSlug, shortId),
         queryKeys.ticketProjects(orgSlug, shortId),
       )
+    if (fresh.some((e) => e.type === 'link.added' || e.type === 'link.removed'))
+      keys.push(queryKeys.ticketLinks(orgSlug, shortId))
     for (const key of keys)
       void queryClient.invalidateQueries({ queryKey: key })
     seenSeq.current = lastSeq
@@ -226,6 +230,35 @@ export function useTicketGroupPages(
         refetchInterval: LIST_POLL_MS,
       }
     }),
+  })
+}
+
+/** A change to the links of a ticket: its links, events, and task read again. */
+export function useTicketLinkMutation<T>(
+  orgSlug: string,
+  mutationFn: (value: T) => Promise<unknown>,
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSettled: () =>
+      Promise.all(
+        [
+          queryKeys.ticketLinks(orgSlug),
+          queryKeys.ticketEvents(orgSlug),
+          queryKeys.ticket(orgSlug),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
+  })
+}
+
+export function useTicketLinks(orgSlug: string, shortId: string) {
+  return useQuery({
+    queryFn: ({ signal }) => listTicketLinks(orgSlug, shortId, signal),
+    queryKey: queryKeys.ticketLinks(orgSlug, shortId),
+    // The events of a closed ticket do not poll, so a link change by
+    // another person does not come through them.
+    refetchInterval: LIST_POLL_MS,
   })
 }
 

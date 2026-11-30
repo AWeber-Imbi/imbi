@@ -303,6 +303,16 @@ class TaskApi:
         )
         return _body(response)
 
+    async def add_link(self, body: Body) -> Body:
+        """Add a link, for example a pull request, to this task."""
+        response = await self.client.request(
+            'POST',
+            f'/harness/tickets/{self.short_id}/links',
+            self.token,
+            json=body,
+        )
+        return _body(response)
+
     async def detach_project(self, project: str) -> Body:
         """Remove a project, by id or slug, from this task."""
         response = await self.client.request(

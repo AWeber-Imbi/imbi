@@ -211,6 +211,8 @@ import type {
   TicketFilterable,
   TicketHandOff,
   TicketLabel,
+  TicketLink,
+  TicketLinkSet,
   TicketListItem,
   TicketPosition,
   TicketProject,
@@ -4352,6 +4354,35 @@ export const setTicketParent = (
   shortId: string,
   parent: null | string,
 ) => apiClient.put<void>(`${ticketPath(orgSlug, shortId)}/parent`, { parent })
+
+/** The links of a ticket, oldest first. */
+export const listTicketLinks = (
+  orgSlug: string,
+  shortId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<TicketLink[]>(
+    `${ticketPath(orgSlug, shortId)}/links`,
+    undefined,
+    signal,
+  )
+
+/** Add a link to a ticket; a URL that it has changes nothing. */
+export const addTicketLink = (
+  orgSlug: string,
+  shortId: string,
+  link: TicketLinkSet,
+) => apiClient.post<TicketLink>(`${ticketPath(orgSlug, shortId)}/links`, link)
+
+/** Remove a link from a ticket, by its URL. */
+export const removeTicketLink = (
+  orgSlug: string,
+  shortId: string,
+  url: string,
+) =>
+  apiClient.delete<void>(
+    `${ticketPath(orgSlug, shortId)}/links?url=${encodeURIComponent(url)}`,
+  )
 
 /** The projects of a task, oldest association first. */
 export const listTicketProjects = (

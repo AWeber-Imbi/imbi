@@ -288,6 +288,10 @@ GitHub organization, so an agent that moves to a repository of another
 organization attaches its project, then detaches the old one before it
 requests the next secret.
 
+A running agent puts a URL on its task with the `add_link` tool: each pull
+request that it opens (kind `pull_request`), or a reference page (kind
+`reference`). See [Links](tickets.md#links).
+
 **Secrets** lists the secrets that the agent can request with
 `run_with_secret`. Each secret goes into the environment of one command.
 The agent sees the description and the allowed fields of each binding, so
