@@ -75,13 +75,21 @@ class _Headers:
             headers = dict(scope['headers'])
             SEEN.append(headers.get(b'authorization', b'').decode())
 
+        chunks: list[bytes] = []
+
         async def recorded() -> typing.Any:
             message = await receive()
-            body = message.get('body') or b''
-            if b'"initialize"' in body:
-                CLIENTS.append(
-                    json.loads(body)['params']['clientInfo']['name']
-                )
+            chunks.append(message.get('body') or b'')
+            if not message.get('more_body'):
+                body = b''.join(chunks)
+                chunks.clear()
+                if body:
+                    request = json.loads(body)
+                    if (
+                        isinstance(request, dict)
+                        and request.get('method') == 'initialize'
+                    ):
+                        CLIENTS.append(request['params']['clientInfo']['name'])
             return message
 
         await self.app(scope, recorded, send)
