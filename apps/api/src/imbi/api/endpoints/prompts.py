@@ -46,7 +46,7 @@ from imbi.common.auth.encryption import decrypt_config_value
 from imbi.common.graph import cypher as graph_cypher
 from imbi.common.llm import drivers, generate, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
-from imbi.common.prompts import namespaces, rendering
+from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
 from imbi.common.workflows.registry import agent, llm_call
 
@@ -683,32 +683,34 @@ def _prompt_org(namespace: str, slug: str) -> str | None:
     return org if namespace in _ORG_NAMESPACES and dot else None
 
 
-async def _is_owner(
+#: What a caller who is not an installation administrator can do with a
+#: default prompt: a prompt that is not the data of one organization.
+#: Every organization uses a default prompt, so only an installation
+#: administrator changes it.
+_DEFAULT_PROMPT_PERMISSIONS = frozenset({'prompt:read', 'prompt:run'})
+
+
+async def _prompt_permissions(
     db: graph.Graph,
     auth: permissions.AuthContext,
     namespace: str,
     slug: str,
-) -> bool:
-    """Whether the caller has the owner permission of an organization's
-    prompt (see :data:`_ORG_NAMESPACES`) in that organization."""
-    return namespace in _ORG_NAMESPACES and await _has_org_permission(
-        db, auth, namespace, slug, _ORG_NAMESPACES[namespace]
-    )
+) -> set[str] | frozenset[str]:
+    """The prompt permissions of a caller who is not an installation
+    administrator.
 
-
-async def _has_org_permission(
-    db: graph.Graph,
-    auth: permissions.AuthContext,
-    namespace: str,
-    slug: str,
-    permission: str,
-) -> bool:
-    """Whether the caller has ``permission`` in the organization of an
-    organization's prompt."""
+    For an organization's prompt, these are the permissions of the
+    caller's role in that organization only, not in their other
+    organizations. For a default prompt, only read and run. An older
+    agent prompt with no organization prefix keeps the permissions of
+    all the caller's roles.
+    """
     org = _prompt_org(namespace, slug)
-    return org is not None and permission in (
-        await organizations.org_permissions(db, auth, org)
-    )
+    if org is not None:
+        return await organizations.org_permissions(db, auth, org)
+    if namespace in _ORG_NAMESPACES:
+        return auth.permissions
+    return _DEFAULT_PROMPT_PERMISSIONS & auth.permissions
 
 
 async def can_promote(
@@ -719,17 +721,38 @@ async def can_promote(
 ) -> bool:
     """Whether the caller may point a label of the prompt at a version.
 
-    ``prompt:promote`` (or an admin) may move any label. An
-    organization's agent or workflow prompt is part of the agent or the
-    workflow, so ``agent:write`` or ``workflow:write`` in that
-    organization may also move its labels; otherwise a developer could
-    change an agent's prompt but never make the agent use it.
+    An installation admin may move any label. ``prompt:promote`` (see
+    :func:`_prompt_permissions`) may move a label of an organization's
+    prompt. An organization's agent or workflow prompt is part of the
+    agent or the workflow, so ``agent:write`` or ``workflow:write`` in
+    that organization may also move its labels; otherwise a developer
+    could change an agent's prompt but never make the agent use it.
     Membership of that organization is checked by :func:`_require_access`
     before this.
     """
-    if auth.is_admin or 'prompt:promote' in auth.permissions:
+    if auth.is_admin:
         return True
-    return await _is_owner(db, auth, namespace, slug)
+    granted = await _prompt_permissions(db, auth, namespace, slug)
+    return 'prompt:promote' in granted or (
+        _prompt_org(namespace, slug) is not None
+        and _ORG_NAMESPACES[namespace] in granted
+    )
+
+
+async def _require_promote(
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    namespace: str,
+    slug: str,
+) -> None:
+    """Raise 403 unless the caller may move the labels of the prompt
+    (see :func:`can_promote`)."""
+    if not await can_promote(db, auth, namespace, slug):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=f'Moving a label of {namespace}/{slug} requires '
+            'prompt:promote',
+        )
 
 
 async def _require_permission(
@@ -740,17 +763,21 @@ async def _require_permission(
     slug: str,
     workflow_permission: str = 'workflow:write',
 ) -> None:
-    """Raise 403 unless the caller has ``permission``.
+    """Raise 403 unless the caller has ``permission`` for the prompt
+    (see :func:`_prompt_permissions`).
 
     A workflow prompt is part of the workflow, so
     ``workflow_permission`` in its organization is also enough: the
     workflow editor reads the prompt, creates it, and adds its
     versions.
     """
-    if auth.is_admin or permission in auth.permissions:
+    if auth.is_admin:
         return
-    if namespace == WORKFLOWS_NAMESPACE and await _has_org_permission(
-        db, auth, namespace, slug, workflow_permission
+    granted = await _prompt_permissions(db, auth, namespace, slug)
+    if permission in granted or (
+        namespace == WORKFLOWS_NAMESPACE
+        and _prompt_org(namespace, slug) is not None
+        and workflow_permission in granted
     ):
         return
     raise fastapi.HTTPException(
@@ -1503,16 +1530,23 @@ async def _check_run_permission(
     """``prompt:update`` may run anything; ``prompt:run`` only a saved
     version of a generative prompt. The author of a workflow
     (``workflow:write``) may run its step prompts, also as a draft."""
-    if auth.is_admin or 'prompt:update' in auth.permissions:
+    if auth.is_admin:
+        return
+    granted = await _prompt_permissions(
+        db, auth, prompt.namespace, prompt.slug
+    )
+    if 'prompt:update' in granted:
         return
     if (
-        'prompt:run' in auth.permissions
+        'prompt:run' in granted
         and data.ref is not None
         and prompt.kind == 'generative'
     ):
         return
-    if prompt.namespace == WORKFLOWS_NAMESPACE and await _is_owner(
-        db, auth, prompt.namespace, prompt.slug
+    if (
+        prompt.namespace == WORKFLOWS_NAMESPACE
+        and _prompt_org(prompt.namespace, prompt.slug) is not None
+        and 'workflow:write' in granted
     ):
         return
     raise fastapi.HTTPException(
@@ -1947,22 +1981,20 @@ async def patch_prompt(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('prompt:update')),
+        fastapi.Depends(permissions.get_current_user),
     ],
 ) -> PromptResponse:
     """Change a prompt's metadata with JSON Patch (RFC 6902).
 
     Renaming ``namespace`` or ``slug`` changes the reference every
     consumer uses, and frees the old reference for another prompt. So
-    a rename requires ``prompt:promote``, like a label move. The
-    ``name`` and ``description`` of a skill go into the system prompt
-    of every consumer, so a change to them also requires
-    ``prompt:promote``.
+    a rename requires ``prompt:promote``, like a label move. A skill is
+    a default prompt, so only an installation admin changes it.
 
     Raises:
         400: Invalid patch or a read-only path.
-        403: A rename, or a change to the name or description of a
-            skill, without ``prompt:promote``.
+        403: No ``prompt:update``, or a rename without
+            ``prompt:promote``.
         404: No such prompt.
         409: The new ``namespace/slug`` is taken, the rename moves
             a prompt into or out of the ``workflows`` namespace, or the
@@ -1970,6 +2002,7 @@ async def patch_prompt(
         422: The patched values are not valid.
 
     """
+    await _require_permission(db, auth, 'prompt:update', namespace, slug)
     prompt, latest = await _fetch_prompt(db, namespace, slug, auth)
     document = prompt.model_dump(mode='json', include=set(_PATCHABLE_FIELDS))
     patched = json_patch.apply_patch(document, operations, _READONLY_PATHS)
@@ -1984,35 +2017,21 @@ async def patch_prompt(
         raise _unprocessable(f'Validation error: {e.errors()}') from e
     if not re.match(models.PROMPT_NAME_PATTERN, updated.slug):
         raise _unprocessable(f'Slug {updated.slug!r} is not valid')
-    can_promote = auth.is_admin or 'prompt:promote' in auth.permissions
-    if (
-        namespace in namespaces.SKILL_NAMESPACES
-        and (updated.name, updated.description)
-        != (prompt.name, prompt.description)
-        and not can_promote
-    ):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Changing the name or description of a skill requires '
-            'prompt:promote',
-        )
     if (updated.namespace, updated.slug) != (namespace, slug):
         if WORKFLOWS_NAMESPACE in (namespace, updated.namespace):
             raise _workflow_prompt_locked()
-        if not can_promote:
-            raise fastapi.HTTPException(
-                status_code=403,
-                detail='Renaming a prompt requires prompt:promote',
-            )
+        await _require_permission(db, auth, 'prompt:promote', namespace, slug)
         await _require_access(db, auth, updated.namespace, updated.slug)
+        # The new name must not make a default prompt, or a prompt of
+        # another organization, that the caller cannot promote.
+        await _require_permission(
+            db, auth, 'prompt:promote', updated.namespace, updated.slug
+        )
         await _assert_ref_free(db, updated.namespace, updated.slug, prompt.id)
     updated.updated_at = _now()
-    written = set(_PATCHABLE_FIELDS)
-    if namespace in namespaces.SKILL_NAMESPACES and not can_promote:
-        # Do not write back a stale skill name or description over a
-        # concurrent change by a promoter.
-        written -= {'name', 'description'}
-    props = updated.model_dump(mode='json', include={*written, 'updated_at'})
+    props = updated.model_dump(
+        mode='json', include={*_PATCHABLE_FIELDS, 'updated_at'}
+    )
     # The match on the reference that this patch read stops it from
     # writing an old slug back over a move (an organization rename).
     query = (
@@ -2082,7 +2101,7 @@ async def delete_prompt(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('prompt:delete')),
+        fastapi.Depends(permissions.get_current_user),
     ],
 ) -> None:
     """Delete a prompt and every version of it.
@@ -2092,6 +2111,7 @@ async def delete_prompt(
         409: The prompt is a workflows prompt.
 
     """
+    await _require_permission(db, auth, 'prompt:delete', namespace, slug)
     prompt, _latest = await _fetch_prompt(db, namespace, slug, auth)
     if prompt.namespace == WORKFLOWS_NAMESPACE:
         raise _workflow_prompt_locked()
@@ -2248,14 +2268,14 @@ async def set_prompt_version_evaluation(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('prompt:evaluate')),
+        fastapi.Depends(permissions.get_current_user),
     ],
 ) -> PromptVersionResponse:
     """Record the latest evaluation result for a version.
 
     This is a cache for display. It never gates a promotion.
     """
-    _ = auth
+    await _require_permission(db, auth, 'prompt:evaluate', namespace, slug)
     prompt, _latest = await _fetch_prompt(db, namespace, slug, auth)
     version = await _fetch_version(db, prompt, n)
     summary = data.model_dump(mode='json')
@@ -2304,12 +2324,7 @@ async def set_prompt_label(
     _check_label_name(label)
     # Check before the read, so a 404 cannot tell a caller that
     # cannot promote that the prompt exists.
-    if not await can_promote(db, auth, namespace, slug):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=f'Moving a label of {namespace}/{slug} requires '
-            'prompt:promote',
-        )
+    await _require_promote(db, auth, namespace, slug)
     prompt, latest = await _fetch_prompt(db, namespace, slug, auth)
     _check_not_archived(prompt)
     await _fetch_version(db, prompt, data.version)
@@ -2328,7 +2343,7 @@ async def delete_prompt_label(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('prompt:promote')),
+        fastapi.Depends(permissions.get_current_user),
     ],
 ) -> PromptResponse:
     """Remove a label. The default label cannot be removed.
@@ -2339,7 +2354,7 @@ async def delete_prompt_label(
             or the prompt changed while this request ran.
 
     """
-    _ = auth
+    await _require_promote(db, auth, namespace, slug)
     prompt, latest = await _fetch_prompt(db, namespace, slug, auth)
     _check_not_archived(prompt)
     if label == prompt.default_label:
@@ -2370,7 +2385,7 @@ async def set_prompt_default_label(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('prompt:promote')),
+        fastapi.Depends(permissions.get_current_user),
     ],
 ) -> PromptResponse:
     """Set the label used when a reference names no usable label.
@@ -2382,7 +2397,7 @@ async def set_prompt_default_label(
         422: The prompt has no such label.
 
     """
-    _ = auth
+    await _require_promote(db, auth, namespace, slug)
     prompt, latest = await _fetch_prompt(db, namespace, slug, auth)
     _check_not_archived(prompt)
     if data.label not in {item.name for item in prompt.labels}:

@@ -400,6 +400,12 @@ class DecisionRunTestCase(base.PromptTestBase):
         self.assertEqual(self.run_ref().status_code, 403)
         self.decide.assert_not_awaited()
 
+    def test_org_member_cannot_run_a_default_decision(self) -> None:
+        self.as_principal('prompt:update')
+        self.route_run()
+        self.assertEqual(self.run_ref().status_code, 403)
+        self.decide.assert_not_awaited()
+
     def test_run_permission_is_not_enough(self) -> None:
         self.as_principal('prompt:run')
         self.route_run()
@@ -407,11 +413,22 @@ class DecisionRunTestCase(base.PromptTestBase):
         self.decide.assert_not_awaited()
 
     def test_restricted_model_needs_an_allowed_team(self) -> None:
+        # An organization's prompt: only an installation admin runs a
+        # draft or a decision of a default prompt.
         self.as_principal('prompt:update')
-        router = self.route_run(
-            (RUN_MODEL, run_model_row(access_scope='restricted'))
+        self.in_orgs(ORG)
+        slug = f'{ORG}.triage'
+        router = self.route(
+            (RUN_MODEL, run_model_row(access_scope='restricted')),
+            (
+                base.GET_PROMPT,
+                base.prompt_row(
+                    1, kind='decision', namespace='agents', slug=slug
+                ),
+            ),
+            (base.GET_VERSION, decision_version_row()),
         )
-        response = self.run_ref()
+        response = self.run_ref(ref=f'agents/{slug}@stable')
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(
             response.json()['detail'],
@@ -430,4 +447,6 @@ class DecisionRunTestCase(base.PromptTestBase):
         router.rules.insert(
             0, (prompt_resolve.ALLOWED_MEMBER_QUERY, [{'id': 'team-1'}])
         )
-        self.assertEqual(self.run_ref().status_code, 200)
+        self.assertEqual(
+            self.run_ref(ref=f'agents/{slug}@stable').status_code, 200
+        )
