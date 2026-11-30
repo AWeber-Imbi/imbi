@@ -76,8 +76,15 @@ challenge. That starts OAuth discovery in the client.
    registers public clients only.
 5. The client opens the browser. You sign in to Imbi, when you are not
    signed in already.
-6. The client gets a token with the authorization code flow and PKCE
-   (`S256`). The scope is `imbi`.
+6. You approve the client. When you are in more than one organization,
+   you also pick the organization. The token works only in that
+   organization (ADR 0035), and the skills are that organization's
+   skills. To use another organization, sign in again. Imbi remembers
+   the approval and the organization for 90 days, while you are still a
+   member of it.
+7. The client gets a token with the authorization code flow and PKCE
+   (`S256`). The scope is `imbi`. A refreshed token keeps the
+   organization, and the refresh fails when you left it.
 
 The authorization code flow needs Valkey. When imbi-api has no Valkey, the
 authorize step returns `503`.

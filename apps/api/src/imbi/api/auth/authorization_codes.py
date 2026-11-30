@@ -6,9 +6,10 @@ authenticated principal, and scope) and stores it in Valkey with a short
 TTL. ``/auth/token`` redeems it with an atomic ``GETDEL`` so a code can
 only be exchanged once, then verifies the PKCE code verifier.
 
-Before a code is minted the user must approve the client. The pending
-request is held under a single-use consent token, and an approval is
-remembered per (user, client) so a known client skips the prompt.
+Before a code is minted the user must approve the client and pick the
+organization that the token works in. The pending request is held under
+a single-use consent token, and an approval is remembered per (user,
+client) with that organization, so a known client skips the prompt.
 """
 
 import base64
@@ -37,6 +38,9 @@ class CodePayload(typing.TypedDict):
     code_challenge: str
     principal_id: str
     scope: str | None
+    #: The organization that the token works in (ADR 0035); ``None``
+    #: for a user in no organization.
+    org_slug: str | None
 
 
 async def issue_code(
@@ -47,6 +51,7 @@ async def issue_code(
     code_challenge: str,
     principal_id: str,
     scope: str | None,
+    org_slug: str | None,
 ) -> str:
     """Mint and store a single-use authorization code, returning it."""
     code = secrets.token_urlsafe(32)
@@ -56,6 +61,7 @@ async def issue_code(
         'code_challenge': code_challenge,
         'principal_id': principal_id,
         'scope': scope,
+        'org_slug': org_slug,
     }
     await valkey_client.set(  # pyright: ignore[reportUnknownMemberType]
         f'{_KEY_PREFIX}{code}', json.dumps(payload), ex=_TTL_SECONDS
@@ -97,7 +103,9 @@ def verify_pkce(code_verifier: str, code_challenge: str) -> bool:
 # -- user consent ---------------------------------------------------------
 
 _CONSENT_TOKEN_PREFIX = 'oauth:consent-token:'
-_CONSENT_GRANT_PREFIX = 'oauth:consent-grant:'
+# v2: an approval names the organization. An approval stored before
+# that names none, so the user approves again and picks one.
+_CONSENT_GRANT_PREFIX = 'oauth:consent-grant:v2:'
 # Time the user has to click Approve or Deny on the consent page.
 _CONSENT_TOKEN_TTL_SECONDS = 300
 # Time a remembered approval lets a client skip the consent page.
@@ -151,30 +159,36 @@ def _grant_key(principal_id: str, client_id: str, redirect_uri: str) -> str:
 
 
 async def remember_consent(
-    valkey_client: valkey_module.Valkey, payload: ConsentPayload
+    valkey_client: valkey_module.Valkey,
+    payload: ConsentPayload,
+    org_slug: str | None,
 ) -> None:
-    """Record that the user approved the client for this redirect URI."""
+    """Record that the user approved the client for this redirect URI,
+    in the organization ``org_slug``."""
     await valkey_client.set(  # pyright: ignore[reportUnknownMemberType]
         _grant_key(
             payload['principal_id'],
             payload['client_id'],
             payload['redirect_uri'],
         ),
-        '1',
+        org_slug or '',
         ex=_CONSENT_GRANT_TTL_SECONDS,
     )
 
 
-async def has_consent(
+async def consented_org(
     valkey_client: valkey_module.Valkey, payload: ConsentPayload
-) -> bool:
-    """Return whether the user already approved this client and URI."""
-    return bool(
-        await valkey_client.exists(  # pyright: ignore[reportUnknownMemberType]
-            _grant_key(
-                payload['principal_id'],
-                payload['client_id'],
-                payload['redirect_uri'],
-            )
+) -> str | None:
+    """The organization of the user's approval of this client and URI:
+    ``''`` for an approval with no organization, ``None`` for no
+    approval."""
+    raw = await valkey_client.get(  # pyright: ignore[reportUnknownMemberType]
+        _grant_key(
+            payload['principal_id'],
+            payload['client_id'],
+            payload['redirect_uri'],
         )
     )
+    if raw is None:
+        return None
+    return raw.decode('utf-8') if isinstance(raw, bytes) else str(raw)

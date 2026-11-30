@@ -290,7 +290,14 @@ async def _authorization_code_grant(
             principal_type='user',
             principal_id=payload['principal_id'],
             auth_settings=auth_settings,
-            extra_claims={'auth_method': 'oauth'},
+            # The organization the user picked on the consent page: the
+            # token works only there (ADR 0035).
+            extra_claims={'auth_method': 'oauth'}
+            | (
+                {'org_slug': payload['org_slug']}
+                if payload.get('org_slug')
+                else {}
+            ),
         )
     except tokens.PrincipalNotFoundError as err:
         raise fastapi.HTTPException(
@@ -642,8 +649,10 @@ def _redirect_to_client(
 async def _issue_code_redirect(
     valkey_client: valkey_module.Valkey,
     pending: authorization_codes.ConsentPayload,
+    org_slug: str | None,
 ) -> fastapi.responses.RedirectResponse:
-    """Issue an authorization code and send it to the client."""
+    """Issue an authorization code for the organization ``org_slug``
+    and send it to the client."""
     code = await authorization_codes.issue_code(
         valkey_client,
         client_id=pending['client_id'],
@@ -651,6 +660,7 @@ async def _issue_code_redirect(
         code_challenge=pending['code_challenge'],
         principal_id=pending['principal_id'],
         scope=pending['scope'],
+        org_slug=org_slug,
     )
     LOGGER.info(
         'Issued authorization code for client %s to %s',
@@ -686,6 +696,9 @@ border-radius:6px;background:rgba(245,158,11,.08)}
 button{font:inherit;padding:6px 14px;border-radius:6px;cursor:pointer;
 border:0.5px solid var(--border);background:transparent;color:var(--fg)}
 button.approve{background:#f59e0b;border-color:#d97706;color:#1a1a1a}
+select{font:inherit;width:100%;margin:4px 0 0;padding:6px;
+border-radius:6px;border:0.5px solid var(--border);background:var(--card);
+color:var(--fg)}
 </style></head><body><main>
 <h1>Authorize $client_name?</h1>
 <div class="label">Sign-in result goes to</div>
@@ -694,9 +707,10 @@ button.approve{background:#f59e0b;border-color:#d97706;color:#1a1a1a}
 itself, so Imbi cannot confirm its name. Approve only if you started this
 sign-in and you trust $redirect_host.</p>
 <p>If you approve, this application can use Imbi as
-<strong>$principal</strong>, with all of your access.</p>
+<strong>$principal</strong>, with all of your access$org_scope.</p>
 <form method="post" action="authorize">
 <input type="hidden" name="consent_token" value="$consent_token">
+$org_field
 <div class="actions">
 <button type="submit" name="decision" value="deny">Deny</button>
 <button type="submit" name="decision" value="approve"
@@ -719,12 +733,58 @@ _CONSENT_PAGE_HEADERS = {
 }
 
 
+def _org_field(orgs: list[tuple[str, str]]) -> tuple[str, str]:
+    """The consent page's organization text and form field: a picker
+    for a user in more than one organization."""
+    if not orgs:
+        return '', ''
+    if len(orgs) == 1:
+        slug, name = orgs[0]
+        return (
+            f' in the <strong>{html.escape(name)}</strong> organization',
+            '<input type="hidden" name="org_slug" '
+            f'value="{html.escape(slug)}">',
+        )
+    options = ''.join(
+        f'<option value="{html.escape(slug)}">{html.escape(name)}</option>'
+        for slug, name in orgs
+    )
+    return (
+        ', in the organization that you pick',
+        '<label class="label" for="org_slug">Organization</label>'
+        f'<select id="org_slug" name="org_slug">{options}</select>',
+    )
+
+
+_USER_ORGS_QUERY: typing.LiteralString = """
+MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(o:Organization)
+RETURN o.slug AS slug, o.name AS name
+"""
+
+
+async def _user_orgs(db: graph.Graph, email: str) -> list[tuple[str, str]]:
+    """The ``(slug, name)`` of each organization of the user, by name."""
+    rows = await db.execute(
+        _USER_ORGS_QUERY, {'email': email}, ['slug', 'name']
+    )
+    orgs = {
+        str(graph.parse_agtype(r['slug'])): str(
+            graph.parse_agtype(r['name']) or graph.parse_agtype(r['slug'])
+        )
+        for r in rows
+    }
+    return sorted(orgs.items(), key=lambda item: item[1].lower())
+
+
 def _consent_page(
     client: models.OAuthClient,
     pending: authorization_codes.ConsentPayload,
     consent_token: str,
+    orgs: list[tuple[str, str]],
 ) -> fastapi.responses.HTMLResponse:
-    """Render the page that asks the user to approve *client*."""
+    """Render the page that asks the user to approve *client* and pick
+    the organization that the token works in."""
+    org_scope, org_field = _org_field(orgs)
     body = _CONSENT_PAGE.substitute(
         client_name=html.escape(client.client_name or 'an unnamed client'),
         redirect_host=html.escape(
@@ -732,6 +792,8 @@ def _consent_page(
         ),
         principal=html.escape(pending['principal_id']),
         consent_token=html.escape(consent_token),
+        org_scope=org_scope,
+        org_field=org_field,
     )
     return fastapi.responses.HTMLResponse(body, headers=_CONSENT_PAGE_HEADERS)
 
@@ -809,21 +871,33 @@ async def authorize(
         'scope': scope,
         'state': state,
     }
-    if await authorization_codes.has_consent(valkey_client, pending):
-        return await _issue_code_redirect(valkey_client, pending)
+    orgs = await _user_orgs(db, principal)
+    remembered = await authorization_codes.consented_org(
+        valkey_client, pending
+    )
+    # A remembered approval applies while the user is still in its
+    # organization (or, with none, still in no organization).
+    if remembered is not None and (
+        remembered in dict(orgs) or (remembered == '' and not orgs)
+    ):
+        return await _issue_code_redirect(
+            valkey_client, pending, remembered or None
+        )
     consent_token = await authorization_codes.issue_consent_token(
         valkey_client, pending
     )
-    return _consent_page(client, pending, consent_token)
+    return _consent_page(client, pending, consent_token, orgs)
 
 
 @auth_router.post('/authorize')
 @rate_limit.limiter.limit('20/minute')  # type: ignore[untyped-decorator]
 async def authorize_consent(
     request: fastapi.Request,
+    db: graph.Pool,
     valkey_client: OptionalValkeyClient,
     consent_token: typing.Annotated[str, fastapi.Form()] = '',
     decision: typing.Annotated[str, fastapi.Form()] = '',
+    org_slug: typing.Annotated[str, fastapi.Form()] = '',
 ) -> fastapi.responses.RedirectResponse:
     """Apply the user's Approve or Deny answer from the consent page.
 
@@ -859,8 +933,16 @@ async def authorize_consent(
             {'error': 'access_denied'},
             pending['state'],
         )
-    await authorization_codes.remember_consent(valkey_client, pending)
-    return await _issue_code_redirect(valkey_client, pending)
+    orgs = dict(await _user_orgs(db, principal))
+    if (orgs or org_slug) and org_slug not in orgs:
+        # The user must pick one of their own organizations.
+        raise fastapi.HTTPException(
+            status_code=400, detail='Invalid or expired consent request'
+        )
+    await authorization_codes.remember_consent(
+        valkey_client, pending, org_slug or None
+    )
+    return await _issue_code_redirect(valkey_client, pending, org_slug or None)
 
 
 def _reject_registration(
@@ -1338,6 +1420,18 @@ async def _rotate_refresh_token(
             )
         principal_type = 'user'
         principal_id = user.email
+        # A token that works in one organization stays so (ADR 0035),
+        # while the user is still a member of it.
+        if payload.get('org_slug'):
+            org_slug = str(payload['org_slug'])
+            if org_slug not in dict(await _user_orgs(db, user.email)):
+                raise fastapi.HTTPException(
+                    status_code=401,
+                    detail='User left the organization of the token',
+                )
+            extra_claims = {'org_slug': org_slug}
+            if payload.get('auth_method'):
+                extra_claims['auth_method'] = payload['auth_method']
 
     # Mint rotated access+refresh pair, inheriting the parent's
     # family_id so a future reuse of any token in this chain can be
