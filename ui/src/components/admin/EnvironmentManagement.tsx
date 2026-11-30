@@ -89,9 +89,9 @@ export function EnvironmentManagement() {
     }
   }
 
-  const handleSave = (formOrgSlug: string, envData: EnvironmentCreate) => {
-    if (viewMode === 'create') {
-      createMutation.mutate({ env: envData, orgSlug: formOrgSlug })
+  const handleSave = (envData: EnvironmentCreate) => {
+    if (viewMode === 'create' && orgSlug) {
+      createMutation.mutate({ env: envData, orgSlug })
     } else if (selectedEnvSlug && selectedEnvironment) {
       const operations = buildDiffPatch(
         selectedEnvironment as unknown as Record<string, unknown>,
@@ -104,7 +104,7 @@ export function EnvironmentManagement() {
       }
       updateMutation.mutate({
         operations,
-        orgSlug: selectedEnvironment.organization.slug || formOrgSlug,
+        orgSlug: selectedEnvironment.organization.slug,
         slug: selectedEnvSlug,
       })
     }

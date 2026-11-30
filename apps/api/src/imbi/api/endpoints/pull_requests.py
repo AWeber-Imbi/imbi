@@ -581,17 +581,22 @@ def terminal_environment_slugs(
     return slugs
 
 
-async def _fetch_terminal_environments(db: graph.Pool) -> dict[str, str]:
-    """Resolve the terminal environments from the graph, slug to name."""
+async def _fetch_terminal_environments(
+    db: graph.Pool, org_slug: str
+) -> dict[str, str]:
+    """Resolve the terminal environments of the organization, slug to
+    name."""
     query: typing.LiteralString = """
-    MATCH (e:Environment)
+    MATCH (e:Environment)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     RETURN e.slug AS slug,
            coalesce(e.sort_order, 0) AS sort_order,
            coalesce(e.terminal, false) AS terminal,
            e.name AS name
     """
     records = await db.execute(
-        query, {}, ['slug', 'sort_order', 'terminal', 'name']
+        query,
+        {'org_slug': org_slug},
+        ['slug', 'sort_order', 'terminal', 'name'],
     )
     envs = [
         {key: graph.parse_agtype(record[key]) for key in record}
@@ -777,7 +782,8 @@ async def list_pending_deploy_pull_requests(
             github_identity_missing=True,
         )
     projects, envs = await asyncio.gather(
-        _fetch_org_projects(db, org_slug), _fetch_terminal_environments(db)
+        _fetch_org_projects(db, org_slug),
+        _fetch_terminal_environments(db, org_slug),
     )
     slugs = list(envs)
     data, total = await _list_pending_deploy(

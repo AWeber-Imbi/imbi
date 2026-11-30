@@ -145,6 +145,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     environments_router,
     prefix='/{org_slug}/environments',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     link_definitions_router,

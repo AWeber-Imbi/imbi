@@ -18,15 +18,7 @@ import { IconUpload } from '@/components/ui/icon-upload'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
-import { useOrganization } from '@/contexts/OrganizationContext'
 import { useIconWithCleanup } from '@/hooks/useIconWithCleanup'
 import { ENVIRONMENT_BASE_FIELDS_SET } from '@/lib/constants'
 import { extractDynamicFields, slugify } from '@/lib/utils'
@@ -37,7 +29,7 @@ interface EnvironmentFormProps {
   error?: unknown
   isLoading?: boolean
   onCancel: () => void
-  onSave: (orgSlug: string, env: EnvironmentCreate) => void
+  onSave: (env: EnvironmentCreate) => void
 }
 
 export function EnvironmentForm({
@@ -48,7 +40,6 @@ export function EnvironmentForm({
   onSave,
 }: EnvironmentFormProps) {
   const isEditing = !!environment
-  const { organizations, selectedOrganization } = useOrganization()
 
   const [name, setName] = useState(environment?.name || '')
   const [slug, setSlug] = useState(environment?.slug || '')
@@ -68,9 +59,6 @@ export function EnvironmentForm({
   const [icon, setIcon] = useState(environment?.icon || '')
   const handleIconChange = useIconWithCleanup(icon, setIcon)
   const [labelColor, setLabelColor] = useState(environment?.label_color ?? '')
-  const [orgSlug, setOrgSlug] = useState(
-    environment?.organization.slug || selectedOrganization?.slug || '',
-  )
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [dynamicFormData, setDynamicFormData] = useState<
     Record<string, unknown>
@@ -94,7 +82,6 @@ export function EnvironmentForm({
       newErrors.slug =
         'Slug must be lowercase and can only contain letters, numbers, hyphens, and underscores'
     }
-    if (!orgSlug) newErrors.organization = 'Organization is required'
 
     if (envSchema) {
       const dynamicErrors = validateDynamicFields(envSchema, dynamicFormData)
@@ -108,7 +95,7 @@ export function EnvironmentForm({
   const handleSave = () => {
     if (!validate()) return
 
-    onSave(orgSlug, {
+    onSave({
       allow_autonomous: allowAutonomous,
       can_deploy: canDeploy,
       can_promote: canPromote,
@@ -174,40 +161,6 @@ export function EnvironmentForm({
       <form className="space-y-6" onSubmit={handleSubmit}>
         <Card>
           <CardContent className="space-y-4 pt-6">
-            <div>
-              <Label
-                className="text-secondary mb-1.5 block text-sm"
-                htmlFor="environment-org"
-              >
-                Organization <RequiredAsterisk />
-              </Label>
-              <Select
-                disabled={isEditing || isLoading || organizations.length <= 1}
-                onValueChange={setOrgSlug}
-                value={orgSlug}
-              >
-                <SelectTrigger
-                  className={errors.organization ? 'border-red-500' : ''}
-                  id="environment-org"
-                >
-                  <SelectValue placeholder="Select organization..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {organizations.map((org) => (
-                    <SelectItem key={org.slug} value={org.slug}>
-                      {org.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {errors.organization && (
-                <div className="text-danger mt-1 flex items-center gap-1 text-xs">
-                  <AlertCircle className="size-3" />
-                  {errors.organization}
-                </div>
-              )}
-            </div>
-
             <div
               className={`grid grid-cols-1 gap-4 ${!isEditing ? 'md:grid-cols-2' : ''}`}
             >

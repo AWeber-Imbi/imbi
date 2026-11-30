@@ -74,6 +74,34 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. **Before you deploy**, make sure that no organization has two
+   environments with the same slug. imbi-api now builds a unique
+   `(org_id, slug)` index on `Environment` at startup, and startup stops
+   with `Cannot create unique index environment_org_id_slug_unique_idx`
+   when duplicates exist. To find them, run this in the database:
+
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment)-[:BELONGS_TO]->(o:Organization)
+      WITH o.slug AS org, e.slug AS slug, count(e) AS n
+      WHERE n > 1 RETURN org, slug, n
+    $$) AS (org agtype, slug agtype, n agtype);
+    ```
+
+   For each duplicate, change the slug of all but one environment in
+   **Admin > &lt;Org&gt; Admin > Environments**, or delete the extra
+   environments.
+2. The environment routes (`/organizations/{org_slug}/environments`)
+   and the plugin environment edge list
+   (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
+   member of the organization (`403 organization_forbidden`). On the
+   environment routes, the caller's permissions are those of their role
+   in that organization only. Give an integration or a script that
+   uses these routes a membership in the organization.
+
 ## 2.66.0
 
 1. **Before you upgrade from a release older than 2.65.0**, upgrade to
