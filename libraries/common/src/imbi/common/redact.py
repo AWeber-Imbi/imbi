@@ -1,0 +1,61 @@
+"""Redaction of credential-shaped text before it is stored.
+
+Defense in depth: a pattern list cannot know every secret format.
+It catches the common ones before a response body or a log line
+goes into a table that more people can read than the server log.
+"""
+
+import re
+
+_REDACTED = '[redacted]'
+
+#: Patterns for material that must never be persisted, each with the
+#: replacement that keeps enough context to read a log without the secret.
+#: Ordered most specific first so a bearer header is redacted whole rather
+#: than leaving the scheme behind.
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r'(?i)\b(bearer|basic)\s+[\w\-.~+/=]+'),
+        rf'\1 {_REDACTED}',
+    ),
+    (re.compile(r'\bik_[A-Za-z0-9]{8,}'), _REDACTED),
+    (re.compile(r'\beyJ[\w-]+\.[\w-]+\.[\w-]+'), _REDACTED),
+    (
+        re.compile(
+            r'\b(?:gh[pousr]_[A-Za-z0-9]{36,255}'
+            r'|github_pat_[A-Za-z0-9_]{22,255})'
+        ),
+        _REDACTED,
+    ),
+    # A URL can carry a credential in its query string or its userinfo,
+    # and a log line that names a failed request often holds the URL.
+    (
+        re.compile(
+            r'(?i)([?&][\w-]*(?:password|secret|token|api_key)[\w-]*=)'
+            r'[^&\s]+'
+        ),
+        rf'\1{_REDACTED}',
+    ),
+    (re.compile(r'(://[^/\s:@]+:)[^@\s/]+@'), rf'\1{_REDACTED}@'),
+    # The keyword may sit anywhere in the key rather than be the whole of it:
+    # `access_token` and `refresh_token` are every bit as sensitive as
+    # `token`, and requiring an exact match let them through into
+    # `response_excerpt`. `client_secret` needs no separate alternative now
+    # that `secret` matches as a substring. Deliberately over-broad —
+    # redacting a `token_type` costs a log reader nothing, while missing an
+    # access token costs a credential.
+    (
+        re.compile(
+            r'(?i)"([\w-]*(?:password|secret|token|api_key)[\w-]*)"'
+            r'\s*:\s*"[^"]*"'
+        ),
+        rf'"\1": "{_REDACTED}"',
+    ),
+)
+
+
+def scrub(text: str) -> str:
+    """Return `text` with anything credential-shaped redacted."""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text

@@ -41,7 +41,7 @@ from collections import abc
 import orjson
 import pydantic
 
-from imbi.common import iggy, models
+from imbi.common import iggy, models, redact
 
 LOGGER = logging.getLogger(__name__)
 
@@ -213,14 +213,16 @@ class ItemLog:
         """Buffer one log record as an activity row.
 
         The level is the disposition and the logger name is the action,
-        so the rows read like the server log. Only the exception's type
-        and message go in, not the traceback. Shares the
+        so the rows read like the server log. More people can read this
+        table than the server log, so the message is scrubbed of
+        credential-shaped text, and an exception adds only its type: its
+        text can hold a URL or a response body, which is why the worker
+        records "See server logs" for an unexpected failure. Shares the
         :data:`MAX_ITEM_ROWS` cap with :meth:`record`.
         """
-        message = record.getMessage()
+        message = redact.scrub(record.getMessage())
         if record.exc_info and record.exc_info[1] is not None:
-            exc = record.exc_info[1]
-            message = f'{message}\n{type(exc).__name__}: {exc}'
+            message = f'{message} ({type(record.exc_info[1]).__name__})'
         level = typing.cast('LogLevel', record.levelname.lower())
         self.record(level, record.name, message)
 

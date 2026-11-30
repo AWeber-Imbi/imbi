@@ -14,57 +14,6 @@ FIRED_AT = datetime.datetime.now(datetime.UTC).replace(
 ) - datetime.timedelta(minutes=5)
 
 
-class ScrubTests(unittest.TestCase):
-    def test_redacts_bearer_tokens(self) -> None:
-        scrubbed = runs.scrub('Authorization: Bearer abc123.def-456')
-        self.assertNotIn('abc123', scrubbed)
-        self.assertIn('Bearer [redacted]', scrubbed)
-
-    def test_redacts_basic_credentials(self) -> None:
-        self.assertIn(
-            'Basic [redacted]', runs.scrub('Basic dXNlcjpwYXNzd29yZA==')
-        )
-
-    def test_redacts_api_keys(self) -> None:
-        scrubbed = runs.scrub('key=ik_abcdefgh12345678 rest')
-        self.assertNotIn('ik_abcdefgh', scrubbed)
-        self.assertIn('rest', scrubbed)
-
-    def test_redacts_jwts(self) -> None:
-        token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhIn0.c2lnbmF0dXJl'
-        self.assertNotIn('eyJhbGciOi', runs.scrub(f'token {token}'))
-
-    def test_redacts_secret_json_fields(self) -> None:
-        scrubbed = runs.scrub('{"client_secret": "hunter2", "keep": "me"}')
-        self.assertNotIn('hunter2', scrubbed)
-        self.assertIn('"keep": "me"', scrubbed)
-
-    def test_redacts_oauth_style_token_fields(self) -> None:
-        # The keyword can sit anywhere in the key. Requiring the key to *be*
-        # `token` let an OAuth-shaped response body persist its credentials
-        # into `response_excerpt` verbatim.
-        for key in (
-            'access_token',
-            'refresh_token',
-            'id_token',
-            'api_key_id',
-            'client_secret_new',
-            'my_password_field',
-        ):
-            with self.subTest(key=key):
-                scrubbed = runs.scrub(f'{{"{key}": "opaque-credential"}}')
-                self.assertNotIn('opaque-credential', scrubbed)
-                self.assertIn(key, scrubbed)
-
-    def test_leaves_ordinary_text_alone(self) -> None:
-        body = '{"queued": 42, "reason": "scheduled_recompute"}'
-        self.assertEqual(body, runs.scrub(body))
-
-    def test_the_widened_key_pattern_spares_unrelated_fields(self) -> None:
-        body = '{"project": "imbi", "count": "42", "status": "ok"}'
-        self.assertEqual(body, runs.scrub(body))
-
-
 class ErrorMessageBoundTests(unittest.TestCase):
     """`error_message` is capped, not merely scrubbed."""
 

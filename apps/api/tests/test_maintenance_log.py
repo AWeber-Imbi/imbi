@@ -262,10 +262,16 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [
                 ('info', 'imbi.api.x', 'synced 3 records'),
-                ('error', 'imbi.api.x', 'merge failed\nValueError: bad tag'),
+                ('error', 'imbi.api.x', 'merge failed (ValueError)'),
             ],
             [(r.disposition, r.action, r.message) for r in item.rows],
         )
+
+    async def test_scrubs_credentials_from_the_message(self) -> None:
+        item = _item_log()
+        with log.capturing(item):
+            self._emit(msg='GET %s failed', args=('https://x.test/?token=s3',))
+        self.assertNotIn('s3', item.rows[0].message)
 
     async def test_ignores_its_own_module(self) -> None:
         item = _item_log()
