@@ -364,8 +364,16 @@ async def run_task(
     A disabled task still runs on demand: disabling stops the schedule, and
     an operator firing one by hand is usually testing whether it is safe to
     re-enable.
+
+    Raises:
+        409: The scheduler is paused (ADR 0034).
+
     """
     task = await dependencies.load_for_management(tasks, slug, auth)
+    if await tasks.paused():
+        raise fastapi.HTTPException(
+            status_code=409, detail='The scheduler is paused'
+        )
     # Whoever fires the task answers for this run only (ADR 0020). Nothing
     # is stored, so every scheduled run keeps the accountable person.
     return await engine.run_now(task, accountable=auth.principal_name)

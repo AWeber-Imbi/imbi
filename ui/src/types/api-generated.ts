@@ -1867,6 +1867,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/maintenance/pauses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Service Pauses
+         * @description The pause state and work in progress of each service.
+         */
+        get: operations["list_service_pauses_api_maintenance_pauses_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/maintenance/pauses/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pause Service
+         * @description Pause a service: it claims no new work and finishes its work.
+         */
+        put: operations["pause_service_api_maintenance_pauses__service__put"];
+        post?: never;
+        /**
+         * Resume Service
+         * @description Resume a paused service.
+         */
+        delete: operations["resume_service_api_maintenance_pauses__service__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp-servers/{id}/credentials": {
         parameters: {
             query?: never;
@@ -18892,6 +18936,11 @@ export interface components {
             /** From */
             from?: string | null;
         };
+        /** PauseRequest */
+        PauseRequest: {
+            /** Reason */
+            reason?: string | null;
+        };
         /**
          * PendingDeployPullRequest
          * @description A merged pull request not yet deployed to a terminal environment.
@@ -22987,6 +23036,24 @@ export interface components {
              * @default []
              */
             organizations: components["schemas"]["OrgMembership"][];
+        };
+        /** ServicePause */
+        ServicePause: {
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "workflows" | "scheduler" | "harness";
+            /** Paused */
+            paused: boolean;
+            /** Paused At */
+            paused_at?: string | null;
+            /** Paused By */
+            paused_by?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** In Flight */
+            in_flight: number | null;
         };
         /**
          * ServiceStatus
@@ -28210,6 +28277,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaintenanceLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_service_pauses_api_maintenance_pauses_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicePause"][];
+                };
+            };
+        };
+    };
+    pause_service_api_maintenance_pauses__service__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "workflows" | "scheduler" | "harness";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicePause"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_service_api_maintenance_pauses__service__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "workflows" | "scheduler" | "harness";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicePause"][];
                 };
             };
             /** @description Validation Error */

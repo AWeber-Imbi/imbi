@@ -8,7 +8,7 @@ import logging
 import pathlib
 import typing
 
-from imbi.common import relational
+from imbi.common import pauses, relational
 from imbi.scheduler import settings
 
 LOGGER = logging.getLogger(__name__)
@@ -31,4 +31,5 @@ async def initialize() -> None:
     await relational.initialize(
         schema, load_schemata(), f'imbi.scheduler.initialize.{schema}'
     )
+    await pauses.initialize()
     LOGGER.info('Scheduler schema %r initialized', schema)

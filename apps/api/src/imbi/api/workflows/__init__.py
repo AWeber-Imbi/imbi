@@ -32,7 +32,7 @@ from imbi.api.workflows.store import (
     WorkflowStore,
     agent_ids,
 )
-from imbi.common import graph, lifespan, relational
+from imbi.common import graph, lifespan, pauses, relational
 from imbi.common.workflows import runtime
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
@@ -54,6 +54,8 @@ async def initialize() -> None:
             f'imbi.api.initialize.{schema}',
         )
     await relational.initialize_deleted_organizations()
+    # imbi-workflows reads the pause in its claim query.
+    await pauses.initialize()
 
 
 def _graph() -> graph.Graph | None:

@@ -276,6 +276,7 @@ unset.
 | `IMBI_ASSISTANT_API_TOKEN` | str | none | The same as `IMBI_GATEWAY_API_TOKEN`, for the `imbi-assistant` service account. |
 | `IMBI_SLACKBOT_API_TOKEN` | str | none | The same as `IMBI_GATEWAY_API_TOKEN`, for the `imbi-slackbot` service account. |
 | `IMBI_AI_CATALOG_OWNER_ORG` | str | none | The slug of the organization whose copy of each AI provider keeps the stored key when `ai-catalog-org-copy` runs. Needed with more than one organization. |
+| `IMBI_SCHEDULER_SCHEMA` | str | `scheduler` | Postgres schema of the task tables |
 | `IMBI_PLUGIN_CACHE_TTL` | int | `60` | Seconds that Valkey keeps the configuration key list of a project |
 | `IMBI_PLUGIN_TIMEOUT_SECONDS` | int | `10` | Timeout of one plugin call in seconds |
 | `IMBI_PLUGINS_INDEX_URL` | str | `https://pypi.org/simple` | Package index for plugin installs |

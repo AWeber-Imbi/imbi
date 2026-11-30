@@ -11,6 +11,8 @@ import { useMaintenanceOperations } from '@/hooks/useMaintenanceOperations'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
 
+import { ServicePauses } from './ServicePauses'
+
 // The Maintenance page's Operations tab: renders whatever operations the
 // backend registry returns — no slugs are hardcoded here, so new
 // operations appear without UI changes.
@@ -31,6 +33,7 @@ export function MaintenanceOperations() {
 
   return (
     <div className="space-y-6">
+      <ServicePauses />
       <p className="text-secondary text-sm">
         Global background operations — each run applies to every project or
         document it covers, across all organizations.

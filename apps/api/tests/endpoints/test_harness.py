@@ -6,12 +6,15 @@ a task of another test.
 """
 
 import asyncio
+import contextlib
 import json
 import typing
 import uuid
+from collections import abc
 from unittest import mock
 
 import httpx
+import psycopg
 
 from apps.api.tests.endpoints import test_agent_task_harness
 from apps.api.tests.endpoints.test_agent_task_log import ClickHouseTestCase
@@ -21,12 +24,32 @@ from imbi.api.auth import permissions
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.endpoints import ticket_harness
 from imbi.api.harness import metrics as harness_metrics
+from imbi.api.harness import store as harness_store
 from imbi.api.harness import sweeper
 from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import store as task_store
+from imbi.common import pauses, settings
 from imbi.common.llm import drivers
 
 new_id = test_agent_task_harness.new_id
+
+
+@contextlib.asynccontextmanager
+async def paused_harness() -> abc.AsyncIterator[None]:
+    """Pause the harness under a name of its own (ADR 0034), so that
+    the runners of other tests claim on."""
+    service = f'harness-{uuid.uuid4().hex[:8]}'
+    async with await psycopg.AsyncConnection.connect(
+        str(settings.Postgres().url), autocommit=True
+    ) as conn:
+        await pauses.pause(conn, service, 'ops', None)
+        try:
+            with mock.patch.object(
+                harness_store.HarnessStore, 'pause_service', service
+            ):
+                yield
+        finally:
+            await pauses.resume(conn, service)
 
 
 class RunnerTestCase(test_agent_task_harness.HarnessTestCase):
@@ -333,6 +356,16 @@ class ClaimTests(RunnerTestCase):
         # A busy runner cannot claim a second chain.
         response = await self.runner_post(runners[0], 'claim')
         self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_a_paused_harness_claims_nothing(self) -> None:
+        self.act_as_user()
+        response = await self.create_task()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.act_as(self.account)
+        runner = await self.register()
+        async with paused_harness():
+            self.assertIsNone(await self.claim(runner))
+        self.assertIsNotNone(await self.claim(runner))
 
     async def test_claims_higher_priority_first(self) -> None:
         # T-1 (normal) is the oldest; T-2 is low, T-3 is urgent.
@@ -990,6 +1023,15 @@ class QueueTests(RunnerTestCase):
         return await self.client.get(
             f'/harness/pools/{pool or self.pool_name}/queue',
             auth=auth or await self.credential(),
+        )
+
+    async def test_a_paused_harness_queues_nothing(self) -> None:
+        auth = await self.credential()
+        async with paused_harness():
+            response = await self.queued(auth=auth)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(), {'pool': self.pool_name, 'queued': 0}
         )
 
     async def test_counts_the_claimable_tasks(self) -> None:

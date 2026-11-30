@@ -15,6 +15,7 @@ import psycopg
 from psycopg import rows, sql
 
 from apps.scheduler.tests import helpers
+from imbi.common import pauses
 from imbi.scheduler import models, store, system_tasks, triggers
 from imbi.scheduler.store import initializer
 from imbi.scheduler.store import tasks as tasks_repo
@@ -462,6 +463,24 @@ class ClaimTests(StoreTestCase):
             helpers.build_task(next_run_at=utc(2026, 7, 29, 6))
         )
         self.assertEqual([], await self.tasks.claim_due(utc(2026, 7, 28, 6)))
+
+    async def test_a_paused_scheduler_claims_nothing(self) -> None:
+        await self.tasks.create(
+            helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
+        )
+        # A pause of its own, so that the schedulers of other tests run on.
+        self.tasks.pause_service = f'scheduler-{uuid.uuid4().hex[:8]}'
+        async with self.pool.connection() as conn:
+            await pauses.pause(conn, self.tasks.pause_service, 'ops', None)
+        self.assertTrue(await self.tasks.paused())
+        self.assertIsNone(await self.tasks.next_due_at())
+        self.assertEqual([], await self.tasks.claim_due(utc(2026, 7, 28, 7)))
+        async with self.pool.connection() as conn:
+            await pauses.resume(conn, self.tasks.pause_service)
+        self.assertFalse(await self.tasks.paused())
+        self.assertEqual(
+            1, len(await self.tasks.claim_due(utc(2026, 7, 28, 7)))
+        )
 
     async def test_skips_disabled_tasks(self) -> None:
         await self.tasks.create(

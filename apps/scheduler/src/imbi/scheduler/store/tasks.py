@@ -18,6 +18,7 @@ import psycopg_pool
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
+from imbi.common import pauses
 from imbi.scheduler import identity, models, settings
 
 LOGGER = logging.getLogger(__name__)
@@ -88,6 +89,8 @@ class Tasks:
         schema: str | None = None,
     ) -> None:
         self._pool = pool
+        #: The pause row of the scheduler (ADR 0034); tests set their own.
+        self.pause_service = 'scheduler'
         # Deliberately not `get_settings()`: this reads `schema_name`, and the
         # store tests relocate the schema per case by setting
         # IMBI_SCHEDULER_SCHEMA, which a cached instance would not see. Built
@@ -303,15 +306,21 @@ class Tasks:
         Claiming and advancing happen in one transaction, so the returned
         tasks are this process's alone and no other replica will fire the
         same due timestamp. Execution happens after the transaction commits;
-        a slow target must never hold a row lock.
+        a slow target must never hold a row lock. A paused scheduler
+        (ADR 0034) claims nothing.
         """
         statement = sql.SQL(
             'SELECT {columns} FROM {table}'
             ' WHERE enabled AND next_run_at IS NOT NULL AND next_run_at <= %s'
+            ' AND NOT {paused}'
             ' ORDER BY next_run_at'
             ' LIMIT %s'
             ' FOR UPDATE SKIP LOCKED'
-        ).format(columns=self._columns(), table=self._table)
+        ).format(
+            columns=self._columns(),
+            table=self._table,
+            paused=pauses.paused_sql(self.pause_service),
+        )
         async with (
             self._pool.connection() as conn,
             conn.transaction(),
@@ -566,11 +575,23 @@ class Tasks:
         ):
             await cursor.execute(statement, (task_id,))
 
+    async def paused(self) -> bool:
+        """Return ``True`` while the scheduler is paused (ADR 0034)."""
+        async with self._pool.connection() as conn:
+            return await pauses.paused(conn, self.pause_service)
+
     async def next_due_at(self) -> datetime.datetime | None:
-        """Return when the soonest enabled task is due, if any."""
+        """Return when the soonest enabled task is due, if any.
+
+        ``None`` while the scheduler is paused, so the loop does not wake
+        for tasks that it cannot claim.
+        """
         statement = sql.SQL(
-            'SELECT MIN(next_run_at) AS due FROM {table} WHERE enabled'
-        ).format(table=self._table)
+            'SELECT MIN(next_run_at) AS due FROM {table}'
+            ' WHERE enabled AND NOT {paused}'
+        ).format(
+            table=self._table, paused=pauses.paused_sql(self.pause_service)
+        )
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,

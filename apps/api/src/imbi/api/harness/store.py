@@ -24,6 +24,7 @@ from psycopg.types import json as pg_json
 from imbi.api.harness import egress, tokens
 from imbi.api.tickets import log
 from imbi.api.tickets import store as task_store
+from imbi.common import pauses
 
 type Pool = psycopg_pool.AsyncConnectionPool[
     psycopg.AsyncConnection[typing.Any]
@@ -81,6 +82,7 @@ _BUSY: typing.LiteralString = """
 #: a chain that is back in the queue (``queued``) is claimable too. A
 #: root is a task that is its own chain, not a task of an origin kind,
 #: so a reopened child, which starts a new chain, is a root (ADR 0028).
+#: Nothing is claimable while ``%(pause)s`` is paused (ADR 0034).
 _CLAIMABLE: typing.LiteralString = ''.join(
     (
         """
@@ -94,6 +96,9 @@ _CLAIMABLE: typing.LiteralString = ''.join(
         OR t.organization_id = ANY(%(orgs)s))
    AND ((c.root_ticket_id IS NULL AND COALESCE(t.chain_id, t.id) = t.id)
         OR c.state = 'queued')
+   AND NOT """,
+        pauses.PAUSED,
+        """
    AND NOT EXISTS (
        SELECT 1 FROM jsonb_each_text(%(limits)s) AS l(agent_id, max)
         WHERE l.agent_id = t.agent_id
@@ -181,7 +186,7 @@ def pool_runs(pool: Row, required: list[str]) -> bool:
 
 
 def _claim_params(
-    pool: Row, agents: dict[str, list[str]], limits: dict[str, int]
+    pool: Row, agents: dict[str, list[str]], limits: dict[str, int], pause: str
 ) -> Row:
     """The parameters of the claim and the queue count for ``pool``,
     built in one place so that the two cannot disagree."""
@@ -194,6 +199,7 @@ def _claim_params(
         'orgs': pool['organization_ids'],
         'limits': pg_json.Jsonb(limits),
         'pinned': list(PINNED),
+        'pause': pause,
     }
 
 
@@ -227,6 +233,9 @@ _EGRESS_LOCK = 'harness.egress'
 
 class HarnessStore:
     """Repository over the ``harness`` schema."""
+
+    #: The pause row of the harness (ADR 0034); tests set their own.
+    pause_service = 'harness'
 
     def __init__(self, pool: Pool) -> None:
         self._pool = pool
@@ -347,10 +356,13 @@ class HarnessStore:
 
         The same rules as :meth:`claim`, less the claim lock: the labels
         and organizations of the pool, and for each agent with a
-        ``max_concurrent_tasks``, no more than its free places.
+        ``max_concurrent_tasks``, no more than its free places. ``0``
+        while the harness is paused (ADR 0034), so KEDA starts no
+        runners.
         """
         rows = await self._fetch_all(
-            _QUEUED_QUERY, _claim_params(pool, agents, limits)
+            _QUEUED_QUERY,
+            _claim_params(pool, agents, limits, self.pause_service),
         )
         return sum(
             min(row['queued'], limits[row['agent_id']] - row['busy'])
@@ -461,7 +473,8 @@ class HarnessStore:
         The labels and the organization allowlist come from the pool of
         the runner as it is now, in this transaction, so a change to the
         pool applies to runners that registered before it. Return the
-        task and the chain, or ``None`` when no task waits.
+        task and the chain, or ``None`` when no task waits or the
+        harness is paused (ADR 0034).
 
         Raises:
             RunnerBusy: The runner is not idle.
@@ -473,7 +486,9 @@ class HarnessStore:
                 'SELECT pg_advisory_xact_lock(hashtext(%s))', (_CLAIM_LOCK,)
             )
             task = await _fetch_one(
-                conn, _CLAIM_QUERY, _claim_params(pool, agents, limits)
+                conn,
+                _CLAIM_QUERY,
+                _claim_params(pool, agents, limits, self.pause_service),
             )
             if task is None:
                 return None

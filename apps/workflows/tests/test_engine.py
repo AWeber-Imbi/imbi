@@ -27,7 +27,7 @@ from imbi.api import harness, model_calls, models, tickets, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import workflow_runs
 from imbi.api.workflows import sweeper
-from imbi.common import graph, iggy, sentry
+from imbi.common import graph, iggy, pauses, sentry
 from imbi.common.auth import encryption
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.workflows import graph as wf
@@ -1081,6 +1081,32 @@ class StoreTestCase(EngineTestCase):
                 (run_id,),
             )
             self.assertEqual(await cur.fetchone(), (before[0], 'b'))
+
+    async def test_a_paused_engine_continues_only_started_runs(self) -> None:
+        workflow_id = await self._workflow([_node('start', 'manual')], [])
+        queued = await self._start(workflow_id)
+        running = await self._start(workflow_id)
+        # A pause of its own, so that the engines of other tests run on.
+        service = f'workflows-{self.org}'
+        self.engine.store.pause_service = service
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.runs SET status = 'running'"
+                ' WHERE id = %s',
+                (running,),
+            )
+            await pauses.pause(conn, service, self.email, None)
+        ttl = datetime.timedelta(seconds=60)
+        run = await self.engine.store.claim(ttl)
+        assert run is not None
+        self.assertEqual(run['id'], running)
+        self.assertIsNone(await self.engine.store.claim(ttl))
+        self.assertIsNone(await self.engine.store.next_due())
+        async with self.pool.connection() as conn:
+            await pauses.resume(conn, service)
+        run = await self.engine.store.claim(ttl)
+        assert run is not None
+        self.assertEqual(run['id'], queued)
 
     async def test_start_waits_for_a_reopened_run_of_the_key(self) -> None:
         nodes = [_node('start', 'manual')]
