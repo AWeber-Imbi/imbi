@@ -168,6 +168,9 @@ Per-project checks that a project is set up correctly in Imbi and in its integra
 **Finding**:
 One result of a Doctor check, rated Pass, Warn or Fail.
 
+**Remediation**:
+A plugin's offer to fix a finding, and running that fix. A finding with a remediation is fixable.
+
 **Operations Log**:
 The human-readable record of operational changes to projects, such as deployments, restarts and migrations.
 
