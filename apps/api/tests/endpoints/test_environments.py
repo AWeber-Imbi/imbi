@@ -49,6 +49,7 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )
@@ -56,9 +57,6 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
         self.test_app.dependency_overrides[graph._inject_graph] = (
             lambda: self.mock_db
-        )
-        self.test_app.dependency_overrides[org_auth.member_org_id] = (
-            lambda: 'org-1'
         )
 
         self.client = testclient.TestClient(self.test_app)
