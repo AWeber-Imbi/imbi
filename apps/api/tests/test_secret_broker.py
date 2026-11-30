@@ -1024,6 +1024,39 @@ class MaterializeTestCase(secret_support.SecretCase):
             [e.type for e in await self.audit_events()],
         )
 
+    async def test_release_after_the_ticket_went_to_another_agent(
+        self,
+    ) -> None:
+        # The ticket left the agent and is with another agent when the
+        # hook runs (the snapshot says agent): the hook releases the
+        # resolution of the first agent.
+        created = await self._create()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET agent_id = 'other-agent'"
+                ' WHERE id = %s',
+                (self.task_id,),
+            )
+        await self.broker.ticket_changed(
+            {'id': self.task_id, 'status': 'open', 'assignee_kind': 'agent'},
+            False,
+        )
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['release_reason']), ('released', 'handed_off')
+        )
+
+    async def test_sweep_keeps_resolutions_of_the_ticket_agent(
+        self,
+    ) -> None:
+        created = await self._create()
+        await self.broker.sweep()
+        await self.broker.ticket_changed({'id': self.task_id}, False)
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertIn(row['state'], ('pending', 'active'))
+
     async def test_deleted_grant_invalidates_handle(self) -> None:
         created = await self._create()
         await self.store.delete('grants', self.org, self.grant['id'])

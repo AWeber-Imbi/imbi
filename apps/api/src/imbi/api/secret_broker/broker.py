@@ -1568,24 +1568,26 @@ class Broker:
         return ok
 
     async def ticket_changed(self, task: Row, _outbox: bool) -> None:
-        """Release the resolutions of a ticket that closed or that went
-        to a person (a handoff, or a review): no agent works it now.
+        """Release the resolutions of a ticket that closed or that left
+        the agent of the resolution (to a person or to another agent).
 
         A change hook of the ticket store
-        (:func:`imbi.api.tickets.store.register_change_hook`).
+        (:func:`imbi.api.tickets.store.register_change_hook`). The hook
+        snapshot can be out of date, so the query reads the ticket as
+        it is now; when nothing is to release, it changes no row.
         """
-        if task['status'] == 'closed' or task['assignee_kind'] == 'person':
-            await self.release_task_resolutions(task)
+        await self.release_task_resolutions(task)
 
     async def release_task_resolutions(self, task: Row) -> None:
-        """Release the open resolutions of a task that closed or went to
-        a person, and revoke their provider leases.
+        """Release the open resolutions of a task that closed or that
+        left their agent, and revoke their provider leases.
 
         When it fails, the sweep releases them.
         """
         async with self._pool.connection() as conn:
             # The ticket as it is now, not the snapshot of the hook: it
-            # can be back with an agent that resolved again since.
+            # can be back with an agent since. The resolutions of that
+            # agent stay; the resolutions of the agent before it go.
             released = await _fetch(
                 conn,
                 "UPDATE secrets.resolutions AS r SET state = 'released',"
@@ -1594,7 +1596,8 @@ class Broker:
                 " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id AND r.task_id = %s'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person')"
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (task['id'],),
             )
@@ -1625,8 +1628,9 @@ class Broker:
                 (),
             )
             # The change hook (release_task_resolutions) releases these at
-            # once; this catches a task whose hook failed. Materialize
-            # refuses them already.
+            # once; this catches a task whose hook failed, also when the
+            # task went back to an agent since. Materialize refuses them
+            # already.
             closed = await _fetch(
                 conn,
                 "UPDATE secrets.resolutions AS r SET state = 'released',"
@@ -1635,7 +1639,8 @@ class Broker:
                 " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person')"
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (),
             )
