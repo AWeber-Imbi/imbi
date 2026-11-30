@@ -29,11 +29,6 @@ async def _candidates(_project_id: str, ref: str) -> set[str]:
     return {_TAGS[ref]} if ref in _TAGS else set()
 
 
-async def _tagged(_project_id: str, name: str) -> set[str]:
-    """A stand-in for the ClickHouse lookup of synced tags."""
-    return {_TAGS[name]} if name in _TAGS else set()
-
-
 def _today() -> datetime.date:
     return datetime.datetime.now(zoneinfo.ZoneInfo(ZONE)).date()
 
@@ -56,9 +51,6 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         resolver = mock.patch.object(core, '_candidates', new=_candidates)
         resolver.start()
         self.addCleanup(resolver.stop)
-        tags = mock.patch.object(core, '_tagged', new=_tagged)
-        tags.start()
-        self.addCleanup(tags.stop)
         await self.graph.execute(
             """
             CREATE (o:Organization {{id: {org}, slug: {org}, name: {org},
@@ -215,8 +207,10 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         await promote('v2.36.0')  # exists, names the approved commit
         with self.assertRaises(fastapi.HTTPException):
             await promote('v9.9.9')  # exists, names another commit
+        with self.assertRaises(fastapi.HTTPException):
+            await promote(OTHER[:12])  # a hex sha of another commit
         with mock.patch.object(
-            core, '_tagged', new=mock.AsyncMock(return_value={FULL, OTHER})
+            core, '_candidates', new=mock.AsyncMock(return_value={FULL, OTHER})
         ):
             with self.assertRaises(fastapi.HTTPException):
                 await promote('v2.36.0')  # ambiguous

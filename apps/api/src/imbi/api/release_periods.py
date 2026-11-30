@@ -230,8 +230,11 @@ async def assert_not_in_release_period(
     shas: set[str | None] = set(resolved)
     if new_tag:
         # A tag with no synced match is not cut yet; one that names a
-        # commit must name this one, and an ambiguous one refuses.
-        tagged = await _tagged(project_id, new_tag)
+        # commit must name this one, and an ambiguous one refuses. The
+        # lookup includes sha prefixes: the promote dispatches new_tag,
+        # and if cutting the tag fails, git resolves a hex new_tag as
+        # a sha of possibly another commit.
+        tagged = await _candidates(project_id, new_tag)
         shas |= tagged
         if len(tagged) > 1:
             shas.add(None)
