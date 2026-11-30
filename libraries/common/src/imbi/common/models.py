@@ -1995,8 +1995,15 @@ class Document(GraphModel):
     is markdown and is embedded so future semantic search can surface
     documents alongside other corpus content.
 
+    The ``BELONGS_TO`` edge is the organization of the document. It is
+    the organization of the attachment when the document is made. A
+    user document stays in its organization when the user leaves it.
+    The ``document-org-backfill`` maintenance operation adds the edge
+    to documents made before it existed.
+
     """
 
+    organization: BelongsToOrganization
     project: typing.Annotated[
         Project | None,
         Edge(rel_type='ATTACHED_TO', direction='OUTGOING'),
