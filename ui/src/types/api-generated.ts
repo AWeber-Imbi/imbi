@@ -9798,6 +9798,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Integrations
+         * @description List a project's ``USES`` capability overrides.
+         */
+        get: operations["list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get"];
+        /**
+         * Replace Project Integrations
+         * @description Replace a project's ``USES`` capability overrides.
+         *
+         *     Every submitted integration slug must belong to the project's
+         *     organization and have the targeted capability enabled. Rows are
+         *     grouped by capability kind and each kind's assignments are replaced
+         *     atomically via
+         *     :func:`imbi.api.plugins.assignment_writer.replace_capability_assignments`.
+         *
+         *     Raises:
+         *         404: Project not found, or an integration/identity-integration
+         *             slug does not resolve within the organization.
+         *         400: A referenced integration does not have the targeted
+         *             capability enabled.
+         */
+        put: operations["replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/plugins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Plugins
+         * @description Effective capability bindings for a project's UI (merged view).
+         *
+         *     Raises:
+         *         404: Project not found.
+         */
+        get: operations["list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Score History */
+        get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Score Trend
+         * @description Return the current score and its change over the last *days* days.
+         */
+        get: operations["get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/documents/{document_id}/editing": {
         parameters: {
             query?: never;
@@ -10633,65 +10729,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Integrations
-         * @description List a project's ``USES`` capability overrides.
-         */
-        get: operations["list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get"];
-        /**
-         * Replace Project Integrations
-         * @description Replace a project's ``USES`` capability overrides.
-         *
-         *     Every submitted integration slug must belong to the project's
-         *     organization and have the targeted capability enabled. Rows are
-         *     grouped by capability kind and each kind's assignments are replaced
-         *     atomically via
-         *     :func:`imbi.api.plugins.assignment_writer.replace_capability_assignments`.
-         *
-         *     Raises:
-         *         404: Project not found, or an integration/identity-integration
-         *             slug does not resolve within the organization.
-         *         400: A referenced integration does not have the targeted
-         *             capability enabled.
-         */
-        put: operations["replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/plugins/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Plugins
-         * @description Effective capability bindings for a project's UI (merged view).
-         *
-         *     Raises:
-         *         404: Project not found.
-         */
-        get: operations["list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/roles/": {
         parameters: {
             query?: never;
@@ -11063,43 +11100,6 @@ export interface paths {
          *     ``/targets`` replace operation.
          */
         patch: operations["update_policy_api_scoring_policies__slug__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/score/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Score History */
-        get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/score/trend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Score Trend
-         * @description Return the current score and its change over the last *days* days.
-         */
-        get: operations["get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/scores/rollup": {
@@ -41968,6 +41968,176 @@ export interface operations {
             };
         };
     };
+    list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectIntegrationsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginAssignmentResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_score_history_api_organizations__org_slug__projects__project_id__score_history_get: {
+        parameters: {
+            query?: {
+                granularity?: "raw" | "hour" | "day";
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreTrend"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_document_editors_api_organizations__org_slug__documents__document_id__editing_get: {
         parameters: {
             query?: never;
@@ -43321,106 +43491,6 @@ export interface operations {
             };
         };
     };
-    list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectIntegrationsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginAssignmentResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     list_roles_api_roles__get: {
         parameters: {
             query?: never;
@@ -43976,76 +44046,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_score_history_api_organizations__org_slug__projects__project_id__score_history_get: {
-        parameters: {
-            query?: {
-                granularity?: "raw" | "hour" | "day";
-                from?: string | null;
-                to?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreHistoryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get: {
-        parameters: {
-            query?: {
-                days?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreTrend"];
                 };
             };
             /** @description Validation Error */

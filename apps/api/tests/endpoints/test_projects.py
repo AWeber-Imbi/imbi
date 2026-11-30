@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from apps.api.tests import support
 from imbi.api import models, secret_broker
-from imbi.api.auth import organizations as org_auth
 from imbi.common import graph, iggy
 
 PROJECT_ID = 'abc123nanoid'
@@ -50,10 +49,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
-        support.as_org_member(self.test_app, 'org-1')
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )
@@ -3035,10 +3031,7 @@ class _RelationshipsTestBase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
-        support.as_org_member(self.test_app, 'org-1')
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )

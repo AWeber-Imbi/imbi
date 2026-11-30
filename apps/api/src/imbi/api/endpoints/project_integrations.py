@@ -19,7 +19,6 @@ from imbi.api.plugins.assignments import (
 from imbi.common import graph
 
 project_integrations_router = fastapi.APIRouter(
-    prefix='/organizations/{org_slug}/projects/{project_id}/integrations',
     tags=['Project Integrations'],
     dependencies=organizations.PROJECT_MEMBER,
 )

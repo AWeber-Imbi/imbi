@@ -62,8 +62,10 @@ from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
 from .project_deployments import project_deployments_router
 from .project_incidents import project_incidents_router
+from .project_integrations import project_integrations_router
 from .project_lifecycle import project_lifecycle_router
 from .project_logs import project_logs_router
+from .project_plugins import project_plugins_router
 from .project_pr_sync import project_pr_sync_router
 from .project_stars import project_stars_router
 from .project_types import project_types_router
@@ -79,6 +81,7 @@ from .release_periods import (
     release_periods_router,
 )
 from .releases import releases_router
+from .scoring import project_scoring_router
 from .search import search_router
 from .secret_broker import (
     audit_router as secret_audit_router,
@@ -401,6 +404,18 @@ org_router.include_router(
 )
 org_router.include_router(
     search_router,
+)
+org_router.include_router(
+    project_integrations_router,
+    prefix='/projects/{project_id}/integrations',
+)
+org_router.include_router(
+    project_plugins_router,
+    prefix='/projects/{project_id}/plugins',
+)
+org_router.include_router(
+    project_scoring_router,
+    prefix='/projects/{project_id}/score',
 )
 organizations_router.include_router(org_router)
 # The document presence and read-event heartbeat routes stay out of

@@ -23,7 +23,6 @@ from valkey import asyncio as valkey_asyncio
 
 from apps.api.tests import support
 from imbi.api import app, models
-from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import password, permissions
 from imbi.api.endpoints import project_configuration
 from imbi.api.plugins.resolution import ResolvedCapability
@@ -208,10 +207,7 @@ class ProjectConfigurationEndpointTestCase(unittest.TestCase):
         async def mock_get_current_user() -> permissions.AuthContext:
             return self.auth_context
 
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
-        support.as_org_member(self.test_app, 'org-1')
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )

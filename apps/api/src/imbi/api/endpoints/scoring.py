@@ -19,6 +19,8 @@ from imbi.common import clickhouse, graph, models
 LOGGER = logging.getLogger(__name__)
 
 scoring_router = fastapi.APIRouter(tags=['Scoring'])
+#: Mounted under ``/organizations/{org_slug}/projects/{project_id}/score``.
+project_scoring_router = fastapi.APIRouter(tags=['Scoring'])
 
 
 _GRANULARITY_EXPR = {
@@ -41,8 +43,8 @@ def _ts(value: typing.Any) -> str:
     return str(value or '')
 
 
-@scoring_router.get(
-    '/organizations/{org_slug}/projects/{project_id}/score/history',
+@project_scoring_router.get(
+    '/history',
     dependencies=organizations.PROJECT_MEMBER,
 )
 async def get_score_history(
@@ -111,8 +113,8 @@ async def get_score_history(
     )
 
 
-@scoring_router.get(
-    '/organizations/{org_slug}/projects/{project_id}/score/trend',
+@project_scoring_router.get(
+    '/trend',
     dependencies=organizations.PROJECT_MEMBER,
 )
 async def get_score_trend(
