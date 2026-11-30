@@ -603,6 +603,21 @@ Gives operators one control for each of the workflow engine, the scheduler, and 
 
 ---
 
+#### [ADR 0035: Org-Scoped Prompts](adr/0035-org-scoped-prompts.md)
+
+*Date: 2026-11-30 | Status: Proposed*
+
+Lets a prompt belong to an organization, so that an organization can override an installation default prompt for its own users, and agent and workflow prompts stop using a slug prefix to name their organization.
+
+**Key Decisions:**
+
+- A `Prompt` with a `BELONGS_TO` edge is an organization prompt; a prompt with no edge is a default prompt
+- An organization prompt with the namespace and slug of a default prompt overrides it in that organization; resolve uses the override first, then the default
+- Agent and workflow prompts get the edge; Imbi no longer reads the organization from the `<org>.` slug prefix
+- Only an installation administrator changes a default prompt; organization prompts use the caller's permissions in that organization only
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:
