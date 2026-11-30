@@ -3058,7 +3058,8 @@ export interface paths {
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
          *         404: Environment not found.
-         *         409: Slug conflict.
+         *         409: Slug conflict, or a rename of an environment that an
+         *             active or upcoming release period names.
          *         422: Patch test operation failed.
          */
         patch: operations["patch_environment_api_organizations__org_slug__environments__slug__patch"];
@@ -9892,7 +9893,8 @@ export interface paths {
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
          *         403: The caller is not an install admin and the patch changes
-         *             ``slack_team_id``.
+         *             ``slack_team_id``, or the caller lacks
+         *             ``release_period:write`` and the patch changes ``timezone``.
          *         404: Organization not found.
          *         409: Slug rename conflicts with existing organization.
          *         422: Patch test operation failed.
