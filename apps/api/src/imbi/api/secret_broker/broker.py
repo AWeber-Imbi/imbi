@@ -457,24 +457,25 @@ _REASSIGNED = (
 _ATTEMPT_WINDOW = "INTERVAL '60 seconds'"
 
 #: ``SET`` item of an expire or release ``UPDATE`` on ``r``: claim a
-#: pending revocation that has no attempt in progress. The new attempt
-#: time keeps the sweep retry and the other release paths off the row.
-#: A lease that :meth:`Broker._finish` revokes is not claimed.
+#: pending or failed revocation that has no attempt in progress. The new
+#: attempt time keeps the sweep retry and the other release paths off
+#: the row. A lease that :meth:`Broker._finish` revokes is not claimed.
 _CLAIM_REVOCATION = (
     'revocation_attempted_at = CASE WHEN'
-    " r.revocation_state = 'pending' AND (r.revocation_attempted_at IS NULL"
+    " r.revocation_state IN ('pending', 'failed')"
+    ' AND (r.revocation_attempted_at IS NULL'
     ' OR r.revocation_attempted_at < NOW() - ' + _ATTEMPT_WINDOW + ')'
     ' THEN NOW() ELSE r.revocation_attempted_at END'
 )
 
 #: Return column of an ``UPDATE`` that sets :data:`_CLAIM_REVOCATION`:
 #: this statement claimed the revocation, so revoke the lease now.
-#: NOW() is the same for a full transaction, but each claiming UPDATE
-#: needs state pending or active and sets another state, so no row
-#: matches two of them in one transaction.
+#: NOW() is the same for a full transaction, but the sweep claiming
+#: UPDATEs need state pending or active and set another state, and the
+#: other paths claim once per transaction, so no row is claimed twice.
 _REVOKE_NOW = (
-    "r.revocation_state = 'pending' AND r.revocation_attempted_at = NOW()"
-    ' AS revoke_now'
+    "r.revocation_state IN ('pending', 'failed')"
+    ' AND r.revocation_attempted_at = NOW() AS revoke_now'
 )
 
 
@@ -1503,9 +1504,17 @@ class Broker:
                     typing.cast(Row, row),
                     actor=actor,
                 )
+            row = await _fetch_one(
+                conn,
+                'UPDATE secrets.resolutions AS r SET '  # noqa: S608
+                + _CLAIM_REVOCATION
+                + ' WHERE r.id = %s RETURNING r.*, '
+                + _REVOKE_NOW,
+                (resolution_id,),
+            )
         await _publish(task_events)
         row = typing.cast(Row, row)
-        if row['revocation_state'] in ('pending', 'failed'):
+        if row['revoke_now']:
             await self._revoke(row, actor)
         return typing.cast(Row, await self.get(row['id']))
 
@@ -1607,8 +1616,11 @@ class Broker:
             )
             pending = await _fetch(
                 conn,
-                'SELECT * FROM secrets.resolutions WHERE runner_id = %s'
-                " AND revocation_state IN ('pending', 'failed')",
+                'UPDATE secrets.resolutions AS r SET '  # noqa: S608
+                + _CLAIM_REVOCATION
+                + ' WHERE r.runner_id = %s'
+                " AND r.revocation_state IN ('pending', 'failed')"
+                ' RETURNING r.*, ' + _REVOKE_NOW,
                 (runner_id,),
             )
             in_flight = await _fetch(
@@ -1622,7 +1634,8 @@ class Broker:
         await _publish(task_events)
         ok = not in_flight
         for row in pending:
-            ok = await self._revoke(row) and ok
+            # Not claimed: another attempt owns the lease, so not done.
+            ok = row['revoke_now'] and await self._revoke(row) and ok
         return ok
 
     async def ticket_changed(self, task: Row, _outbox: bool) -> None:

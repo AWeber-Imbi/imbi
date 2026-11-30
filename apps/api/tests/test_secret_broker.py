@@ -1485,6 +1485,16 @@ class LeaseTestCase(secret_support.SecretCase):
             self.assertEqual(row['state'], 'released')
             self.assertEqual(row['release_reason'], 'runner_fenced')
         self.fake.fail_revoke = False
+        # The failed attempt is recent: no retry until it is older.
+        self.assertFalse(
+            await self.broker.release_runner_resolutions(self.runner)
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET revocation_attempted_at ='
+                " NOW() - INTERVAL '5 minutes' WHERE id = %s",
+                (resolution_id,),
+            )
         self.assertTrue(
             await self.broker.release_runner_resolutions(self.runner)
         )
@@ -1605,16 +1615,16 @@ class LeaseTestCase(secret_support.SecretCase):
 
     async def _race_finish(
         self,
-        release: abc.Callable[[], abc.Awaitable[object]],
+        release: abc.Callable[[typing.Any], abc.Awaitable[object]],
         state: str,
     ) -> None:
-        """Run ``release`` between the commit of _finish and its
-        revocation: only _finish revokes the lease."""
+        """Run ``release`` (it gets the rejected row) between the commit
+        of _finish and its revocation: only _finish revokes the lease."""
         revoke = self.broker._revoke
 
         async def racing(row: typing.Any, actor: str = 'system') -> bool:
             if row['state'] == 'active':
-                await release()
+                await release(row)
             return await revoke(row, actor)
 
         with mock.patch.object(self.broker, '_revoke', racing):
@@ -1631,14 +1641,35 @@ class LeaseTestCase(secret_support.SecretCase):
     async def test_close_hook_skips_a_lease_finish_revokes(self) -> None:
         task = {'id': self.task_id}
         await self._race_finish(
-            lambda: self.broker.release_task_resolutions(task), 'released'
+            lambda _row: self.broker.release_task_resolutions(task),
+            'released',
         )
 
+    async def test_release_skips_a_lease_finish_revokes(self) -> None:
+        await self._race_finish(
+            lambda row: self.broker.release(
+                row['id'], reason='child_exited', actor='runner:x'
+            ),
+            'released',
+        )
+
+    async def test_fencer_skips_a_lease_finish_revokes(self) -> None:
+        fenced: list[bool] = []
+
+        async def fence(_row: typing.Any) -> None:
+            fenced.append(
+                await self.broker.release_runner_resolutions(self.runner)
+            )
+
+        await self._race_finish(fence, 'released')
+        # _finish owns the revocation: the fencer is not complete yet.
+        self.assertEqual(fenced, [False])
+
     async def test_sweep_skips_a_lease_finish_revokes(self) -> None:
-        await self._race_finish(self.broker.sweep, 'released')
+        await self._race_finish(lambda _row: self.broker.sweep(), 'released')
 
     async def test_expiry_skips_a_lease_finish_revokes(self) -> None:
-        async def expire_and_sweep() -> None:
+        async def expire_and_sweep(_row: typing.Any) -> None:
             async with self.pool.connection() as conn:
                 await conn.execute(
                     'UPDATE secrets.resolutions'
