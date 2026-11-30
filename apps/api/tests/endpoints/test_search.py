@@ -395,39 +395,29 @@ class SearchEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(data[0]['node_id'], 'team-1')
 
     def test_document_node_ids_included(self) -> None:
-        """Documents are in scope through all three attachment kinds.
+        """Documents are in scope through their BELONGS_TO edge (q2).
 
-        A document hangs off a Project, a ProjectType, or a User, and
-        the org's document index lists all three, so search scope has
-        to enumerate all three as well.
+        ``test_document_org_scope`` checks the query on the real graph
+        for each attachment kind.
         """
-        # q2/q3/q4 are the Project-, ProjectType-, and User-attached
-        # document traversals.
-        for position, doc_id in enumerate(
-            ('project-doc', 'project-type-doc', 'user-doc'),
-            start=2,
-        ):
-            with self.subTest(document=doc_id):
-                self.mock_db.execute.side_effect = [
-                    [{'org_id': '"org-abc"'}],
-                    *self._scope_rows(
-                        **{f'q{position}': [{'nid': f'"{doc_id}"'}]},
-                    ),
-                ]
-                self.mock_db.search.return_value = [
-                    self._make_result(node_id=doc_id, node_label='Document'),
-                ]
-                response = self.client.get(f'{_BASE_URL}?q=test')
-                self.assertEqual(response.status_code, 200)
-                data = response.json()
-                self.assertEqual(len(data), 1)
-                self.assertEqual(data[0]['node_id'], doc_id)
+        self.mock_db.execute.side_effect = [
+            [{'org_id': '"org-abc"'}],
+            *self._scope_rows(q2=[{'nid': '"doc-1"'}]),
+        ]
+        self.mock_db.search.return_value = [
+            self._make_result(node_id='doc-1', node_label='Document'),
+        ]
+        response = self.client.get(f'{_BASE_URL}?q=test')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]['node_id'], 'doc-1')
 
     def test_release_node_ids_included(self) -> None:
         """Nodes returned by the Release HAS_RELEASE query are in org scope."""
         self.mock_db.execute.side_effect = [
             [{'org_id': '"org-abc"'}],
-            *self._scope_rows(q5=[{'nid': '"rel-1"'}]),  # q5: Releases
+            *self._scope_rows(q3=[{'nid': '"rel-1"'}]),  # q3: Releases
         ]
         self.mock_db.search.return_value = [
             self._make_result(node_id='rel-1', node_label='Release'),
@@ -439,38 +429,21 @@ class SearchEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(data[0]['node_id'], 'rel-1')
 
     def test_comment_node_ids_included(self) -> None:
-        """Comments follow the same three attachment kinds as Documents.
-
-        A comment is only reachable through its parent document, so the
-        comment traversals have to cover Project-, ProjectType-, and
-        User-attached documents too — otherwise a document in scope
-        would surface without its comments.
-        """
-        # q6/q7/q8 are the Project-, ProjectType-, and User-attached
-        # comment traversals.
-        for position, comment_id in enumerate(
-            ('project-comment', 'project-type-comment', 'user-comment'),
-            start=6,
-        ):
-            with self.subTest(comment=comment_id):
-                self.mock_db.execute.side_effect = [
-                    [{'org_id': '"org-abc"'}],
-                    *self._scope_rows(
-                        **{f'q{position}': [{'nid': f'"{comment_id}"'}]},
-                    ),
-                ]
-                self.mock_db.search.return_value = [
-                    self._make_result(
-                        node_id=comment_id,
-                        node_label='Comment',
-                        attribute='body',
-                    ),
-                ]
-                response = self.client.get(f'{_BASE_URL}?q=test')
-                self.assertEqual(response.status_code, 200)
-                data = response.json()
-                self.assertEqual(len(data), 1)
-                self.assertEqual(data[0]['node_id'], comment_id)
+        """Comments follow their document's BELONGS_TO edge (q4)."""
+        self.mock_db.execute.side_effect = [
+            [{'org_id': '"org-abc"'}],
+            *self._scope_rows(q4=[{'nid': '"comment-1"'}]),
+        ]
+        self.mock_db.search.return_value = [
+            self._make_result(
+                node_id='comment-1', node_label='Comment', attribute='body'
+            ),
+        ]
+        response = self.client.get(f'{_BASE_URL}?q=test')
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]['node_id'], 'comment-1')
 
     def test_component_node_ids_included(self) -> None:
         """Components the org depends on are in scope, from ClickHouse.
