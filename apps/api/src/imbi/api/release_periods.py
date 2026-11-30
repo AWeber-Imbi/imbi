@@ -133,28 +133,38 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
     """The full sha that ``ref`` (a sha, a sha prefix, or a tag) names.
 
     ``None`` when the synced commits and tags cannot name exactly one
-    commit. A prefix that matches more than one commit is ``None`` too:
-    a crafted commit can share a short prefix with an approved one.
+    commit: a prefix that matches more than one commit (a crafted commit
+    can share a short prefix), or a hex-looking ref that is also a tag
+    of another commit (git can dispatch the tag).
     """
     ref = ref.strip()
+    tagged = await _shas(
+        'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
+        ' WHERE project_id = {project_id:String} AND name = {ref:String}'
+        ' LIMIT 2',
+        project_id,
+        ref,
+    )
+    found: set[str] = set()
     if _FULL_SHA.fullmatch(ref):
-        return ref.lower()
-    if _SHA_PREFIX.fullmatch(ref):
-        rows = await clickhouse.query(
+        found = {ref.lower()}
+    elif _SHA_PREFIX.fullmatch(ref):
+        found = await _shas(
             'SELECT DISTINCT lower(sha) AS sha FROM commits FINAL'
             ' WHERE project_id = {project_id:String}'
-            ' AND startsWith(lower(sha), {prefix:String}) LIMIT 2',
-            {'project_id': project_id, 'prefix': ref.lower()},
+            ' AND startsWith(lower(sha), lower({ref:String})) LIMIT 2',
+            project_id,
+            ref,
         )
-        if len(rows) == 1:
-            return str(rows[0]['sha'])
+    names = found | tagged
+    return names.pop() if len(names) == 1 else None
+
+
+async def _shas(query: str, project_id: str, ref: str) -> set[str]:
     rows = await clickhouse.query(
-        'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
-        ' WHERE project_id = {project_id:String} AND name = {tag:String}'
-        ' LIMIT 2',
-        {'project_id': project_id, 'tag': ref},
+        query, {'project_id': project_id, 'ref': ref}
     )
-    return str(rows[0]['sha']) if len(rows) == 1 else None
+    return {str(r['sha']) for r in rows if r.get('sha')}
 
 
 async def assert_not_in_release_period(

@@ -372,3 +372,30 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(fastapi.HTTPException):
             await self.gate('production', FULL)
+
+
+class ResolveShaTestCase(unittest.IsolatedAsyncioTestCase):
+    """``resolve_sha`` against scripted ClickHouse answers."""
+
+    async def resolve(self, ref: str, tags: list[str], commits: list[str]):
+        async def query(sql: str, _params: dict) -> list[dict]:
+            shas = tags if 'FROM tags' in sql else commits
+            return [{'sha': s} for s in shas]
+
+        with mock.patch.object(core.clickhouse, 'query', new=query):
+            return await core.resolve_sha('p', ref)
+
+    async def test_prefix_resolves_to_its_one_commit(self) -> None:
+        self.assertEqual(await self.resolve('abcdef0', [], [FULL]), FULL)
+
+    async def test_ambiguous_prefix_is_refused(self) -> None:
+        self.assertIsNone(await self.resolve('abcdef0', [], [FULL, OTHER]))
+
+    async def test_hex_tag_of_another_commit_is_refused(self) -> None:
+        self.assertIsNone(await self.resolve('abcdef0', [OTHER], [FULL]))
+
+    async def test_tag_resolves_to_its_commit(self) -> None:
+        self.assertEqual(await self.resolve('v2.36.0', [FULL], []), FULL)
+
+    async def test_unknown_ref_is_refused(self) -> None:
+        self.assertIsNone(await self.resolve('v0.0.0', [], []))
