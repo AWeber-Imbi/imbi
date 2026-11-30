@@ -53,6 +53,8 @@ LIMIT 1 BY seq
 LIMIT {{limit:UInt32}}
 """  # noqa: S608 - EVENTS is a constant
 
+#: The newest agent text turn. A turn with no kind is text (an older
+#: client); a thinking or warning turn never is.
 _LAST_AGENT_TURN_QUERY = f"""
 SELECT JSONExtractString(payload, 'body') AS body
 FROM {EVENTS}
@@ -60,6 +62,7 @@ WHERE organization_id = {{organization_id:String}}
   AND ticket_id = {{ticket_id:String}}
   AND type = 'turn'
   AND actor_kind = 'agent'
+  AND JSONExtractString(payload, 'kind') IN ('', 'text')
 ORDER BY seq DESC
 LIMIT 1
 """  # noqa: S608 - EVENTS is a constant
@@ -279,7 +282,8 @@ async def archived_history(task: Row, until_seq: int) -> list[Row]:
 
 
 async def last_archived_agent_turn(task: Row) -> str | None:
-    """Return the body of the newest agent ``turn`` of an archived task.
+    """Return the body of the newest agent ``text`` turn of an archived
+    task.
 
     ``None`` when the agent wrote no turn.
     """

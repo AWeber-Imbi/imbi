@@ -1568,6 +1568,138 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             ('closed', 'cancelled_by_human'),
         )
 
+    async def _child(self, parent: str, title: str) -> str:
+        """Make an open agent child ticket of ``parent``."""
+        found = await self.tasks.get(self.org, parent)
+        assert found is not None
+        task, _ = await self.tasks.create(
+            tickets.NewTask(
+                organization_id=self.org,
+                agent_id=self.agent,
+                agent_version=1,
+                prompt_version=None,
+                service_account_id='sa',
+                title=title,
+                description=title,
+                origin_kind='ticket',
+                origin_id=str(found['id']),
+                origin={'kind': 'ticket'},
+                idempotency_key=None,
+                owner=self.admin,
+                budget=None,
+                chain_id=found['chain_id'],
+            ),
+            tickets.Actor('agent', self.agent, 'harness'),
+            {},
+        )
+        return str(task['short_id'])
+
+    async def test_cancel_cancels_the_descendants(self) -> None:
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        grandchild = await self._child(child, 'Plan')
+        done = await self._child(root, 'Done')
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(
+            self.org, done, 'done_acted', 'finished', actor
+        )
+        response = await self.client.post(self.step_url + '/cancel')
+        self.assertEqual(response.status_code, 204, response.text)
+        for short_id in (root, child, grandchild):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(
+                (task['status'], task['outcome']),
+                ('closed', 'cancelled_by_human'),
+                short_id,
+            )
+        # A ticket that closed before the cancel keeps its outcome.
+        task = await self.tasks.get(self.org, done)
+        assert task is not None
+        self.assertEqual(task['outcome'], 'done_acted')
+
+    async def test_cancel_of_a_closed_task_cancels_its_children(
+        self,
+    ) -> None:
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'cancelled_by_human',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url + '/cancel')
+        self.assertEqual(response.status_code, 204, response.text)
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['outcome'], 'cancelled_by_human')
+
+    async def _turns(self, short_id: str, *kinds: str) -> None:
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.append_events(
+            self.org,
+            short_id,
+            [
+                tickets.NewEvent(
+                    event_id=uuid.uuid4(),
+                    type='turn',
+                    payload={'kind': kind, 'body': f'A {kind} turn.'},
+                    actor=actor,
+                )
+                for kind in kinds
+            ],
+            None,
+        )
+
+    async def test_summary_is_never_thinking(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'text', 'thinking', 'warning')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'done_acted',
+            'finished',
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], 'A text turn.')
+
+    async def test_summary_without_a_text_turn_is_the_reason(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'thinking')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'failed_external',
+            'jira_down',
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], 'jira_down')
+
+    async def test_summary_without_a_text_turn_or_reason_is_empty(
+        self,
+    ) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'thinking')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], '')
+
     async def test_output_fields_make_the_schema(self) -> None:
         await self._agent_step(
             {

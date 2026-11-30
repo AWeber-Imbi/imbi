@@ -1752,11 +1752,12 @@ class TicketStore:
         )
 
     async def last_agent_turn(self, task: Row) -> str | None:
-        """Return the body of the newest ``turn`` of the agent.
+        """Return the body of the newest ``text`` turn of the agent.
 
-        It reads ClickHouse when the log of the task is archived, or
-        when Postgres has no turn and an earlier log is archived.
-        ``None`` when the agent wrote no turn.
+        A ``thinking`` or ``warning`` turn is never returned. It reads
+        ClickHouse when the log of the task is archived, or when
+        Postgres has no turn and an earlier log is archived. ``None``
+        when the agent wrote no text turn.
         """
         if task['log_archived_at'] is not None:
             return await log.last_archived_agent_turn(task)
@@ -1768,7 +1769,10 @@ class TicketStore:
                 'SELECT t.log_archived_at IS NOT NULL,'
                 " (SELECT e.payload->>'body' FROM tickets.events AS e"
                 "   WHERE e.ticket_id = t.id AND e.type = 'turn'"
-                "   AND e.actor_kind = 'agent' ORDER BY e.seq DESC LIMIT 1)"
+                "   AND e.actor_kind = 'agent'"
+                # A turn with no kind is text (an older client).
+                "   AND COALESCE(e.payload->>'kind', 'text') = 'text'"
+                '   ORDER BY e.seq DESC LIMIT 1)'
                 ' FROM tickets.tickets AS t WHERE t.id = %s',
                 (task['id'],),
             )
@@ -2032,6 +2036,46 @@ class TicketStore:
         async with self._write(organization_id, short_id) as write:
             await _apply_control(write, control, actor, short_id)
         return write.task
+
+    async def cancel_tree(self, task: Row, actor: Actor) -> list[str]:
+        """Cancel ``task`` and each of its open agent descendants.
+
+        The task goes first, then its descendants, parents before their
+        children, so that a parent cannot wait on a child that it then
+        makes again. A closed ticket is left alone, but its descendants
+        are still cancelled. A ticket that closes, or gets a cancel,
+        while the walk runs is not an error.
+
+        Returns:
+            The short ids of the tickets that got the cancel.
+
+        """
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'WITH RECURSIVE down (organization_id, id, depth) AS ('
+                ' SELECT organization_id, id, 0 FROM tickets.tickets'
+                ' WHERE id = %s'
+                ' UNION SELECT t.organization_id, t.id, down.depth + 1'
+                ' FROM tickets.tickets AS t JOIN down'
+                ' ON t.organization_id = down.organization_id'
+                ' AND t.parent_id = down.id)'
+                ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
+                ' ON t.id = down.id'
+                " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
+                ' ORDER BY down.depth, t.created_at, t.id',
+                (task['id'],),
+            )
+            short_ids = [str(row[0]) for row in await cursor.fetchall()]
+        cancelled: list[str] = []
+        for short_id in short_ids:
+            try:
+                await self.set_control(
+                    task['organization_id'], short_id, 'cancel', actor
+                )
+            except (TaskNotFound, TaskClosed, CancelPending):
+                continue
+            cancelled.append(short_id)
+        return cancelled
 
     async def reply(
         self,
