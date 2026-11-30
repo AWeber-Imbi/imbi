@@ -233,6 +233,13 @@ A ticket whose assignee is a person.
 A ticket an agent creates from its own ticket to hand part of the work to another agent. Its parent is the ticket that created it.
 _Avoid_: delegation, child task
 
+**Chain**:
+A root ticket and the child tickets under it, which one runner works together. A reopened agent ticket starts a new chain.
+_Avoid_: ticket tree
+
+**Lineage**:
+The tickets and workflow runs that start one another, beginning with one ticket that no run started.
+
 **Assignee**:
 The agent or person currently working a ticket.
 
