@@ -186,6 +186,50 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             {self.read},
         )
 
+    async def test_member_org_id_caches_only_a_positive_result(
+        self,
+    ) -> None:
+        """Issue #1112: a cache hit makes no graph query."""
+        store: dict[str, str] = {}
+        client = mock.AsyncMock()
+        client.get.side_effect = store.get
+        client.set.side_effect = lambda k, v, ex: store.__setitem__(k, v)
+        both = {self.read, self.write}
+        no_db = mock.AsyncMock()
+        no_db.execute.side_effect = AssertionError('graph queried')
+        with mock.patch.object(
+            organizations.valkey, 'get_client', return_value=client
+        ):
+            auth = self.auth(set(both))
+            org_id = await organizations.member_org_id(
+                self.org_b, self.graph, auth
+            )
+            self.assertEqual(auth.permissions, {self.read})
+            auth = self.auth(set(both))
+            self.assertEqual(
+                await organizations.member_org_id(self.org_b, no_db, auth),
+                org_id,
+            )
+            self.assertEqual(auth.permissions, {self.read})
+            # Other API key scopes do not share the entry.
+            auth = self.auth({self.read})
+            with self.assertRaises(AssertionError):
+                await organizations.member_org_id(self.org_b, no_db, auth)
+            # A refusal is not kept.
+            await self.graph.execute(
+                'MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->'
+                '(:Organization {{slug: {a}}}) DELETE m RETURN 1 AS ok',
+                {'email': self.email, 'a': self.org_a},
+                ['ok'],
+            )
+            for _ in range(2):
+                with self.assertRaises(fastapi.HTTPException) as ctx:
+                    await organizations.member_org_id(
+                        self.org_a, self.graph, self.auth(set(both))
+                    )
+                self.assertEqual(ctx.exception.status_code, 403)
+            self.assertEqual(len(store), 1)
+
 
 class ProjectDeliveryRoutesTestCase(unittest.IsolatedAsyncioTestCase):
     """Deploy and sync routes use the role in the path organization only.

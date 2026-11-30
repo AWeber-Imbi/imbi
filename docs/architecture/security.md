@@ -208,7 +208,10 @@ rules:
    commit-sync, and pull-request-sync routes of a project. They check that
    the principal is a member of the organization (`403
    organization_forbidden` if not). There is no administrator bypass for
-   membership. Then they use only the role in that organization.
+   membership. Then they use only the role in that organization. Valkey
+   keeps a successful check for a user for 30 seconds, so a removed
+   member or a role change applies on these routes within 30 seconds.
+   A failed check is not kept.
 2. **All other routes.** These routes use the union of the roles in all
    organizations of the principal.
 

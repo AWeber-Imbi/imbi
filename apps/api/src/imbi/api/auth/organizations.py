@@ -20,13 +20,15 @@ the route's own, so each ``require_permission`` check sees the narrowed
 set.
 """
 
+import hashlib
+import json
 import logging
 import typing
 
 import fastapi
 
 from imbi.api.auth import autonomous, permissions
-from imbi.common import graph
+from imbi.common import graph, valkey
 from imbi.common.auth import permissions as common_permissions
 
 LOGGER = logging.getLogger(__name__)
@@ -37,6 +39,11 @@ MATCH (o:Organization {{slug: {org_slug}}})
 OPTIONAL MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(o)
 RETURN o.id AS id, u IS NOT NULL AS member
 """
+
+#: How long :func:`member_org_id` keeps a positive membership result.
+#: A user who is removed from an organization, or whose role changes,
+#: can keep the old access on these routes for this long.
+MEMBER_CACHE_TTL_SECONDS = 30
 
 
 def organization_id(value: object, slug: str) -> str:
@@ -99,12 +106,66 @@ async def member_org_id(
 ) -> str:
     """Return the id of the organization when the caller is a member.
 
+    The document heartbeats call this every few seconds for each open
+    reader (issue #1112), so a positive result for a user is kept in
+    Valkey for :data:`MEMBER_CACHE_TTL_SECONDS`. A refusal is not kept.
+
     Raises:
         403: The caller is not a member of the organization.
         404: No such organization.
 
     """
-    return await check_member(org_slug, db, auth)
+    key = _member_cache_key(org_slug, auth)
+    client = None
+    if key is not None:
+        try:
+            client = valkey.get_client()
+            cached = await client.get(key)
+        except Exception:  # noqa: BLE001
+            LOGGER.debug('membership cache read failed', exc_info=True)
+            client = cached = None
+        if cached is not None:
+            try:
+                value = json.loads(cached)
+                auth.permissions = set(value['permissions'])
+                return str(value['org_id'])
+            except (ValueError, KeyError, TypeError):
+                LOGGER.debug('discarding malformed membership cache entry')
+    org_id = await check_member(org_slug, db, auth)
+    if client is not None and key is not None:
+        try:
+            await client.set(
+                key,
+                json.dumps(
+                    {
+                        'org_id': org_id,
+                        'permissions': sorted(auth.permissions),
+                    }
+                ),
+                ex=MEMBER_CACHE_TTL_SECONDS,
+            )
+        except Exception:  # noqa: BLE001
+            LOGGER.debug('membership cache write failed', exc_info=True)
+    return org_id
+
+
+def _member_cache_key(
+    org_slug: str, auth: permissions.AuthContext
+) -> str | None:
+    """The cache key of a membership result, or ``None`` when the
+    result is not cached.
+
+    The key has the permissions before :func:`check_member` narrows
+    them, because an API key with fewer scopes gets fewer permissions.
+    Only users are cached: a service account, or a request on behalf of
+    another principal, has more checks than the key holds.
+    """
+    if auth.user is None or auth.on_behalf_of is not None:
+        return None
+    scopes = hashlib.sha256(
+        '\n'.join(sorted(auth.permissions)).encode()
+    ).hexdigest()[:16]
+    return f'imbi:org-member:{org_slug}:{auth.user.email}:{scopes}'
 
 
 async def check_member(
