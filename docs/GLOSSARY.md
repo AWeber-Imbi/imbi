@@ -368,6 +368,9 @@ _Avoid_: agent task
 **Workflow Version**:
 An immutable saved revision of a workflow. Only the active version runs.
 
+**Run**:
+One execution of something. Always say what ran, such as a workflow run or a scheduled task run.
+
 **Workflow Run**:
 One execution of a workflow's active version.
 
