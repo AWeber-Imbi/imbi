@@ -192,6 +192,10 @@ A platform-managed group of runners that serves one or more organizations.
 **Workflow**:
 A versioned graph of steps, owned by an organization, that Imbi runs each time its trigger fires.
 
+**Step**:
+One element of a workflow graph, such as a condition, a script or an LLM call. Its step type says which kind it is.
+_Avoid_: node
+
 **Workflow Version**:
 An immutable saved revision of a workflow. Only the active version runs.
 
