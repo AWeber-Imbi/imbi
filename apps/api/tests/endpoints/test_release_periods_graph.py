@@ -10,7 +10,7 @@ from unittest import mock
 import fastapi
 
 from imbi.api import release_periods as core
-from imbi.api.endpoints import projects
+from imbi.api.endpoints import environments, projects
 from imbi.api.endpoints import release_periods as endpoints
 from imbi.common import graph
 from imbi.common import patch as json_patch
@@ -236,6 +236,23 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
                 self.auth,  # type: ignore[arg-type]
             )
         self.assertEqual(ctx.exception.status_code, 400)
+
+    async def test_rename_of_held_environment_is_refused(self) -> None:
+        await self.create_period('Later', 3, 4, ['production'])
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await environments.patch_environment(
+                self.org,
+                'production',
+                [
+                    json_patch.PatchOperation(
+                        op='replace', path='/slug', value='prod'
+                    )
+                ],
+                mock.Mock(),
+                self.graph,  # type: ignore[arg-type]
+                self.auth,  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx.exception.status_code, 409)
 
     async def test_upcoming_period_does_not_block(self) -> None:
         await self.create_period('Later', 3, 4, ['production'])
