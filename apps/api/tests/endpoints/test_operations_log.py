@@ -91,9 +91,7 @@ class _OpsLogTestBase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
             lambda: 'org-1'
         )
-        self.test_app.dependency_overrides[org_auth.member_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app, 'org-1')
         self.test_app.dependency_overrides[graph._inject_graph] = (
             lambda: mock.AsyncMock()
         )
