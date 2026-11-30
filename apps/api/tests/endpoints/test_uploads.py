@@ -230,6 +230,28 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             'max-age=3600',
             response.headers['cache-control'],
         )
+        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
+        self.assertNotIn('content-security-policy', response.headers)
+
+    def test_get_upload_sandboxes_svg(self) -> None:
+        """An SVG is served under a sandbox CSP so its script stays inert."""
+        svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+        self.mock_storage.download.return_value = svg
+        self.mock_db.match.return_value = [
+            self.test_upload.model_copy(
+                update={'content_type': 'image/svg+xml'}
+            )
+        ]
+
+        response = self.client.get('/uploads/test-uuid-1234')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, svg)
+        csp = response.headers['content-security-policy']
+        self.assertIn('sandbox', csp)
+        self.assertIn("default-src 'none'", csp)
+        self.assertNotIn('script-src', csp)
+        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
 
     def test_get_upload_s3_missing(self) -> None:
         """Test getting upload when S3 object is missing."""
@@ -299,6 +321,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             'max-age=3600',
             response.headers['cache-control'],
         )
+        self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
 
     def test_get_thumbnail_s3_missing(self) -> None:
         """Test getting thumbnail when S3 object is missing."""
