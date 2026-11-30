@@ -13,13 +13,13 @@ response bodies and caps their length before anything is stored or logged.
 
 import datetime
 import logging
-import re
 import typing
 import uuid
 
 import pydantic
 
 from imbi.common import clickhouse, iggy
+from imbi.common.redact import scrub
 from imbi.scheduler import models
 
 LOGGER = logging.getLogger(__name__)
@@ -33,42 +33,6 @@ TOPIC = 'scheduler'
 
 #: Response bodies are evidence, not archives.
 RESPONSE_EXCERPT_LIMIT = 8192
-
-_REDACTED = '[redacted]'
-
-#: Patterns for material that must never be persisted, each with the
-#: replacement that keeps enough context to read a log without the secret.
-#: Ordered most specific first so a bearer header is redacted whole rather
-#: than leaving the scheme behind.
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r'(?i)\b(bearer|basic)\s+[\w\-.~+/=]+'),
-        rf'\1 {_REDACTED}',
-    ),
-    (re.compile(r'\bik_[A-Za-z0-9]{8,}'), _REDACTED),
-    (re.compile(r'\beyJ[\w-]+\.[\w-]+\.[\w-]+'), _REDACTED),
-    # The keyword may sit anywhere in the key rather than be the whole of it:
-    # `access_token` and `refresh_token` are every bit as sensitive as
-    # `token`, and requiring an exact match let them through into
-    # `response_excerpt`. `client_secret` needs no separate alternative now
-    # that `secret` matches as a substring. Deliberately over-broad —
-    # redacting a `token_type` costs a log reader nothing, while missing an
-    # access token costs a credential.
-    (
-        re.compile(
-            r'(?i)"([\w-]*(?:password|secret|token|api_key)[\w-]*)"'
-            r'\s*:\s*"[^"]*"'
-        ),
-        rf'"\1": "{_REDACTED}"',
-    ),
-)
-
-
-def scrub(text: str) -> str:
-    """Return `text` with anything credential-shaped redacted."""
-    for pattern, replacement in _SECRET_PATTERNS:
-        text = pattern.sub(replacement, text)
-    return text
 
 
 def excerpt(text: str | None) -> str:

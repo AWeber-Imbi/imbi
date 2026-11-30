@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react'
 import type {
   MaintenanceDisposition,
   MaintenanceLogEntry,
+  MaintenanceLogFilters,
   MaintenanceOperation,
 } from '@/api/endpoints'
 import { Badge } from '@/components/ui/badge'
@@ -38,6 +39,62 @@ const BADGE_VARIANT: Record<
   succeeded: 'success',
 }
 
+// One row per attempt, newest first, with its own paging. The Activity tab
+// and a scheduled job's run history both show the log this way.
+export function AttemptList({
+  emptyText,
+  filters,
+}: {
+  emptyText: string
+  filters: MaintenanceLogFilters
+}) {
+  const {
+    entries,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isError,
+    isFetchingNextPage,
+    isLoading,
+  } = useMaintenanceLog({ ...filters, event_type: 'attempt' })
+  return (
+    <>
+      <div className="divide-border/50 divide-y">
+        {isError ? (
+          <div className="text-destructive py-8 text-center text-sm">
+            {extractApiErrorDetail(error) ??
+              'Failed to load the maintenance log'}
+          </div>
+        ) : isLoading ? (
+          Array.from({ length: 5 }).map((_, i) => (
+            <div className="px-4 py-3" key={`sk-${i}`}>
+              <Sk line w="45%" />
+            </div>
+          ))
+        ) : entries.length === 0 ? (
+          <div className="text-muted-foreground py-12 text-center text-sm">
+            {emptyText}
+          </div>
+        ) : (
+          entries.map((entry) => <AttemptRow entry={entry} key={entry.id} />)
+        )}
+      </div>
+      {hasNextPage && (
+        <div className="border-border/50 flex justify-center border-t py-3">
+          <Button
+            disabled={isFetchingNextPage}
+            onClick={() => void fetchNextPage()}
+            size="sm"
+            variant="outline"
+          >
+            {isFetchingNextPage ? 'Loading…' : 'Load more'}
+          </Button>
+        </div>
+      )}
+    </>
+  )
+}
+
 // The Maintenance page's Activity tab: the durable log of what every
 // operation did, newest first. One row per attempt — an operation's own
 // activity rows hang off the attempt that produced them, so a run of
@@ -51,21 +108,15 @@ export function MaintenanceActivityLog({
     '',
   )
   const [slug, setSlug] = useState('')
-  const {
-    counts,
-    entries,
-    error,
-    fetchNextPage,
-    hasNextPage,
-    isError,
-    isFetching,
-    isFetchingNextPage,
-    isLoading,
-    refetch,
-  } = useMaintenanceLog({
+  const filters = {
     disposition: disposition ? [disposition] : undefined,
-    event_type: 'attempt',
     slug: slug || undefined,
+  }
+  // Same query as the list's own, so it is one request: this copy is for
+  // the chip counts and the refresh button.
+  const { counts, isFetching, refetch } = useMaintenanceLog({
+    ...filters,
+    event_type: 'attempt',
   })
 
   return (
@@ -123,40 +174,13 @@ export function MaintenanceActivityLog({
       </div>
 
       <Card>
-        <CardContent className="divide-border/50 divide-y p-0">
-          {isError ? (
-            <div className="text-destructive py-8 text-center text-sm">
-              {extractApiErrorDetail(error) ??
-                'Failed to load the maintenance log'}
-            </div>
-          ) : isLoading ? (
-            Array.from({ length: 5 }).map((_, i) => (
-              <div className="px-4 py-3" key={`sk-${i}`}>
-                <Sk line w="45%" />
-              </div>
-            ))
-          ) : entries.length === 0 ? (
-            <div className="text-muted-foreground py-12 text-center text-sm">
-              No maintenance activity recorded yet.
-            </div>
-          ) : (
-            entries.map((entry) => <AttemptRow entry={entry} key={entry.id} />)
-          )}
+        <CardContent className="p-0">
+          <AttemptList
+            emptyText="No maintenance activity recorded yet."
+            filters={filters}
+          />
         </CardContent>
       </Card>
-
-      {hasNextPage && (
-        <div className="flex justify-center">
-          <Button
-            disabled={isFetchingNextPage}
-            onClick={() => void fetchNextPage()}
-            size="sm"
-            variant="outline"
-          >
-            {isFetchingNextPage ? 'Loading…' : 'Load more'}
-          </Button>
-        </div>
-      )}
     </div>
   )
 }

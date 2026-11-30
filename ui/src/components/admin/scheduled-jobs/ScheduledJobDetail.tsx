@@ -1,7 +1,14 @@
 import { type ReactNode, useState } from 'react'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pause, Pencil, Play, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Pause,
+  Pencil,
+  Play,
+  Trash2,
+} from 'lucide-react'
 import { toast } from 'sonner'
 
 import {
@@ -26,9 +33,11 @@ import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
+import { AttemptList } from '../MaintenanceActivityLog'
 import {
   CODE_BLOCK,
   jobDisplayState,
+  maintenanceRunId,
   NO_PERMISSIONS,
   runDisplayState,
   taskPermissions,
@@ -200,7 +209,7 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
         </TabsList>
         {can.readRuns && (
           <TabsContent value="runs">
-            <RunHistory error={runsQuery.error} runs={runs} />
+            <RunHistory error={runsQuery.error} runs={runs} task={task} />
           </TabsContent>
         )}
         <TabsContent value="definition">
@@ -355,9 +364,11 @@ function DryRunPanel({ slug }: { slug: string }) {
 function RunHistory({
   error,
   runs,
+  task,
 }: {
   error: unknown
   runs: ScheduledRun[] | undefined
+  task: ScheduledTask
 }) {
   if (error) return <ErrorBanner error={error} title="Failed to load runs" />
   if (!runs) return <Sk h={120} w="100%" />
@@ -386,48 +397,73 @@ function RunHistory({
               </tr>
             </thead>
             <tbody>
-              {runs.map((run) => {
-                const response = [
-                  run.http_status ? String(run.http_status) : '',
-                  run.response_excerpt || run.error_message,
-                ]
-                  .filter(Boolean)
-                  .join(' ')
-                return (
-                  <tr
-                    className="border-tertiary border-b last:border-0"
-                    key={run.run_id}
-                  >
-                    <td className="px-4 py-2 whitespace-nowrap">
-                      {formatDateTime(run.fired_at)}
-                      <div className="text-tertiary font-mono text-xs">
-                        {run.run_id}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2">
-                      <StatePill state={runDisplayState(run)} />
-                    </td>
-                    <td className="px-4 py-2 whitespace-nowrap">
-                      {run.state === 'running'
-                        ? '—'
-                        : `${(run.duration_ms / 1000).toFixed(2)} s`}
-                    </td>
-                    <td className="px-4 py-2">{run.attempt}</td>
-                    <td className="max-w-md px-4 py-2">
-                      <div
-                        className="truncate font-mono text-xs"
-                        title={response}
-                      >
-                        {response || '—'}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
+              {runs.map((run) => (
+                <RunRow key={run.run_id} run={run} task={task} />
+              ))}
             </tbody>
           </table>
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+// A run that started a maintenance run expands to show what that run did.
+function RunRow({ run, task }: { run: ScheduledRun; task: ScheduledTask }) {
+  const [expanded, setExpanded] = useState(false)
+  const maintenanceRun = maintenanceRunId(task, run)
+  const Chevron = expanded ? ChevronDown : ChevronRight
+  const fired = formatDateTime(run.fired_at)
+  const response = [
+    run.http_status ? String(run.http_status) : '',
+    run.response_excerpt || run.error_message,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <>
+      <tr className="border-tertiary border-b last:border-0">
+        <td className="px-4 py-2 whitespace-nowrap">
+          {maintenanceRun ? (
+            <button
+              aria-expanded={expanded}
+              className="flex items-center gap-1 text-left"
+              onClick={() => setExpanded((prev) => !prev)}
+              type="button"
+            >
+              <Chevron className="text-tertiary size-3.5 shrink-0" />
+              {fired}
+            </button>
+          ) : (
+            fired
+          )}
+          <div className="text-tertiary font-mono text-xs">{run.run_id}</div>
+        </td>
+        <td className="px-4 py-2">
+          <StatePill state={runDisplayState(run)} />
+        </td>
+        <td className="px-4 py-2 whitespace-nowrap">
+          {run.state === 'running'
+            ? '—'
+            : `${(run.duration_ms / 1000).toFixed(2)} s`}
+        </td>
+        <td className="px-4 py-2">{run.attempt}</td>
+        <td className="max-w-md px-4 py-2">
+          <div className="truncate font-mono text-xs" title={response}>
+            {response || '—'}
+          </div>
+        </td>
+      </tr>
+      {expanded && maintenanceRun && (
+        <tr className="border-tertiary bg-secondary border-b">
+          <td colSpan={5}>
+            <AttemptList
+              emptyText="No activity recorded for this run yet."
+              filters={{ run_id: maintenanceRun }}
+            />
+          </td>
+        </tr>
+      )}
+    </>
   )
 }
