@@ -291,7 +291,8 @@ The broker has these rules:
 - **Release.** Imbi releases the resolutions of a task when the task
   closes or is handed off (also when it comes back to the same agent),
   and of a runner when its lease expires. A GitHub App token is revoked
-  at GitHub.
+  at GitHub. Each provider lease is kept on its resolution, also a lease
+  issued after a release, so the sweep tries a failed revocation again.
 
 ## Surfaces with no authentication
 

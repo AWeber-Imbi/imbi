@@ -1308,13 +1308,16 @@ class Broker:
         of the resolution, or has other projects
         than at create, or its runner is not
         live (``idle`` or ``busy``, as for the executor credential), the
-        new lease is revoked at once and the material is not returned.
-        When the lease cannot be saved, it is revoked at once too. The
+        material is not returned. A revocable lease is saved on the row
+        as ``pending`` and revoked at once; when that revocation fails,
+        it stays ``failed`` and the sweep tries it again. When the lease
+        cannot be saved, it is revoked at once with no retry. The
         audit event of a materialization that succeeds (``active`` and
         not ``expired``) commits with the lease.
         """
         lease_id = material.lease_id
         task_events: list[TaskEvent] = []
+        rejected: Row | None = None
         try:
             async with self._pool.connection() as conn, conn.transaction():
                 active = await _still_usable(conn, row)
@@ -1337,6 +1340,22 @@ class Broker:
                             row['id'],
                         ),
                     )
+                elif lease_id is not None and material.revocable:
+                    # The attempt time keeps the sweep off the row while
+                    # the revocation below runs.
+                    rejected = await _fetch_one(
+                        conn,
+                        'UPDATE secrets.resolutions SET lease_id = %s,'
+                        " revocation_state = 'pending',"
+                        ' credential_expires_at = %s,'
+                        ' revocation_attempted_at = NOW()'
+                        ' WHERE id = %s RETURNING *',
+                        (
+                            encryption.encrypt_token(lease_id),
+                            material.credential_expires_at,
+                            row['id'],
+                        ),
+                    )
                 if active and not expired:
                     task_events = await _write(
                         conn, 'secret_materialized', row
@@ -1354,7 +1373,8 @@ class Broker:
             ) from None
         await _publish(task_events)
         if not active:
-            await self._revoke_unsaved(row, plugin, config, material)
+            if rejected is not None:
+                await self._revoke(rejected)
             raise providers.BrokerError(
                 'secret_materialization_failed', 'resolution_released'
             )

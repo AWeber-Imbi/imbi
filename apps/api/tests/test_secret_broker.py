@@ -1520,22 +1520,25 @@ class LeaseTestCase(secret_support.SecretCase):
             with self.assertRaises(providers.BrokerError) as ctx:
                 await call
         self.assertEqual(ctx.exception.reason, 'resolution_released')
-        # The lease issued after the release is revoked, and no row
-        # keeps it.
+        # The lease issued after the release is kept on the row and
+        # revoked.
         self.assertEqual(len(self.fake.revoked), 1)
         self.assertEqual(self.fake.leases, set())
         row = await self.broker.get(created.resolution_id)
         assert row is not None
-        self.assertEqual(row['state'], 'released')
-        self.assertIsNone(row['lease_id'])
+        self.assertEqual(
+            (row['state'], row['revocation_state']), ('released', 'succeeded')
+        )
+        self.assertIsNotNone(row['lease_id'])
         self.assertIsNone(row['materializing_since'])
         self.assertTrue(
             await self.broker.release_runner_resolutions(self.runner)
         )
 
-    async def _change_during_provider_call(self, statement: str) -> None:
+    async def _change_during_provider_call(self, statement: str) -> uuid.UUID:
         """Run ``statement`` (one ``%s``: the id) while the provider
-        issues a lease; the resolution itself stays ``active``."""
+        issues a lease; the resolution itself stays ``active``. Return
+        the resolution id."""
         created = await self.broker.create_resolution(
             self.context(), self.request()
         )
@@ -1557,13 +1560,39 @@ class LeaseTestCase(secret_support.SecretCase):
                 self.executor(), self.materialize_request(created.handle)
             )
         self.assertEqual(ctx.exception.reason, 'resolution_released')
-        # No material, and the lease issued in the call is revoked.
-        self.assertEqual(len(self.fake.revoked), 1)
-        self.assertEqual(self.fake.leases, set())
+        # No material. The lease issued in the call is kept on the row,
+        # so the sweep can retry a failed revocation.
         row = await self.broker.get(created.resolution_id)
         assert row is not None
-        self.assertIsNone(row['lease_id'])
+        self.assertIsNotNone(row['lease_id'])
         self.assertIsNone(row['handle_hash'])
+        if not self.fake.fail_revoke:
+            self.assertEqual(len(self.fake.revoked), 1)
+            self.assertEqual(self.fake.leases, set())
+            self.assertEqual(row['revocation_state'], 'succeeded')
+        return created.resolution_id
+
+    async def test_sweep_retries_a_rejected_lease(self) -> None:
+        self.fake.fail_revoke = True
+        resolution_id = await self._change_during_provider_call(
+            "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+        )
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'failed')
+        self.assertEqual(len(self.fake.leases), 1)
+        self.fake.fail_revoke = False
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET revocation_attempted_at ='
+                " NOW() - INTERVAL '5 minutes' WHERE id = %s",
+                (resolution_id,),
+            )
+        await self.broker.sweep()
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'succeeded')
+        self.assertEqual(self.fake.leases, set())
 
     async def test_task_closed_during_a_provider_call(self) -> None:
         # As if the close hook failed: the resolution is still active.
