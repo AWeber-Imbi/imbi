@@ -16,10 +16,18 @@ import {
 
 const phosphorLookup = PhosphorIcons as Record<string, unknown>
 
+/** Exports built like icons that draw nothing on their own. */
+const NOT_ICONS = new Set(['IconBase'])
+
 // Deduplicate by component identity (some icons have both Base and BaseIcon export
 // pointing to the same component; 18 icons exist only under the *Icon name)
 const PHOSPHOR_ICONS: IconEntry[] = Object.keys(phosphorLookup)
-  .filter((k) => isForwardRefComponent(phosphorLookup[k]) && /^[A-Z]/.test(k))
+  .filter(
+    (k) =>
+      isForwardRefComponent(phosphorLookup[k]) &&
+      /^[A-Z]/.test(k) &&
+      !NOT_ICONS.has(k),
+  )
   .reduce<{ entries: IconEntry[]; seen: Set<unknown> }>(
     (acc, k) => {
       const comp = phosphorLookup[k]
@@ -38,6 +46,7 @@ const PHOSPHOR_ICONS: IconEntry[] = Object.keys(phosphorLookup)
 function resolve(value: string): IconComponent | null {
   if (!value.startsWith('phosphor-')) return null
   const name = toPascalCase(value.slice(9))
+  if (NOT_ICONS.has(name)) return null
   const Component = phosphorLookup[name]
   return isForwardRefComponent(Component) ? Component : null
 }
