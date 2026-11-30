@@ -354,6 +354,122 @@ class ProjectDeliveryRoutesTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class DocumentRoutesTestCase(unittest.IsolatedAsyncioTestCase):
+    """A document write uses the role in the path organization only.
+
+    The user can write documents in org A and only read them in org B.
+    No dependency override replaces ``member_org_id``.
+    """
+
+    async def asyncSetUp(self) -> None:
+        suffix = uuid.uuid4().hex[:10]
+        self.org_a = f'doc-a-{suffix}'
+        self.org_b = f'doc-b-{suffix}'
+        self.email = f'doc-{suffix}@example.com'
+        writer, reader = f'doc-dev-{suffix}', f'doc-ro-{suffix}'
+        self.ids = [self.org_a, self.org_b, self.email, writer, reader]
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self._cleanup)
+        await self.graph.execute(
+            """
+            CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})
+            CREATE (b:Organization {{id: {b}, slug: {b}, name: {b}}})
+            CREATE (rw:Role {{id: {writer}, slug: {writer}}})
+            CREATE (rr:Role {{id: {reader}, slug: {reader}}})
+            CREATE (u:User {{id: {email}, email: {email},
+                             display_name: 'D', is_active: true}})
+            CREATE (u)-[:MEMBER_OF {{role: {writer}}}]->(a)
+            CREATE (u)-[:MEMBER_OF {{role: {reader}}}]->(b)
+            RETURN 1 AS ok
+            """,
+            {
+                'a': self.org_a,
+                'b': self.org_b,
+                'writer': writer,
+                'reader': reader,
+                'email': self.email,
+            },
+            ['ok'],
+        )
+        # Permission nodes are shared with the seeded roles: merge them
+        # and never delete them.
+        for name in ('document:write', 'document:read'):
+            await self.graph.execute(
+                """
+                MERGE (p:Permission {{name: {name}}})
+                WITH p
+                MATCH (r:Role) WHERE r.slug IN {roles}
+                  AND (r.slug = {writer} OR {name} ENDS WITH ':read')
+                MERGE (r)-[:GRANTS]->(p)
+                RETURN 1 AS ok
+                """,
+                {
+                    'name': name,
+                    'roles': [writer, reader],
+                    'writer': writer,
+                },
+                ['ok'],
+            )
+
+        user = models.User(
+            id=self.email,
+            email=self.email,
+            display_name='D',
+            is_active=True,
+            is_admin=False,
+            created_at=datetime.datetime.now(datetime.UTC),
+        )
+
+        async def current_user() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=user,
+                session_id='s',
+                auth_method='jwt',
+                permissions={'document:write', 'document:read'},
+            )
+
+        self.test_app = support.shared_app()
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = current_user
+        overrides[graph._inject_graph] = lambda: self.graph
+        self.client = httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.test_app),
+            base_url='http://test',
+        )
+        # Past the authorization dependencies, the route stops here.
+        patcher = mock.patch(
+            'imbi.api.endpoints.documents.patch_document_impl',
+            side_effect=fastapi.HTTPException(status_code=418),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _cleanup(self) -> None:
+        await self.client.aclose()
+        self.test_app.dependency_overrides.clear()
+        await self.graph.execute(
+            'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
+            {'ids': self.ids},
+            ['ok'],
+        )
+        await self.graph.close()
+
+    async def patch(self, org: str) -> int:
+        response = await self.client.patch(
+            f'/organizations/{org}/documents/doc-1',
+            json=[{'op': 'replace', 'path': '/title', 'value': 'T'}],
+        )
+        return response.status_code
+
+    async def test_write_in_the_writer_org(self) -> None:
+        self.assertEqual(await self.patch(self.org_a), 418)
+
+    async def test_no_write_in_the_read_only_org(self) -> None:
+        self.assertEqual(await self.patch(self.org_b), 403)
+
+
 class ProjectRoutesUseProjectMemberTestCase(unittest.TestCase):
     """Each route under ``/projects`` checks membership of the path
     organization, and each route on one project also binds the project
