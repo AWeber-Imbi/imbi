@@ -1,7 +1,7 @@
 import { Bot } from 'lucide-react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { getUploadUrl } from '@/api/endpoints'
+import { getUploadUrl, uploadFile } from '@/api/endpoints'
 import { AvatarPicker, IconPicker } from '@/components/ui/icon-picker'
 import { iconRegistry } from '@/lib/icon-registry'
 import { iconSet as lucideSet } from '@/lib/icon-sets/lucide'
@@ -130,5 +130,36 @@ describe('IconPicker', () => {
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove icon' }))
     expect(onChange).toHaveBeenCalledWith('')
+  })
+
+  it.each([
+    {
+      file: new File([new Uint8Array(300 * 1024)], 'big.png', {
+        type: 'image/png',
+      }),
+      message: 'The image is 300 KB. Upload one under 256 KB.',
+      uploads: false,
+    },
+    {
+      file: new File(['hi'], 'notes.txt', { type: 'text/plain' }),
+      message: 'Upload a PNG, JPG or SVG image.',
+      uploads: false,
+    },
+    {
+      file: new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }),
+      message: 'The upload failed. Try again.',
+      uploads: true,
+    },
+  ])('rejects the upload with $message', async ({ file, message, uploads }) => {
+    vi.mocked(uploadFile).mockClear()
+    if (uploads) vi.mocked(uploadFile).mockRejectedValueOnce(new Error('500'))
+    const onChange = vi.fn()
+    render(<AvatarPicker fallback="GI" onChange={onChange} />)
+    fireEvent.change(screen.getByLabelText('Image file'), {
+      target: { files: [file] },
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(uploadFile).toHaveBeenCalledTimes(uploads ? 1 : 0)
+    expect(onChange).not.toHaveBeenCalled()
   })
 })

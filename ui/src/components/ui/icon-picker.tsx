@@ -39,14 +39,15 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { Separator } from '@/components/ui/separator'
 import type { IconEntry, IconSetMeta } from '@/lib/icon-registry'
 import { getIcon, iconRegistry, useIconRegistryVersion } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 
 const COLUMNS = 8
-const ROW = 48
-const HEADER = 32
-const VIEW = 288
+const ROW_HEIGHT = 48
+const HEADER_HEIGHT = 32
+const VIEW_HEIGHT = 288
 
 interface Group {
   count: number
@@ -131,7 +132,6 @@ export function AvatarPicker({
   )
 }
 
-/** A preview tile that opens the icon picker, with the name beside it. */
 export function IconPicker({
   fallback,
   ...props
@@ -159,7 +159,7 @@ export function IconPickerCaption({
   hint?: string
 }) {
   const { state } = useIconPicker()
-  const selected = state.value ? describe(state.value) : null
+  const selected = useSelected()
   return (
     <div className="ml-3 flex min-w-0 flex-col">
       <span
@@ -186,7 +186,6 @@ export function IconPickerCaption({
   )
 }
 
-/** Wraps its trigger in a popover that browses every icon set. */
 export function IconPickerPopover({ children }: { children: ReactNode }) {
   const { actions, state } = useIconPicker()
   return (
@@ -268,7 +267,7 @@ export function IconPickerTile({
   label: string
 }) {
   const { state } = useIconPicker()
-  const selected = state.value ? describe(state.value) : null
+  const selected = useSelected()
   return (
     <button
       aria-label={
@@ -309,7 +308,6 @@ export function IconPickerTile({
   )
 }
 
-/** An image upload that sets the picker's value to the stored image. */
 export function IconPickerUpload({
   toValue = (id) => `/uploads/${id}`,
   ...props
@@ -317,7 +315,6 @@ export function IconPickerUpload({
   ImageUploadProps,
   'maxSizeKB' | 'onError' | 'onPendingChange' | 'onUpload'
 > & {
-  /** Turns the stored upload's id into the value. */
   toValue?: (id: string) => string
 }) {
   const { actions, meta } = useIconPicker()
@@ -338,17 +335,6 @@ export function useIconPicker(): IconPickerContextValue {
     throw new Error('IconPicker parts must be inside IconPickerProvider')
   }
   return context
-}
-
-function describe(value: string): { name: string; set: string } {
-  if (isUpload(value)) return { name: 'Uploaded image', set: '' }
-  for (const meta of iconRegistry.getSetMetas()) {
-    const entry = iconRegistry
-      .getLoadedSet(meta.id)
-      ?.icons.find((i) => i.value === value)
-    if (entry) return { name: readable(entry.label), set: meta.label }
-  }
-  return { name: readable(value), set: '' }
 }
 
 function IconBrowser() {
@@ -408,13 +394,14 @@ function IconBrowser() {
   )
   const virtualizer = useVirtualizer({
     count: rows.length,
-    estimateSize: (index) => (rows[index].kind === 'header' ? HEADER : ROW),
+    estimateSize: (index) =>
+      rows[index].kind === 'header' ? HEADER_HEIGHT : ROW_HEIGHT,
     getItemKey,
     getScrollElement: () => scroller.current,
-    initialRect: { height: VIEW, width: 0 },
+    initialRect: { height: VIEW_HEIGHT, width: 0 },
     observeElementRect: (instance, cb) =>
       observeElementRect(instance, (rect) =>
-        cb(rect.height ? rect : { ...rect, height: VIEW }),
+        cb(rect.height ? rect : { ...rect, height: VIEW_HEIGHT }),
       ),
     overscan: 4,
     rangeExtractor: (range) => {
@@ -422,7 +409,7 @@ function IconBrowser() {
       if (cursorRow >= 0 && cursorRow < range.count) shown.add(cursorRow)
       return [...shown].sort((a, b) => a - b)
     },
-    scrollPaddingStart: HEADER,
+    scrollPaddingStart: HEADER_HEIGHT,
   })
 
   useEffect(() => {
@@ -471,8 +458,9 @@ function IconBrowser() {
 
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!matches.length) return
-    if (e.key === 'Home') moveTo(0)
-    else if (e.key === 'End') moveTo(matches.length - 1)
+    const editing = query !== '' && e.target instanceof HTMLInputElement
+    if (e.key === 'Home' && !editing) moveTo(0)
+    else if (e.key === 'End' && !editing) moveTo(matches.length - 1)
     else if (e.key === 'ArrowLeft') moveTo(cursor - 1)
     else if (e.key === 'ArrowRight') moveTo(cursor + 1)
     else if (e.key === 'ArrowDown') moveRows(1)
@@ -514,7 +502,7 @@ function IconBrowser() {
           placeholder="Search every icon set"
           value={query}
         />
-        <span aria-hidden className="bg-border h-5 w-px shrink-0" />
+        <Separator className="h-5" orientation="vertical" />
         <IconPickerUpload
           className="text-secondary hover:text-primary"
           size="sm"
@@ -553,7 +541,7 @@ function IconBrowser() {
                   </>
                 }
                 key={group.set}
-                style={{ height: starts[group.end] + ROW - top, top }}
+                style={{ height: starts[group.end] + ROW_HEIGHT - top, top }}
               >
                 {items.map((item) => {
                   const row = rows[item.index]
@@ -562,7 +550,7 @@ function IconBrowser() {
                     <div
                       className="absolute inset-x-0 grid grid-cols-8 gap-1"
                       key={item.key}
-                      style={{ height: ROW, top: item.start - top }}
+                      style={{ height: ROW_HEIGHT, top: item.start - top }}
                     >
                       {row.options.map((option, column) => {
                         const Icon = getIcon(option.icon.value, null)
@@ -610,6 +598,17 @@ function isUpload(value: string): boolean {
   return /^(\/|https?:)/.test(value)
 }
 
+function labelOf(value: string): { name: string; set: string } {
+  if (isUpload(value)) return { name: 'Uploaded image', set: '' }
+  for (const meta of iconRegistry.getSetMetas()) {
+    const entry = iconRegistry
+      .getLoadedSet(meta.id)
+      ?.icons.find((i) => i.value === value)
+    if (entry) return { name: readable(entry.label), set: meta.label }
+  }
+  return { name: readable(value), set: '' }
+}
+
 /**
  * The rows of the grid: a heading per icon set, then its matching icons
  * eight to a row, best match first. `rowOf` maps each icon to its row and
@@ -638,11 +637,11 @@ function layout(sets: { options: Option[]; set: string }[], q: string) {
     if (!found.length) continue
     const group = groups.length
     const header = rows.length
-    push({ group, kind: 'header' }, HEADER)
+    push({ group, kind: 'header' }, HEADER_HEIGHT)
     for (let i = 0; i < found.length; i += COLUMNS) {
       const options = found.slice(i, i + COLUMNS)
       for (let n = 0; n < options.length; n++) rowOf.push(rows.length)
-      push({ group, kind: 'icons', options, start: matches.length }, ROW)
+      push({ group, kind: 'icons', options, start: matches.length }, ROW_HEIGHT)
       matches.push(...options)
     }
     groups.push({
@@ -688,4 +687,15 @@ function readable(label: string): string {
     .trim()
     .toLowerCase()
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function useSelected(): null | { name: string; set: string } {
+  const { state } = useIconPicker()
+  useIconRegistryVersion()
+  useEffect(() => {
+    if (state.value && !isUpload(state.value)) {
+      iconRegistry.loadSetFor(state.value).catch(() => undefined)
+    }
+  }, [state.value])
+  return state.value ? labelOf(state.value) : null
 }

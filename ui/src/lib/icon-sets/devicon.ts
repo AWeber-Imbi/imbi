@@ -71,7 +71,8 @@ function createLazyDeviconImg(value: string): IconComponent {
       }
     }, [])
     if (!url) return null
-    const { className, height, style, width } = props as {
+    const { className, height, style, width, ...rest } = props as {
+      [prop: string]: unknown
       className?: string
       height?: number | string
       style?: CSSProperties
@@ -79,6 +80,7 @@ function createLazyDeviconImg(value: string): IconComponent {
     }
     const mask = `url("${url}") center / contain no-repeat`
     return createElement('svg', {
+      ...rest,
       'aria-hidden': true,
       className,
       'data-devicon': value,

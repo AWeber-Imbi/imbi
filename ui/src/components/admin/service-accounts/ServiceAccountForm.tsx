@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { initialsOf } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useDirtyState } from '@/hooks/useDirtyState'
 import { useFormScaffold } from '@/hooks/useFormScaffold'
@@ -687,13 +688,6 @@ function IdentityCardEdit({
 }: IdentityCardEditProps) {
   const { removeAvatarMutation, setAvatarMutation } =
     useServiceAccountMutations(account)
-  const initials = displayName
-    .split(/\s+/)
-    .map((word) => word[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2)
-
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
@@ -754,7 +748,7 @@ function IdentityCardEdit({
           <Label className="text-secondary mb-1.5 block text-sm">Avatar</Label>
           <AvatarPicker
             busy={setAvatarMutation.isPending || removeAvatarMutation.isPending}
-            fallback={initials || '?'}
+            fallback={initialsOf(displayName)}
             onChange={(url) =>
               url
                 ? setAvatarMutation.mutate(url)

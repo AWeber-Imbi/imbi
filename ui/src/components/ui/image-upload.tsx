@@ -11,10 +11,8 @@ const TYPES = ['image/png', 'image/jpeg', 'image/svg+xml']
 
 export interface ImageUploadProps extends Omit<ButtonProps, 'onError'> {
   maxSizeKB?: number
-  /** Called with a message to show, or an empty string to clear it. */
   onError?: (message: string) => void
   onPendingChange?: (pending: boolean) => void
-  /** Called with the id of the stored upload. */
   onUpload: (id: string) => void
 }
 
