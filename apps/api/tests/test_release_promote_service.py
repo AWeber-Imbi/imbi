@@ -397,6 +397,8 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
         # The rollout's own run id, not the build's.
         self.assertEqual('99', kwargs['external_run_id'])
         self.assertEqual('promote-watcher', kwargs['source'])
+        # The deployment_recorded workflow trigger sees the close-out.
+        self.assertTrue(kwargs['announce'])
 
     async def test_failed_rollout_is_recorded(self) -> None:
         db = mock.AsyncMock()

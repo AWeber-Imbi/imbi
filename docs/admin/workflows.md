@@ -143,6 +143,7 @@ with one output port has no port name.
 | `webhook` | Webhook | Triggers | One |
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
 | `ticket_commented` | Ticket commented | Triggers | One |
+| `deployment_recorded` | Deployment recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False` |
@@ -340,6 +341,60 @@ and `custom_fields`.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a comment started.
+
+### Deployment recorded
+
+Starts a run when Imbi records a finished deployment: a GitHub
+`deployment_status` that the gateway reports, or the end of an Imbi
+promote. Imbi also records the end of a deploy or a promote that it sees
+when the release train reads the live status of the run. A deployment
+starts no run when:
+
+- a resync records it (**Resync deployments**, or the `deployment-sync`
+  service account);
+- the deployment event is more than 3 hours old;
+- it is not finished (`pending` or `in_progress`);
+- the workflow was activated after the deployment was recorded.
+
+A deployment starts at most one run of each workflow for each status, also
+when the gateway and the promote both report it.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `environments` | Start a run only for a deployment to one of these environments (slugs, for example `staging`, `production`) | None (any environment) |
+| `statuses` | Start a run only for these statuses: `success`, `failure`. A `failed` or `rolled_back` deployment is a `failure` | None (any status) |
+| `projects` | Start a run only for a deployment of one of these projects (ids) | None (any project) |
+
+**Output:** use `{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `project` | The id of the project |
+| `project_slug` | The slug of the project |
+| `environment` | The slug of the environment |
+| `status` | `success` or `failure` |
+| `version` | The tag of the release, or its commit when it has no tag |
+| `sha` | The commit of the release, as Imbi stores it (often the 7-character form) |
+| `previous_sha` | The commit of the previous successful deployment of the project to the environment, or `null` when there is none |
+| `performed_by` | The person who deployed it, or `null` when Imbi does not know |
+| `is_rollback` | `true` when `sha` is not `previous_sha` but is the commit of an older successful deployment to the environment |
+| `pull_requests` | The pull requests that the deployment shipped, oldest merge first. See below |
+| `ticket_keys` | The Imbi ticket keys of all the pull requests, sorted, for example `["T-12", "T-40"]` |
+
+Each pull request has `url`, `number`, `title`, `branch` (the head
+branch), `author` and `merged_by` (GitHub logins), and `ticket_keys`.
+The `ticket_keys` of a pull request are each `T-<n>` in its title or
+its branch (any case, written upper case), and the tickets that link
+the pull request. Imbi does not read the description of the pull
+request.
+
+Imbi does not store the parents of a commit, so the pull requests are the
+ones that pr-sync recorded as merged after the commit time of
+`previous_sha` and at or before the commit time of `sha`. The list is
+empty when there is no `previous_sha`, when Imbi has not synced one of the
+two commits, or when `sha` is older than `previous_sha` (a rollback). It
+has at most 100 pull requests. `branch` and `merged_by` are empty for a
+pull request that pr-sync recorded before 2.68.0 and has not synced again.
 
 ### Wait
 
@@ -1093,6 +1148,7 @@ only. The permissions that steps need:
 | Deploy, Release, Rollback | `project:deployment:write` |
 | Search logs | `project:logs:read` |
 | Ticket state changed | `ticket:read` |
+| Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |

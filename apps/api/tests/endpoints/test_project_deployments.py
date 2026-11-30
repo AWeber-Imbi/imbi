@@ -4721,6 +4721,7 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         *,
         in_org: bool = True,
         committish: str | None = 'abc1234',
+        principal: str = 'gateway',
     ) -> typing.Any:
         db = mock.AsyncMock()
         with (
@@ -4744,7 +4745,7 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
                 self._body(committish=committish),
                 db,
                 None,
-                mock.Mock(),
+                mock.Mock(principal_name=principal),
             )
         self.upsert = upsert
         self.lookup = lookup
@@ -4763,6 +4764,16 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('1.2.3', kwargs['release_tag'])
         self.assertEqual('abc1234', kwargs['release_committish'])
         self.assertEqual('gateway', kwargs['source'])
+        # The deployment_recorded workflow trigger sees the report.
+        self.assertTrue(kwargs['announce'])
+
+    async def test_deployment_sync_report_is_not_announced(self) -> None:
+        await self._record(
+            None,
+            common_deployments.UpsertResult('dep-1', 'created'),
+            principal='deployment-sync',
+        )
+        self.assertFalse(self.upsert.await_args.kwargs['announce'])
 
     async def test_attaches_a_release_that_does_resolve(self) -> None:
         response = await self._record(

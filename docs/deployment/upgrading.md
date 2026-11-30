@@ -74,6 +74,17 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.68.0
+
+1. Run `imbi-api setup-clickhouse`. It adds the `head_ref` and
+   `merged_by` columns to `pull_requests`, which the
+   `deployment_recorded` workflow trigger reads. Until it runs, the
+   trigger's runs start with an empty `pull_requests` list.
+2. Optional: resync the pull request history of the projects whose
+   workflows read `branch` or `merged_by` from a `deployment_recorded`
+   run. Rows that pr-sync recorded before this release have empty values
+   until the pull request syncs again.
+
 ## 2.67.0
 
 1. **Before you deploy**, scale imbi-api to zero and wait until no pod
