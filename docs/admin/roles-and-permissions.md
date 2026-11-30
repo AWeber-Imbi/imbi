@@ -17,7 +17,7 @@ are for the service accounts of Imbi services.
 | Role | Name | For | What it gives |
 |---|---|---|---|
 | `admin` | Administrator | People | Every permission |
-| `developer` | Developer | People | Read most resources. Create and change projects, blueprints, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
+| `developer` | Developer | People | Read most resources. Create and change projects, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
 | `default` | Default | People | Read most resources, and rescore projects (`scoring_policy:rescore`). Imbi gives this role to a new user on first sign-in |
 | `readonly` | Read Only | People | The `default` role without `scoring_policy:rescore` |
 | `imbi-scheduler` | Imbi Scheduler | `imbi-scheduler` | Manage and run scheduled tasks, start agent tasks and workflow runs, and read the resources that a task looks at |

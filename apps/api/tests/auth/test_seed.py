@@ -205,6 +205,8 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
             len(dev_permissions),
             len(seed.STANDARD_PERMISSIONS),
         )
+        self.assertIn('blueprint:read', dev_permissions)
+        self.assertNotIn('blueprint:write', dev_permissions)
 
         # Verify readonly has only read permissions plus self-service
         # identity management (so readonly users can connect/disconnect
