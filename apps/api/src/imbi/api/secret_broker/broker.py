@@ -440,6 +440,17 @@ _GRANT_MATCH = (
 #: none: no handoff or reopen yet.
 _NO_PERIOD = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
 
+#: The task ``t`` no longer has a use for the resolution ``r``: it is
+#: closed, or it went to a person or to another agent, or it went away
+#: and came back (a new period). A row made before the period column
+#: (NULL) is not checked. Pass ``_NO_PERIOD`` as ``%(no_period)s``.
+_REASSIGNED = (
+    "(t.status = 'closed' OR t.assignee_kind = 'person'"
+    ' OR t.agent_id IS DISTINCT FROM r.agent_id'
+    ' OR r.period_started_at <>'
+    ' COALESCE(t.period_started_at, %(no_period)s))'
+)
+
 
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
     """A binding's target list limits every mode but file_descriptor."""
@@ -1326,36 +1337,29 @@ class Broker:
                     ' SET materializing_since = NULL WHERE id = %s',
                     (row['id'],),
                 )
-                if active and lease_id is not None:
-                    await conn.execute(
+                if lease_id is not None:
+                    # A rejected lease is kept too, so the sweep can
+                    # retry its revocation. The attempt time keeps the
+                    # sweep off the row while the revocation below runs.
+                    saved = await _fetch_one(
+                        conn,
                         'UPDATE secrets.resolutions SET lease_id = %s,'
-                        ' revocation_state = %s, credential_expires_at = %s'
-                        ' WHERE id = %s',
+                        ' revocation_state = %s, credential_expires_at = %s,'
+                        ' revocation_attempted_at = CASE WHEN %s THEN NOW()'
+                        ' ELSE revocation_attempted_at END'
+                        ' WHERE id = %s RETURNING *',
                         (
                             encryption.encrypt_token(lease_id),
                             'pending'
                             if material.revocable
                             else 'not_applicable',
                             material.credential_expires_at,
+                            not active,
                             row['id'],
                         ),
                     )
-                elif lease_id is not None and material.revocable:
-                    # The attempt time keeps the sweep off the row while
-                    # the revocation below runs.
-                    rejected = await _fetch_one(
-                        conn,
-                        'UPDATE secrets.resolutions SET lease_id = %s,'
-                        " revocation_state = 'pending',"
-                        ' credential_expires_at = %s,'
-                        ' revocation_attempted_at = NOW()'
-                        ' WHERE id = %s RETURNING *',
-                        (
-                            encryption.encrypt_token(lease_id),
-                            material.credential_expires_at,
-                            row['id'],
-                        ),
-                    )
+                    if not active and material.revocable:
+                        rejected = saved
                 if active and not expired:
                     task_events = await _write(
                         conn, 'secret_materialized', row
@@ -1617,20 +1621,16 @@ class Broker:
             # agent from its current period stay; all others go.
             released = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions AS r SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
                 " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
-                ' WHERE t.id = r.task_id AND r.task_id = %s'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id'
-                # A new period: the ticket went away and came back. A
-                # row made before the column (NULL) is not checked.
-                ' OR r.period_started_at <>'
-                " COALESCE(t.period_started_at, 'epoch'))"
-                " AND r.state IN ('pending', 'active') RETURNING r.*",
-                (task['id'],),
+                ' WHERE t.id = r.task_id AND r.task_id = %(task)s'
+                ' AND '
+                + _REASSIGNED
+                + " AND r.state IN ('pending', 'active') RETURNING r.*",
+                {'task': task['id'], 'no_period': _NO_PERIOD},
             )
             task_events = await _release_events(conn, released)
         await _publish(task_events)
@@ -1664,20 +1664,16 @@ class Broker:
             # already.
             closed = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions AS r SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
                 " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id'
-                # A new period: the ticket went away and came back. A
-                # row made before the column (NULL) is not checked.
-                ' OR r.period_started_at <>'
-                " COALESCE(t.period_started_at, 'epoch'))"
-                " AND r.state IN ('pending', 'active') RETURNING r.*",
-                (),
+                ' AND '
+                + _REASSIGNED
+                + " AND r.state IN ('pending', 'active') RETURNING r.*",
+                {'no_period': _NO_PERIOD},
             )
             # Claim the retries: SKIP LOCKED keeps two replicas off one
             # row, and the new revocation_attempted_at keeps the row out

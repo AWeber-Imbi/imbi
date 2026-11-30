@@ -1535,7 +1535,9 @@ class LeaseTestCase(secret_support.SecretCase):
             await self.broker.release_runner_resolutions(self.runner)
         )
 
-    async def _change_during_provider_call(self, statement: str) -> uuid.UUID:
+    async def _rejected_during_provider_call(
+        self, statement: str
+    ) -> uuid.UUID:
         """Run ``statement`` (one ``%s``: the id) while the provider
         issues a lease; the resolution itself stays ``active``. Return
         the resolution id."""
@@ -1566,15 +1568,21 @@ class LeaseTestCase(secret_support.SecretCase):
         assert row is not None
         self.assertIsNotNone(row['lease_id'])
         self.assertIsNone(row['handle_hash'])
-        if not self.fake.fail_revoke:
-            self.assertEqual(len(self.fake.revoked), 1)
-            self.assertEqual(self.fake.leases, set())
-            self.assertEqual(row['revocation_state'], 'succeeded')
         return created.resolution_id
+
+    async def _change_during_provider_call(self, statement: str) -> None:
+        """As :meth:`_rejected_during_provider_call`; the lease is
+        revoked at once."""
+        resolution_id = await self._rejected_during_provider_call(statement)
+        self.assertEqual(len(self.fake.revoked), 1)
+        self.assertEqual(self.fake.leases, set())
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'succeeded')
 
     async def test_sweep_retries_a_rejected_lease(self) -> None:
         self.fake.fail_revoke = True
-        resolution_id = await self._change_during_provider_call(
+        resolution_id = await self._rejected_during_provider_call(
             "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
         )
         row = await self.broker.get(resolution_id)
