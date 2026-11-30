@@ -861,10 +861,26 @@ from_state = "TEXT"
 # ticket, so activate a `ticket_state_changed` workflow only after the
 # rollout (docs/admin/workflows.md).
 to_state = "TEXT NOT NULL DEFAULT 'closed'"
-# The outcome of a close, from its transaction: the trigger can read a
-# later snapshot of the ticket. NULL on other changes and on a row of
-# the release before `ticket_state_changed`.
+# The outcome of a close, or of the agent of a ticket that goes to
+# `needs_review`, from its transaction: the trigger can read a later
+# snapshot of the ticket. NULL on other changes and on a row of the
+# release before `ticket_state_changed`.
 outcome = "TEXT"
+# The reason of `outcome`, as the agent or the system gave it. NULL
+# when there is no outcome, and on a row of a release before 2.67.0.
+reason = "TEXT"
+# Who held the ticket before the change: `agent` or `person`, and the
+# agent id or the email. Equal to the holder after the change when the
+# change kept it. NULL on creation and on a row of a release before
+# 2.67.0.
+from_assignee_kind = "TEXT"
+from_assignee = "TEXT"
+# Who holds the ticket after the change, as `from_assignee_kind` and
+# `from_assignee`: a hand-off before the trigger runs changes the
+# holder of the ticket. Set on every row of 2.67.0 or later, so a NULL
+# `to_assignee_kind` marks a row of an earlier release.
+to_assignee_kind = "TEXT"
+to_assignee = "TEXT"
 # The agent that held the ticket at the change, from its transaction: a
 # handoff before the trigger runs changes the agent of the ticket. NULL
 # for a person ticket and on a row of the release before
