@@ -305,6 +305,51 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         self.assertIn('/login?return_to=', resp.headers['location'])
         self.mock_valkey.set.assert_not_called()
 
+    def _oauth_token_without_org(self) -> str:
+        # The code grant for a user in no organization: no org_slug.
+        return core.create_access_token(
+            'user@example.com',
+            extra_claims={'auth_method': 'oauth'},
+            auth_settings=self.auth_settings,
+        )
+
+    def test_unscoped_oauth_token_is_not_a_user_session(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        resp = self.client.get(
+            '/auth/authorize',
+            params={
+                'response_type': 'code',
+                'client_id': 'mcp_test',
+                'redirect_uri': 'https://app.example/cb',
+                'code_challenge': _challenge(_VERIFIER),
+                'code_challenge_method': 'S256',
+                'state': 'xyz',
+            },
+            headers={
+                'Authorization': f'Bearer {self._oauth_token_without_org()}'
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn('/login?return_to=', resp.headers['location'])
+        self.mock_valkey.set.assert_not_called()
+
+    def test_unscoped_oauth_token_cannot_approve_without_org(self) -> None:
+        # A user in no organization, empty org_slug: the client token
+        # must not approve consent for the user.
+        self.mock_valkey.getdel.return_value = self._pending()
+        self.mock_db.execute.return_value = []
+        resp = self.client.post(
+            '/auth/authorize',
+            data={'consent_token': 'tok', 'decision': 'approve'},
+            headers={
+                'Authorization': f'Bearer {self._oauth_token_without_org()}'
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.mock_valkey.set.assert_not_called()
+
     def _sign_in(self, email: str = 'user@example.com') -> None:
         token = core.create_access_token(
             email, auth_settings=self.auth_settings

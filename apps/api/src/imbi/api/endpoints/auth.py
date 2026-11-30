@@ -584,15 +584,20 @@ async def token(
 def _principal_from_token(token: str) -> str | None:
     """Return the subject of a valid Imbi *access* token, else None.
 
-    A token bound to one organization (an OAuth client token) is not a
-    user session: it must not approve a client for another
-    organization.
+    A token that an OAuth client holds is not a user session. This
+    includes a token bound to one organization and a token from the
+    authorization-code grant with no organization. Such a token must
+    not approve a client without the user's action.
     """
     try:
         payload = core.verify_token(token, settings.get_auth_settings())
     except jwt.InvalidTokenError:
         return None
-    if payload.get('type') != 'access' or payload.get('org_slug'):
+    if (
+        payload.get('type') != 'access'
+        or payload.get('org_slug')
+        or payload.get('auth_method')
+    ):
         return None
     sub = payload.get('sub')
     return sub if isinstance(sub, str) else None
