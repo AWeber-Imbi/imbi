@@ -4488,6 +4488,14 @@ async def _promote_via_dispatch(
     The workflow creates the annotated tag and the remote Release, so Imbi
     does neither here; the deployment follows once the build is green.
     """
+    # The dispatch gate re-checks this commit once the build is done.
+    # A failed lookup must not block a promote that no period covers:
+    # an empty value makes the gate re-resolve the short sha, and it
+    # refuses there if a period applies and the lookup fails again.
+    approved_sha = await _best_effort(
+        release_periods.resolve_sha(project_id, body.from_committish),
+        f'resolve approved commit for project {project_id}',
+    )
     built = await _dispatch_release_build(
         db,
         org_slug,
@@ -4500,11 +4508,7 @@ async def _promote_via_dispatch(
         valkey_client=valkey_client,
         tag=body.tag,
         committish=versioning.short_committish(body.from_committish),
-        # The dispatch gate re-checks this commit once the build is done.
-        approved_sha=(
-            await release_periods.resolve_sha(project_id, body.from_committish)
-            or ''
-        ),
+        approved_sha=approved_sha or '',
         title=body.release_name or body.tag,
         notes_markdown=body.release_notes_markdown,
         to_environment=body.to_environment,

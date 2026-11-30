@@ -3293,6 +3293,16 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
         self.assertTrue(job.deploy)
         self.assertEqual('admin@example.com', job.requested_by)
 
+    def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
+        """A ClickHouse error leaves the dispatch gate the short sha."""
+        self._enable_dispatch()
+        with mock.patch(
+            'imbi.api.release_periods.resolve_sha',
+            new=mock.AsyncMock(side_effect=RuntimeError('clickhouse down')),
+        ):
+            self._promote()
+        self.assertEqual('', self.enqueue.await_args.args[1].approved_sha)
+
     def test_releasable_only_project_queues_a_build_only_job(self) -> None:
         self._enable_dispatch()
         self.deployable.return_value = False
