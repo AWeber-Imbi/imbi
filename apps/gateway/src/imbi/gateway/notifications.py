@@ -856,9 +856,10 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
     ``edge`` signature; with none, an edge that has a secret cannot
     verify, so the delivery is dropped. When at least one matched edge
     is verified (``verified_identifier`` equals ``external_id``), the
-    unverified matches are dropped. With ``match_project_id``, when no
-    edge identifier matches, ``external_id`` can also be the ID of a
-    project with an edge to the Integration.
+    unverified matches are dropped. With ``match_project_id``,
+    ``external_id`` is first matched as the ID of a project with an edge
+    to the Integration; the edge identifier is matched only when no
+    project has that ID.
     """
     params = {'external_id': external_id, 'integration_slug': integration_slug}
     columns = [
@@ -868,20 +869,24 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
         'webhook_secret_enc',
         'verified_identifier',
     ]
-    project_records: list[dict[str, typing.Any]] = await db.execute(
-        'MATCH (p:Project)'
-        '      -[ei:EXISTS_IN {{identifier: {external_id}}}]'
-        '      ->(intg:Integration {{slug: {integration_slug}}}) '
-        + _PROJECT_RETURN,
-        params,
-        columns,
-    )
-    if not project_records and match_project_id:
+    project_records: list[dict[str, typing.Any]] = []
+    if match_project_id:
+        # The project ID match runs first: an ID names one project, so
+        # another project cannot claim it with a manual edge identifier.
         project_records = await db.execute(
             'MATCH (p:Project)'
             '      -[ei:EXISTS_IN]'
             '      ->(intg:Integration {{slug: {integration_slug}}}) '
             'WHERE p.id = {external_id} ' + _PROJECT_RETURN,
+            params,
+            columns,
+        )
+    if not project_records:
+        project_records = await db.execute(
+            'MATCH (p:Project)'
+            '      -[ei:EXISTS_IN {{identifier: {external_id}}}]'
+            '      ->(intg:Integration {{slug: {integration_slug}}}) '
+            + _PROJECT_RETURN,
             params,
             columns,
         )

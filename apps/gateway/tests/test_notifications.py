@@ -1486,6 +1486,32 @@ class ProcessNotificationTests(helpers.TestCase):
         self.assertEqual(202, response.status_code)
         self.assertEqual(1, len(ACTION_CALLS))
 
+    async def test_project_id_wins_over_edge_identifier_squat(self) -> None:
+        # Another project links by hand with this project's ID as its
+        # edge identifier. The delivery must still reach this project.
+        squatter = await self._create_extra_project()
+        await self.g.execute(
+            'MATCH (p:Project {{id: {pid}}})-[ei:EXISTS_IN]->()'
+            ' SET ei.identifier = {ident} RETURN p',
+            {'pid': squatter, 'ident': self.proj_id},
+            ['p'],
+        )
+        await self._add_rule(filter_expression='true')
+        with unittest.mock.patch.object(
+            StubNoCredsPlugin.manifest, 'project_id_service_identifier', True
+        ):
+            response = await self._post(
+                self.webhook_id, {'repo': {'id': self.proj_id}}
+            )
+        self.assertEqual(202, response.status_code)
+        self.assertEqual(
+            [self.proj_id],
+            [
+                typing.cast('plugin_base.PluginContext', c['ctx']).project_id
+                for c in ACTION_CALLS
+            ],
+        )
+
     async def test_unknown_plugin_slug_logs_error_and_skips(self) -> None:
         await self._add_rule(handler='no-such-plugin#do_thing')
         body = {'repo': {'id': self.ext_id}}
