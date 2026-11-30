@@ -161,8 +161,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    and workflow prompt to its organization (ADR 0035). Until it runs,
    those prompts act as default prompts: agents and workflows keep
    working, but the agent and workflow editors cannot save a prompt
-   change. It logs each prompt that it cannot place; an installation
-   administrator moves or deletes those.
+   change. An agent prompt with no slug prefix that agents of more than
+   one organization use gets one copy for each of those organizations,
+   and their agents use the copy. It logs each prompt that it cannot
+   place, and each original that no agent uses after the copy; an
+   installation administrator moves or deletes those.
 6. Each user approves their MCP clients one more time, and picks the
    organization on the consent page. An MCP token now works in that one
    organization only. A token issued before the upgrade is not limited
