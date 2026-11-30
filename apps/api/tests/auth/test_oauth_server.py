@@ -338,8 +338,10 @@ class OAuthServerTestCase(support.SharedAppTestCase):
 
     def test_authorize_remembered_consent_issues_code(self) -> None:
         self.mock_db.match.return_value = [self._client_node()]
-        # An approval with no organization, for a user in none.
-        self.mock_valkey.get.return_value = b''
+        self.mock_valkey.get.return_value = b'acme'
+        self.mock_db.execute.return_value = [
+            {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}
+        ]
         self._sign_in()
         resp = self._authorize()
         self.assertEqual(resp.status_code, 302)
@@ -356,8 +358,19 @@ class OAuthServerTestCase(support.SharedAppTestCase):
 
     def test_consent_approve_issues_code(self) -> None:
         self.mock_valkey.getdel.return_value = self._pending()
+        self.mock_db.execute.return_value = [
+            {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}
+        ]
         self._sign_in()
-        resp = self._consent('approve')
+        resp = self.client.post(
+            '/auth/authorize',
+            data={
+                'consent_token': 'tok',
+                'decision': 'approve',
+                'org_slug': 'acme',
+            },
+            follow_redirects=False,
+        )
         self.assertEqual(resp.status_code, 302)
         location = resp.headers['location']
         self.assertTrue(location.startswith('https://app.example/cb?code='))
@@ -504,8 +517,8 @@ class OAuthServerTestCase(support.SharedAppTestCase):
 
 
 ORGS = [
-    {'slug': 'acme', 'name': 'Acme'},
-    {'slug': 'beta', 'name': 'Beta'},
+    {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'},
+    {'org_slug': 'beta', 'org_name': 'Beta', 'role': 'admin'},
 ]
 
 

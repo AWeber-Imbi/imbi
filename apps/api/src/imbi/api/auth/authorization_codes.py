@@ -161,7 +161,7 @@ def _grant_key(principal_id: str, client_id: str, redirect_uri: str) -> str:
 async def remember_consent(
     valkey_client: valkey_module.Valkey,
     payload: ConsentPayload,
-    org_slug: str | None,
+    org_slug: str,
 ) -> None:
     """Record that the user approved the client for this redirect URI,
     in the organization ``org_slug``."""
@@ -171,7 +171,7 @@ async def remember_consent(
             payload['client_id'],
             payload['redirect_uri'],
         ),
-        org_slug or '',
+        org_slug,
         ex=_CONSENT_GRANT_TTL_SECONDS,
     )
 
@@ -179,9 +179,8 @@ async def remember_consent(
 async def consented_org(
     valkey_client: valkey_module.Valkey, payload: ConsentPayload
 ) -> str | None:
-    """The organization of the user's approval of this client and URI:
-    ``''`` for an approval with no organization, ``None`` for no
-    approval."""
+    """The organization of the user's approval of this client and URI,
+    or ``None`` for no approval."""
     raw = await valkey_client.get(  # pyright: ignore[reportUnknownMemberType]
         _grant_key(
             payload['principal_id'],

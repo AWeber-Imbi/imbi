@@ -1192,7 +1192,7 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
             )
         ]
         for orgs, status in (
-            ([{'slug': 'acme', 'name': 'Acme'}], 200),
+            ([{'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}], 200),
             ([], 401),
         ):
             with self.subTest(status=status):

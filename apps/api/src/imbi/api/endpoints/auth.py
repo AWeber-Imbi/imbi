@@ -28,7 +28,7 @@ from imbi.api.auth import (
 from imbi.api.auth import models as auth_models
 from imbi.api.auth import password as password_auth
 from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
-from imbi.api.endpoints import _request_urls
+from imbi.api.endpoints import _request_urls, users
 from imbi.api.identity import flows as identity_flows
 from imbi.api.identity import repository as identity_repository
 from imbi.api.middleware import rate_limit
@@ -284,20 +284,19 @@ async def _authorization_code_grant(
         )
 
     auth_settings = settings.get_auth_settings()
+    claims: dict[str, typing.Any] = {'auth_method': 'oauth'}
+    # The organization the user picked on the consent page: the token
+    # works only there (ADR 0035). A code issued before the upgrade has
+    # no org_slug key.
+    if payload.get('org_slug'):
+        claims['org_slug'] = payload['org_slug']
     try:
         access_token, refresh_token_value, _ = await tokens.issue_token_pair(
             db,
             principal_type='user',
             principal_id=payload['principal_id'],
             auth_settings=auth_settings,
-            # The organization the user picked on the consent page: the
-            # token works only there (ADR 0035).
-            extra_claims={'auth_method': 'oauth'}
-            | (
-                {'org_slug': payload['org_slug']}
-                if payload.get('org_slug')
-                else {}
-            ),
+            extra_claims=claims,
         )
     except tokens.PrincipalNotFoundError as err:
         raise fastapi.HTTPException(
@@ -733,13 +732,13 @@ _CONSENT_PAGE_HEADERS = {
 }
 
 
-def _org_field(orgs: list[tuple[str, str]]) -> tuple[str, str]:
+def _org_field(orgs: dict[str, str]) -> tuple[str, str]:
     """The consent page's organization text and form field: a picker
     for a user in more than one organization."""
     if not orgs:
         return '', ''
     if len(orgs) == 1:
-        slug, name = orgs[0]
+        slug, name = next(iter(orgs.items()))
         return (
             f' in the <strong>{html.escape(name)}</strong> organization',
             '<input type="hidden" name="org_slug" '
@@ -747,7 +746,7 @@ def _org_field(orgs: list[tuple[str, str]]) -> tuple[str, str]:
         )
     options = ''.join(
         f'<option value="{html.escape(slug)}">{html.escape(name)}</option>'
-        for slug, name in orgs
+        for slug, name in orgs.items()
     )
     return (
         ', in the organization that you pick',
@@ -756,31 +755,23 @@ def _org_field(orgs: list[tuple[str, str]]) -> tuple[str, str]:
     )
 
 
-_USER_ORGS_QUERY: typing.LiteralString = """
-MATCH (:User {{email: {email}}})-[:MEMBER_OF]->(o:Organization)
-RETURN o.slug AS slug, o.name AS name
-"""
-
-
-async def _user_orgs(db: graph.Graph, email: str) -> list[tuple[str, str]]:
-    """The ``(slug, name)`` of each organization of the user, by name."""
-    rows = await db.execute(
-        _USER_ORGS_QUERY, {'email': email}, ['slug', 'name']
-    )
-    orgs = {
-        str(graph.parse_agtype(r['slug'])): str(
-            graph.parse_agtype(r['name']) or graph.parse_agtype(r['slug'])
+async def _user_orgs(db: graph.Graph, email: str) -> dict[str, str]:
+    """The name of each organization of the user by slug, in name
+    order."""
+    names = {
+        str(m['organization_slug']): str(
+            m['organization_name'] or m['organization_slug']
         )
-        for r in rows
+        for m in await users._load_user_memberships(db, email)  # pyright: ignore[reportPrivateUsage]
     }
-    return sorted(orgs.items(), key=lambda item: item[1].lower())
+    return dict(sorted(names.items(), key=lambda item: item[1].lower()))
 
 
 def _consent_page(
     client: models.OAuthClient,
     pending: authorization_codes.ConsentPayload,
     consent_token: str,
-    orgs: list[tuple[str, str]],
+    orgs: dict[str, str],
 ) -> fastapi.responses.HTMLResponse:
     """Render the page that asks the user to approve *client* and pick
     the organization that the token works in."""
@@ -876,13 +867,9 @@ async def authorize(
         valkey_client, pending
     )
     # A remembered approval applies while the user is still in its
-    # organization (or, with none, still in no organization).
-    if remembered is not None and (
-        remembered in dict(orgs) or (remembered == '' and not orgs)
-    ):
-        return await _issue_code_redirect(
-            valkey_client, pending, remembered or None
-        )
+    # organization. A user in no organization sees the page each time.
+    if remembered in orgs:
+        return await _issue_code_redirect(valkey_client, pending, remembered)
     consent_token = await authorization_codes.issue_consent_token(
         valkey_client, pending
     )
@@ -933,15 +920,16 @@ async def authorize_consent(
             {'error': 'access_denied'},
             pending['state'],
         )
-    orgs = dict(await _user_orgs(db, principal))
+    orgs = await _user_orgs(db, principal)
     if (orgs or org_slug) and org_slug not in orgs:
         # The user must pick one of their own organizations.
         raise fastapi.HTTPException(
             status_code=400, detail='Invalid or expired consent request'
         )
-    await authorization_codes.remember_consent(
-        valkey_client, pending, org_slug or None
-    )
+    if org_slug:
+        await authorization_codes.remember_consent(
+            valkey_client, pending, org_slug
+        )
     return await _issue_code_redirect(valkey_client, pending, org_slug or None)
 
 
@@ -1422,16 +1410,17 @@ async def _rotate_refresh_token(
         principal_id = user.email
         # A token that works in one organization stays so (ADR 0035),
         # while the user is still a member of it.
+        extra_claims = {}
+        if payload.get('auth_method'):
+            extra_claims['auth_method'] = payload['auth_method']
         if payload.get('org_slug'):
             org_slug = str(payload['org_slug'])
-            if org_slug not in dict(await _user_orgs(db, user.email)):
+            if org_slug not in await _user_orgs(db, user.email):
                 raise fastapi.HTTPException(
                     status_code=401,
                     detail='User left the organization of the token',
                 )
-            extra_claims = {'org_slug': org_slug}
-            if payload.get('auth_method'):
-                extra_claims['auth_method'] = payload['auth_method']
+            extra_claims['org_slug'] = org_slug
 
     # Mint rotated access+refresh pair, inheriting the parent's
     # family_id so a future reuse of any token in this chain can be

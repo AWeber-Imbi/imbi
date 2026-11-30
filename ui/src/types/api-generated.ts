@@ -14448,6 +14448,11 @@ export interface components {
              * @default
              */
             decision: string;
+            /**
+             * Org Slug
+             * @default
+             */
+            org_slug: string;
         };
         /** Body_create_upload_api_uploads__post */
         Body_create_upload_api_uploads__post: {
