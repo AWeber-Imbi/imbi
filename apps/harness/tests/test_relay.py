@@ -1,7 +1,7 @@
 """The Imbi relay against a real MCP server on loopback.
 
 The server stands in for ``apps/mcp``: it records the Authorization
-header of each request.
+header of each request and the client name of each ``initialize``.
 """
 
 import asyncio
@@ -22,6 +22,7 @@ from imbi.harness import relay, safeguards
 
 SEEN: list[str] = []
 CALLS: list[tuple[str, dict[str, typing.Any]]] = []
+CLIENTS: list[str] = []
 
 
 def _server() -> mcpserver.MCPServer:
@@ -73,7 +74,17 @@ class _Headers:
         if scope['type'] == 'http':
             headers = dict(scope['headers'])
             SEEN.append(headers.get(b'authorization', b'').decode())
-        await self.app(scope, receive, send)
+
+        async def recorded() -> typing.Any:
+            message = await receive()
+            body = message.get('body') or b''
+            if b'"initialize"' in body:
+                CLIENTS.append(
+                    json.loads(body)['params']['clientInfo']['name']
+                )
+            return message
+
+        await self.app(scope, recorded, send)
 
 
 def _free_port() -> int:
@@ -114,6 +125,7 @@ class _ServerTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         SEEN.clear()
         CALLS.clear()
+        CLIENTS.clear()
 
 
 class RelayTestCase(_ServerTestCase):
@@ -157,6 +169,7 @@ class RelayTestCase(_ServerTestCase):
         self.assertTrue(read_hint and read_hint.read_only_hint)
         self.assertIsNone(hints['update_project'])
         self.assertTrue(all(h == f'Bearer {self.token}' for h in SEEN))
+        self.assertEqual(CLIENTS, ['imbi-harness'])
 
     async def test_call_is_untrusted_and_audited(self) -> None:
         await self.relay.start()
