@@ -4666,6 +4666,24 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self.trigger.assert_awaited_once()
         self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')
 
+    async def test_an_unresolved_tag_is_refused_during_a_period(
+        self,
+    ) -> None:
+        """Approved, but the tag names no known commit: fail closed."""
+        self._approve()
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.return_value = None
+        with self.assertRaises(fastapi.HTTPException) as refused:
+            await self._promote_to_production(_APPROVED_SHA)
+        self.assertEqual(409, refused.exception.status_code)
+        self.trigger.assert_not_awaited()
+
+    async def test_an_unresolved_tag_ships_outside_a_period(self) -> None:
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.return_value = None
+        await self._promote_to_production(_APPROVED_SHA)
+        self.trigger.assert_awaited_once()
+
 
 class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
     """Recording a deployment whose release is not known yet."""
@@ -5061,6 +5079,12 @@ class PromoteReclaimGuardTestCase(unittest.IsolatedAsyncioTestCase):
                 mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
             ),
             ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
+            (
+                'release_periods.load',
+                mock.AsyncMock(
+                    return_value=mock.Mock(active=mock.Mock(return_value=[]))
+                ),
+            ),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)
