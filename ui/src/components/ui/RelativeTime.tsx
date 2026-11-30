@@ -48,7 +48,6 @@ export function RelativeTime({
     <time
       className={cn(className)}
       dateTime={isoString}
-      tabIndex={tooltip ? 0 : undefined}
       title={tooltip ? undefined : absoluteText}
     >
       {displayText}
