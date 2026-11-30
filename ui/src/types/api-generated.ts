@@ -42260,8 +42260,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                org_slug: string;
                 document_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };
@@ -42292,8 +42292,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                org_slug: string;
                 document_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };
@@ -42324,8 +42324,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                org_slug: string;
                 document_id: string;
+                org_slug: string;
             };
             cookie?: never;
         };
