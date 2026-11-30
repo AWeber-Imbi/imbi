@@ -4,16 +4,17 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { listEnvironments } from '@/api/endpoints'
 import {
   listPendingApprovals,
   listReleaseApprovals,
   listReleasePeriods,
+  type ReleasePeriod,
 } from '@/api/releasePeriods'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useEnvironments } from '@/hooks/useOrgResources'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { ApprovalsTab } from './release-periods/ApprovalsTab'
@@ -36,7 +37,7 @@ export function ReleasePeriodManagement() {
   const canApprove = useHasPermission('release_approval:write', orgSlug)
   const [includeUpcoming, setIncludeUpcoming] = useState(false)
   const queryClient = useQueryClient()
-  const key = ['release-periods', orgSlug]
+  const key = queryKeys.releasePeriods(orgSlug)
 
   const periods = useQuery({
     enabled: !!orgSlug,
@@ -54,12 +55,18 @@ export function ReleasePeriodManagement() {
     queryFn: ({ signal }) => listReleaseApprovals(orgSlug, signal),
     queryKey: [...key, 'approved'],
   })
-  const environments = useQuery({
-    enabled: !!orgSlug,
-    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
-    queryKey: queryKeys.environments(orgSlug),
+  const environments = useEnvironments(orgSlug, {
+    enabled: tab === 'periods',
   })
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key })
+  const counts = (period: ReleasePeriod) => ({
+    approved: (approved.data ?? []).filter((a) =>
+      a.period_ids.includes(period.id),
+    ).length,
+    pending: (pending.data ?? []).filter((r) =>
+      r.periods.some((p) => p.slug === period.slug),
+    ).length,
+  })
 
   const error = periods.error ?? pending.error ?? approved.error
   if (error) {
@@ -92,6 +99,7 @@ export function ReleasePeriodManagement() {
           <ApprovalsTab
             approved={approved.data ?? []}
             canWrite={canApprove}
+            counts={counts}
             includeUpcoming={includeUpcoming}
             invalidate={invalidate}
             onIncludeUpcoming={setIncludeUpcoming}
@@ -105,6 +113,7 @@ export function ReleasePeriodManagement() {
         <TabsContent value="periods">
           <PeriodsTab
             canWrite={canWritePeriods}
+            counts={counts}
             environments={environments.data ?? []}
             invalidate={invalidate}
             loading={periods.isLoading}

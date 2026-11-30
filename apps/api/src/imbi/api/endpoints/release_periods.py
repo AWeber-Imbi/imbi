@@ -18,7 +18,10 @@ import slugify
 from imbi.api import release_periods as periods_core
 from imbi.api.auth import permissions
 from imbi.api.endpoints import projects
-from imbi.api.endpoints._helpers import conflict_on_unique_violation
+from imbi.api.endpoints._helpers import (
+    conflict_on_unique_violation,
+    require_org_environments,
+)
 from imbi.common import graph, models
 from imbi.common import patch as json_patch
 
@@ -69,9 +72,6 @@ class ReleasePeriodResponse(pydantic.BaseModel):
     end_date: datetime.date
     environments: list[str]
     state: periods_core.PeriodState
-    timezone: str
-    pending_count: int = 0
-    approved_count: int = 0
     created_by: str
     created_at: datetime.datetime
     updated_by: str | None = None
@@ -126,14 +126,6 @@ class PendingReleaseApproval(pydantic.BaseModel):
     ahead: int | None = None
     unanswered_commits: int | None = None
     periods: list[ReleasePeriodRef]
-
-
-class ReleaseApprovalCreate(pydantic.BaseModel):
-    project_id: str
-    environment: str
-    committish: str = pydantic.Field(pattern=r'^[0-9a-fA-F]{7,40}$')
-    tag: str | None = None
-    reason: str = pydantic.Field(min_length=1)
 
 
 class ReleaseApprovalItem(pydantic.BaseModel):
@@ -191,21 +183,11 @@ def _period_ref(period: models.ReleasePeriod) -> ReleasePeriodRef:
 
 
 def _period_response(
-    org: periods_core.OrgPeriods,
-    period: models.ReleasePeriod,
-    pending: list[PendingReleaseApproval],
-    approved: list[models.ReleaseApproval],
+    org: periods_core.OrgPeriods, period: models.ReleasePeriod
 ) -> ReleasePeriodResponse:
     return ReleasePeriodResponse(
         **period.model_dump(exclude={'organization', 'org_id', 'icon'}),
         state=org.state(period),
-        timezone=str(org.zone),
-        pending_count=sum(
-            1
-            for row in pending
-            if any(p.slug == period.slug for p in row.periods)
-        ),
-        approved_count=sum(1 for a in approved if period.id in a.period_ids),
     )
 
 
@@ -218,23 +200,6 @@ def _find_period(
     raise fastapi.HTTPException(
         status_code=404, detail=f'Release period {slug!r} not found'
     )
-
-
-async def _check_environments(
-    db: graph.Graph, org_slug: str, slugs: list[str]
-) -> None:
-    query: typing.LiteralString = """
-    MATCH (e:Environment)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    RETURN e.slug AS slug
-    """
-    rows = await db.execute(query, {'org_slug': org_slug}, ['slug'])
-    known = {graph.parse_agtype(r['slug']) for r in rows}
-    unknown = sorted(set(slugs) - known)
-    if unknown:
-        raise fastapi.HTTPException(
-            status_code=400,
-            detail=f'Unknown environments: {", ".join(unknown)}',
-        )
 
 
 def _considered(
@@ -274,6 +239,8 @@ async def _pending(
             blocked.setdefault(env, []).append(period)
     if not blocked:
         return []
+    # ``Release.committish`` is the 7-character form, so the queue
+    # matches on it; the gate itself compares full shas.
     approved = {
         (a.project_id, a.environment, a.committish[:7])
         for a in await periods_core.approvals(db, org.org_id)
@@ -369,13 +336,20 @@ def _approval_response(
 
 async def _approve(
     db: graph.Graph,
-    org_slug: str,
     org: periods_core.OrgPeriods,
     item: ReleaseApprovalItem,
     reason: str,
     approved_by: str,
+    *,
+    refs: dict[str, ReleaseProjectRef],
+    existing: list[models.ReleaseApproval],
 ) -> models.ReleaseApproval:
-    """Grant one approval; return the active one when it exists."""
+    """Grant one approval; return the active one when it exists.
+
+    ``refs`` are the org's projects named by the request and
+    ``existing`` the org's active approvals; a new approval is appended
+    so a repeat in the same request finds it.
+    """
     covering = [
         p
         for p in _considered(org, include_upcoming=True)
@@ -389,7 +363,7 @@ async def _approve(
                 'upcoming release period'
             ),
         )
-    if not await _project_refs(db, org_slug, [item.project_id]):
+    if item.project_id not in refs:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Project {item.project_id!r} not found'
         )
@@ -402,13 +376,12 @@ async def _approve(
                 'synced commit of the project'
             ),
         )
-    for existing in await periods_core.approvals(
-        db, org.org_id, project_id=item.project_id
+    if found := periods_core.covers(
+        (a for a in existing if a.project_id == item.project_id),
+        item.environment,
+        sha,
     ):
-        if existing.environment == item.environment and (
-            existing.committish == sha
-        ):
-            return existing
+        return found
     approval = models.ReleaseApproval(
         org_id=org.org_id,
         project_id=item.project_id,
@@ -431,6 +404,7 @@ async def _approve(
     RETURN a
     """
     await db.execute(query, approval.model_dump(mode='json'), ['a'])
+    existing.append(approval)
     LOGGER.info(
         'Release approval granted: project=%s env=%s sha=%s by=%s',
         item.project_id,
@@ -448,25 +422,11 @@ async def _approve(
     '/release-periods', response_model=list[ReleasePeriodResponse]
 )
 async def list_release_periods(
-    org_slug: str,
-    db: graph.Pool,
-    _auth: _Read,
-    state: periods_core.PeriodState | None = None,
-    environment: str | None = None,
+    org_slug: str, db: graph.Pool, _auth: _Read
 ) -> list[ReleasePeriodResponse]:
     """List the release periods of an organization."""
     org = await periods_core.load(db, org_slug)
-    pending = await _pending(db, org_slug, org)
-    approved = await periods_core.approvals(
-        db, org.org_id, include_inactive=True
-    )
-    approved = [a for a in approved if a.revoked_at is None]
-    return [
-        _period_response(org, p, pending, approved)
-        for p in org.periods
-        if (state is None or org.state(p) == state)
-        and (environment is None or environment in p.environments)
-    ]
+    return [_period_response(org, p) for p in org.periods]
 
 
 @release_periods_router.get(
@@ -477,16 +437,7 @@ async def get_release_period(
 ) -> ReleasePeriodResponse:
     """Read one release period."""
     org = await periods_core.load(db, org_slug)
-    period = _find_period(org, slug)
-    approved = await periods_core.approvals(
-        db, org.org_id, include_inactive=True
-    )
-    return _period_response(
-        org,
-        period,
-        await _pending(db, org_slug, org),
-        [a for a in approved if a.revoked_at is None],
-    )
+    return _period_response(org, _find_period(org, slug))
 
 
 @release_periods_router.post(
@@ -502,7 +453,7 @@ async def create_release_period(
 ) -> ReleasePeriodResponse:
     """Create a release period."""
     org = await periods_core.load(db, org_slug)
-    await _check_environments(db, org_slug, data.environments)
+    await require_org_environments(db, org_slug, data.environments)
     try:
         period = models.ReleasePeriod.model_validate(
             {
@@ -534,7 +485,7 @@ async def create_release_period(
         f'Release period with slug {period.slug!r} already exists'
     ):
         await db.execute(query, {**params, 'org_slug': org_slug}, ['rp'])
-    return await get_release_period(org_slug, period.slug, db, auth)
+    return _period_response(org, period)
 
 
 _EDITABLE = ('name', 'slug', 'description', 'start_date', 'end_date')
@@ -582,7 +533,7 @@ async def patch_release_period(
             ),
         )
     if 'environments' in changed:
-        await _check_environments(db, org_slug, updated.environments)
+        await require_org_environments(db, org_slug, updated.environments)
     query: typing.LiteralString = """
     MATCH (rp:ReleasePeriod {{id: {id}}})
     SET rp.name = {name}, rp.slug = {slug},
@@ -592,14 +543,18 @@ async def patch_release_period(
         rp.updated_by = {updated_by}, rp.updated_at = {updated_at}
     RETURN rp
     """
+    updated = updated.model_copy(
+        update={
+            'updated_by': auth.principal_name,
+            'updated_at': datetime.datetime.now(datetime.UTC),
+        }
+    )
     params = updated.model_dump(mode='json', exclude={'organization'})
-    params['updated_by'] = auth.principal_name
-    params['updated_at'] = datetime.datetime.now(datetime.UTC).isoformat()
     with conflict_on_unique_violation(
         f'Release period with slug {updated.slug!r} already exists'
     ):
         await db.execute(query, params, ['rp'])
-    return await get_release_period(org_slug, updated.slug, db, auth)
+    return _period_response(org, updated)
 
 
 @release_periods_router.delete('/release-periods/{slug}', status_code=204)
@@ -665,31 +620,6 @@ async def list_approvals(
 
 
 @release_periods_router.post(
-    '/release-approvals',
-    status_code=201,
-    response_model=ReleaseApprovalResponse,
-)
-async def create_approval(
-    org_slug: str,
-    data: ReleaseApprovalCreate,
-    db: graph.Pool,
-    auth: _ApprovalWrite,
-) -> ReleaseApprovalResponse:
-    """Approve one change. Repeating an approval returns the first one."""
-    org = await periods_core.load(db, org_slug)
-    approval = await _approve(
-        db,
-        org_slug,
-        org,
-        ReleaseApprovalItem.model_validate(data.model_dump()),
-        data.reason,
-        auth.principal_name,
-    )
-    refs = await _project_refs(db, org_slug, [approval.project_id])
-    return _approval_response(approval, refs)
-
-
-@release_periods_router.post(
     '/release-approvals/bulk', response_model=list[ReleaseApprovalBulkResult]
 )
 async def bulk_create_approvals(
@@ -698,16 +628,26 @@ async def bulk_create_approvals(
     db: graph.Pool,
     auth: _ApprovalWrite,
 ) -> list[ReleaseApprovalBulkResult]:
-    """Approve many changes with one reason; each row succeeds alone."""
+    """Approve changes with one reason; each row succeeds alone.
+
+    Repeating an approval returns the first one.
+    """
     org = await periods_core.load(db, org_slug)
     refs = await _project_refs(
         db, org_slug, sorted({i.project_id for i in data.items})
     )
+    existing = await periods_core.approvals(db, org.org_id)
     results: list[ReleaseApprovalBulkResult] = []
     for item in data.items:
         try:
             approval = await _approve(
-                db, org_slug, org, item, data.reason, auth.principal_name
+                db,
+                org,
+                item,
+                data.reason,
+                auth.principal_name,
+                refs=refs,
+                existing=existing,
             )
         except fastapi.HTTPException as err:
             results.append(

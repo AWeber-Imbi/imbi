@@ -116,30 +116,37 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def approve(self, sha: str) -> endpoints.ReleaseApprovalResponse:
-        return await endpoints.create_approval(
+        (result,) = await endpoints.bulk_create_approvals(
             self.org,
-            endpoints.ReleaseApprovalCreate(
-                project_id=self.project,
-                environment='production',
-                committish=sha,
+            endpoints.ReleaseApprovalBulkCreate(
+                items=[
+                    endpoints.ReleaseApprovalItem(
+                        project_id=self.project,
+                        environment='production',
+                        committish=sha,
+                    )
+                ],
                 reason='customer incident fix',
             ),
             self.graph,
             self.auth,  # type: ignore[arg-type]
         )
+        if result.error:
+            raise fastapi.HTTPException(status_code=400, detail=result.error)
+        assert result.approval is not None
+        return result.approval
 
     async def test_create_computes_state_and_timezone(self) -> None:
         active = await self.create_period('Freeze', -1, 2, ['production'])
         upcoming = await self.create_period('Year end', 5, 9, ['production'])
         self.assertEqual(active.state, 'active')
         self.assertEqual(active.slug, 'freeze')
-        self.assertEqual(active.timezone, ZONE)
         self.assertEqual(upcoming.state, 'upcoming')
 
     async def test_unknown_environment_is_refused(self) -> None:
         with self.assertRaises(fastapi.HTTPException) as ctx:
             await self.create_period('Freeze', 0, 1, ['nope'])
-        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.status_code, 422)
 
     async def test_gate_refuses_until_the_exact_change_is_approved(
         self,
@@ -181,6 +188,25 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(fastapi.HTTPException):
             await self.gate('production', sha)
+
+    async def test_promote_may_cut_a_new_tag(self) -> None:
+        await self.create_period('Freeze', 0, 2, ['production'])
+        await self.approve(FULL)
+
+        async def promote(tag: str) -> None:
+            await core.assert_not_in_release_period(
+                self.graph,
+                self.org,
+                self.project,
+                'production',
+                ['abcdef0'],
+                new_tag=tag,
+            )
+
+        await promote('v3.0.0')  # not cut yet
+        await promote('v2.36.0')  # exists, names the approved commit
+        with self.assertRaises(fastapi.HTTPException):
+            await promote('v9.9.9')  # exists, names another commit
 
     async def test_upcoming_period_does_not_block(self) -> None:
         await self.create_period('Later', 3, 4, ['production'])
@@ -321,13 +347,6 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 await endpoints._pending(self.graph, self.org, org), []
             )
-            listed = await endpoints.list_release_periods(
-                self.org,
-                self.graph,
-                self.auth,  # type: ignore[arg-type]
-            )
-        self.assertEqual(listed[0].approved_count, 1)
-        self.assertEqual(listed[0].pending_count, 0)
 
     async def test_status_reads_the_same_approvals_as_the_gate(
         self,

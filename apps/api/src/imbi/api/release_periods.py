@@ -8,6 +8,7 @@ endpoint read the same periods and approvals (:func:`load`,
 :func:`approvals`), so the UI cannot disagree with the refusal.
 """
 
+import asyncio
 import collections.abc
 import dataclasses
 import datetime
@@ -138,24 +139,28 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
     of another commit (git can dispatch the tag).
     """
     ref = ref.strip()
-    tagged = await _shas(
+    tag_query = _shas(
         'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
         ' WHERE project_id = {project_id:String} AND name = {ref:String}'
         ' LIMIT 2',
         project_id,
         ref,
     )
-    found: set[str] = set()
     if _FULL_SHA.fullmatch(ref):
-        found = {ref.lower()}
+        found, tagged = {ref.lower()}, await tag_query
     elif _SHA_PREFIX.fullmatch(ref):
-        found = await _shas(
-            'SELECT DISTINCT lower(sha) AS sha FROM commits FINAL'
-            ' WHERE project_id = {project_id:String}'
-            ' AND startsWith(lower(sha), lower({ref:String})) LIMIT 2',
-            project_id,
-            ref,
+        found, tagged = await asyncio.gather(
+            _shas(
+                'SELECT DISTINCT lower(sha) AS sha FROM commits FINAL'
+                ' WHERE project_id = {project_id:String}'
+                ' AND startsWith(lower(sha), lower({ref:String})) LIMIT 2',
+                project_id,
+                ref,
+            ),
+            tag_query,
         )
+    else:
+        found, tagged = set[str](), await tag_query
     names = found | tagged
     return names.pop() if len(names) == 1 else None
 
@@ -167,12 +172,30 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
     return {str(r['sha']) for r in rows if r.get('sha')}
 
 
+def covers(
+    found: collections.abc.Iterable[models.ReleaseApproval],
+    environment: str,
+    sha: str,
+) -> models.ReleaseApproval | None:
+    """The approval in ``found`` for ``sha`` into ``environment``."""
+    return next(
+        (
+            a
+            for a in found
+            if a.environment == environment and a.committish == sha
+        ),
+        None,
+    )
+
+
 async def assert_not_in_release_period(
     db: graph.Graph,
     org_slug: str,
     project_id: str,
     environment: str,
     refs: collections.abc.Sequence[str],
+    *,
+    new_tag: str | None = None,
 ) -> None:
     """Raise 409 ``release_period_blocked`` for an unapproved change.
 
@@ -180,16 +203,26 @@ async def assert_not_in_release_period(
     dispatches). Into a blocked environment, all of them must resolve to
     one commit that an active approval names. Errors and refs that do
     not resolve refuse the action: the gate fails closed.
+
+    ``new_tag`` is a tag a promote may cut: it must agree with ``refs``
+    only when it already exists, since a tag not cut yet resolves to
+    nothing.
     """
     org = await load(db, org_slug)
     periods = org.active(environment)
     if not periods:
         return
-    shas = {await resolve_sha(project_id, ref) for ref in refs if ref}
+    resolved = await asyncio.gather(
+        *(resolve_sha(project_id, ref) for ref in refs if ref)
+    )
+    shas = set(resolved)
+    if new_tag and (tagged := await resolve_sha(project_id, new_tag)):
+        shas.add(tagged)
     sha = shas.pop() if len(shas) == 1 else None
-    if sha is not None and any(
-        a.environment == environment and a.committish == sha
-        for a in await approvals(db, org.org_id, project_id=project_id)
+    if sha is not None and covers(
+        await approvals(db, org.org_id, project_id=project_id),
+        environment,
+        sha,
     ):
         return
     names = ', '.join(

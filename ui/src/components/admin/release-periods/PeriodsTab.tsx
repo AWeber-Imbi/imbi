@@ -16,14 +16,20 @@ import { Button } from '@/components/ui/button'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
+import {
+  daysBetween,
+  formatRange,
+  plural,
+  todayIn,
+} from '@/lib/releasePeriodDates'
 import type { Environment } from '@/types'
 
-import { daysBetween, formatRange, plural, todayIn } from './dates'
 import { PeriodFormDialog } from './PeriodFormDialog'
 
 /** The periods of the organization, with their create/edit form. */
 export function PeriodsTab({
   canWrite,
+  counts,
   environments,
   invalidate,
   loading,
@@ -32,6 +38,7 @@ export function PeriodsTab({
   timezone,
 }: {
   canWrite: boolean
+  counts: (period: ReleasePeriod) => { approved: number; pending: number }
   environments: Environment[]
   invalidate: () => void
   loading: boolean
@@ -145,14 +152,14 @@ export function PeriodsTab({
             header: 'Pending',
             headerAlign: 'right',
             key: 'pending',
-            render: (p) => p.pending_count,
+            render: (p) => counts(p).pending,
           },
           {
             cellAlign: 'right',
             header: 'Approved',
             headerAlign: 'right',
             key: 'approved',
-            render: (p) => p.approved_count,
+            render: (p) => counts(p).approved,
           },
         ]}
         emptyMessage="No release periods yet."

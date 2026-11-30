@@ -18,9 +18,9 @@ import { EnvironmentBadge } from '@/components/ui/environment-badge'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
+import { todayIn } from '@/lib/releasePeriodDates'
+import { sortEnvironments } from '@/lib/utils'
 import type { Environment } from '@/types'
-
-import { todayIn } from './dates'
 
 /** Create or edit a period. Ended periods keep dates and environments. */
 export function PeriodFormDialog({
@@ -48,9 +48,7 @@ export function PeriodFormDialog({
   const activeNow = !ended && !!start && !!end && start <= today && today <= end
   const valid =
     !!name.trim() && !!start && !!end && end >= start && selected.length > 0
-  const ordered = [...environments].sort(
-    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0),
-  )
+  const ordered = sortEnvironments(environments)
   const blockedNames = ordered
     .filter((e) => selected.includes(e.slug))
     .map((e) => e.name)

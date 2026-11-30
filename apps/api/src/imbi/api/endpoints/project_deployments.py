@@ -4567,13 +4567,15 @@ async def _handle_promote(
         committish=body.from_committish[:7].lower(),
     )
     # Before the tag cut: a refused promote creates no tag or release.
-    # ``tag`` is gated with the commit: an existing tag is what ships.
+    # An existing ``tag`` is what ships, so it must name the commit; a
+    # tag not cut yet is cut at ``from_committish``.
     await release_periods.assert_not_in_release_period(
         db,
         org_slug,
         project_id,
         body.to_environment,
-        [body.from_committish, body.tag],
+        [body.from_committish],
+        new_tag=body.tag,
     )
 
     # A promote cuts a tag too, so the same duplicate-dispatch window is

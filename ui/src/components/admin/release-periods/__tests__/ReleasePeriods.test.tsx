@@ -85,18 +85,15 @@ describe('PeriodFormDialog', () => {
 
   it('keeps the dates and environments of an ended period', () => {
     renderForm({
-      approved_count: 0,
       created_at: '2026-01-01T00:00:00Z',
       created_by: 'admin',
       end_date: '2026-10-16',
       environments: ['production'],
       id: 'p1',
       name: 'Launch',
-      pending_count: 0,
       slug: 'launch',
       start_date: '2026-10-14',
       state: 'past',
-      timezone: 'America/New_York',
     })
     expect(screen.getByLabelText(/Start date/)).toBeDisabled()
     expect(screen.getByLabelText(/End date/)).toBeDisabled()
@@ -120,6 +117,7 @@ describe('ApprovalsTab', () => {
       <ApprovalsTab
         approved={[]}
         canWrite
+        counts={() => ({ approved: 0, pending: 0 })}
         includeUpcoming={false}
         invalidate={vi.fn()}
         onIncludeUpcoming={vi.fn()}

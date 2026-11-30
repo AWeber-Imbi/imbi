@@ -32,9 +32,14 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatDateTime } from '@/lib/formatDate'
+import {
+  daysBetween,
+  formatDay,
+  plural,
+  todayIn,
+} from '@/lib/releasePeriodDates'
 
 import { ApproveDialog } from './ApproveDialog'
-import { daysBetween, formatDay, plural, todayIn } from './dates'
 
 const ALL = 'all'
 const rowKey = (r: PendingReleaseApproval) =>
@@ -53,6 +58,7 @@ interface Filters {
 export function ApprovalsTab({
   approved,
   canWrite,
+  counts,
   includeUpcoming,
   invalidate,
   onIncludeUpcoming,
@@ -64,6 +70,7 @@ export function ApprovalsTab({
 }: {
   approved: ReleaseApproval[]
   canWrite: boolean
+  counts: (period: ReleasePeriod) => { approved: number; pending: number }
   includeUpcoming: boolean
   invalidate: () => void
   onIncludeUpcoming: (value: boolean) => void
@@ -99,7 +106,7 @@ export function ApprovalsTab({
 
   return (
     <div className="space-y-4">
-      <ActiveStrip periods={active} timezone={timezone} />
+      <ActiveStrip counts={counts} periods={active} timezone={timezone} />
       <FilterBar
         filters={filters}
         includeUpcoming={includeUpcoming}
@@ -143,9 +150,11 @@ export function ApprovalsTab({
 }
 
 function ActiveStrip({
+  counts,
   periods,
   timezone,
 }: {
+  counts: (period: ReleasePeriod) => { approved: number; pending: number }
   periods: ReleasePeriod[]
   timezone: string
 }) {
@@ -159,8 +168,8 @@ function ActiveStrip({
           title={`${p.name}: ${formatDay(p.start_date)} to ${formatDay(p.end_date)}, ends in ${plural(daysBetween(today, p.end_date), 'day')}`}
           variant="warning"
         >
-          {p.environments.join(', ')} blocked. {p.pending_count} pending,{' '}
-          {p.approved_count} approved.
+          {p.environments.join(', ')} blocked. {counts(p).pending} pending,{' '}
+          {counts(p).approved} approved.
         </Alert>
       ))}
     </>

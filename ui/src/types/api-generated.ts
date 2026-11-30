@@ -4512,11 +4512,7 @@ export interface paths {
          */
         get: operations["list_approvals_api_organizations__org_slug__release_approvals_get"];
         put?: never;
-        /**
-         * Create Approval
-         * @description Approve one change. Repeating an approval returns the first one.
-         */
-        post: operations["create_approval_api_organizations__org_slug__release_approvals_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4534,7 +4530,9 @@ export interface paths {
         put?: never;
         /**
          * Bulk Create Approvals
-         * @description Approve many changes with one reason; each row succeeds alone.
+         * @description Approve changes with one reason; each row succeeds alone.
+         *
+         *     Repeating an approval returns the first one.
          */
         post: operations["bulk_create_approvals_api_organizations__org_slug__release_approvals_bulk_post"];
         delete?: never;
@@ -21067,19 +21065,6 @@ export interface components {
             /** Error */
             error?: string | null;
         };
-        /** ReleaseApprovalCreate */
-        ReleaseApprovalCreate: {
-            /** Project Id */
-            project_id: string;
-            /** Environment */
-            environment: string;
-            /** Committish */
-            committish: string;
-            /** Tag */
-            tag?: string | null;
-            /** Reason */
-            reason: string;
-        };
         /** ReleaseApprovalItem */
         ReleaseApprovalItem: {
             /** Project Id */
@@ -21572,18 +21557,6 @@ export interface components {
              * @enum {string}
              */
             state: "active" | "upcoming" | "past";
-            /** Timezone */
-            timezone: string;
-            /**
-             * Pending Count
-             * @default 0
-             */
-            pending_count: number;
-            /**
-             * Approved Count
-             * @default 0
-             */
-            approved_count: number;
             /** Created By */
             created_by: string;
             /**
@@ -32830,10 +32803,7 @@ export interface operations {
     };
     list_release_periods_api_organizations__org_slug__release_periods_get: {
         parameters: {
-            query?: {
-                state?: ("active" | "upcoming" | "past") | null;
-                environment?: string | null;
-            };
+            query?: never;
             header?: never;
             path: {
                 org_slug: string;
@@ -33048,41 +33018,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReleaseApprovalResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_approval_api_organizations__org_slug__release_approvals_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReleaseApprovalCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseApprovalResponse"];
                 };
             };
             /** @description Validation Error */

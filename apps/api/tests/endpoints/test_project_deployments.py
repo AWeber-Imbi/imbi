@@ -1357,9 +1357,9 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         )
         gate.assert_awaited_once()
         self.assertEqual(
-            gate.await_args.args[2:],
-            ('proj1', 'production', ['1a9c610', '1a9c610abcdef']),
+            gate.await_args.args[2:], ('proj1', 'production', ['1a9c610'])
         )
+        self.assertEqual(gate.await_args.kwargs, {'new_tag': '1a9c610abcdef'})
         self.assertFalse(cut['tag'])
 
     def test_promote_semver_tag_dispatches_without_publishing(self) -> None:

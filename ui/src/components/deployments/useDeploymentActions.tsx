@@ -11,8 +11,7 @@ import type { DeploymentRunStarted } from '@/components/deploy/DeploymentRunWatc
 import { handleDispatchedBuild } from '@/components/deploy/releaseBuildHandoff'
 import type { ReleaseBuildStarted } from '@/components/deploy/ReleaseBuildWatcher'
 import { extractApiErrorDetail } from '@/lib/apiError'
-
-import { releasePeriodStatusKey } from './ReleasePeriodNotice'
+import { queryKeys } from '@/lib/queryKeys'
 
 export interface DeploymentActions {
   deploy: (req: DeployRequest) => void
@@ -98,7 +97,7 @@ export function useDeploymentActions({
     // generic failure.
     if (isReleasePeriodRefusal(err)) {
       void queryClient.invalidateQueries({
-        queryKey: releasePeriodStatusKey(orgSlug, projectId),
+        queryKey: queryKeys.releasePeriodStatus(orgSlug, projectId),
       })
       toast.warning('Held by a sensitive release period', {
         description: extractApiErrorDetail(err),

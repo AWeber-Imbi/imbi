@@ -7,20 +7,18 @@ import {
   getReleasePeriodStatus,
   type ReleasePeriodStatus,
 } from '@/api/releasePeriods'
-import { formatDay } from '@/components/admin/release-periods/dates'
 import { Alert } from '@/components/ui/alert'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { formatDate } from '@/lib/formatDate'
-
-export const releasePeriodStatusKey = (orgSlug: string, projectId: string) =>
-  ['releasePeriodStatus', orgSlug, projectId] as const
+import { queryKeys } from '@/lib/queryKeys'
+import { formatDay } from '@/lib/releasePeriodDates'
 
 /** The project's environments in active release periods, now. */
 export function useReleasePeriodStatus(orgSlug: string, projectId: string) {
   return useQuery({
     enabled: !!orgSlug && !!projectId,
     queryFn: ({ signal }) => getReleasePeriodStatus(orgSlug, projectId, signal),
-    queryKey: releasePeriodStatusKey(orgSlug, projectId),
+    queryKey: queryKeys.releasePeriodStatus(orgSlug, projectId),
     staleTime: 60_000,
   }).data
 }
@@ -46,7 +44,7 @@ export function ReleasePeriodNotice({
 }) {
   const isAdmin = useHasPermission('release_approval:write', orgSlug)
   const until = formatDay(
-    status.periods.map((p) => p.ends).sort()[status.periods.length - 1],
+    status.periods.reduce((last, p) => (p.ends > last ? p.ends : last), ''),
   )
   const names = status.periods.map((p) => p.name).join(', ')
   return (
