@@ -26,6 +26,13 @@ def _pod(pod: str | None) -> dict[str, str]:
     return {'pod': pod} if pod else {}
 
 
+def _validation_error(error: Body) -> str:
+    """One FastAPI validation error: ``field.path: why``."""
+    path = '.'.join(str(part) for part in items(error, 'loc'))
+    why = str(error.get('msg') or '')
+    return f'{path}: {why}' if path else why
+
+
 class Refused(Exception):
     """imbi-api refused a request. ``code`` is its error code."""
 
@@ -81,6 +88,13 @@ class Api:
             )
             hint = reason = ''
             message = detail if isinstance(detail, str) else ''
+            if isinstance(detail, list):
+                # A validation error (422): say which field and why.
+                message = '; '.join(
+                    _validation_error(typing.cast('Body', item))
+                    for item in typing.cast('list[object]', detail)
+                    if isinstance(item, dict)
+                )
             if isinstance(detail, dict):
                 fields = typing.cast('Body', detail)
                 code = str(fields.get('error', code))

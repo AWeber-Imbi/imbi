@@ -121,10 +121,29 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                         }
                     },
                 ),
+                httpx.Response(
+                    422,
+                    json={
+                        'detail': [
+                            {
+                                'loc': ['body', 'output_fields', 0],
+                                'msg': 'items is required',
+                            },
+                            {'msg': 'Too many optional fields'},
+                            'not an error object',
+                        ]
+                    },
+                ),
                 httpx.Response(502, text='bad gateway'),
             ]
         )
-        messages = ["Agent 'x' not found; use: y", 'Use one of: y', '']
+        messages = [
+            "Agent 'x' not found; use: y",
+            'Use one of: y',
+            'body.output_fields.0: items is required;'
+            ' Too many optional fields',
+            '',
+        ]
         for message in messages:
             with self.assertRaises(api.Refused) as ctx:
                 await self.api.finish('r', 't')
