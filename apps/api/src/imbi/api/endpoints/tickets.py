@@ -1658,7 +1658,6 @@ def ticket_operation_id(route: fastapi.routing.APIRoute) -> str:
 tickets_router = fastapi.APIRouter(
     route_class=_TicketRoute,
     tags=['Agent Tasks'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

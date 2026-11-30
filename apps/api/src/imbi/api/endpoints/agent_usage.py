@@ -154,7 +154,6 @@ def _midnight(
 
 agent_usage_router = fastapi.APIRouter(
     tags=['Agent Usage'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

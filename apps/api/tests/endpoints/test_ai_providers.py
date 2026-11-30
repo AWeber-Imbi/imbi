@@ -156,9 +156,7 @@ class AIProviderTestBase(support.SharedAppTestCase):
         )
         # Membership and the per-org permissions are tested in
         # OrgScopeTestCase; here the caller is a member of ``ORG``.
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: ORG_ID
-        )
+        support.as_org_member(self.test_app, ORG_ID)
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
         # The organization of a new provider.
         self.mock_db.match.return_value = [

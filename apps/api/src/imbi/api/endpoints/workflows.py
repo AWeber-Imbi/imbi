@@ -817,12 +817,10 @@ async def _describe(
 
 workflows_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 step_types_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

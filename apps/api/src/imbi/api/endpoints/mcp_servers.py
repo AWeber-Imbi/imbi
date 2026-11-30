@@ -516,7 +516,6 @@ async def test_mcp_server(
 @mcp_servers_router.post(
     '/test',
     response_model=MCPServerTestResult,
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 async def test_mcp_server_config(
     data: MCPServerTestConfig,

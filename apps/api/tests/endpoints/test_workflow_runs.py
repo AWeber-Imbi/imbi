@@ -2553,9 +2553,7 @@ class SideEffectRecoveryTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 404)
 
     async def test_other_org_cannot_see_the_key(self) -> None:
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'another-org'
-        )
+        support.as_org_member(self.test_app, 'another-org')
         response = await self.client.get(self.recover)
         self.assertEqual(response.json(), [])
         response = await self._resolve(resolution='clear')

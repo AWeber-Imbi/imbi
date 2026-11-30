@@ -62,8 +62,10 @@ from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
 from .project_deployments import project_deployments_router
 from .project_incidents import project_incidents_router
+from .project_integrations import project_integrations_router
 from .project_lifecycle import project_lifecycle_router
 from .project_logs import project_logs_router
+from .project_plugins import project_plugins_router
 from .project_pr_sync import project_pr_sync_router
 from .project_stars import project_stars_router
 from .project_types import project_types_router
@@ -79,6 +81,7 @@ from .release_periods import (
     release_periods_router,
 )
 from .releases import releases_router
+from .scoring import project_scoring_router
 from .search import search_router
 from .secret_broker import (
     audit_router as secret_audit_router,
@@ -119,139 +122,310 @@ organizations_router = fastapi.APIRouter(
     prefix='/organizations', tags=['Organizations']
 )
 
-
-organizations_router.include_router(
-    teams_router,
-    prefix='/{org_slug}/teams',
+# Every route under /organizations/{org_slug} checks that the caller is a
+# member of the organization. Mount each org sub-router here, not on
+# organizations_router.
+org_router = fastapi.APIRouter(
+    prefix='/{org_slug}',
     dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
-organizations_router.include_router(
+
+org_router.include_router(
+    teams_router,
+    prefix='/teams',
+)
+org_router.include_router(
     ai_providers_router,
-    prefix='/{org_slug}/ai-providers',
+    prefix='/ai-providers',
 )
-organizations_router.include_router(
+org_router.include_router(
     ai_provider_imports_router,
-    prefix='/{org_slug}/ai-providers',
+    prefix='/ai-providers',
 )
-organizations_router.include_router(
+org_router.include_router(
     ai_models_router,
-    prefix='/{org_slug}/ai-models',
+    prefix='/ai-models',
 )
-organizations_router.include_router(
+org_router.include_router(
     ai_model_defaults_router,
-    prefix='/{org_slug}',
 )
 # Prompts are global; only rendering is org-scoped, because the
 # ``project()`` template provider reads organization data.
-organizations_router.include_router(
+org_router.include_router(
     prompt_render_router,
-    prefix='/{org_slug}/prompts',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/prompts',
 )
-organizations_router.include_router(
+org_router.include_router(
     environments_router,
-    prefix='/{org_slug}/environments',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/environments',
 )
-organizations_router.include_router(
+org_router.include_router(
     link_definitions_router,
-    prefix='/{org_slug}/link-definitions',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/link-definitions',
 )
-organizations_router.include_router(
+org_router.include_router(
     project_types_router,
-    prefix='/{org_slug}/project-types',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/project-types',
 )
-organizations_router.include_router(
+org_router.include_router(
     projects_router,
-    prefix='/{org_slug}/projects',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/projects',
 )
-organizations_router.include_router(
+org_router.include_router(
     project_stars_router,
-    prefix='/{org_slug}/projects/{project_id}',
+    prefix='/projects/{project_id}',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     integrations_router,
-    prefix='/{org_slug}/integrations',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/integrations',
 )
-organizations_router.include_router(
+org_router.include_router(
     integration_workflow_steps_router,
-    prefix='/{org_slug}/integrations/{integration_slug}/workflow-steps',
+    prefix='/integrations/{integration_slug}/workflow-steps',
 )
-organizations_router.include_router(
+org_router.include_router(
     webhooks_router,
-    prefix='/{org_slug}/webhooks',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/webhooks',
 )
-organizations_router.include_router(
+org_router.include_router(
     events_project_router,
-    prefix='/{org_slug}/projects/{project_id}/events',
+    prefix='/projects/{project_id}/events',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     operations_log_org_router,
-    prefix='/{org_slug}/operations-log',
+    prefix='/operations-log',
 )
-organizations_router.include_router(
+org_router.include_router(
     operations_log_project_router,
-    prefix='/{org_slug}/projects/{project_id}/operations-log',
+    prefix='/projects/{project_id}/operations-log',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     releases_router,
-    prefix='/{org_slug}/projects/{project_id}/releases',
+    prefix='/projects/{project_id}/releases',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     project_services_router,
-    prefix='/{org_slug}/projects/{project_id}/services',
+    prefix='/projects/{project_id}/services',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     tags_router,
-    prefix='/{org_slug}/tags',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/tags',
 )
-organizations_router.include_router(
+org_router.include_router(
     release_periods_router,
-    prefix='/{org_slug}',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
-organizations_router.include_router(
+org_router.include_router(
     release_period_status_router,
-    prefix='/{org_slug}/projects/{project_id}',
+    prefix='/projects/{project_id}',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     documents_router,
-    prefix='/{org_slug}/documents',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/documents',
 )
 # A sibling of ``/documents`` rather than a path under it: nested, its
 # literal ``/analytics`` segment competes with ``GET /documents/{document_id}``
 # and only wins while it is registered first. Mirrors ``document-templates``.
-organizations_router.include_router(
+org_router.include_router(
     document_analytics_org_router,
-    prefix='/{org_slug}/document-analytics',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/document-analytics',
 )
-organizations_router.include_router(
+org_router.include_router(
     document_versions_router,
-    prefix='/{org_slug}/documents/{document_id}/versions',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/documents/{document_id}/versions',
 )
+org_router.include_router(
+    document_likes_router,
+    prefix='/documents/{document_id}',
+)
+org_router.include_router(
+    documents_project_router,
+    prefix='/projects/{project_id}/documents',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    documents_project_type_router,
+    prefix='/project-types/{type_slug}/documents',
+)
+org_router.include_router(
+    documents_user_router,
+    prefix='/users/{email}/documents',
+)
+org_router.include_router(
+    comments_router,
+    prefix='/projects/{project_id}/documents/{document_id}/comments',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+# Attachment-agnostic comment routes — the same handlers resolve the
+# document through whichever vertex it is attached to.
+org_router.include_router(
+    comments_router,
+    prefix='/documents/{document_id}/comments',
+)
+org_router.include_router(
+    attention_router,
+    prefix='/comments',
+)
+org_router.include_router(
+    document_templates_router,
+    prefix='/document-templates',
+)
+org_router.include_router(
+    agents_router,
+    prefix='/agents',
+)
+org_router.include_router(
+    mcp_servers_router,
+    prefix='/mcp-servers',
+)
+# ADR 0028: tickets at /tickets, with ticket operation ids.
+org_router.include_router(
+    tickets_router,
+    prefix='/tickets',
+    generate_unique_id_function=ticket_operation_id,
+)
+org_router.include_router(
+    agent_platform_config_router,
+    prefix='/agent-platform-config',
+)
+org_router.include_router(
+    agent_marketplaces_router,
+    prefix='/agent-marketplaces',
+)
+org_router.include_router(
+    agent_usage_router,
+    prefix='/agent-usage',
+)
+org_router.include_router(
+    workflows_router,
+    prefix='/workflows',
+)
+org_router.include_router(
+    workflow_runs_router,
+    prefix='/workflows',
+)
+org_router.include_router(
+    step_types_router,
+    prefix='/workflow-step-types',
+)
+org_router.include_router(
+    workflow_attention_router,
+    prefix='/workflow-runs',
+)
+org_router.include_router(
+    secret_providers_router,
+    prefix='/secret-providers',
+)
+org_router.include_router(
+    secret_bindings_router,
+    prefix='/secret-bindings',
+)
+org_router.include_router(
+    secret_grants_router,
+    prefix='/secret-grants',
+)
+org_router.include_router(
+    secret_resolutions_router,
+    prefix='/secret-resolutions',
+)
+org_router.include_router(
+    secret_identity_router,
+    prefix='/workload-identity',
+)
+org_router.include_router(
+    secret_audit_router,
+    prefix='/secret-audit-events',
+)
+org_router.include_router(
+    project_configuration_router,
+    prefix='/projects/{project_id}/configuration',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_logs_router,
+    prefix='/projects/{project_id}/logs',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_incidents_router,
+    prefix='/projects/{project_id}/incidents',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_lifecycle_router,
+    prefix='/projects/{project_id}/lifecycle',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_deployments_router,
+    prefix='/projects/{project_id}/deployments',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_analysis_router,
+    prefix='/projects/{project_id}/analysis',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_commit_sync_router,
+    prefix='/projects/{project_id}/commits',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_pr_sync_router,
+    prefix='/projects/{project_id}/pull-requests',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    pull_requests_project_router,
+    prefix='/projects/{project_id}/pull-requests',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    pull_requests_router,
+    prefix='/pull-requests',
+)
+org_router.include_router(
+    components_router,
+    prefix='/components',
+)
+org_router.include_router(
+    component_releases_router,
+    prefix='/component-releases',
+)
+org_router.include_router(
+    component_reports_router,
+    prefix='/reports',
+)
+org_router.include_router(
+    search_router,
+)
+org_router.include_router(
+    project_integrations_router,
+    prefix='/projects/{project_id}/integrations',
+)
+org_router.include_router(
+    project_plugins_router,
+    prefix='/projects/{project_id}/plugins',
+)
+org_router.include_router(
+    project_scoring_router,
+    prefix='/projects/{project_id}/score',
+)
+organizations_router.include_router(org_router)
+# The document presence router and all of the document analytics
+# router (the read-event heartbeat, GET /analytics, and
+# GET /analytics/readers) stay out of org_router, because the presence
+# and heartbeat routes are polled. #1112 gives them a cached
+# membership check.
 organizations_router.include_router(
     document_presence_router,
     prefix='/{org_slug}/documents/{document_id}/editing',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    document_likes_router,
-    prefix='/{org_slug}/documents/{document_id}',
     dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
@@ -259,186 +433,15 @@ organizations_router.include_router(
     prefix='/{org_slug}/documents/{document_id}',
     dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
-organizations_router.include_router(
-    documents_project_router,
-    prefix='/{org_slug}/projects/{project_id}/documents',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    documents_project_type_router,
-    prefix='/{org_slug}/project-types/{type_slug}/documents',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    documents_user_router,
-    prefix='/{org_slug}/users/{email}/documents',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    comments_router,
-    prefix=(
-        '/{org_slug}/projects/{project_id}/documents/{document_id}/comments'
-    ),
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-# Attachment-agnostic comment routes — the same handlers resolve the
-# document through whichever vertex it is attached to.
-organizations_router.include_router(
-    comments_router,
-    prefix='/{org_slug}/documents/{document_id}/comments',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    attention_router,
-    prefix='/{org_slug}/comments',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    document_templates_router,
-    prefix='/{org_slug}/document-templates',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    agents_router,
-    prefix='/{org_slug}/agents',
-)
-organizations_router.include_router(
-    mcp_servers_router,
-    prefix='/{org_slug}/mcp-servers',
-)
-# ADR 0028: tickets at /tickets, with ticket operation ids.
-organizations_router.include_router(
-    tickets_router,
-    prefix='/{org_slug}/tickets',
-    generate_unique_id_function=ticket_operation_id,
-)
-organizations_router.include_router(
-    agent_platform_config_router,
-    prefix='/{org_slug}/agent-platform-config',
-)
-organizations_router.include_router(
-    agent_marketplaces_router,
-    prefix='/{org_slug}/agent-marketplaces',
-)
 # The harness routes take the organization-membership dependency of the
 # task routes, in the variant that also accepts an agent token (ADR
-# 0022), so no route under /tickets can skip it.
+# 0022), so no route under /tickets can skip it. They are not in
+# org_router, because member_org_id does not accept an agent token.
 organizations_router.include_router(
     ticket_harness_router,
     prefix='/{org_slug}/tickets',
     dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
     generate_unique_id_function=ticket_operation_id,
-)
-organizations_router.include_router(
-    agent_usage_router,
-    prefix='/{org_slug}/agent-usage',
-)
-organizations_router.include_router(
-    workflows_router,
-    prefix='/{org_slug}/workflows',
-)
-organizations_router.include_router(
-    workflow_runs_router,
-    prefix='/{org_slug}/workflows',
-)
-organizations_router.include_router(
-    step_types_router,
-    prefix='/{org_slug}/workflow-step-types',
-)
-organizations_router.include_router(
-    workflow_attention_router,
-    prefix='/{org_slug}/workflow-runs',
-)
-organizations_router.include_router(
-    secret_providers_router,
-    prefix='/{org_slug}/secret-providers',
-)
-organizations_router.include_router(
-    secret_bindings_router,
-    prefix='/{org_slug}/secret-bindings',
-)
-organizations_router.include_router(
-    secret_grants_router,
-    prefix='/{org_slug}/secret-grants',
-)
-organizations_router.include_router(
-    secret_resolutions_router,
-    prefix='/{org_slug}/secret-resolutions',
-)
-organizations_router.include_router(
-    secret_identity_router,
-    prefix='/{org_slug}/workload-identity',
-)
-organizations_router.include_router(
-    secret_audit_router,
-    prefix='/{org_slug}/secret-audit-events',
-)
-organizations_router.include_router(
-    project_configuration_router,
-    prefix='/{org_slug}/projects/{project_id}/configuration',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_logs_router,
-    prefix='/{org_slug}/projects/{project_id}/logs',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_incidents_router,
-    prefix='/{org_slug}/projects/{project_id}/incidents',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_lifecycle_router,
-    prefix='/{org_slug}/projects/{project_id}/lifecycle',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_deployments_router,
-    prefix='/{org_slug}/projects/{project_id}/deployments',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_analysis_router,
-    prefix='/{org_slug}/projects/{project_id}/analysis',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_commit_sync_router,
-    prefix='/{org_slug}/projects/{project_id}/commits',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_pr_sync_router,
-    prefix='/{org_slug}/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    pull_requests_project_router,
-    prefix='/{org_slug}/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    pull_requests_router,
-    prefix='/{org_slug}/pull-requests',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
-)
-organizations_router.include_router(
-    components_router,
-    prefix='/{org_slug}/components',
-)
-organizations_router.include_router(
-    component_releases_router,
-    prefix='/{org_slug}/component-releases',
-)
-organizations_router.include_router(
-    component_reports_router,
-    prefix='/{org_slug}/reports',
-)
-organizations_router.include_router(
-    search_router,
-    prefix='/{org_slug}',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 
 

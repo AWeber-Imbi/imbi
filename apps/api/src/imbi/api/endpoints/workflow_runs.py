@@ -997,7 +997,6 @@ def _step_agent_task(
 
 workflow_runs_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 ReadAuth = typing.Annotated[
@@ -1292,7 +1291,6 @@ async def cancel_run(
 
 workflow_attention_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
