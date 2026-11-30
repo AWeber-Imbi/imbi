@@ -1,0 +1,119 @@
+import { useState } from 'react'
+
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { listEnvironments } from '@/api/endpoints'
+import {
+  listPendingApprovals,
+  listReleaseApprovals,
+  listReleasePeriods,
+} from '@/api/releasePeriods'
+import { ErrorBanner } from '@/components/ui/error-banner'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useOrganization } from '@/contexts/OrganizationContext'
+import { useHasPermission } from '@/hooks/useHasPermission'
+import { queryKeys } from '@/lib/queryKeys'
+
+import { ApprovalsTab } from './release-periods/ApprovalsTab'
+import { PeriodsTab } from './release-periods/PeriodsTab'
+
+/**
+ * Sensitive release periods: the approval queue (default tab) and the
+ * periods themselves. Deploys into a blocked environment need an admin
+ * approval for the exact change.
+ */
+export function ReleasePeriodManagement() {
+  const { selectedOrganization } = useOrganization()
+  const orgSlug = selectedOrganization?.slug ?? ''
+  const timezone = selectedOrganization?.timezone ?? 'UTC'
+  const navigate = useNavigate()
+  const { slug } = useParams<{ slug?: string }>()
+  const [params] = useSearchParams()
+  const tab = slug === 'periods' ? 'periods' : 'approvals'
+  const canWritePeriods = useHasPermission('release_period:write', orgSlug)
+  const canApprove = useHasPermission('release_approval:write', orgSlug)
+  const [includeUpcoming, setIncludeUpcoming] = useState(false)
+  const queryClient = useQueryClient()
+  const key = ['release-periods', orgSlug]
+
+  const periods = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listReleasePeriods(orgSlug, signal),
+    queryKey: [...key, 'periods'],
+  })
+  const pending = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) =>
+      listPendingApprovals(orgSlug, includeUpcoming, signal),
+    queryKey: [...key, 'pending', includeUpcoming],
+  })
+  const approved = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listReleaseApprovals(orgSlug, signal),
+    queryKey: [...key, 'approved'],
+  })
+  const environments = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
+    queryKey: queryKeys.environments(orgSlug),
+  })
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: key })
+
+  const error = periods.error ?? pending.error ?? approved.error
+  if (error) {
+    return <ErrorBanner error={error} title="Failed to load release periods" />
+  }
+
+  return (
+    <div className="space-y-6">
+      <p className="text-secondary">
+        Deploys into blocked environments need an admin approval for the exact
+        change.
+      </p>
+      <Tabs
+        onValueChange={(value) =>
+          navigate(
+            value === 'periods'
+              ? '/admin/release-periods/periods'
+              : '/admin/release-periods',
+          )
+        }
+        value={tab}
+      >
+        <TabsList className="mb-6">
+          <TabsTrigger value="approvals">
+            Pending approvals ({pending.data?.length ?? 0})
+          </TabsTrigger>
+          <TabsTrigger value="periods">Release periods</TabsTrigger>
+        </TabsList>
+        <TabsContent value="approvals">
+          <ApprovalsTab
+            approved={approved.data ?? []}
+            canWrite={canApprove}
+            includeUpcoming={includeUpcoming}
+            invalidate={invalidate}
+            onIncludeUpcoming={setIncludeUpcoming}
+            orgSlug={orgSlug}
+            pending={pending.data ?? []}
+            periods={periods.data ?? []}
+            projectId={params.get('project')}
+            timezone={timezone}
+          />
+        </TabsContent>
+        <TabsContent value="periods">
+          <PeriodsTab
+            canWrite={canWritePeriods}
+            environments={environments.data ?? []}
+            invalidate={invalidate}
+            loading={periods.isLoading}
+            orgSlug={orgSlug}
+            periods={periods.data ?? []}
+            timezone={timezone}
+          />
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}

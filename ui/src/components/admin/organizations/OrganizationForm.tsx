@@ -40,6 +40,7 @@ export function OrganizationForm({
   const [slackTeamId, setSlackTeamId] = useState(
     organization?.slack_team_id || '',
   )
+  const [timezone, setTimezone] = useState(organization?.timezone || 'UTC')
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   const validate = () => {
@@ -68,6 +69,7 @@ export function OrganizationForm({
       name: name.trim(),
       slack_team_id: slackTeamId.trim() || null,
       slug: slug.trim(),
+      timezone: timezone.trim() || 'UTC',
     })
   }
 
@@ -215,6 +217,20 @@ export function OrganizationForm({
                 onChange={(e) => setSlackTeamId(e.target.value)}
                 placeholder="T012AB3CD"
                 value={slackTeamId}
+              />
+            </FormField>
+
+            <FormField
+              description="The IANA time zone that gives organization dates, such as release periods, one meaning."
+              htmlFor="org-timezone"
+              label="Time zone"
+            >
+              <Input
+                disabled={isLoading}
+                id="org-timezone"
+                onChange={(e) => setTimezone(e.target.value)}
+                placeholder="America/New_York"
+                value={timezone}
               />
             </FormField>
           </CardContent>
