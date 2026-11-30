@@ -18,10 +18,18 @@ One thing a team builds and runs, such as a service, library, site or job.
 A classification of projects that decides which blueprints, scoring policies and delivery mode apply. A project can have more than one.
 
 **Environment**:
-A place where projects run, such as Testing, Staging or Production. Environments are ordered, and the order is the path work takes toward production.
+A place where projects run, such as Testing, Staging or Production.
+
+**Promotion Path**:
+The ordered environments that work moves through on its way to production.
+_Avoid_: pipeline, release train, environment order
+
+**Promotion Step**:
+Two adjacent environments on a promotion path, such as Testing to Staging.
+_Avoid_: gap, environment pair
 
 **Terminal Environment**:
-An environment marked as the end of the environment order, usually Production. Work counts as shipped once it reaches one.
+An environment marked as the end of a promotion path, usually Production. Work counts as shipped once it reaches one.
 
 **Blueprint**:
 An admin-defined schema that adds attributes to a kind of entity, such as projects, tickets or deployments, or to a relationship between two kinds.
@@ -34,6 +42,9 @@ An attribute on a project that a blueprint defines, such as its framework or tes
 
 **Project Dependency**:
 A project that another project depends on.
+
+**Catalog**:
+All the projects Imbi tracks.
 
 **Tag**:
 An organization-defined keyword attached to records such as agents and documents. A version tag in a project's git repository is a release tag.
@@ -62,6 +73,9 @@ The human-editable description of what changed in a release.
 
 **Tag Format**:
 The allowed pattern for new release tags: semantic, calendar, git short SHA or any.
+
+**Promote**:
+Deploying what one environment runs into the next environment on its promotion path, cutting a release first if needed.
 
 **Release Workflow**:
 The CI workflow on a project's code host that Imbi starts to build a release. It is unrelated to Imbi workflows.
@@ -98,10 +112,10 @@ _Avoid_: check status
 A person's recorded decision to deploy, promote or release a commit whose CI failed. Only a person can make one.
 
 **Drift**:
-Changes that exist but have not shipped yet. Imbi tracks drift between adjacent environments, between a project's latest release and newer commits, and on a release's own commit.
+Changes that exist but have not shipped yet. Imbi tracks drift across each promotion step, between a project's latest release and newer commits, and on a release's own commit.
 
 **Environment Drift**:
-Drift between two adjacent environments. They run different code, and CI has not shown that every commit between them is clean.
+Drift across a promotion step. Its two environments run different code, and CI has not shown that every commit between them is clean.
 
 **Release Drift**:
 Drift between a releasable project's latest release and newer commits that CI has not proven clean.
@@ -233,6 +247,10 @@ A filter and a webhook action that Imbi runs, in order, on each request a webhoo
 **Webhook Action**:
 An operation that a plugin offers for webhook rules to run, such as creating a release.
 
+**Webhook Event**:
+One inbound request that a webhook receives.
+_Avoid_: delivery
+
 **MCP Server**:
 A server that offers tools over the Model Context Protocol. Organizations register MCP servers for the assistant and the Slack bot, Imbi runs its own, and agent plugins bring theirs.
 
@@ -251,6 +269,9 @@ A ticket whose assignee is a person.
 **Child Ticket**:
 A ticket an agent creates from its own ticket to hand part of the work to another agent. Its parent is the ticket that created it.
 _Avoid_: delegation, child task
+
+**Subagent**:
+An Imbi agent that another agent may hand work to through a child ticket. A subagent that Claude Code starts inside a session is a Claude Code subagent.
 
 **Chain**:
 A root ticket and the child tickets under it, which one runner works together. A reopened agent ticket starts a new chain.
@@ -480,6 +501,10 @@ The chat interface that answers questions and acts in Imbi as the signed-in pers
 
 **Service Account**:
 A non-human principal used for automation. Each agent acts as its own service account.
+
+**Autonomous Principal**:
+A principal acting with no person behind it, such as an agent's service account deploying on its own.
+_Avoid_: userless principal, machine principal
 
 **Membership**:
 A person's or service account's link to one organization. A principal can belong to many organizations, with a different role in each.
