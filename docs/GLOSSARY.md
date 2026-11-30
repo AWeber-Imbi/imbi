@@ -137,6 +137,10 @@ An immutable saved revision of a workflow. Only the active version runs.
 **Workflow Run**:
 One execution of a workflow's active version.
 
+**Child Run**:
+A workflow run that a Run workflow step of another workflow run started. The run that started it is its parent run.
+_Avoid_: sub-workflow, nested workflow
+
 ## Secrets
 
 **Secret Provider**:

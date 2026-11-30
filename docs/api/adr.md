@@ -601,6 +601,20 @@ Gives operators one control for each of the workflow engine, the scheduler, and 
 - The Services section of the admin Maintenance page shows the state, reason, and in-flight count for each service, and shows **drained** at zero; the existing `admin:maintenance:*` permissions control it, and each change is logged by imbi-api
 - Runners and SIGTERM behavior do not change
 
+#### [ADR 0035: Workflow Run Workflow Step](adr/0035-workflow-run-workflow-step.md)
+
+*Date: 2026-11-30 | Status: Proposed*
+
+Adds a `run_workflow` action step that starts another workflow's active version through its manual trigger, with inputs that can be templates of earlier steps' output.
+
+**Key Decisions:**
+
+- The target is a literal slug; activation refuses a target that is missing, inactive, the workflow itself, or has no manual trigger, and inputs that differ from the trigger's
+- An engine-only imbi-api route creates the child run with `origin_kind = 'workflow'` and the idempotency key `<parent run id>:<node key>`, reusing the checks of a manual start
+- The child run is authorized as the parent's activator, following the current permission model
+- `wait` (default `true`) parks and polls the child run and maps its status to `Succeeded` or `Failed`; ending the step early cancels the child run
+- Depth and lineage limits are shared with runs started by ticket changes (5 deep, 25 per lineage)
+
 ---
 
 ## ADR Format
