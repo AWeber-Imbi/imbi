@@ -199,6 +199,31 @@ def _member_cache_key(
     return f'imbi:org-member:{org_slug}:{auth.user.email}:{scopes}'
 
 
+async def forget_member_cache(org_slug: str) -> None:
+    """Remove the cached membership results of ``org_slug``.
+
+    Call this when an organization is deleted or its slug changes, so
+    that a new organization with the slug does not accept a member of
+    the old one. ponytail: a check that read the graph before the
+    change can still write an entry after this; it expires after
+    :data:`MEMBER_CACHE_TTL_SECONDS`.
+    """
+    try:
+        client = valkey.get_client()
+        keys: list[bytes | str] = [
+            key  # pyright: ignore[reportUnknownVariableType]
+            async for key in client.scan_iter(  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+                match=f'imbi:org-member:{org_slug}:*'
+            )
+        ]
+        if keys:
+            await client.delete(*keys)
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'membership cache purge for %r failed', org_slug, exc_info=True
+        )
+
+
 async def check_member(
     org_slug: str, db: graph.Graph, auth: permissions.AuthContext
 ) -> str:

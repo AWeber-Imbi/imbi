@@ -2,8 +2,10 @@
 
 import asyncio
 import datetime
+import fnmatch
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import fastapi
@@ -295,6 +297,31 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(px, 0)
             else:
                 client.set.assert_not_called()
+
+    async def test_forget_member_cache_drops_the_slug_entries(self) -> None:
+        """An organization delete or rename removes the entries of that
+        slug only, not those of a slug that starts with it."""
+        keep = [
+            f'imbi:org-member:{self.org_a}-2:u:s',
+            f'imbi:org-member:{self.org_b}:u:s',
+        ]
+        store = dict.fromkeys([f'imbi:org-member:{self.org_a}:u:s', *keep])
+
+        async def scan_iter(match: str) -> abc.AsyncIterator[str]:
+            for key in list(store):
+                if fnmatch.fnmatchcase(key, match):
+                    yield key
+
+        client = mock.MagicMock()
+        client.scan_iter = scan_iter
+        client.delete = mock.AsyncMock(
+            side_effect=lambda *keys: [store.pop(k) for k in keys]
+        )
+        with mock.patch.object(
+            organizations.valkey, 'get_client', return_value=client
+        ):
+            await organizations.forget_member_cache(self.org_a)
+        self.assertEqual(sorted(store), sorted(keep))
 
 
 class ProjectDeliveryRoutesTestCase(unittest.IsolatedAsyncioTestCase):

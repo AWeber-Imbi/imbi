@@ -905,7 +905,7 @@ async def patch_organization(
         )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
-    return await _persist_organization(
+    result = await _persist_organization(
         slug,
         existing.id,
         org,
@@ -914,6 +914,9 @@ async def patch_organization(
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
     )
+    if org.slug != slug:
+        await org_auth.forget_member_cache(slug)
+    return result
 
 
 @organizations_router.get('/{slug}/members', name='list_organization_members')
@@ -1106,6 +1109,7 @@ async def delete_organization(
     await db.locked_with_connection(
         relational.organization_delete_lock_key(org_id), check_and_delete
     )
+    await org_auth.forget_member_cache(slug)
 
 
 async def _count_org_rows(
