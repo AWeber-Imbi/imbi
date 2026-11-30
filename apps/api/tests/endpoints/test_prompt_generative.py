@@ -327,6 +327,11 @@ class GenerativeRunTestCase(base.PromptTestBase):
             auth.permissions = set()
             return 'org-1'
 
+        # Run the membership check of the router, which the base case
+        # skips, so that ``narrow`` sets the permissions of this org.
+        del self.test_app.dependency_overrides[
+            prompts.organizations.member_org_id
+        ]
         self._patch(
             prompts.organizations,
             'check_member',
