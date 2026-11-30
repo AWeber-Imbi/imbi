@@ -3100,6 +3100,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/prompts/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Org Resolve Prompt
+         * @description Resolve ``namespace/slug@label`` or ``@n`` to one version. On an
+         *     org route, of the prompt that the organization uses.
+         *
+         *     Raises:
+         *         404: No such prompt, version, or usable label.
+         *         422: The reference is not valid.
+         */
+        get: operations["org_resolve_prompt_api_organizations__org_slug__prompts_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/prompts/{namespace}/{slug}": {
         parameters: {
             query?: never;
@@ -3184,6 +3209,28 @@ export interface paths {
          */
         get: operations["org_get_prompt_version_api_organizations__org_slug__prompts__namespace___slug__versions__n__get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/versions/{n}/evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Org Set Prompt Version Evaluation
+         * @description Record the latest evaluation result for a version.
+         *
+         *     This is a cache for display. It never gates a promotion.
+         */
+        put: operations["org_set_prompt_version_evaluation_api_organizations__org_slug__prompts__namespace___slug__versions__n__evaluation_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10482,10 +10529,9 @@ export interface paths {
         put?: never;
         /**
          * Create Prompt
-         * @description Create a prompt with its first version.
-         *
-         *     Needs ``prompt:create``. For a ``workflows/<org>.<workflow>.<node>``
-         *     prompt, ``workflow:write`` in ``<org>`` is also enough.
+         * @description Create a default prompt with its first version. Needs
+         *     ``prompt:create``. An organization's prompt is created under
+         *     ``/organizations/{org_slug}/prompts``.
          *
          *     When the caller may promote (see :func:`can_promote`), the default
          *     label points at version 1. Otherwise the prompt is created
@@ -10498,8 +10544,7 @@ export interface paths {
          *         403: No permission.
          *         409: ``namespace/slug`` is taken.
          *         422: A template does not parse, the model is not in the
-         *             catalog, or a workflows prompt has tools or no
-         *             ``<org>.`` slug prefix.
+         *             catalog, or the slug names an organization.
          */
         post: operations["create_prompt_api_prompts__post"];
         delete?: never;
@@ -10517,7 +10562,8 @@ export interface paths {
         };
         /**
          * Resolve Prompt
-         * @description Resolve ``namespace/slug@label`` or ``@n`` to one version.
+         * @description Resolve ``namespace/slug@label`` or ``@n`` to one version. On an
+         *     org route, of the prompt that the organization uses.
          *
          *     Raises:
          *         404: No such prompt, version, or usable label.
@@ -30698,6 +30744,39 @@ export interface operations {
             };
         };
     };
+    org_resolve_prompt_api_organizations__org_slug__prompts_resolve_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Resolution"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     org_get_prompt_api_organizations__org_slug__prompts__namespace___slug__get: {
         parameters: {
             query?: never;
@@ -30845,6 +30924,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_set_prompt_version_evaluation_api_organizations__org_slug__prompts__namespace___slug__versions__n__evaluation_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                n: number;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalSummary"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -2291,8 +2291,16 @@ export const setPromptDefaultLabel = (
 
 // Resolves `namespace/slug@label` (or `@n`) to one version. Answers
 // 404 when the prompt, the version, or the label does not exist.
-export const resolvePrompt = (ref: string, signal?: AbortSignal) =>
-  apiClient.get<PromptResolution>('/prompts/resolve', { ref }, signal)
+export const resolvePrompt = (
+  orgSlug: string,
+  ref: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<PromptResolution>(
+    `${promptsBase(orgSlug)}/resolve`,
+    { ref },
+    signal,
+  )
 
 // Runs a decision prompt (a saved version or an unsaved draft) against its
 // TypeSafe model. Org-scoped because the project() provider reads org data.

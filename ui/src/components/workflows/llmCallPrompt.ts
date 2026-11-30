@@ -66,12 +66,13 @@ export function draftFromVersion(version: PromptVersion): StepPrompt {
  * as version 1. A run of a draft needs the prompt to exist.
  */
 export async function ensurePrompt(
+  orgSlug: string,
   slug: string,
   name: string,
   version: PromptVersionCreate,
 ): Promise<void> {
   try {
-    await createNodePrompt(slug, name, version)
+    await createNodePrompt(orgSlug, slug, name, version)
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 409) throw error
   }
@@ -172,7 +173,7 @@ export async function saveWorkflow(
         content = promptContent(draftPrompt, node.params.inputs)
       } else {
         if (!pinned) return
-        const { version } = await resolvePrompt(pinned)
+        const { version } = await resolvePrompt(orgSlug, pinned)
         // An unchanged prompt that is already the node's own needs no
         // write, unless the step's inputs no longer match its variables.
         if (
@@ -196,6 +197,7 @@ export async function saveWorkflow(
       pins[node.id] = {
         prompt_ref: ref,
         prompt_version: await writePrompt(
+          orgSlug,
           slug,
           `${draft.name} / ${node.title}`,
           node,
@@ -209,18 +211,22 @@ export async function saveWorkflow(
 }
 
 function createNodePrompt(
+  orgSlug: string,
   slug: string,
   name: string,
   version: PromptVersionCreate,
 ) {
-  return createPrompt({
-    default_label: 'stable',
-    kind: 'generative',
-    name,
-    namespace: NAMESPACE,
-    slug,
-    version,
-  })
+  return createPrompt(
+    {
+      default_label: 'stable',
+      kind: 'generative',
+      name,
+      namespace: NAMESPACE,
+      slug,
+      version,
+    },
+    orgSlug,
+  )
 }
 
 /** Whether the variables of a version are the step's input names. */
@@ -281,6 +287,7 @@ function withUser(
  * a node key that is used again.
  */
 async function writePrompt(
+  orgSlug: string,
   slug: string,
   name: string,
   node: WorkflowNode,
@@ -289,9 +296,11 @@ async function writePrompt(
   if (!content.model) throw new Error(`Step '${node.key}': choose a model.`)
   const version = { ...content, summary: 'Saved from the workflow editor.' }
   try {
-    return (await createPromptVersion(NAMESPACE, slug, version)).n
+    return (await createPromptVersion(NAMESPACE, slug, version, orgSlug)).n
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error
   }
-  return (await createNodePrompt(slug, name, version)).latest_version || 1
+  return (
+    (await createNodePrompt(orgSlug, slug, name, version)).latest_version || 1
+  )
 }

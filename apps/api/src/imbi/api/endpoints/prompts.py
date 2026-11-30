@@ -34,14 +34,10 @@ from psycopg.types import json as pg_json
 from imbi.api import model_calls, secret_broker, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects
-from imbi.api.endpoints._helpers import (
-    caller_org_ids,
-    caller_org_slugs,
-    conflict_on_unique_violation,
-)
+from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import escape_prop, props_template, set_clause
 from imbi.api.llm import generate as model_generate
-from imbi.common import graph, models, relational
+from imbi.common import graph, models
 from imbi.common import patch as json_patch
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.auth.encryption import decrypt_config_value
@@ -438,13 +434,6 @@ _ORG_ID_QUERY: typing.LiteralString = (
     'MATCH (o:Organization {{slug: {slug}}}) RETURN o.id AS id'
 )
 
-#: The first statement of a rename into an organization's prefix
-#: (:func:`patch_prompt`): the organization still has that slug.
-_ORG_GUARD_QUERY: typing.LiteralString = (
-    'MATCH (o:Organization {{id: {org_id}, slug: {org_slug}}})'
-    ' RETURN o.id AS id'
-)
-
 _AGENT_REFS_QUERY: typing.LiteralString = """
 MATCH (a:Agent)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})
 WHERE a.prompt_ref IS NOT NULL
@@ -781,8 +770,8 @@ async def can_promote(
     agent or the workflow, so ``agent:write`` or ``workflow:write`` in
     that organization may also move its labels; otherwise a developer
     could change an agent's prompt but never make the agent use it.
-    Membership of that organization is checked by :func:`_require_access`
-    before this.
+    Membership of that organization is checked by the org route before
+    this.
     """
     if auth.is_admin:
         return True
@@ -1031,23 +1020,6 @@ async def move_org_prompts(
             )
 
 
-async def _require_access(
-    db: graph.Graph,
-    auth: permissions.AuthContext,
-    namespace: str,
-    slug: str,
-) -> None:
-    """An organization's prompt is only for its members and platform
-    admins (issue #414). Others get 404, so the name is not confirmed."""
-    org = _prompt_org(namespace, slug)
-    if org is None or auth.is_admin:
-        return
-    if org not in await caller_org_slugs(db, auth):
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'Prompt {namespace}/{slug} not found'
-        )
-
-
 class _Org(typing.NamedTuple):
     """The organization of an org route, whose membership was checked."""
 
@@ -1090,11 +1062,12 @@ Org = typing.Annotated[_Org, fastapi.Depends(_org)]
 
 
 def _check_prefix(namespace: str, slug: str, org: _Org | None) -> None:
-    """On an org route, 404 for a prompt whose slug names another
-    organization: the role of the route's organization does not apply
-    to it."""
+    """404 for a prompt whose slug names an organization other than the
+    route's. On an org route, the role of the route's organization does
+    not apply to it. Under ``/prompts``, which serves only default
+    prompts, no organization's prompt is found."""
     prefix = _prompt_org(namespace, slug)
-    if org is not None and prefix not in (None, org.slug):
+    if prefix not in (None, org and org.slug):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Prompt {namespace}/{slug} not found'
         )
@@ -1111,7 +1084,7 @@ async def _read_target(
     organization's prompt, else the default prompt."""
     _check_prefix(namespace, slug, org)
     await _require_read(db, auth, namespace, slug, org and org.slug)
-    return await _fetch_prompt(db, namespace, slug, auth, org and org.id)
+    return await _fetch_prompt(db, namespace, slug, org and org.id)
 
 
 async def _write_target(
@@ -1133,9 +1106,7 @@ async def _write_target(
         await _require_permission(
             db, auth, permission, namespace, slug, org_slug=org_slug
         )
-    prompt, latest = await _fetch_prompt(
-        db, namespace, slug, auth, org and org.id
-    )
+    prompt, latest = await _fetch_prompt(db, namespace, slug, org and org.id)
     if org is not None and prompt.org_id != org.id:
         raise fastapi.HTTPException(
             status_code=404,
@@ -1149,37 +1120,23 @@ async def _fetch_prompt(
     db: graph.Graph,
     namespace: str,
     slug: str,
-    auth: permissions.AuthContext,
     org_id: str | None = None,
 ) -> tuple[models.Prompt, int]:
     """Read a prompt and its newest version number, or raise 404.
 
     With ``org_id``, the prompt that organization uses (its override,
-    else the default). Without, the prompt with that name
-    (:func:`~imbi.common.prompts.resolve.fetch_by_name`).
+    else the default). Without, the default prompt with that name
+    (:func:`~imbi.common.prompts.resolve.fetch_by_name`): an
+    organization's prompt is read only on its org route.
     """
-    await _require_access(db, auth, namespace, slug)
     try:
         if org_id is not None:
             return await prompt_resolve.fetch_prompt(
                 db, namespace, slug, org_id=org_id
             )
-        found = await prompt_resolve.fetch_by_name(db, namespace, slug)
+        return await prompt_resolve.fetch_by_name(db, namespace, slug)
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
-    # By name, the prompt can be an organization's prompt that the slug
-    # does not name (an older agent prompt, an override): only its
-    # members and installation admins may use it (issue #414).
-    owner = found[0].org_id
-    if (
-        owner is not None
-        and not auth.is_admin
-        and owner not in await caller_org_ids(db, auth)
-    ):
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'Prompt {namespace}/{slug} not found'
-        )
-    return found
 
 
 async def _fetch_version(
@@ -1336,7 +1293,6 @@ def parse_ref(ref: str) -> tuple[str, str, str | None]:
 async def _resolve(
     db: graph.Graph,
     ref: str,
-    auth: permissions.AuthContext,
     org_id: str | None = None,
 ) -> tuple[models.Prompt, models.PromptVersion, str | None]:
     """Find the version a reference names, or raise 404 / 422. The
@@ -1345,7 +1301,7 @@ async def _resolve(
         namespace, slug, selector = prompt_resolve.parse_ref(ref)
     except prompt_resolve.InvalidRef as e:
         raise _unprocessable(str(e)) from e
-    prompt, _latest = await _fetch_prompt(db, namespace, slug, auth, org_id)
+    prompt, _latest = await _fetch_prompt(db, namespace, slug, org_id)
     try:
         return await prompt_resolve.resolve_version(db, prompt, selector)
     except prompt_resolve.PromptNotFound as e:
@@ -1378,25 +1334,16 @@ async def list_prompts(
             {'namespace': namespace},
             ['p', 'latest'],
         )
-    members = None if auth.is_admin else await caller_org_slugs(db, auth)
-    member_ids = (
-        None if members is None else await caller_org_ids(db, auth, members)
-    )
     responses: list[PromptResponse] = []
     for record in records:
         props = _props(record['p'])
         if props is None:
             continue
         prompt = _parse_prompt(props)
-        org = _prompt_org(prompt.namespace, prompt.slug)
-        if members is not None and org is not None and org not in members:
-            continue  # Another organization's prompt (issue #414).
-        if (
-            member_ids is not None
-            and prompt.org_id is not None
-            and prompt.org_id not in member_ids
+        if prompt.org_id is not None or _prompt_org(
+            prompt.namespace, prompt.slug
         ):
-            continue  # Another organization's override or prompt.
+            continue  # An organization's prompt is on its org route.
         latest = graph.parse_agtype(record['latest'])
         responses.append(_prompt_response(prompt, int(latest or 0)))
     return sorted(responses, key=lambda r: (r.namespace, r.slug))
@@ -1410,10 +1357,9 @@ async def create_prompt(
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
 ) -> PromptResponse:
-    """Create a prompt with its first version.
-
-    Needs ``prompt:create``. For a ``workflows/<org>.<workflow>.<node>``
-    prompt, ``workflow:write`` in ``<org>`` is also enough.
+    """Create a default prompt with its first version. Needs
+    ``prompt:create``. An organization's prompt is created under
+    ``/organizations/{org_slug}/prompts``.
 
     When the caller may promote (see :func:`can_promote`), the default
     label points at version 1. Otherwise the prompt is created
@@ -1426,12 +1372,16 @@ async def create_prompt(
         403: No permission.
         409: ``namespace/slug`` is taken.
         422: A template does not parse, the model is not in the
-            catalog, or a workflows prompt has tools or no
-            ``<org>.`` slug prefix.
+            catalog, or the slug names an organization.
 
     """
     slug = data.slug or ''
-    await _require_access(db, auth, data.namespace, slug)
+    org = _prompt_org(data.namespace, slug)
+    if org is not None:
+        raise _unprocessable(
+            f'Create a prompt of the {org!r} organization under '
+            f'/organizations/{org}/prompts'
+        )
     await _require_permission(db, auth, 'prompt:create', data.namespace, slug)
     return await insert_prompt(
         db,
@@ -1476,8 +1426,8 @@ async def insert_prompt(
         and data.namespace in _ORG_NAMESPACES
         and (prefix != org_slug)
     ):
-        # The /prompts routes find the organization of an agent or
-        # workflow prompt by its slug prefix.
+        # The slug prefix names the organization of an agent or
+        # workflow prompt (_check_prefix).
         raise _unprocessable(
             f'A {data.namespace} prompt of the {org_slug!r} organization '
             f'must have the slug prefix {org_slug}.'
@@ -1589,20 +1539,27 @@ async def insert_prompt(
 async def resolve_prompt(
     ref: str,
     db: graph.Pool,
+    org: RouteOrg,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
 ) -> Resolution:
-    """Resolve ``namespace/slug@label`` or ``@n`` to one version.
+    """Resolve ``namespace/slug@label`` or ``@n`` to one version. On an
+    org route, of the prompt that the organization uses.
 
     Raises:
         404: No such prompt, version, or usable label.
         422: The reference is not valid.
 
     """
-    namespace, slug, _selector = parse_ref(ref)
-    await _require_read(db, auth, namespace, slug)
-    prompt, version, label = await _resolve(db, ref, auth)
+    namespace, slug, selector = parse_ref(ref)
+    found, _latest = await _read_target(db, auth, namespace, slug, org)
+    try:
+        prompt, version, label = await prompt_resolve.resolve_version(
+            db, found, selector
+        )
+    except prompt_resolve.PromptNotFound as e:
+        raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
     return Resolution(
         ref=ref, label=label, version=_version_response(version, prompt)
     )
@@ -1632,7 +1589,7 @@ async def render_prompt(
 
     """
     org_id = await organizations.check_member(org_slug, db, auth)
-    prompt, version, label = await _resolve(db, data.ref, auth, org_id)
+    prompt, version, label = await _resolve(db, data.ref, org_id)
     _check_route_org(prompt, org_slug)
     providers = _providers(auth, db, org_slug, request)
     response = RenderResponse(
@@ -1712,11 +1669,11 @@ async def _run_target(
     """The prompt and version a run in ``org_id`` uses: saved, or the
     draft."""
     if data.ref is not None:
-        prompt, version, _label = await _resolve(db, data.ref, auth, org_id)
+        prompt, version, _label = await _resolve(db, data.ref, org_id)
         return prompt, version, version.n
     draft = typing.cast('RunDraft', data.draft)
     prompt, latest = await _fetch_prompt(
-        db, draft.namespace, draft.slug, auth, org_id
+        db, draft.namespace, draft.slug, org_id
     )
     _check_kind(prompt.kind, draft.version)
     _check_tools(prompt.namespace, draft.version)
@@ -2268,8 +2225,9 @@ async def patch_prompt(
         422: The patched values are not valid.
 
     """
-    await _require_permission(db, auth, 'prompt:update', namespace, slug)
-    prompt, latest = await _fetch_prompt(db, namespace, slug, auth)
+    prompt, latest = await _write_target(
+        db, auth, 'prompt:update', namespace, slug, None
+    )
     document = prompt.model_dump(mode='json', include=set(_PATCHABLE_FIELDS))
     patched = json_patch.apply_patch(document, operations, _READONLY_PATHS)
     try:
@@ -2286,10 +2244,12 @@ async def patch_prompt(
     if (updated.namespace, updated.slug) != (namespace, slug):
         if WORKFLOWS_NAMESPACE in (namespace, updated.namespace):
             raise _workflow_prompt_locked()
+        if _prompt_org(updated.namespace, updated.slug) is not None:
+            # A default prompt stays a default prompt.
+            raise _unprocessable(
+                f'Slug {updated.slug!r} names an organization'
+            )
         await _require_permission(db, auth, 'prompt:promote', namespace, slug)
-        await _require_access(db, auth, updated.namespace, updated.slug)
-        # The new name must not make a default prompt, or a prompt of
-        # another organization, that the caller cannot promote.
         await _require_permission(
             db, auth, 'prompt:promote', updated.namespace, updated.slug
         )
@@ -2298,78 +2258,27 @@ async def patch_prompt(
     props = updated.model_dump(
         mode='json', include={*_PATCHABLE_FIELDS, 'updated_at'}
     )
-    renamed = (namespace, slug) != (updated.namespace, updated.slug)
-    dest_org = _prompt_org(updated.namespace, updated.slug)
-    dest_org_id = (
-        await _org_id(db, dest_org)
-        if dest_org is not None and renamed
-        else None
-    )
     # The match on the reference that this patch read stops it from
-    # writing an old slug back over a move (an organization rename).
+    # writing over a rename that ran while this request ran.
     query = (
         'MATCH (p:Prompt {{id: {id}, namespace: {read_namespace},'
         ' slug: {read_slug}}})'
-        f' {set_clause("p", props)}'
+        f' {set_clause("p", props)} RETURN p'
     )
-    if renamed and dest_org_id != prompt.org_id:
-        # The new name moves the prompt to another organization, or
-        # makes it a default prompt.
-        query += (
-            ' WITH p OPTIONAL MATCH (p)-[e:BELONGS_TO]->(:Organization)'
-            ' DELETE e'
-            + (
-                ' WITH p MATCH (o:Organization {{id: {dest_org_id}}})'
-                ' CREATE (p)-[:BELONGS_TO]->(o) SET p.org_id = o.id'
-                if dest_org_id
-                else ' REMOVE p.org_id'
-            )
-        )
-    query += ' RETURN p'
     params = {
         **props,
         'id': prompt.id,
         'read_namespace': prompt.namespace,
         'read_slug': prompt.slug,
-        'dest_org_id': dest_org_id,
     }
-    records: list[dict[str, typing.Any]]
     with conflict_on_unique_violation(
         f'Prompt {updated.namespace}/{updated.slug} already exists'
     ):
-        if dest_org_id is not None:
-            # A rename into an organization's prefix holds the shared
-            # lock on that organization, which an organization rename
-            # holds exclusively, and writes only while the organization
-            # still has that slug.
-            try:
-                await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
-                    [
-                        graph_cypher.Statement(
-                            _ORG_GUARD_QUERY,
-                            {'org_id': dest_org_id, 'org_slug': dest_org},
-                            expect_rows=True,
-                        ),
-                        graph_cypher.Statement(
-                            query, params, expect_rows=True
-                        ),
-                    ],
-                    shared_lock=relational.organization_delete_lock_key(
-                        dest_org_id
-                    ),
-                )
-                records = [{'p': None}]
-            except graph.StatementMatchedNothing:
-                records = []
-        else:
-            records = await db.execute(query, params, ['p'])
+        records = await db.execute(query, params, ['p'])
     if not records:
         raise fastapi.HTTPException(
             status_code=409, detail=PROMPT_CHANGED_DETAIL
         )
-    if renamed:
-        # Report the owner that the write committed.
-        updated.org_id = dest_org_id
     return _prompt_response(updated, latest)
 
 
@@ -2530,7 +2439,7 @@ async def create_prompt_version(
         db,
         data.model,
         prompt.kind,
-        org.slug if org else _prompt_org(prompt.namespace, prompt.slug),
+        org and org.slug,
     )
     version, props = _version_props(
         prompt, latest + 1, data, model_id, auth.principal_name
@@ -2582,6 +2491,7 @@ async def set_prompt_version_evaluation(
     n: int,
     data: EvalSummary,
     db: graph.Pool,
+    org: RouteOrg,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.get_current_user),
@@ -2591,8 +2501,9 @@ async def set_prompt_version_evaluation(
 
     This is a cache for display. It never gates a promotion.
     """
-    await _require_permission(db, auth, 'prompt:evaluate', namespace, slug)
-    prompt, _latest = await _fetch_prompt(db, namespace, slug, auth)
+    prompt, _latest = await _write_target(
+        db, auth, 'prompt:evaluate', namespace, slug, org
+    )
     version = await _fetch_version(db, prompt, n)
     summary = data.model_dump(mode='json')
     await db.execute(
@@ -2911,10 +2822,12 @@ async def create_override(
 for _route in list(prompts_router.routes):
     if isinstance(_route, fastapi.routing.APIRoute) and _route.endpoint in (
         get_prompt,
+        resolve_prompt,
         delete_prompt,
         list_prompt_versions,
         get_prompt_version,
         create_prompt_version,
+        set_prompt_version_evaluation,
         set_prompt_label,
         delete_prompt_label,
         set_prompt_default_label,
