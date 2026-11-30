@@ -2214,17 +2214,14 @@ export const getPrompt = (
 export const createPrompt = (prompt: PromptCreate, orgSlug?: null | string) =>
   apiClient.post<Prompt>(`${promptsBase(orgSlug)}/`, prompt)
 
-// Copies a version of the default prompt (its default label's version
-// when none is given) into the organization's override of it.
+// Copies the version of the default prompt's default label into the
+// organization's override of it.
 export const createPromptOverride = (
   orgSlug: string,
   namespace: string,
   slug: string,
-  version?: number,
 ) =>
-  apiClient.post<Prompt>(`${promptPath(namespace, slug, orgSlug)}/override`, {
-    version: version ?? null,
-  })
+  apiClient.post<Prompt>(`${promptPath(namespace, slug, orgSlug)}/override`, {})
 
 export const deletePrompt = (
   namespace: string,

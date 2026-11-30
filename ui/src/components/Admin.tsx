@@ -527,9 +527,7 @@ export function Admin() {
             <PromptOrgContext.Provider value={promptOrg}>
               <Content
                 key={
-                  currentSectionData.scope === 'org'
-                    ? `${currentSection}:${selectedOrganization?.slug}`
-                    : currentSection
+                  promptOrg ? `${currentSection}:${promptOrg}` : currentSection
                 }
               />
             </PromptOrgContext.Provider>

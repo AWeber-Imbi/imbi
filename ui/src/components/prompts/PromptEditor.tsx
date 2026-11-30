@@ -117,18 +117,19 @@ function downloadJson(filename: string, data: unknown) {
  */
 function OrgPromptBanner({
   canRevert,
+  isOverride,
   onRevert,
   orgSlug,
   prompt,
 }: {
   canRevert: boolean
+  isOverride: boolean
   onRevert: () => void
   orgSlug: string
   prompt: Prompt
 }) {
   const queryClient = useQueryClient()
   const canCustomize = useHasPermission('prompt:create')
-  const isOverride = prompt.scope === 'override'
   // The default prompt, for its newest version.
   const defaultQuery = useQuery({
     enabled: isOverride,
@@ -354,6 +355,7 @@ function PromptView({
       {orgSlug != null && (inherited || isOverride) && (
         <OrgPromptBanner
           canRevert={canDelete}
+          isOverride={isOverride}
           onRevert={() => setConfirmDelete(true)}
           orgSlug={orgSlug}
           prompt={prompt}
