@@ -10,6 +10,7 @@ from unittest import mock
 
 import anyio
 import httpx2
+from mcp import types as mcp_types
 
 from imbi.common import external_mcp
 from imbi.common import models as common_models
@@ -547,7 +548,12 @@ class ReconnectTestCase(unittest.IsolatedAsyncioTestCase):
 class _FakeClientSession:
     """Stand-in for ``mcp.ClientSession`` used as a context manager."""
 
-    def __init__(self, *_args: object) -> None:
+    def __init__(
+        self,
+        *_args: object,
+        client_info: mcp_types.Implementation | None = None,
+    ) -> None:
+        self.client_info = client_info
         self.initialize = mock.AsyncMock()
         result = mock.MagicMock()
         result.tools = [_make_tool('search')]
@@ -563,7 +569,9 @@ class _FakeClientSession:
 class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
     """Test cases for _open_session transport wiring."""
 
-    async def _run(self, server: common_models.MCPServer) -> None:
+    async def _run(
+        self, server: common_models.MCPServer
+    ) -> _FakeClientSession:
         manager = external_mcp.ExternalMCPManager('org-1')
         transport = mock.MagicMock()
         transport.__aenter__.return_value = (
@@ -582,8 +590,8 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             result = await manager._open_session(server)
-            self.assertIsInstance(result, _FakeClientSession)
-            result.initialize.assert_awaited_once()  # type: ignore
+            assert isinstance(result, _FakeClientSession)
+            result.initialize.assert_awaited_once()
             self.assertIn(server.slug, manager._sessions)
             await manager.aclose()
         transport.__aexit__.assert_awaited_once()
@@ -591,6 +599,19 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
         passed_url = mock_client_ctx.call_args.args[0]
         self.assertIsInstance(passed_url, str)
         self.assertEqual(passed_url, str(server.url))
+        return result
+
+    async def test_session_sends_the_client_info(self) -> None:
+        with (
+            mock.patch.object(external_mcp, '_client_info', None),
+            mock.patch('imbi.common.external_mcp.httpx2.AsyncClient'),
+        ):
+            external_mcp.set_client_info('imbi-assistant', '1.2.3')
+            session = await self._run(_make_server())
+        self.assertEqual(
+            session.client_info,
+            mcp_types.Implementation(name='imbi-assistant', version='1.2.3'),
+        )
 
     async def test_verify_ssl_sets_client_verify(self) -> None:
         for verify_ssl in (True, False):
