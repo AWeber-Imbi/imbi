@@ -76,11 +76,20 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Unreleased
 
-1. **Before you deploy**, make sure that no organization has two
-   environments with the same slug. imbi-api now builds a unique
-   `(org_id, slug)` index on `Environment` at startup, and startup stops
-   with `Cannot create unique index environment_org_id_slug_unique_idx`
-   when duplicates exist. To find them, run this in the database:
+1. **Before you deploy**, scale imbi-api to zero and wait until no pod
+   of the earlier release runs (see step 1 of 2.62.0). Then make sure
+   that no organization has two environments with the same slug.
+   imbi-api now builds a unique `(org_id, slug)` index on `Environment`
+   at startup, and startup stops with
+   `Cannot create unique index environment_org_id_slug_unique_idx`
+   when duplicates exist. The earlier release does not set `org_id`.
+   If one of its pods creates an environment after the first new pod
+   starts, that environment has no `org_id` and the index does not
+   find its duplicates. Scaling to zero first prevents this.
+
+   To find duplicates, run this in the database. The queries in this
+   step use the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`,
+   use that name instead:
 
     ```sql
     SET search_path = ag_catalog, public;
@@ -124,25 +133,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    For each blueprint or policy that names the old slug, add the new
    slug where it must also apply to the renamed environment.
 
-   After the upgrade, you can delete an environment that you do not
-   need in **Admin > &lt;Org&gt; Admin > Environments**.
-2. **After the rollout**, set the organization id on environments that
-   pods of the earlier release created while the new pods started. The
-   earlier release does not set it, and the startup backfill runs only
-   once. First run the duplicate query from step 1 again, and fix any
-   duplicate that it finds the same way. Then run:
-
-    ```sql
-    SET search_path = ag_catalog, public;
-    SELECT * FROM cypher('imbi', $$
-      MATCH (e:Environment)-[:BELONGS_TO]->(o:Organization)
-      WHERE e.org_id IS NULL SET e.org_id = o.id
-      RETURN count(e)
-    $$) AS (updated agtype);
-    ```
-
-   If imbi-api was scaled to zero before the deploy, `updated` is 0.
-3. The environment routes (`/organizations/{org_slug}/environments`)
+   Deploy, then make sure that the imbi-api Deployment has its usual
+   count of replicas again. After the upgrade, you can delete an
+   environment that you do not need in
+   **Admin > &lt;Org&gt; Admin > Environments**.
+2. The environment routes (`/organizations/{org_slug}/environments`)
    and the plugin environment edge list
    (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
    member of the organization (`403 organization_forbidden`). On the
