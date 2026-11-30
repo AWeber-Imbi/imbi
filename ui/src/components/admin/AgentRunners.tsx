@@ -8,6 +8,7 @@ import { ticketsPath } from '@/components/agents/agentsNav'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { RelativeTime } from '@/components/ui/RelativeTime'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { formatRelativeDate } from '@/lib/formatDate'
@@ -24,6 +25,7 @@ const COLUMNS = [
   'Chain',
   'Egress',
   'Heartbeat',
+  'Age',
   'Version',
 ]
 
@@ -224,6 +226,9 @@ function RunnerRow({ runner }: { runner: HarnessRunner }) {
       </td>
       <td className="text-secondary px-4 py-2 text-xs whitespace-nowrap">
         {formatRelativeDate(runner.last_heartbeat)}
+      </td>
+      <td className="text-secondary px-4 py-2 text-xs whitespace-nowrap">
+        <RelativeTime value={runner.registered_at} variant="narrow" />
       </td>
       <td className="text-secondary px-4 py-2 font-mono text-xs">
         {runner.image_version ?? '—'}
