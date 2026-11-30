@@ -310,6 +310,34 @@ class CreatePromptTestCase(PromptTestBase):
             [('stable', 1)],
         )
 
+    def test_create_links_an_org_prompt_to_its_org(self) -> None:
+        router = self.route(
+            (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
+        )
+        response = self.client.post(
+            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        query, params = router.calls[-1]
+        self.assertIn('MATCH (o:Organization', query)
+        self.assertIn('CREATE (p)-[:BELONGS_TO]->(o)', query)
+        self.assertEqual(params['org_slug'], 'engineering')
+
+    def test_create_in_a_missing_org_is_422(self) -> None:
+        self.route((MODEL, MODEL_ROW), (CREATE_PROMPT, []))
+        response = self.client.post(
+            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
+    def test_create_default_prompt_has_no_org(self) -> None:
+        router = self.route(
+            (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
+        )
+        response = self.client.post(BASE + '/', json=self._body())
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertNotIn('Organization', router.calls[-1][0])
+
     def test_unlabelled_prompt_does_not_resolve(self) -> None:
         self.route((GET_PROMPT, prompt_row(1, labels=json.dumps([]))))
         response = self.client.get(
@@ -687,6 +715,62 @@ class PatchPromptTestCase(PromptTestBase):
         self.assertEqual(
             call.kwargs['shared_lock'], 'organization-delete:org-1'
         )
+
+    def test_rename_into_org_prefix_links_the_org(self) -> None:
+        self._rename_into_org()
+        _guard, write = self.mock_db._execute_batch.await_args.args[0]
+        self.assertIn('CREATE (p)-[:BELONGS_TO]->(o)', write.cypher)
+        self.assertEqual(write.params['dest_org_id'], 'org-1')
+
+    def test_rename_into_a_missing_org_is_422(self) -> None:
+        self.route((GET_PROMPT, prompt_row()), (prompts._ORG_ID_QUERY, []))
+        response = self.client.patch(
+            self.URL,
+            json=[
+                {'op': 'replace', 'path': '/namespace', 'value': 'agents'},
+                {'op': 'replace', 'path': '/slug', 'value': 'gone.core'},
+            ],
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
+    def test_rename_out_of_an_org_unlinks_it(self) -> None:
+        row = prompt_row(**AGENT_PROMPT, org_id='org-1')
+        router = self.route((GET_PROMPT, row), (UPDATE, row))
+        response = self.client.patch(
+            BASE + '/agents/engineering.core',
+            json=[
+                {'op': 'replace', 'path': '/namespace', 'value': 'mender'},
+                {'op': 'replace', 'path': '/slug', 'value': 'core'},
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        (query,) = [q for q, _ in router.calls if UPDATE in q]
+        self.assertIn('DELETE e REMOVE p.org_id', query)
+
+    def test_rename_in_the_same_org_keeps_the_link(self) -> None:
+        row = prompt_row(**AGENT_PROMPT, org_id='org-1')
+        self.route(
+            (
+                GET_PROMPT,
+                lambda params: row
+                if params['slug'] == 'engineering.core'
+                else [],
+            ),
+            (prompts._ORG_ID_QUERY, [{'id': 'org-1'}]),
+        )
+        response = self.client.patch(
+            BASE + '/agents/engineering.core',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/slug',
+                    'value': 'engineering.other',
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        _guard, write = self.mock_db._execute_batch.await_args.args[0]
+        self.assertNotIn('BELONGS_TO', write.cypher)
 
     def test_rename_into_renamed_org_is_409(self) -> None:
         # The destination organization was renamed after the read, so

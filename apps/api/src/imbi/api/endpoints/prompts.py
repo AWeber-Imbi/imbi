@@ -1,10 +1,11 @@
-"""Global prompt CMS: prompts, immutable versions, and labels.
+"""Prompt CMS: prompts, immutable versions, and labels.
 
 A :class:`~imbi.common.models.Prompt` is addressed by
-``namespace/slug``, unique across the installation. Prompts are global
-because their consumers (the assistant, the slackbot) serve every
-organization. Only rendering takes an organization, because the
-``project()`` template provider reads organization data. Its body, model,
+``namespace/slug``. A default prompt has no organization; its
+consumers (the assistant, the slackbot) serve every organization. An
+agent or workflow prompt (``<org>.<rest>``) ``BELONGS_TO`` its
+organization (ADR 0035). Only rendering takes an organization, because
+the ``project()`` template provider reads organization data. Its body, model,
 and parameters live on immutable
 :class:`~imbi.common.models.PromptVersion` nodes numbered from 1. A
 label is a movable pointer to one version; consumers resolve
@@ -372,21 +373,31 @@ RETURN 1 AS deleted
 """
 
 #: The prompts of an organization that is deleted go with it, so that
-#: a later organization with the same slug does not get them. The
-#: slug is read in the delete transaction, matched by id.
-_DELETE_ORG_VERSIONS_QUERY: typing.LiteralString = """
-MATCH (o:Organization {{id: {org_id}}})
-MATCH (v:PromptVersion)-[:VERSION_OF]->(p:Prompt)
-WHERE p.namespace IN {namespaces} AND p.slug STARTS WITH (o.slug + '.')
-DETACH DELETE v
+#: a later organization with the same slug does not get them. A prompt
+#: that ``prompt-org-backfill`` did not link yet is matched by its slug
+#: prefix; the slug is read in the delete transaction, matched by id.
+_ORG_PROMPT_WHERE: typing.LiteralString = """
+WHERE p.org_id = o.id
+   OR (p.namespace IN {namespaces} AND p.slug STARTS WITH (o.slug + '.'))
 """
 
-_DELETE_ORG_PROMPTS_QUERY: typing.LiteralString = """
+_DELETE_ORG_VERSIONS_QUERY: typing.LiteralString = (
+    """
+MATCH (o:Organization {{id: {org_id}}})
+MATCH (v:PromptVersion)-[:VERSION_OF]->(p:Prompt)
+"""
+    + _ORG_PROMPT_WHERE
+    + 'DETACH DELETE v'
+)
+
+_DELETE_ORG_PROMPTS_QUERY: typing.LiteralString = (
+    """
 MATCH (o:Organization {{id: {org_id}}})
 MATCH (p:Prompt)
-WHERE p.namespace IN {namespaces} AND p.slug STARTS WITH (o.slug + '.')
-DETACH DELETE p
 """
+    + _ORG_PROMPT_WHERE
+    + 'DETACH DELETE p'
+)
 
 #: An organization rename moves its prompts and the references to them
 #: from ``<old>.`` to ``<new>.``. Version numbers do not change. It
@@ -1317,9 +1328,19 @@ async def insert_prompt(
         + ', '.join(f'{escape_prop(k)}: {{v_{k}}}' for k in version_props)
         + '}}'
     )
+    # An organization's prompt is linked to the organization in the
+    # same statement. The match on the slug finds nothing when the
+    # organization does not exist, or was renamed after the checks.
+    org_slug = _prompt_org(data.namespace, slug)
     query = (
-        f'CREATE (p:Prompt {props_template(prompt_props)})'
-        f' CREATE (v:PromptVersion {version_template})'
+        ('MATCH (o:Organization {{slug: {org_slug}}}) ' if org_slug else '')
+        + f'CREATE (p:Prompt {props_template(prompt_props)})'
+        + (
+            ' SET p.org_id = o.id CREATE (p)-[:BELONGS_TO]->(o)'
+            if org_slug
+            else ''
+        )
+        + f' CREATE (v:PromptVersion {version_template})'
         ' CREATE (v)-[:VERSION_OF]->(p)'
         ' RETURN p'
     )
@@ -1328,9 +1349,11 @@ async def insert_prompt(
     ):
         records = await db.execute(
             query,
-            {**prompt_props, **version_params},
+            {**prompt_props, **version_params, 'org_slug': org_slug},
             ['p'],
         )
+    if not records and org_slug:
+        raise _unprocessable(f'Organization {org_slug!r} does not exist')
     if not records:
         raise fastapi.HTTPException(
             status_code=500, detail='Prompt create returned no row'
@@ -2034,46 +2057,61 @@ async def patch_prompt(
     props = updated.model_dump(
         mode='json', include={*_PATCHABLE_FIELDS, 'updated_at'}
     )
+    renamed = (namespace, slug) != (updated.namespace, updated.slug)
+    dest_org = _prompt_org(updated.namespace, updated.slug)
+    org_rows = (
+        await db.execute(_ORG_ID_QUERY, {'slug': dest_org}, ['id'])
+        if dest_org is not None and renamed
+        else []
+    )
+    if dest_org is not None and renamed and not org_rows:
+        raise _unprocessable(f'Organization {dest_org!r} does not exist')
+    dest_org_id = (
+        str(graph.parse_agtype(org_rows[0]['id'])) if org_rows else None
+    )
     # The match on the reference that this patch read stops it from
     # writing an old slug back over a move (an organization rename).
     query = (
         'MATCH (p:Prompt {{id: {id}, namespace: {read_namespace},'
         ' slug: {read_slug}}})'
-        f' {set_clause("p", props)} RETURN p'
+        f' {set_clause("p", props)}'
     )
+    if renamed and dest_org_id != prompt.org_id:
+        # The new name moves the prompt to another organization, or
+        # makes it a default prompt.
+        query += (
+            ' WITH p OPTIONAL MATCH (p)-[e:BELONGS_TO]->(:Organization)'
+            ' DELETE e'
+            + (
+                ' WITH p MATCH (o:Organization {{id: {dest_org_id}}})'
+                ' CREATE (p)-[:BELONGS_TO]->(o) SET p.org_id = o.id'
+                if dest_org_id
+                else ' REMOVE p.org_id'
+            )
+        )
+    query += ' RETURN p'
     params = {
         **props,
         'id': prompt.id,
         'read_namespace': prompt.namespace,
         'read_slug': prompt.slug,
+        'dest_org_id': dest_org_id,
     }
-    dest_org = _prompt_org(updated.namespace, updated.slug)
-    org_rows = (
-        await db.execute(_ORG_ID_QUERY, {'slug': dest_org}, ['id'])
-        if dest_org is not None
-        and (namespace, slug)
-        != (
-            updated.namespace,
-            updated.slug,
-        )
-        else []
-    )
     records: list[dict[str, typing.Any]]
     with conflict_on_unique_violation(
         f'Prompt {updated.namespace}/{updated.slug} already exists'
     ):
-        if org_rows:
+        if dest_org_id is not None:
             # A rename into an organization's prefix holds the shared
             # lock on that organization, which an organization rename
             # holds exclusively, and writes only while the organization
             # still has that slug.
-            org_id = str(graph.parse_agtype(org_rows[0]['id']))
             try:
                 await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
                     [
                         graph_cypher.Statement(
                             _ORG_GUARD_QUERY,
-                            {'org_id': org_id, 'org_slug': dest_org},
+                            {'org_id': dest_org_id, 'org_slug': dest_org},
                             expect_rows=True,
                         ),
                         graph_cypher.Statement(
@@ -2081,7 +2119,7 @@ async def patch_prompt(
                         ),
                     ],
                     shared_lock=relational.organization_delete_lock_key(
-                        org_id
+                        dest_org_id
                     ),
                 )
                 records = [{'p': None}]
