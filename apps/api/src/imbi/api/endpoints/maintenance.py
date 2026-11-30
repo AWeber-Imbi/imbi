@@ -8,6 +8,7 @@ registry is all that is required for a new button to appear.
 import datetime
 import json
 import logging
+import os
 import typing
 
 import fastapi
@@ -16,6 +17,7 @@ import fastapi.responses
 import psycopg
 import psycopg.errors
 import pydantic
+from psycopg import sql
 
 from imbi.api.auth import permissions
 from imbi.api.endpoints._pagination import (
@@ -508,15 +510,14 @@ async def list_maintenance_log(
 
 # --- Service pauses (ADR 0034) ------------------------------------------
 
-#: The work in progress of each service. ponytail: the scheduler schema
-#: is its default name; a deployment that sets ``IMBI_SCHEDULER_SCHEMA``
-#: gets ``in_flight: null`` (unknown), never a false zero.
+#: The work in progress of each service. ``{scheduler}`` is the schema
+#: that ``IMBI_SCHEDULER_SCHEMA`` names, as in the scheduler itself.
 _IN_FLIGHT: dict[pauses.Service, typing.LiteralString] = {
     'workflows': (
         "SELECT count(*) FROM workflow_runtime.runs WHERE status = 'running'"
     ),
     'scheduler': (
-        'SELECT count(*) FROM scheduler.run_leases WHERE expires_at > NOW()'
+        'SELECT count(*) FROM {scheduler}.run_leases WHERE expires_at > NOW()'
     ),
     'harness': (
         'SELECT count(*) FROM harness.chains'
@@ -546,7 +547,13 @@ class ServicePause(pydantic.BaseModel):
 async def _in_flight(conn: _Connection, service: pauses.Service) -> int | None:
     try:
         async with conn.transaction():
-            cursor = await conn.execute(_IN_FLIGHT[service])
+            cursor = await conn.execute(
+                sql.SQL(_IN_FLIGHT[service]).format(
+                    scheduler=sql.Identifier(
+                        os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler')
+                    )
+                )
+            )
             row = await cursor.fetchone()
     except psycopg.errors.UndefinedTable:
         return None

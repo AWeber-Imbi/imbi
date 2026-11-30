@@ -45,8 +45,9 @@ export function ServicePauses() {
         ? POLL_MS
         : false,
   })
-  const onSuccess = (data: ServicePause[]) =>
-    queryClient.setQueryData(QUERY_KEY, data)
+  // Refetch after each mutation settles, so a late response to a
+  // concurrent Pause or Resume cannot restore an older list.
+  const onSettled = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
   const onError = (err: Error) =>
     toast.error(extractApiErrorDetail(err) ?? 'Failed to change the service')
   const pause = useMutation({
@@ -58,12 +59,12 @@ export function ServicePauses() {
       service: PausableService
     }) => pauseService(service, reason),
     onError,
-    onSuccess,
+    onSettled,
   })
   const resume = useMutation({
     mutationFn: resumeService,
     onError,
-    onSuccess,
+    onSettled,
   })
 
   return (
@@ -81,8 +82,12 @@ export function ServicePauses() {
               {extractApiErrorDetail(query.error) ??
                 'Failed to load the services'}
             </div>
+          ) : query.isPending ? (
+            <div className="text-tertiary py-6 text-center text-sm">
+              Loading services…
+            </div>
           ) : (
-            (query.data ?? []).map((s) => (
+            query.data.map((s) => (
               <div
                 className="flex items-center gap-4 px-4 py-3"
                 key={s.service}

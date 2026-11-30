@@ -152,13 +152,16 @@ Before a deployment or a maintenance window:
 
 1. Click **Pause** on each service, and type a reason.
 2. Wait until each row shows **Drained**. The page refreshes the count
-   every 5 seconds.
+   every 5 seconds. A row that shows **Draining — unknown in progress**
+   never shows Drained: Imbi cannot count the work of that service.
+   Make sure by a different method that its work is complete before you
+   continue.
 3. Do the deployment or the maintenance.
 4. Click **Resume** on each service.
 
-A workflow run that is in progress can start new agent tasks. To drain
-all agent work, pause the workflow engine and the agent harness
-together.
+A workflow run that is in progress can start new agent tasks. Pause the
+workflow engine first. Wait until the workflow engine shows Drained. Then
+pause the agent harness.
 
 ### Activity log
 
