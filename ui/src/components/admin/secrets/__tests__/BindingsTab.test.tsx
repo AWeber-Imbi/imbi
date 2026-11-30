@@ -352,6 +352,71 @@ describe('BindingsTab', () => {
     expect(screen.queryByLabelText('secret://dev/other_app')).toBeNull()
   })
 
+  it('shows the targets only for modes that use them', async () => {
+    render(<BindingsTab orgSlug="acme" />)
+    const edits = await screen.findAllByRole('button', { name: 'Edit' })
+    fireEvent.click(edits[0])
+    expect(screen.queryByLabelText(/Allowed delivery targets/)).toBeNull()
+    fireEvent.click(screen.getByLabelText('Stdin'))
+    expect(screen.queryByLabelText(/Allowed delivery targets/)).toBeNull()
+    fireEvent.click(screen.getByLabelText('File'))
+    expect(
+      screen.getByLabelText(/Allowed delivery targets/),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('File'))
+    expect(screen.queryByLabelText(/Allowed delivery targets/)).toBeNull()
+    fireEvent.click(screen.getByLabelText('Environment'))
+    expect(
+      screen.getByLabelText(/Allowed delivery targets/),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps the targets while a mode uses them', async () => {
+    vi.mocked(listSecretBindings).mockResolvedValue([
+      {
+        ...key,
+        allowed_delivery_modes: ['environment'],
+        allowed_delivery_targets: ['GH_TOKEN'],
+        provider_key_usage: null,
+      },
+    ] as never)
+    render(<BindingsTab orgSlug="acme" />)
+    const edits = await screen.findAllByRole('button', { name: 'Edit' })
+    fireEvent.click(edits[0])
+    const targets = screen.getByLabelText(/Allowed delivery targets/)
+    fireEvent.change(targets, { target: { value: 'NPM_TOKEN' } })
+    fireEvent.keyDown(targets, { key: 'Enter' })
+    await save()
+    await waitFor(() =>
+      expect(updateSecretBinding).toHaveBeenCalledWith('acme', 'key-1', {
+        allowed_delivery_targets: ['GH_TOKEN', 'NPM_TOKEN'],
+      }),
+    )
+  })
+
+  it('clears the targets when no mode uses them', async () => {
+    vi.mocked(listSecretBindings).mockResolvedValue([
+      {
+        ...key,
+        allowed_delivery_modes: ['environment'],
+        allowed_delivery_targets: ['GH_TOKEN'],
+        provider_key_usage: null,
+      },
+    ] as never)
+    render(<BindingsTab orgSlug="acme" />)
+    const edits = await screen.findAllByRole('button', { name: 'Edit' })
+    fireEvent.click(edits[0])
+    fireEvent.click(screen.getByLabelText('File Descriptor'))
+    fireEvent.click(screen.getByLabelText('Environment'))
+    await save()
+    await waitFor(() =>
+      expect(updateSecretBinding).toHaveBeenCalledWith('acme', 'key-1', {
+        allowed_delivery_modes: ['file_descriptor'],
+        allowed_delivery_targets: [],
+      }),
+    )
+  })
+
   it('creates a binding from the reference path and tags', async () => {
     vi.mocked(createSecretBinding).mockResolvedValue({} as never)
     render(<BindingsTab orgSlug="acme" />)
