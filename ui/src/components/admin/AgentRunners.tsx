@@ -5,6 +5,7 @@ import { Server } from 'lucide-react'
 
 import { getEgressSyncStatus, listHarnessPools } from '@/api/endpoints'
 import { ticketsPath } from '@/components/agents/agentsNav'
+import { useNow } from '@/components/agents/useNow'
 import { Badge, type BadgeProps } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { ErrorBanner } from '@/components/ui/error-banner'
@@ -164,6 +165,9 @@ function PoolCard({ pool }: { pool: HarnessPool }) {
 }
 
 function RunnerRow({ runner }: { runner: HarnessRunner }) {
+  // Render again each second so the relative times stay current when a
+  // poll returns unchanged data.
+  useNow(true)
   const chain = runner.chain
   return (
     <tr className="border-tertiary border-b last:border-0">
