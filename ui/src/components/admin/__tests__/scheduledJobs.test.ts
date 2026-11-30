@@ -5,6 +5,7 @@ import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 import {
   buildTaskPatch,
+  maintenanceRunId,
   runDisplayState,
   taskPermissions,
   triggerSummary,
@@ -78,6 +79,49 @@ describe('triggerSummary', () => {
     ],
   ] as const)('%j -> %s', (trigger, expected) => {
     expect(triggerSummary(trigger)).toBe(expected)
+  })
+})
+
+describe('maintenanceRunId', () => {
+  const body = '{"run_id":"m-1","total":3}'
+  const maintenance = task({
+    target: {
+      kind: 'api',
+      method: 'POST',
+      path: '/maintenance/operations/cve-sync/run',
+    },
+  })
+
+  it('reads the run id from a 202 maintenance response', () => {
+    expect(
+      maintenanceRunId(
+        maintenance,
+        run({ http_status: 202, response_excerpt: body }),
+      ),
+    ).toBe('m-1')
+  })
+
+  it('ignores other targets, statuses and bodies', () => {
+    expect(
+      maintenanceRunId(
+        task(),
+        run({ http_status: 202, response_excerpt: body }),
+      ),
+    ).toBeUndefined()
+    expect(
+      maintenanceRunId(
+        maintenance,
+        run({ http_status: 409, response_excerpt: body }),
+      ),
+    ).toBeUndefined()
+    for (const excerpt of ['', 'accepted', 'null', '{"run_id":7}']) {
+      expect(
+        maintenanceRunId(
+          maintenance,
+          run({ http_status: 202, response_excerpt: excerpt }),
+        ),
+      ).toBeUndefined()
+    }
   })
 })
 

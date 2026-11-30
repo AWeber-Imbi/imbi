@@ -34,7 +34,9 @@ export const STATE_LABELS: Record<DisplayState, string> = {
   timed_out: 'Timed out',
 }
 
+const HTTP_ACCEPTED = 202
 const HTTP_CONFLICT = 409
+const MAINTENANCE_RUN_PATH = /^\/maintenance\/operations\/[^/]+\/run$/
 
 export const NO_PERMISSIONS: TaskPermissions = {
   delete: false,
@@ -95,6 +97,30 @@ export function jobDisplayState(
   if (!task.enabled) return 'paused'
   if (!runs) return undefined
   return runs.length ? runDisplayState(runs[0]) : 'never'
+}
+
+// The maintenance run that a firing started. `POST /maintenance/operations/
+// {slug}/run` answers 202 with `{"run_id": ...}`, and the scheduler keeps that
+// body in `response_excerpt`. Other targets, and bodies that are not that
+// JSON, have no maintenance run.
+export function maintenanceRunId(
+  task: ScheduledTask,
+  run: ScheduledRun,
+): string | undefined {
+  if (
+    task.target.kind !== 'api' ||
+    !MAINTENANCE_RUN_PATH.test(task.target.path) ||
+    run.http_status !== HTTP_ACCEPTED
+  ) {
+    return undefined
+  }
+  try {
+    const body: unknown = JSON.parse(run.response_excerpt)
+    const runId = (body as null | { run_id?: unknown })?.run_id
+    return typeof runId === 'string' && runId ? runId : undefined
+  } catch {
+    return undefined
+  }
 }
 
 // The scheduler records the target's status code in `http_status` and only
