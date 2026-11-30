@@ -85,13 +85,22 @@ export const queryKeys = {
   projectTypes: (orgSlug: string) => ['projectTypes', orgSlug] as const,
   // Nested under `prompts` so invalidating the list also refreshes
   // every open prompt.
-  prompt: (namespace: string, slug: string) =>
-    ['prompts', namespace, slug] as const,
+  // With an organization, the prompt that organization uses (ADR 0035).
+  prompt: (namespace: string, slug: string, orgSlug?: null | string) =>
+    orgSlug
+      ? (['prompts', 'org', orgSlug, namespace, slug] as const)
+      : (['prompts', 'default', namespace, slug] as const),
   // Nested under `prompts` so a prompt write refreshes it too.
   promptResolution: (ref: string) => ['prompts', 'resolve', ref] as const,
-  prompts: () => ['prompts'] as const,
-  promptVersions: (namespace: string, slug: string) =>
-    ['promptVersions', namespace, slug] as const,
+  // Without an organization, also the prefix of every prompt key.
+  prompts: (orgSlug?: null | string) =>
+    orgSlug ? (['prompts', 'org', orgSlug] as const) : (['prompts'] as const),
+  // Nested under `prompts` so a prompt write (an override made or
+  // reverted) refreshes the versions too.
+  promptVersions: (namespace: string, slug: string, orgSlug?: null | string) =>
+    orgSlug
+      ? (['prompts', 'versions', 'org', orgSlug, namespace, slug] as const)
+      : (['prompts', 'versions', namespace, slug] as const),
   // Login form's view of providers (/auth/providers, public payload with
   // default_redirect). Distinct from adminAuthProviders, which lists admin
   // metadata from /admin/auth-providers — different endpoint, different shape,

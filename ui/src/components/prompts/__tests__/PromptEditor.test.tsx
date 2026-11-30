@@ -13,6 +13,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 }))
 
 vi.mock('@/api/endpoints', () => ({
+  createPromptOverride: vi.fn(),
   createPromptVersion: vi.fn(),
   deletePrompt: vi.fn(),
   deletePromptLabel: vi.fn(),
@@ -35,10 +36,16 @@ const auth = vi.hoisted(() => ({
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 
-async function renderEditor(emptyState?: React.ReactNode) {
+async function renderEditor(
+  emptyState?: React.ReactNode,
+  orgSlug: null | string = null,
+) {
   const { PromptEditor } = await import('../PromptEditor')
+  const { PromptOrgContext } = await import('../promptOrg')
   return render(
-    <PromptEditor emptyState={emptyState} namespace="mender" slug="core" />,
+    <PromptOrgContext.Provider value={orgSlug}>
+      <PromptEditor emptyState={emptyState} namespace="mender" slug="core" />
+    </PromptOrgContext.Provider>,
   )
 }
 
@@ -70,6 +77,7 @@ describe('PromptEditor', () => {
       'mender',
       'core',
       expect.anything(),
+      null,
     )
     expect(screen.getByText('mender/core')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /promote/i })).toBeInTheDocument()
@@ -127,6 +135,7 @@ describe('PromptEditor', () => {
           summary: 'Cooler',
           system: 'You triage v2.',
         }),
+        null,
       ),
     )
   })
@@ -146,5 +155,61 @@ describe('PromptEditor', () => {
     expect(
       screen.queryByRole('button', { name: 'Delete prompt' }),
     ).not.toBeInTheDocument()
+  })
+  it('offers to customize a default prompt in an organization', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.createPromptOverride).mockResolvedValue(
+      prompt({ based_on_version: 2, scope: 'override' }),
+    )
+    await renderEditor(undefined, 'acme')
+    await waitFor(() =>
+      expect(
+        screen.getByText(/This organization uses the default prompt/),
+      ).toBeInTheDocument(),
+    )
+    expect(endpoints.getPrompt).toHaveBeenCalledWith(
+      'mender',
+      'core',
+      expect.anything(),
+      'acme',
+    )
+    // The default changes only through an override.
+    expect(
+      screen.queryByRole('button', { name: /promote/i }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /customize/i }))
+    await waitFor(() =>
+      expect(endpoints.createPromptOverride).toHaveBeenCalledWith(
+        'acme',
+        'mender',
+        'core',
+      ),
+    )
+  })
+
+  it('shows a changed default and reverts an override', async () => {
+    const endpoints = await import('@/api/endpoints')
+    vi.mocked(endpoints.getPrompt).mockImplementation(
+      async (_namespace, _slug, _signal, orgSlug) =>
+        orgSlug
+          ? prompt({ based_on_version: 1, scope: 'override' })
+          : prompt({ latest_version: 3 }),
+    )
+    vi.mocked(endpoints.deletePrompt).mockResolvedValue(undefined)
+    await renderEditor(undefined, 'acme')
+    await waitFor(() =>
+      expect(
+        screen.getByText(/The default has changed since: it is at v3/),
+      ).toBeInTheDocument(),
+    )
+    fireEvent.click(screen.getByRole('button', { name: /revert to default/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /^revert$/i }))
+    await waitFor(() =>
+      expect(endpoints.deletePrompt).toHaveBeenCalledWith(
+        'mender',
+        'core',
+        'acme',
+      ),
+    )
   })
 })
