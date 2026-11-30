@@ -1858,6 +1858,32 @@ class DeleteTests(AgentTaskTestCase):
         response = await self.client.delete(self.url('T-1'))
         self.assertEqual(response.status_code, 204, response.text)
 
+    async def test_root_with_pending_chain_comment_is_refused(self) -> None:
+        """A comment run reads its depth from the root too, so the root
+        stays while a closed chain task still has a comment_outbox
+        row."""
+        child = (await self.create_task()).json()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET chain_id = %s WHERE id = %s',
+                (uuid.UUID(self.task['id']), uuid.UUID(child['id'])),
+            )
+        await self.cancel('T-1')
+        await self.cancel('T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.comment_outbox'
+                ' (ticket_id, seq, status, body, author, channel)'
+                " VALUES (%s, 1, 'closed', 'x', 'a@example.com', 'web')",
+                (uuid.UUID(child['id']),),
+            )
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 409, response.text)
+        rows = await self.store.comments(uuid.UUID(child['id']))
+        await self.store.comments_started([r['id'] for r in rows])
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 204, response.text)
+
     async def test_unknown_task_is_404(self) -> None:
         response = await self.client.delete(self.url('T-9'))
         self.assertEqual(response.status_code, 404, response.text)

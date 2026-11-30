@@ -1947,7 +1947,8 @@ class TicketStore:
             TaskOpen: The task, or a child or chain task, is not closed,
                 the log of the task is not archived, its harness chain
                 is not done, it has open secret resolutions, or it or a
-                task in its chain has a ``trigger_outbox`` row.
+                task in its chain has a ``trigger_outbox`` or
+                ``comment_outbox`` row.
 
         """
         async with self._pool.connection() as conn, conn.transaction():
@@ -1986,8 +1987,9 @@ class TicketStore:
             # The lease sweep still needs the chain row of a root that
             # waits for its fencers, and Broker.sweep joins the open
             # resolutions of a failed change hook to the task. A pending
-            # trigger_outbox row of the task, or of a task in the chain
-            # of a root, needs the root for its depth (ticket_trigger).
+            # trigger_outbox or comment_outbox row of the task, or of a
+            # task in the chain of a root, needs the root for its depth
+            # (ticket_trigger).
             cursor = await conn.execute(
                 'SELECT 1 FROM harness.chains WHERE root_ticket_id = %s'
                 " AND state IN ('running', 'fencing', 'stuck')"
@@ -1996,8 +1998,11 @@ class TicketStore:
                 ' UNION ALL SELECT 1 FROM tickets.trigger_outbox AS o'
                 ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
                 ' WHERE c.id = %s OR c.chain_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.comment_outbox AS o'
+                ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
+                ' WHERE c.id = %s OR c.chain_id = %s'
                 ' LIMIT 1',
-                (task['id'], task['id'], task['id'], task['id']),
+                (task['id'],) * 6,
             )
             if await cursor.fetchone() is not None:
                 raise TaskOpen(short_id)
@@ -3669,7 +3674,8 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskOpen: The task is not closed.
             ReopenRefused: The chain of the ticket is pinned, or the
-                workflow runs of an earlier change have not all started.
+                workflow runs of an earlier change or comment have not
+                all started.
 
         """
         async with self._write(
@@ -3678,8 +3684,10 @@ class TicketStore:
             task = write.task
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
+                ' WHERE ticket_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.comment_outbox'
                 ' WHERE ticket_id = %s)',
-                (task['id'],),
+                (task['id'], task['id']),
             )
             row = await cursor.fetchone()
             if row and row[0]:
