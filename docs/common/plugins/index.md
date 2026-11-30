@@ -194,6 +194,10 @@ class GitHubPlugin(Plugin):
 - **`shareable_service_identifier`** (default `True`) declares whether
   several projects in an organization can share one `EXISTS_IN`
   identifier. See [Lifecycle](lifecycle.md).
+- **`project_id_service_identifier`** (default `False`) lets a gateway
+  delivery also name its project by the bare Imbi project ID. When no
+  `EXISTS_IN` identifier matches, the gateway matches the ID of a
+  project with an edge to the Integration.
 - **`options`** are the integration-level option values collected once
   per Integration (e.g. GitHub `flavor` / `host`, AWS `region`). Five
   field types are supported: the four scalars (`string`, `integer`,

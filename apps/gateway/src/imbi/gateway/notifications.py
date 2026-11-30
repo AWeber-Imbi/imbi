@@ -363,6 +363,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
             if signature is not None and signature.secret == 'edge'
             else None
         ),
+        match_project_id=_matches_project_id(integration_plugin),
     )
     if project_records is None:
         return
@@ -813,6 +814,24 @@ async def _verify_webhook_delivery(
     return False
 
 
+_PROJECT_RETURN = (
+    'OPTIONAL MATCH (p)-[:OWNED_BY]->(t:Team)'
+    ' RETURN p.id AS project_id, p.slug AS project_slug,'
+    '        t.slug AS team_slug,'
+    '        ei.webhook_secret_enc AS webhook_secret_enc,'
+    '        ei.verified_identifier AS verified_identifier'
+)
+
+
+def _matches_project_id(plugin_slug: str) -> bool:
+    """Whether the plugin lets a delivery name its project by ID."""
+    try:
+        entry = plugin_registry.get_plugin(plugin_slug)
+    except PluginNotFoundError:
+        return False
+    return entry.manifest.project_id_service_identifier
+
+
 async def _resolve_project_and_verify(  # noqa: PLR0913
     db: graph.Pool,
     request: fastapi.Request,
@@ -821,6 +840,7 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
     integration_slug: str,
     webhook_id: str | None,
     signature: plugin_base.WebhookSignature | None,
+    match_project_id: bool,
 ) -> list[dict[str, typing.Any]] | None:
     """Resolve the project(s) for an inbound delivery and verify it.
 
@@ -836,26 +856,35 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
     ``edge`` signature; with none, an edge that has a secret cannot
     verify, so the delivery is dropped. When at least one matched edge
     is verified (``verified_identifier`` equals ``external_id``), the
-    unverified matches are dropped.
+    unverified matches are dropped. With ``match_project_id``, when no
+    edge identifier matches, ``external_id`` can also be the ID of a
+    project with an edge to the Integration.
     """
+    params = {'external_id': external_id, 'integration_slug': integration_slug}
+    columns = [
+        'project_id',
+        'project_slug',
+        'team_slug',
+        'webhook_secret_enc',
+        'verified_identifier',
+    ]
     project_records: list[dict[str, typing.Any]] = await db.execute(
         'MATCH (p:Project)'
         '      -[ei:EXISTS_IN {{identifier: {external_id}}}]'
         '      ->(intg:Integration {{slug: {integration_slug}}}) '
-        'OPTIONAL MATCH (p)-[:OWNED_BY]->(t:Team)'
-        ' RETURN p.id AS project_id, p.slug AS project_slug,'
-        '        t.slug AS team_slug,'
-        '        ei.webhook_secret_enc AS webhook_secret_enc,'
-        '        ei.verified_identifier AS verified_identifier',
-        {'external_id': external_id, 'integration_slug': integration_slug},
-        [
-            'project_id',
-            'project_slug',
-            'team_slug',
-            'webhook_secret_enc',
-            'verified_identifier',
-        ],
+        + _PROJECT_RETURN,
+        params,
+        columns,
     )
+    if not project_records and match_project_id:
+        project_records = await db.execute(
+            'MATCH (p:Project)'
+            '      -[ei:EXISTS_IN]'
+            '      ->(intg:Integration {{slug: {integration_slug}}}) '
+            'WHERE p.id = {external_id} ' + _PROJECT_RETURN,
+            params,
+            columns,
+        )
     # A project writer can link a non-shareable identifier by hand before
     # the real project's plugin writeback verifies it. That manual edge
     # stays, so prefer the verified edges when there are any.

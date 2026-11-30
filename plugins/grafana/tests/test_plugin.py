@@ -73,6 +73,7 @@ class ManifestTestCase(unittest.TestCase):
         self.assertEqual(['api_token'], [c.name for c in manifest.credentials])
         self.assertFalse(manifest.credentials[0].required)
         self.assertFalse(manifest.shareable_service_identifier)
+        self.assertTrue(manifest.project_id_service_identifier)
         self.assertEqual(
             ['service_url', 'org_id', 'label'],
             [o.name for o in manifest.options],
@@ -351,6 +352,7 @@ class DoctorTestCase(unittest.IsolatedAsyncioTestCase):
 
 _TOKEN = {'api_token': 'glsa_token'}
 _SEARCH = f'{_BASE}/api/search'
+_RULES_ANY = f'{_BASE}/api/prometheus/grafana/api/v1/rules'
 
 
 def _rules(*labels: dict[str, str]) -> dict[str, object]:
@@ -369,7 +371,7 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
 
     @respx.mock
     async def test_rules_and_dashboards_pass(self) -> None:
-        rules = respx.get(_RULES).mock(
+        rules = respx.get(url__startswith=_RULES_ANY).mock(
             return_value=httpx.Response(
                 200,
                 json=_rules({'service': 'demo-p1'}, {'service': 'other'}),
@@ -397,13 +399,23 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
             rules.calls.last.request.headers['Authorization'],
         )
         self.assertEqual(
-            {'type': 'dash-db', 'tag': 'service:demo-p1'},
-            dict(search.calls.last.request.url.params),
+            ['service:demo-p1', 'service:p1'],
+            [c.request.url.params['tag'] for c in search.calls],
         )
 
     @respx.mock
+    async def test_bare_project_id_label_passes(self) -> None:
+        respx.get(url__startswith=_RULES_ANY).mock(
+            return_value=httpx.Response(200, json=_rules({'service': 'p1'}))
+        )
+        respx.get(_SEARCH).mock(return_value=httpx.Response(200, json=[]))
+        items = await self._analyze()
+        self.assertEqual('pass', items['alert-rules'].status)
+        self.assertIn('1 alert rule', items['alert-rules'].description)
+
+    @respx.mock
     async def test_none_found_warns(self) -> None:
-        respx.get(_RULES).mock(
+        respx.get(url__startswith=_RULES_ANY).mock(
             return_value=httpx.Response(200, json=_rules({'service': 'x'}))
         )
         respx.get(_SEARCH).mock(return_value=httpx.Response(200, json=[]))
@@ -413,27 +425,33 @@ class LiveDoctorTestCase(unittest.IsolatedAsyncioTestCase):
 
     @respx.mock
     async def test_rejected_token_fails(self) -> None:
-        respx.get(_RULES).mock(return_value=httpx.Response(401))
+        respx.get(url__startswith=_RULES_ANY).mock(
+            return_value=httpx.Response(401)
+        )
         items = await self._analyze()
         self.assertEqual('fail', items['api-token'].status)
         self.assertNotIn('alert-rules', items)
 
     @respx.mock
     async def test_unreachable_warns(self) -> None:
-        respx.get(_RULES).mock(side_effect=httpx.ConnectError('down'))
+        respx.get(url__startswith=_RULES_ANY).mock(
+            side_effect=httpx.ConnectError('down')
+        )
         items = await self._analyze()
         self.assertEqual('warn', items['api-token'].status)
 
     @respx.mock
     async def test_bad_response_warns(self) -> None:
-        respx.get(_RULES).mock(return_value=httpx.Response(200, json={}))
+        respx.get(url__startswith=_RULES_ANY).mock(
+            return_value=httpx.Response(200, json={})
+        )
         respx.get(_SEARCH).mock(return_value=httpx.Response(200, json=[]))
         items = await self._analyze()
         self.assertEqual('warn', items['api-token'].status)
 
     @respx.mock
     async def test_search_that_is_not_a_list_warns(self) -> None:
-        respx.get(_RULES).mock(
+        respx.get(url__startswith=_RULES_ANY).mock(
             return_value=httpx.Response(200, json=_rules({'service': 'x'}))
         )
         respx.get(_SEARCH).mock(

@@ -71,6 +71,8 @@ class GrafanaPlugin(plugins.Plugin):
         auth_type='api_token',
         # A gateway delivery finds its project by the label value.
         shareable_service_identifier=False,
+        # A label with the bare project ID also routes to the project.
+        project_id_service_identifier=True,
         options=[
             plugins.PluginOption(
                 name='service_url',
@@ -100,7 +102,8 @@ class GrafanaPlugin(plugins.Plugin):
                 description=(
                     'The alert rule label that names the project. Each '
                     'alert rule must carry this label with the project '
-                    'identifier (`{slug}-{id}` by default), and the '
+                    'identifier (`{slug}-{id}` by default) or the bare '
+                    'project ID, and the '
                     'webhook Identifier Selector must read it, for example '
                     '`/commonLabels/service`.'
                 ),

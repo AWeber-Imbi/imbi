@@ -80,6 +80,13 @@ def identifier(ctx: PluginContext) -> str:
     return conn.identifier if conn else default_identifier(ctx)
 
 
+def values(ctx: PluginContext) -> list[str]:
+    """The label values that name the project: the identifier, and the
+    bare project ID, which the gateway also accepts because the
+    manifest sets ``project_id_service_identifier``."""
+    return list(dict.fromkeys([identifier(ctx), ctx.project_id]))
+
+
 def rules_path(name: str, value: str) -> str:
     """The Grafana rules API path, filtered to the rules with the label.
 
