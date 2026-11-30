@@ -454,7 +454,12 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'their organization slug, so a rename of the '
                 'organization does not hide them. Run it before any '
                 'organization is renamed: rows of a slug that no '
-                'organization has now are not changed. Safe to re-run.'
+                'organization has now are not changed. Read events '
+                'queued before the upgrade can arrive after the first '
+                'run, so before the first rename, make sure the '
+                'consumers of the document_read_events and '
+                'document_read_sessions topics have no lag, then run '
+                'it again. Safe to re-run.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_one_run,
