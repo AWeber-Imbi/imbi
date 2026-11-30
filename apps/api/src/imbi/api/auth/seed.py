@@ -887,7 +887,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
     (
         'developer',
         'Developer',
-        'Standard developer access to projects and blueprints',
+        'Standard developer access to projects',
         500,
         [
             'agent:create',
@@ -898,7 +898,6 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'ticket:manage',
             'ticket:resolve',
             'blueprint:read',
-            'blueprint:write',
             'workflow:create',
             'workflow:read',
             'workflow:write',
