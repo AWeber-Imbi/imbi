@@ -4435,6 +4435,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             ('_get_release', mock.AsyncMock(return_value=None)),
             ('persist_link_writeback', mock.AsyncMock()),
             ('_sync_promoted_tag', mock.AsyncMock()),
+            ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)
@@ -4571,6 +4572,35 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self._committish_writes(db))
         audit.assert_awaited_once()
         self.assertEqual('27f2f81', audit.await_args.kwargs['committish'])
+
+    async def test_a_release_period_refusal_stops_the_dispatch(self) -> None:
+        """The gate runs again on what the tag resolves to (#1119).
+
+        The request-time gate saw the requested commit; the build may
+        have tagged another one, and a period may have started since.
+        """
+        handler = project_deployments._handler.return_value
+        handler.trigger_deployment = mock.AsyncMock()
+        with (
+            mock.patch(
+                f'{_MODULE}.release_periods.assert_not_in_release_period',
+                side_effect=fastapi.HTTPException(409),
+            ) as gate,
+            self.assertRaises(fastapi.HTTPException),
+        ):
+            await project_deployments.complete_promote_build(
+                self._db_recording('27f2f81'),
+                org_slug='octo',
+                project_id='p1',
+                release_id='rel1',
+                tag='2.45.3',
+                committish='3c1ea7b',
+                to_environment='production',
+            )
+        gate.assert_awaited_once_with(
+            mock.ANY, 'octo', 'p1', 'production', ['27f2f81abcdef', '2.45.3']
+        )
+        handler.trigger_deployment.assert_not_awaited()
 
 
 class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
@@ -4966,6 +4996,7 @@ class PromoteReclaimGuardTestCase(unittest.IsolatedAsyncioTestCase):
                 'append_deployment_event',
                 mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
             ),
+            ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)

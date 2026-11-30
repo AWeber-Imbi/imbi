@@ -5828,6 +5828,17 @@ async def complete_promote_build(
         )
         return in_flight
 
+    # The request-time gate saw the requested commit, minutes ago.  A
+    # period may have started since, and the build may have tagged
+    # another commit (a version bump), so gate what ships now.
+    await release_periods.assert_not_in_release_period(
+        db,
+        org_slug,
+        project_id,
+        to_environment,
+        [tagged.sha if tagged else '', tag],
+    )
+
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.
     organization_id = await lookup_project_organization_id(db, project_id)
