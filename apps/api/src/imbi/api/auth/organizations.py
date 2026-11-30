@@ -52,6 +52,9 @@ class _CachedMembership(pydantic.BaseModel):
 
     org_id: typing.Annotated[str, pydantic.Field(min_length=1)]
     permissions: list[str]
+    #: Wall-clock (``time.time()``) end of the entry. The Valkey expiry
+    #: starts when the write arrives, so a slow write can outlive it.
+    expires_at: float
 
 
 def organization_id(value: object, slug: str) -> str:
@@ -157,21 +160,22 @@ async def cached_member_org_id(
             except pydantic.ValidationError:
                 LOGGER.debug('discarding malformed membership cache entry')
             else:
-                auth.permissions = set(entry.permissions)
-                return entry.org_id
-    # The TTL counts from the graph read, so a slow read does not make
-    # the entry live longer than the TTL after it.
-    started = time.monotonic()
+                if time.time() < entry.expires_at:
+                    auth.permissions = set(entry.permissions)
+                    return entry.org_id
+    # The TTL counts from the graph read, so a slow read or write does
+    # not make the entry live longer than the TTL after it.
+    expires_at = time.time() + MEMBER_CACHE_TTL_SECONDS
     org_id = await check_member(org_slug, db, auth)
-    ttl_ms = int(
-        (MEMBER_CACHE_TTL_SECONDS - (time.monotonic() - started)) * 1000
-    )
+    ttl_ms = int((expires_at - time.time()) * 1000)
     if client is not None and key is not None and ttl_ms > 0:
         try:
             await client.set(
                 key,
                 _CachedMembership(
-                    org_id=org_id, permissions=sorted(auth.permissions)
+                    org_id=org_id,
+                    permissions=sorted(auth.permissions),
+                    expires_at=expires_at,
                 ).model_dump_json(),
                 px=ttl_ms,
             )

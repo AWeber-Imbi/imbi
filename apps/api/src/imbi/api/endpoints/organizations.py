@@ -791,6 +791,9 @@ async def _persist_organization(
             status_code=404,
             detail=f'Organization with slug {original_slug!r} not found',
         )
+    if previous_slugs is not None:
+        # The rename is committed: purge before a later step can fail.
+        await org_auth.forget_member_cache(original_slug)
     count_query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {slug}}})'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
@@ -905,7 +908,7 @@ async def patch_organization(
         )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
-    result = await _persist_organization(
+    return await _persist_organization(
         slug,
         existing.id,
         org,
@@ -914,9 +917,6 @@ async def patch_organization(
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
     )
-    if org.slug != slug:
-        await org_auth.forget_member_cache(slug)
-    return result
 
 
 @organizations_router.get('/{slug}/members', name='list_organization_members')
@@ -1050,7 +1050,7 @@ async def delete_organization(
     async def check_and_delete(
         execute: graph.CypherExecute,
         conn: psycopg.AsyncConnection[typing.Any],
-    ) -> None:
+    ) -> str:
         contents = await execute(
             'MATCH (n)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
             ' RETURN label(n) AS label, count(n) AS n',
@@ -1090,7 +1090,8 @@ async def delete_organization(
         # the organization in place or delete a new one with the slug.
         deleted = await execute(
             'MATCH (o:Organization {{id: {org_id}}})'
-            ' DETACH DELETE o RETURN 1 AS deleted',
+            ' WITH o, o.slug AS deleted'
+            ' DETACH DELETE o RETURN deleted',
             {'org_id': org_id},
             ['deleted'],
         )
@@ -1102,14 +1103,16 @@ async def delete_organization(
         # A writer that read the organization before this delete gets
         # the lock after the commit; the marker makes it stop.
         await relational.mark_organization_deleted(conn, org_id)
+        # The slug under the lock: a rename since the lookup changed it.
+        return str(graph.parse_agtype(deleted[0]['deleted']))
 
     # The writers of the relational rows take this lock shared
     # (relational.lock_organization_shared). ponytail: graph writers do
     # not, so a node added during the delete can still be left behind.
-    await db.locked_with_connection(
+    deleted_slug = await db.locked_with_connection(
         relational.organization_delete_lock_key(org_id), check_and_delete
     )
-    await org_auth.forget_member_cache(slug)
+    await org_auth.forget_member_cache(deleted_slug)
 
 
 async def _count_org_rows(

@@ -3,6 +3,7 @@
 import asyncio
 import datetime
 import fnmatch
+import time
 import unittest
 import uuid
 from collections import abc
@@ -251,6 +252,9 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             '{"org_id": "", "permissions": []}',
             '{"org_id": 1, "permissions": []}',
             '{"org_id": "x", "permissions": [1]}',
+            '{"org_id": "x", "permissions": []}',
+            # Past its deadline, as after a slow write.
+            '{"org_id": "x", "permissions": [], "expires_at": 0}',
         ]
         for raw in bad:
             client = mock.AsyncMock()
@@ -279,6 +283,7 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         for ttl, expect_write in ((1, True), (0.1, False)):
             client = mock.AsyncMock()
             client.get.return_value = None
+            started = time.time()
             with (
                 mock.patch.object(
                     organizations.valkey, 'get_client', return_value=client
@@ -295,6 +300,13 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 px = client.set.call_args.kwargs['px']
                 self.assertLess(px, 800)
                 self.assertGreater(px, 0)
+                # The entry also ends the TTL after the read started, so a
+                # slow write cannot make it live longer.
+                entry = organizations._CachedMembership.model_validate_json(
+                    client.set.call_args.args[1]
+                )
+                self.assertGreaterEqual(entry.expires_at, started + ttl)
+                self.assertLess(entry.expires_at, started + ttl + 0.1)
             else:
                 client.set.assert_not_called()
 
