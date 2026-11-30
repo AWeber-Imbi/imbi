@@ -421,17 +421,17 @@ organizations_router.include_router(org_router)
 # The document presence router and all of the document analytics
 # router (the read-event heartbeat, GET /analytics, and
 # GET /analytics/readers) stay out of org_router, because the presence
-# and heartbeat routes are polled. #1112 gives them a cached
-# membership check.
+# and heartbeat routes are polled. They use cached_member_org_id, which
+# caches the membership check in Valkey for a short TTL (#1112).
 organizations_router.include_router(
     document_presence_router,
     prefix='/{org_slug}/documents/{document_id}/editing',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 organizations_router.include_router(
     document_analytics_router,
     prefix='/{org_slug}/documents/{document_id}',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 # The harness routes take the organization-membership dependency of the
 # task routes, in the variant that also accepts an agent token (ADR

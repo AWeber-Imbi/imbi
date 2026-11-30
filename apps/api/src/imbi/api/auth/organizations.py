@@ -21,11 +21,12 @@ set.
 """
 
 import hashlib
-import json
 import logging
+import time
 import typing
 
 import fastapi
+import pydantic
 
 from imbi.api.auth import autonomous, permissions
 from imbi.common import graph, valkey
@@ -40,10 +41,17 @@ OPTIONAL MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(o)
 RETURN o.id AS id, u IS NOT NULL AS member
 """
 
-#: How long :func:`member_org_id` keeps a positive membership result.
+#: How long :func:`cached_member_org_id` keeps a positive result.
 #: A user who is removed from an organization, or whose role changes,
 #: can keep the old access on these routes for this long.
 MEMBER_CACHE_TTL_SECONDS = 30
+
+
+class _CachedMembership(pydantic.BaseModel):
+    """A :func:`cached_member_org_id` entry in Valkey."""
+
+    org_id: typing.Annotated[str, pydantic.Field(min_length=1)]
+    permissions: list[str]
 
 
 def organization_id(value: object, slug: str) -> str:
@@ -106,9 +114,28 @@ async def member_org_id(
 ) -> str:
     """Return the id of the organization when the caller is a member.
 
-    The document heartbeats call this every few seconds for each open
-    reader (issue #1112), so a positive result for a user is kept in
+    Raises:
+        403: The caller is not a member of the organization.
+        404: No such organization.
+
+    """
+    return await check_member(org_slug, db, auth)
+
+
+async def cached_member_org_id(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> str:
+    """:func:`member_org_id` that keeps a positive result for a user in
     Valkey for :data:`MEMBER_CACHE_TTL_SECONDS`. A refusal is not kept.
+
+    Only for the document heartbeat routes, which a client calls every
+    few seconds (issue #1112). A removed or changed member keeps the old
+    access for the TTL, so use it only on routes that read data or
+    record the caller's own activity.
 
     Raises:
         403: The caller is not a member of the organization.
@@ -126,23 +153,27 @@ async def member_org_id(
             client = cached = None
         if cached is not None:
             try:
-                value = json.loads(cached)
-                auth.permissions = set(value['permissions'])
-                return str(value['org_id'])
-            except (ValueError, KeyError, TypeError):
+                entry = _CachedMembership.model_validate_json(cached)
+            except pydantic.ValidationError:
                 LOGGER.debug('discarding malformed membership cache entry')
+            else:
+                auth.permissions = set(entry.permissions)
+                return entry.org_id
+    # The TTL counts from the graph read, so a slow read does not make
+    # the entry live longer than the TTL after it.
+    started = time.monotonic()
     org_id = await check_member(org_slug, db, auth)
-    if client is not None and key is not None:
+    ttl_ms = int(
+        (MEMBER_CACHE_TTL_SECONDS - (time.monotonic() - started)) * 1000
+    )
+    if client is not None and key is not None and ttl_ms > 0:
         try:
             await client.set(
                 key,
-                json.dumps(
-                    {
-                        'org_id': org_id,
-                        'permissions': sorted(auth.permissions),
-                    }
-                ),
-                ex=MEMBER_CACHE_TTL_SECONDS,
+                _CachedMembership(
+                    org_id=org_id, permissions=sorted(auth.permissions)
+                ).model_dump_json(),
+                px=ttl_ms,
             )
         except Exception:  # noqa: BLE001
             LOGGER.debug('membership cache write failed', exc_info=True)
