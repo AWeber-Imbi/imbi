@@ -27,6 +27,7 @@ import inspect
 import logging
 import re
 import typing
+import urllib.parse
 import uuid
 from collections import abc
 
@@ -399,12 +400,27 @@ class AgentTaskOrigin(pydantic.BaseModel):
     user: str | None = None
 
 
+#: The most UTF-8 bytes in a link URL. The URL is in the primary key
+#: of ``ticket_links``, and a btree entry must stay below about 2.7 KB.
+MAX_LINK_URL_BYTES = 2048
+
+
+def _link_url(url: str) -> str:
+    """Return ``url`` unchanged when it has a host and fits the index."""
+    if not urllib.parse.urlsplit(url).hostname:
+        raise ValueError('the URL has no host')
+    if len(url.encode()) > MAX_LINK_URL_BYTES:
+        raise ValueError(f'the URL is longer than {MAX_LINK_URL_BYTES} bytes')
+    return url
+
+
 #: An ``http`` or ``https`` URL, as given: a delete names it the same way.
 LinkUrl = typing.Annotated[
     str,
     pydantic.StringConstraints(
         strip_whitespace=True, max_length=2048, pattern=r'^https?://\S+$'
     ),
+    pydantic.AfterValidator(_link_url),
 ]
 
 
@@ -3350,8 +3366,17 @@ async def list_ticket_links(
     return await store.links(task['organization_id'], task['id'])
 
 
+#: The response of an add-link route when the ticket has the URL.
+LINK_EXISTS_RESPONSE: dict[int | str, dict[str, typing.Any]] = {
+    200: {'model': TicketLink, 'description': 'The ticket has the URL'}
+}
+
+
 @tickets_router.post(
-    '/{short_id}/links', response_model=TicketLink, status_code=201
+    '/{short_id}/links',
+    response_model=TicketLink,
+    status_code=201,
+    responses=LINK_EXISTS_RESPONSE,
 )
 async def add_ticket_link(
     org_id: OrgId,

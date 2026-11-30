@@ -10,6 +10,13 @@ PR = 'https://github.com/acme/app/pull/7'
 DOC = 'https://wiki.example.com/runbook'
 
 
+def multibyte_url(count: int) -> str:
+    """A URL with ``count`` different 3-byte characters in its path."""
+    return 'https://example.com/' + ''.join(
+        chr(0x4E00 + i) for i in range(count)
+    )
+
+
 class LinkTests(test_harness.RunnerTestCase):
     """``T-1`` is an agent ticket that a runner claimed."""
 
@@ -64,12 +71,21 @@ class LinkTests(test_harness.RunnerTestCase):
         self.assertEqual(removed['type'], 'link.removed')
         self.assertEqual(removed['payload']['url'], DOC)
 
+    async def test_longest_url_fits_the_index(self) -> None:
+        url = multibyte_url(676)  # 2048 bytes
+        self.assertEqual(len(url.encode()), 2048)
+        response = await self.as_user('POST', 'T-1/links', json={'url': url})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual([link['url'] for link in await self.links()], [url])
+
     async def test_refusals(self) -> None:
         for body in (
             {'url': 'javascript:alert(1)'},
             {'url': 'ftp://example.com/x'},
             {'url': DOC, 'kind': 'other'},
             {'url': DOC, 'title': ''},
+            {'url': 'https://?q=1'},
+            {'url': multibyte_url(700)},  # 720 characters, 2120 bytes
         ):
             with self.subTest(body=body):
                 response = await self.as_user('POST', 'T-1/links', json=body)

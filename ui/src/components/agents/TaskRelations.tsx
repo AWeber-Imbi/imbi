@@ -676,6 +676,7 @@ export function TicketLinksTab({
           <Input
             aria-label="URL"
             className="h-8 flex-1"
+            disabled={add.isPending}
             onChange={(e) => setUrl(e.target.value)}
             pattern="https?://\S+"
             placeholder="https://…"
@@ -686,6 +687,7 @@ export function TicketLinksTab({
           <Input
             aria-label="Title"
             className="h-8 w-48"
+            disabled={add.isPending}
             maxLength={200}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Title (optional)"

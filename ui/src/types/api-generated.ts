@@ -27701,6 +27701,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The ticket has the URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {
@@ -36003,6 +36012,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The ticket has the URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketLink"];
+                };
+            };
             /** @description Successful Response */
             201: {
                 headers: {

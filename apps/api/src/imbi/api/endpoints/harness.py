@@ -2011,6 +2011,7 @@ async def read_harness_ticket_history(
     '/tickets/{short_id}/links',
     response_model=tasks_api.TicketLink,
     status_code=201,
+    responses=tasks_api.LINK_EXISTS_RESPONSE,
     name='add_harness_ticket_link',
 )
 async def add_harness_ticket_link(
