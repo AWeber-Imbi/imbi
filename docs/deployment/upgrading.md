@@ -176,7 +176,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    The `/prompts` routes now serve only the default prompts. An API
    client that reads or writes an agent or workflow prompt through
    `/prompts` gets 404; change it to use
-   `/organizations/{org_slug}/prompts`.
+   `/organizations/{org_slug}/prompts`. The org routes cannot change
+   the metadata of an organization's prompt (`PATCH`) yet.
 8. **Before you upgrade**, make sure that PostgreSQL is version 15 or
    later. The new unique index on prompts uses `NULLS NOT DISTINCT`. On
    PostgreSQL 14 or older, schema initialization fails when imbi-api

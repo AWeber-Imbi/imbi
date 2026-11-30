@@ -1416,6 +1416,22 @@ class OrgPromptRoutesTestCase(PromptTestBase):
         self.assertEqual(response.json()['version']['n'], 1)
         self.assertEqual(router.params_for(GET_PROMPT)['slug'], f'{ORG}.x')
 
+    def test_records_evaluation_of_the_org_prompt(self) -> None:
+        router = self.route(
+            (
+                GET_PROMPT,
+                prompt_row(namespace='agents', slug=f'{ORG}.x', **OWNED),
+            ),
+            (GET_VERSION, version_row(1)),
+        )
+        response = self.client.put(
+            f'{ORG_BASE}/agents/{ORG}.x/versions/1/evaluation',
+            json={'verdict': 'pass'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = json.loads(router.params_for(SET_EVAL)['eval_summary'])
+        self.assertEqual(stored['verdict'], 'pass')
+
     def test_write_never_changes_the_default(self) -> None:
         self.route((GET_PROMPT, [org_row('default', None)]))
         response = self.client.put(

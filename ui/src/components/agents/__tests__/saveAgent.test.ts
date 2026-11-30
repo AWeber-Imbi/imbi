@@ -293,6 +293,26 @@ describe('saveAgent', () => {
     )
   })
 
+  it('does not create a missing prompt in another namespace', async () => {
+    vi.mocked(endpoints.createPromptVersion).mockImplementation(
+      fail('createPromptVersion', new ApiError(404, 'Not Found')),
+    )
+    const existing = agent({ prompt_ref: 'shared/triage@stable' })
+    const baseline = promptVersion()
+    const draft = draftFromAgent(existing, baseline)
+    draft.prompt.model = 'claude-haiku'
+
+    const error = await saveAgent({
+      baseline,
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).step).toBe('prompt-version')
+    expect(calls).toEqual(['createPromptVersion'])
+  })
+
   it('stops before the agent write when the label move fails', async () => {
     vi.mocked(endpoints.setPromptLabel).mockImplementation(
       fail(

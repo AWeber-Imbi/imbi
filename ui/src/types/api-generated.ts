@@ -3216,6 +3216,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/versions/{n}/evaluation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Org Set Prompt Version Evaluation
+         * @description Record the latest evaluation result for a version.
+         *
+         *     This is a cache for display. It never gates a promotion.
+         */
+        put: operations["org_set_prompt_version_evaluation_api_organizations__org_slug__prompts__namespace___slug__versions__n__evaluation_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/labels/{label}": {
         parameters: {
             query?: never;
@@ -30902,6 +30924,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_set_prompt_version_evaluation_api_organizations__org_slug__prompts__namespace___slug__versions__n__evaluation_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                n: number;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalSummary"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

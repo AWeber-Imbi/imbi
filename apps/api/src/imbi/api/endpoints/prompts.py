@@ -2491,6 +2491,7 @@ async def set_prompt_version_evaluation(
     n: int,
     data: EvalSummary,
     db: graph.Pool,
+    org: RouteOrg,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.get_current_user),
@@ -2501,7 +2502,7 @@ async def set_prompt_version_evaluation(
     This is a cache for display. It never gates a promotion.
     """
     prompt, _latest = await _write_target(
-        db, auth, 'prompt:evaluate', namespace, slug, None
+        db, auth, 'prompt:evaluate', namespace, slug, org
     )
     version = await _fetch_version(db, prompt, n)
     summary = data.model_dump(mode='json')
@@ -2826,6 +2827,7 @@ for _route in list(prompts_router.routes):
         list_prompt_versions,
         get_prompt_version,
         create_prompt_version,
+        set_prompt_version_evaluation,
         set_prompt_label,
         delete_prompt_label,
         set_prompt_default_label,

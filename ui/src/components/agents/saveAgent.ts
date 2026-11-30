@@ -213,6 +213,9 @@ async function writePromptVersion(
     return version.n
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error
+    // Create only the agent's own prompt. A 404 for a default prompt
+    // that the agent refers to is an error.
+    if (target.namespace !== AGENT_PROMPT_NAMESPACE) throw error
   }
   const prompt = await createPrompt(
     {
