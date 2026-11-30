@@ -93,9 +93,13 @@ export function ApprovalsTab({
     team: ALL,
   })
   const active = periods.filter((p) => p.state === 'active')
-  const rows = pending.filter(
-    (r) => (!projectId || r.project.id === projectId) && matches(r, filters),
+  const scopedPending = pending.filter(
+    (r) => !projectId || r.project.id === projectId,
   )
+  const scopedApproved = approved.filter(
+    (a) => !projectId || a.project?.id === projectId,
+  )
+  const rows = scopedPending.filter((r) => matches(r, filters))
 
   const upcoming = periods.some((p) => p.state === 'upcoming')
 
@@ -133,10 +137,10 @@ export function ApprovalsTab({
         value={view}
       >
         <SegmentedControlItem value="pending">
-          Pending {pending.length}
+          Pending {scopedPending.length}
         </SegmentedControlItem>
         <SegmentedControlItem value="approved">
-          Approved {approved.length}
+          Approved {scopedApproved.length}
         </SegmentedControlItem>
       </SegmentedControl>
       {view === 'pending' ? (
@@ -148,7 +152,7 @@ export function ApprovalsTab({
         />
       ) : (
         <ApprovedTable
-          approved={approved}
+          approved={scopedApproved}
           canWrite={canWrite}
           invalidate={invalidate}
           orgSlug={orgSlug}

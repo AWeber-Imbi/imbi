@@ -2,16 +2,13 @@ import { useState } from 'react'
 
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   listPendingApprovals,
   listReleaseApprovals,
   listReleasePeriods,
+  type PendingReleaseApproval,
   type ReleasePeriod,
 } from '@/api/releasePeriods'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -49,7 +46,9 @@ export function ReleasePeriodManagement() {
   })
   const pending = useQuery({
     enabled: !!orgSlug,
-    placeholderData: keepPreviousData,
+    // Keep rows across the upcoming toggle, never across organizations.
+    placeholderData: (prev: PendingReleaseApproval[] | undefined, prevQuery) =>
+      prevQuery?.queryKey[1] === orgSlug ? prev : undefined,
     queryFn: ({ signal }) =>
       listPendingApprovals(orgSlug, includeUpcoming, signal),
     queryKey: [...key, 'pending', includeUpcoming],
