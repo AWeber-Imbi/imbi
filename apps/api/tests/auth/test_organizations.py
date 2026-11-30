@@ -1,9 +1,7 @@
 """Permissions on the routes of one organization (issue #455)."""
 
-import asyncio
 import datetime
 import fnmatch
-import time
 import unittest
 import uuid
 from collections import abc
@@ -275,15 +273,18 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         """The entry lives for the TTL less the graph read time, and is
         not written when the read took the whole TTL."""
 
+        # A controlled clock: the graph read takes 0.2 seconds.
+        now = [1000.0]
+
         async def slow_check(*_: object) -> str:
-            await asyncio.sleep(0.2)
+            now[0] += 0.2
             return self.org_b
 
         # A TTL longer than the 0.2 second read, and one shorter.
         for ttl, expect_write in ((1, True), (0.1, False)):
             client = mock.AsyncMock()
             client.get.return_value = None
-            started = time.time()
+            started = now[0]
             with (
                 mock.patch.object(
                     organizations.valkey, 'get_client', return_value=client
@@ -292,21 +293,24 @@ class OrgPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(
                     organizations, 'MEMBER_CACHE_TTL_SECONDS', ttl
                 ),
+                mock.patch.object(
+                    organizations.time, 'time', side_effect=lambda: now[0]
+                ),
             ):
                 await organizations.cached_member_org_id(
                     self.org_b, self.graph, self.auth({self.read})
                 )
             if expect_write:
-                px = client.set.call_args.kwargs['px']
-                self.assertLess(px, 800)
-                self.assertGreater(px, 0)
+                # int() of a float difference can round 800 down by one.
+                self.assertAlmostEqual(
+                    client.set.call_args.kwargs['px'], 800, delta=1
+                )
                 # The entry also ends the TTL after the read started, so a
                 # slow write cannot make it live longer.
                 entry = organizations._CachedMembership.model_validate_json(
                     client.set.call_args.args[1]
                 )
-                self.assertGreaterEqual(entry.expires_at, started + ttl)
-                self.assertLess(entry.expires_at, started + ttl + 0.1)
+                self.assertEqual(entry.expires_at, started + ttl)
             else:
                 client.set.assert_not_called()
 
