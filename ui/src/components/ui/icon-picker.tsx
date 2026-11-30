@@ -19,6 +19,7 @@ import {
 } from '@tanstack/react-virtual'
 import { ImageIcon, Loader2, Pencil, X } from 'lucide-react'
 
+import { apiUrl } from '@/api/client'
 import { getUploadUrl } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import {
@@ -283,13 +284,18 @@ export function IconPickerTile({
       {...props}
       disabled={state.pending || props.disabled}
     >
-      {state.value ? (
-        <EntityIcon
-          className={
-            isUpload(state.value) ? 'size-full object-cover' : 'size-8'
+      {state.value && isUpload(state.value) ? (
+        <img
+          alt=""
+          className="size-full object-cover"
+          src={
+            state.value.startsWith('/uploads/')
+              ? apiUrl(state.value)
+              : state.value
           }
-          icon={state.value}
         />
+      ) : state.value ? (
+        <EntityIcon className="size-8" icon={state.value} />
       ) : (
         <span className="text-tertiary flex items-center justify-center text-sm font-medium [&_svg]:size-8">
           {fallback ?? <ImageIcon />}
@@ -369,12 +375,17 @@ function IconBrowser() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [metas, version],
   )
-  const loading = metas.some((meta) => !iconRegistry.isLoaded(meta.id))
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  const loading = metas.some(
+    (meta) => !iconRegistry.isLoaded(meta.id) && !failed.has(meta.id),
+  )
 
   useEffect(() => {
     for (const meta of metas) {
       if (!iconRegistry.isLoaded(meta.id)) {
-        iconRegistry.loadSet(meta.id).catch(() => undefined)
+        iconRegistry
+          .loadSet(meta.id)
+          .catch(() => setFailed((prev) => new Set(prev).add(meta.id)))
       }
     }
   }, [metas])
@@ -520,7 +531,11 @@ function IconBrowser() {
         ref={scroller}
       >
         <CommandEmpty>
-          {loading ? 'Loading icons…' : `No icons match “${query.trim()}”.`}
+          {loading
+            ? 'Loading icons…'
+            : sets.length
+              ? `No icons match “${query.trim()}”.`
+              : 'The icons did not load. Reopen the picker to try again.'}
         </CommandEmpty>
         <div
           className="relative"
@@ -588,6 +603,9 @@ function IconBrowser() {
         <span className="shrink-0 font-mono tabular-nums">
           {matches.length.toLocaleString()} icons
           {loading && sets.length > 0 ? ', loading more' : ''}
+          {failed.size > 0
+            ? `, ${failed.size} ${failed.size === 1 ? 'set' : 'sets'} did not load`
+            : ''}
         </span>
       </div>
     </Command>

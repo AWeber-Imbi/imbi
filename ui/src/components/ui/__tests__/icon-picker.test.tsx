@@ -132,6 +132,23 @@ describe('IconPicker', () => {
     expect(onChange).toHaveBeenCalledWith('')
   })
 
+  it('previews an avatar stored with the API base as the image', () => {
+    render(
+      <AvatarPicker
+        fallback="GI"
+        onChange={vi.fn()}
+        value="/api/uploads/abc123"
+      />,
+    )
+    const tile = screen.getByRole('button', {
+      name: 'Avatar preview: Uploaded image. Change avatar',
+    })
+    expect(tile.querySelector('img')).toHaveAttribute(
+      'src',
+      '/api/uploads/abc123',
+    )
+  })
+
   it.each([
     {
       file: new File([new Uint8Array(300 * 1024)], 'big.png', {
