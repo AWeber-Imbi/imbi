@@ -7,6 +7,7 @@ import { getRoles } from '@/api/endpoints'
 import { FormHeader } from '@/components/admin/form-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { AvatarPicker } from '@/components/ui/icon-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
@@ -31,7 +32,6 @@ import type {
 } from '@/types'
 
 import { ApiKeysSection } from './ApiKeysSection'
-import { AvatarUpload } from './AvatarUpload'
 import { ClientCredentialsSection } from './ClientCredentialsSection'
 import { OrgMembershipsCard } from './OrgMembershipsCard'
 import { useServiceAccountMutations } from './useServiceAccountMutations'
@@ -685,8 +685,14 @@ function IdentityCardEdit({
   touched,
   validationErrors,
 }: IdentityCardEditProps) {
-  const { removeAvatarMutation, uploadAvatarMutation } =
+  const { removeAvatarMutation, setAvatarMutation } =
     useServiceAccountMutations(account)
+  const initials = displayName
+    .split(/\s+/)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase()
+    .slice(0, 2)
 
   return (
     <Card>
@@ -746,19 +752,16 @@ function IdentityCardEdit({
         {/* Avatar */}
         <div>
           <Label className="text-secondary mb-1.5 block text-sm">Avatar</Label>
-          <div className="flex items-center gap-3">
-            <AvatarUpload
-              avatarUrl={account.avatar_url}
-              displayName={displayName}
-              isRemoving={removeAvatarMutation.isPending}
-              isUploading={uploadAvatarMutation.isPending}
-              onRemove={() => removeAvatarMutation.mutate()}
-              onUpload={(file) => uploadAvatarMutation.mutate(file)}
-            />
-            <span className="text-tertiary text-xs">
-              PNG or SVG · max 256 KB
-            </span>
-          </div>
+          <AvatarPicker
+            busy={setAvatarMutation.isPending || removeAvatarMutation.isPending}
+            fallback={initials || '?'}
+            onChange={(url) =>
+              url
+                ? setAvatarMutation.mutate(url)
+                : removeAvatarMutation.mutate()
+            }
+            value={account.avatar_url ?? ''}
+          />
         </div>
 
         {/* Active toggle */}

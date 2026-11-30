@@ -3,15 +3,16 @@ import { useState } from 'react'
 import { AlertCircle, Save, X } from 'lucide-react'
 
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { IconPicker } from '@/components/ui/icon-picker'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
 import { Textarea } from '@/components/ui/textarea'
+import { useIconWithCleanup } from '@/hooks/useIconWithCleanup'
 import type { Organization, OrganizationCreate } from '@/types'
 
 import { Button } from '../../ui/button'
 import { Card, CardContent } from '../../ui/card'
 import { FormField } from '../../ui/form-field'
-import { IconUpload } from '../../ui/icon-upload'
 import { Input } from '../../ui/input'
 
 interface OrganizationFormProps {
@@ -37,6 +38,7 @@ export function OrganizationForm({
     organization?.description || '',
   )
   const [icon, setIcon] = useState(organization?.icon || '')
+  const handleIconChange = useIconWithCleanup(icon, setIcon)
   const [slackTeamId, setSlackTeamId] = useState(
     organization?.slack_team_id || '',
   )
@@ -198,7 +200,7 @@ export function OrganizationForm({
               <Label className="text-secondary mb-1.5 block text-sm">
                 Icon
               </Label>
-              <IconUpload onChange={setIcon} value={icon} />
+              <IconPicker onChange={handleIconChange} value={icon} />
             </div>
 
             <FormField

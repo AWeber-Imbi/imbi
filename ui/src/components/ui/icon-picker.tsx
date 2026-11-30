@@ -1,222 +1,691 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type ComponentProps,
+  createContext,
+  type KeyboardEvent,
+  type ReactNode,
+  use,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
-import { Search, X } from 'lucide-react'
+import {
+  defaultRangeExtractor,
+  observeElementRect,
+  useVirtualizer,
+  type VirtualItem,
+} from '@tanstack/react-virtual'
+import { ImageIcon, Loader2, Pencil, X } from 'lucide-react'
 
+import { getUploadUrl } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from '@/components/ui/hover-card'
-import { Input } from '@/components/ui/input'
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
+import { EntityIcon } from '@/components/ui/entity-icon'
+import {
+  ImageUpload,
+  type ImageUploadProps,
+} from '@/components/ui/image-upload'
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
+import type { IconEntry, IconSetMeta } from '@/lib/icon-registry'
 import { getIcon, iconRegistry, useIconRegistryVersion } from '@/lib/icons'
-import type { IconComponent } from '@/lib/icons'
+import { cn } from '@/lib/utils'
 
-const MAX_RESULTS = 60
+const COLUMNS = 8
+const ROW = 48
+const HEADER = 32
+const VIEW = 288
 
-interface IconPickerProps {
+interface Group {
+  count: number
+  end: number
+  header: number
+  set: string
+}
+
+interface IconPickerActions {
+  change: (value: string) => void
+  /** Changes the value and closes the popover. */
+  choose: (value: string) => void
+  setError: (message: string) => void
+  setOpen: (open: boolean) => void
+  setUploading: (uploading: boolean) => void
+}
+
+interface IconPickerContextValue {
+  actions: IconPickerActions
+  meta: IconPickerMeta
+  state: IconPickerState
+}
+
+interface IconPickerMeta {
+  maxSizeKB: number
+}
+
+interface IconPickerProviderProps extends PickerProps {
+  /** The parent is saving the value. */
+  busy?: boolean
+  children: ReactNode
+}
+
+interface IconPickerState {
+  error: string
+  open: boolean
+  pending: boolean
+  value: string
+}
+
+interface Option {
+  icon: IconEntry
+  name: string
+  set: string
+}
+
+interface PickerProps {
+  maxSizeKB?: number
   onChange: (value: string) => void
   value?: string
 }
 
-export function IconPicker({ onChange, value }: IconPickerProps) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [iconSet, setIconSet] = useState('lucide')
-  const containerRef = useRef<HTMLDivElement>(null)
+type Row =
+  | { group: number; kind: 'header' }
+  | { group: number; kind: 'icons'; options: Option[]; start: number }
 
-  const version = useIconRegistryVersion()
-  // Metas are known up-front from loader registration; the set's actual
-  // icons arrive async once the chunk for `iconSet` has loaded.
-  const setMetas = useMemo(
-    () => iconRegistry.getSetMetas(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [version],
-  )
-  const currentSet = iconRegistry.getLoadedSet(iconSet)
-  const icons = useMemo(
-    () => currentSet?.icons ?? [],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [currentSet, version],
-  )
+const IconPickerContext = createContext<IconPickerContextValue | null>(null)
 
-  useEffect(() => {
-    if (open && !iconRegistry.isLoaded(iconSet)) {
-      void iconRegistry.loadSet(iconSet)
-    }
-  }, [open, iconSet])
-
-  const filtered = useMemo(() => {
-    if (!query.trim()) return icons.slice(0, MAX_RESULTS)
-    const q = query.toLowerCase()
-    const qNoSpace = q.replace(/\s+/g, '')
-    const qHyphen = q.replace(/\s+/g, '-')
-    return icons
-      .filter(
-        (i) =>
-          i.label.toLowerCase().includes(q) ||
-          i.label.toLowerCase().includes(qNoSpace) ||
-          i.value.includes(q) ||
-          i.value.includes(qHyphen),
-      )
-      .slice(0, MAX_RESULTS)
-  }, [query, icons])
-
-  const handleSelect = useCallback(
-    (iconValue: string) => {
-      onChange(iconValue)
-      setOpen(false)
-      setQuery('')
-    },
-    [onChange],
-  )
-
-  const handleClear = useCallback(() => {
-    onChange('')
-  }, [onChange])
-
-  // Close on outside click
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [open])
-
-  const SelectedIcon: IconComponent | null = value ? getIcon(value) : null
-
+/** A round preview tile that uploads an image; it never offers icons. */
+export function AvatarPicker({
+  busy,
+  fallback,
+  maxSizeKB = 256,
+  ...props
+}: PickerProps & { busy?: boolean; fallback?: ReactNode }) {
   return (
-    <div className="relative" ref={containerRef}>
-      {/* Current value display */}
-      {value ? (
-        <div className="border-input bg-background flex items-center gap-3 rounded-lg border p-2.5">
-          <button
-            className="text-primary flex flex-1 items-center gap-3 text-left text-sm"
-            onClick={() => setOpen(!open)}
-            type="button"
-          >
-            {SelectedIcon && <SelectedIcon className="size-5 shrink-0" />}
-            <code className="bg-secondary rounded px-1.5 py-0.5 text-xs">
-              {value}
-            </code>
-          </button>
-          <Button
-            aria-label="Remove icon"
-            className="text-tertiary hover:text-danger size-7 p-0"
-            onClick={handleClear}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            <X className="size-3.5" />
-          </Button>
-        </div>
-      ) : (
-        <button
-          className="border-input bg-background text-tertiary hover:border-secondary flex w-full items-center gap-2 rounded-lg border px-3 py-2 text-sm"
-          onClick={() => setOpen(!open)}
-          type="button"
-        >
-          <Search className="size-4" />
-          Pick an icon...
-        </button>
-      )}
+    <IconPickerProvider busy={busy} maxSizeKB={maxSizeKB} {...props}>
+      <IconPickerUpload asChild toValue={getUploadUrl}>
+        <IconPickerTile
+          action="Upload an avatar"
+          className="rounded-full"
+          fallback={fallback}
+          label="Avatar"
+        />
+      </IconPickerUpload>
+      <IconPickerCaption
+        empty="No avatar"
+        hint={`PNG, JPG or SVG, up to ${maxSizeKB} KB`}
+      />
+      <IconPickerRemove label="Remove avatar" />
+    </IconPickerProvider>
+  )
+}
 
-      {/* Dropdown */}
-      {open && (
-        <div className="border-border bg-card absolute z-50 mt-1 w-full rounded-lg border shadow-lg">
-          <div className="p-2">
-            <div className="mb-2 flex flex-wrap gap-1">
-              {setMetas.map((set) => (
-                <button
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    iconSet === set.id
-                      ? 'bg-info text-info'
-                      : 'text-tertiary hover:text-secondary'
-                  }`}
-                  key={set.id}
-                  onClick={() => {
-                    setIconSet(set.id)
-                  }}
-                  type="button"
-                >
-                  {set.label}
-                </button>
-              ))}
-            </div>
-            <div className="relative">
-              <Search className="text-tertiary absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-              <Input
-                autoFocus
-                className={`pl-9 ${''}`}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search icons..."
-                value={query}
-              />
-            </div>
-          </div>
-          <div className="max-h-64 overflow-y-auto px-2 pb-2">
-            {!currentSet ? (
-              <div className="text-tertiary py-6 text-center text-sm">
-                Loading icons…
-              </div>
-            ) : filtered.length === 0 ? (
-              <div className="text-tertiary py-6 text-center text-sm">
-                No icons found
-              </div>
-            ) : (
-              <div className="grid grid-cols-6 gap-1">
-                {filtered.map((icon) => {
-                  const Icon = getIcon(icon.value, null)
-                  if (!Icon) return null
-                  const isSelected = value === icon.value
-                  return (
-                    <HoverCard
-                      closeDelay={100}
-                      key={icon.value}
-                      openDelay={300}
-                    >
-                      <HoverCardTrigger asChild>
-                        <button
-                          className={`flex h-10 w-full items-center justify-center rounded-md transition-colors ${
-                            isSelected
-                              ? 'bg-info ring-info ring-1'
-                              : 'hover:bg-secondary'
-                          }`}
-                          onClick={() => handleSelect(icon.value)}
-                          type="button"
-                        >
-                          <Icon className="text-secondary size-5" />
-                        </button>
-                      </HoverCardTrigger>
-                      <HoverCardContent className="w-auto p-4" side="top">
-                        <div className="flex flex-col items-center gap-3">
-                          <Icon className="text-primary size-20" />
-                          <span className="text-muted-foreground max-w-45 text-center text-sm break-all">
-                            {icon.label}
-                          </span>
-                        </div>
-                      </HoverCardContent>
-                    </HoverCard>
-                  )
-                })}
-              </div>
-            )}
-            {filtered.length === MAX_RESULTS && (
-              <p className="text-tertiary mt-2 text-center text-xs">
-                Type to narrow results
-              </p>
-            )}
-          </div>
-        </div>
+/** A preview tile that opens the icon picker, with the name beside it. */
+export function IconPicker({
+  fallback,
+  ...props
+}: PickerProps & { fallback?: ReactNode }) {
+  return (
+    <IconPickerProvider {...props}>
+      <IconPickerPopover>
+        <IconPickerTile
+          action="Choose an icon"
+          fallback={fallback}
+          label="Icon"
+        />
+      </IconPickerPopover>
+      <IconPickerCaption empty="No icon" />
+      <IconPickerRemove />
+    </IconPickerProvider>
+  )
+}
+
+export function IconPickerCaption({
+  empty,
+  hint,
+}: {
+  empty: string
+  hint?: string
+}) {
+  const { state } = useIconPicker()
+  const selected = state.value ? describe(state.value) : null
+  return (
+    <div className="ml-3 flex min-w-0 flex-col">
+      <span
+        className={cn(
+          'truncate text-sm',
+          selected ? 'text-primary' : 'text-tertiary',
+        )}
+      >
+        {selected ? selected.name : empty}
+      </span>
+      {state.error && !state.open ? (
+        <span className="text-danger text-xs" role="alert">
+          {state.error}
+        </span>
+      ) : (
+        <span className="text-tertiary truncate text-xs">
+          {hint ??
+            (selected
+              ? selected.set
+              : 'Click the preview to choose an icon or upload an image')}
+        </span>
       )}
     </div>
   )
+}
+
+/** Wraps its trigger in a popover that browses every icon set. */
+export function IconPickerPopover({ children }: { children: ReactNode }) {
+  const { actions, state } = useIconPicker()
+  return (
+    <Popover onOpenChange={actions.setOpen} open={state.open}>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent align="start" className="w-[26rem] p-0">
+        <IconBrowser />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function IconPickerProvider({
+  busy = false,
+  children,
+  maxSizeKB = 500,
+  onChange,
+  value = '',
+}: IconPickerProviderProps) {
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [uploading, setUploading] = useState(false)
+
+  const context: IconPickerContextValue = {
+    actions: {
+      change: onChange,
+      choose: (next) => {
+        onChange(next)
+        setOpen(false)
+      },
+      setError,
+      setOpen: (next) => {
+        setOpen(next)
+        setError('')
+      },
+      setUploading,
+    },
+    meta: { maxSizeKB },
+    state: { error, open, pending: uploading || busy, value },
+  }
+
+  return (
+    <IconPickerContext value={context}>
+      <div className="flex min-w-0 flex-1 items-center gap-1">{children}</div>
+    </IconPickerContext>
+  )
+}
+
+export function IconPickerRemove({ label }: { label?: string }) {
+  const { actions, state } = useIconPicker()
+  if (!state.value) return null
+  return (
+    <Button
+      aria-label={
+        label ?? (isUpload(state.value) ? 'Remove image' : 'Remove icon')
+      }
+      disabled={state.pending}
+      onClick={() => actions.change('')}
+      size="icon"
+      type="button"
+      variant="ghost"
+    >
+      <X />
+    </Button>
+  )
+}
+
+export function IconPickerTile({
+  action,
+  className,
+  fallback,
+  label,
+  ...props
+}: ComponentProps<'button'> & {
+  /** What clicking an empty tile does, such as "Choose an icon". */
+  action: string
+  fallback?: ReactNode
+  /** What the tile holds, such as "Icon" or "Avatar". */
+  label: string
+}) {
+  const { state } = useIconPicker()
+  const selected = state.value ? describe(state.value) : null
+  return (
+    <button
+      aria-label={
+        selected
+          ? `${label} preview: ${selected.name}. Change ${label.toLowerCase()}`
+          : `${label} preview: none. ${action}`
+      }
+      className={cn(
+        'group border-border bg-secondary text-primary hover:border-ring focus-visible:ring-ring relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-wait',
+        className,
+      )}
+      type="button"
+      {...props}
+      disabled={state.pending || props.disabled}
+    >
+      {state.value ? (
+        <EntityIcon
+          className={
+            isUpload(state.value) ? 'size-full object-cover' : 'size-8'
+          }
+          icon={state.value}
+        />
+      ) : (
+        <span className="text-tertiary flex items-center justify-center text-sm font-medium [&_svg]:size-8">
+          {fallback ?? <ImageIcon />}
+        </span>
+      )}
+      {state.pending ? (
+        <span className="bg-background/70 absolute inset-0 flex items-center justify-center">
+          <Loader2 className="size-5 animate-spin" />
+        </span>
+      ) : (
+        <span className="bg-background/80 text-primary absolute inset-x-0 bottom-0 flex h-5 items-center justify-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+          <Pencil className="size-3" />
+        </span>
+      )}
+    </button>
+  )
+}
+
+/** An image upload that sets the picker's value to the stored image. */
+export function IconPickerUpload({
+  toValue = (id) => `/uploads/${id}`,
+  ...props
+}: Omit<
+  ImageUploadProps,
+  'maxSizeKB' | 'onError' | 'onPendingChange' | 'onUpload'
+> & {
+  /** Turns the stored upload's id into the value. */
+  toValue?: (id: string) => string
+}) {
+  const { actions, meta } = useIconPicker()
+  return (
+    <ImageUpload
+      maxSizeKB={meta.maxSizeKB}
+      onError={actions.setError}
+      onPendingChange={actions.setUploading}
+      onUpload={(id) => actions.choose(toValue(id))}
+      {...props}
+    />
+  )
+}
+
+export function useIconPicker(): IconPickerContextValue {
+  const context = use(IconPickerContext)
+  if (!context) {
+    throw new Error('IconPicker parts must be inside IconPickerProvider')
+  }
+  return context
+}
+
+function describe(value: string): { name: string; set: string } {
+  if (isUpload(value)) return { name: 'Uploaded image', set: '' }
+  for (const meta of iconRegistry.getSetMetas()) {
+    const entry = iconRegistry
+      .getLoadedSet(meta.id)
+      ?.icons.find((i) => i.value === value)
+    if (entry) return { name: readable(entry.label), set: meta.label }
+  }
+  return { name: readable(value), set: '' }
+}
+
+function IconBrowser() {
+  const {
+    actions,
+    state: { error, value },
+  } = useIconPicker()
+  const [query, setQuery] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const [scrollRequest, setScrollRequest] = useState(0)
+  const scroller = useRef<HTMLDivElement>(null)
+  const centered = useRef(false)
+
+  const version = useIconRegistryVersion()
+  const metas = useMemo(
+    () => ordered(iconRegistry.getSetMetas()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [version],
+  )
+  const sets = useMemo(
+    () =>
+      metas.flatMap((meta) => {
+        const options = (
+          iconRegistry.getLoadedSet(meta.id)?.icons ?? []
+        ).flatMap((icon) =>
+          iconRegistry.resolve(icon.value)
+            ? [{ icon, name: readable(icon.label), set: meta.label }]
+            : [],
+        )
+        return options.length ? [{ options, set: meta.label }] : []
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [metas, version],
+  )
+  const loading = metas.some((meta) => !iconRegistry.isLoaded(meta.id))
+
+  useEffect(() => {
+    for (const meta of metas) {
+      if (!iconRegistry.isLoaded(meta.id)) {
+        iconRegistry.loadSet(meta.id).catch(() => undefined)
+      }
+    }
+  }, [metas])
+
+  const { groups, indexOf, matches, rowOf, rows, starts } = useMemo(
+    () => layout(sets, query.trim().toLowerCase()),
+    [sets, query],
+  )
+
+  const cursorRow = rowOf[cursor] ?? -1
+  const getItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index]
+      return row.kind === 'header' ? `set:${row.group}` : row.start
+    },
+    [rows],
+  )
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    estimateSize: (index) => (rows[index].kind === 'header' ? HEADER : ROW),
+    getItemKey,
+    getScrollElement: () => scroller.current,
+    initialRect: { height: VIEW, width: 0 },
+    observeElementRect: (instance, cb) =>
+      observeElementRect(instance, (rect) =>
+        cb(rect.height ? rect : { ...rect, height: VIEW }),
+      ),
+    overscan: 4,
+    rangeExtractor: (range) => {
+      const shown = new Set(defaultRangeExtractor(range))
+      if (cursorRow >= 0 && cursorRow < range.count) shown.add(cursorRow)
+      return [...shown].sort((a, b) => a - b)
+    },
+    scrollPaddingStart: HEADER,
+  })
+
+  useEffect(() => {
+    if (centered.current || !value) return
+    const at = indexOf.get(value)
+    if (at === undefined) return
+    centered.current = true
+    setCursor(at)
+    virtualizer.scrollToIndex(rowOf[at], { align: 'center' })
+  }, [indexOf, rowOf, value, virtualizer])
+
+  useEffect(() => {
+    if (scrollRequest && rowOf[cursor] !== undefined) {
+      virtualizer.scrollToIndex(rowOf[cursor], { align: 'auto' })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollRequest])
+
+  const moveTo = (index: number) => {
+    setCursor(Math.min(Math.max(index, 0), matches.length - 1))
+    setScrollRequest((n) => n + 1)
+  }
+
+  const moveRows = (delta: number) => {
+    const from = rowOf[cursor]
+    const row = rows[from]
+    if (row?.kind !== 'icons') return
+    const step = Math.sign(delta)
+    let target = row
+    let left = Math.abs(delta)
+    for (
+      let i = from + step;
+      left > 0 && i >= 0 && i < rows.length;
+      i += step
+    ) {
+      const next = rows[i]
+      if (next.kind === 'icons') {
+        target = next
+        left--
+      }
+    }
+    moveTo(
+      target.start + Math.min(cursor - row.start, target.options.length - 1),
+    )
+  }
+
+  const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!matches.length) return
+    if (e.key === 'Home') moveTo(0)
+    else if (e.key === 'End') moveTo(matches.length - 1)
+    else if (e.key === 'ArrowLeft') moveTo(cursor - 1)
+    else if (e.key === 'ArrowRight') moveTo(cursor + 1)
+    else if (e.key === 'ArrowDown') moveRows(1)
+    else if (e.key === 'ArrowUp') moveRows(-1)
+    else if (e.key === 'PageDown') moveRows(5)
+    else if (e.key === 'PageUp') moveRows(-5)
+    else return
+    e.preventDefault()
+  }
+
+  const current = matches[cursor]
+
+  const shownGroups = new Map<number, VirtualItem[]>()
+  for (const item of virtualizer.getVirtualItems()) {
+    const row = rows[item.index]
+    const list = shownGroups.get(row.group) ?? []
+    if (row.kind === 'icons') list.push(item)
+    shownGroups.set(row.group, list)
+  }
+
+  return (
+    <Command
+      label="Search icons"
+      onKeyDown={onGridKey}
+      onValueChange={(next) => {
+        const at = indexOf.get(next)
+        if (at !== undefined) setCursor(at)
+      }}
+      shouldFilter={false}
+      value={current?.icon.value ?? ''}
+    >
+      <div className="flex h-11 items-center gap-1 border-b pr-1.5 [&_[cmdk-input-wrapper]]:min-w-0 [&_[cmdk-input-wrapper]]:flex-1 [&_[cmdk-input-wrapper]]:border-0 [&_[cmdk-input]]:h-11">
+        <CommandInput
+          onValueChange={(next) => {
+            setQuery(next)
+            setCursor(0)
+            virtualizer.scrollToOffset(0)
+          }}
+          placeholder="Search every icon set"
+          value={query}
+        />
+        <span aria-hidden className="bg-border h-5 w-px shrink-0" />
+        <IconPickerUpload
+          className="text-secondary hover:text-primary"
+          size="sm"
+          variant="ghost"
+        />
+      </div>
+      {error && (
+        <p className="text-danger px-3 pt-2 text-xs" role="alert">
+          {error}
+        </p>
+      )}
+      <CommandList
+        aria-label="Icons"
+        className="h-72 max-h-none overscroll-contain px-2 pb-2"
+        ref={scroller}
+      >
+        <CommandEmpty>
+          {loading ? 'Loading icons…' : `No icons match “${query.trim()}”.`}
+        </CommandEmpty>
+        <div
+          className="relative"
+          style={{ height: virtualizer.getTotalSize() }}
+        >
+          {[...shownGroups].map(([index, items]) => {
+            const group = groups[index]
+            const top = starts[group.header]
+            return (
+              <CommandGroup
+                className="[&_[cmdk-group-heading]]:bg-popover absolute inset-x-0 overflow-visible p-0 [&_[cmdk-group-heading]]:sticky [&_[cmdk-group-heading]]:top-0 [&_[cmdk-group-heading]]:z-10 [&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:h-8 [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:justify-between [&_[cmdk-group-heading]]:px-1 [&_[cmdk-group-heading]]:py-0"
+                heading={
+                  <>
+                    <span>{group.set}</span>
+                    <span className="font-mono font-normal tabular-nums">
+                      {group.count.toLocaleString()}
+                    </span>
+                  </>
+                }
+                key={group.set}
+                style={{ height: starts[group.end] + ROW - top, top }}
+              >
+                {items.map((item) => {
+                  const row = rows[item.index]
+                  if (row.kind !== 'icons') return null
+                  return (
+                    <div
+                      className="absolute inset-x-0 grid grid-cols-8 gap-1"
+                      key={item.key}
+                      style={{ height: ROW, top: item.start - top }}
+                    >
+                      {row.options.map((option, column) => {
+                        const Icon = getIcon(option.icon.value, null)
+                        const label = `${option.name} (${option.set})`
+                        return (
+                          <CommandItem
+                            aria-label={label}
+                            className={cn(
+                              'text-secondary h-11 justify-center rounded-md p-0 [&_svg]:size-5',
+                              value === option.icon.value &&
+                                'bg-amber-bg text-amber-text ring-action ring-1',
+                            )}
+                            data-icon-index={row.start + column}
+                            key={option.icon.value}
+                            onSelect={() => actions.choose(option.icon.value)}
+                            title={label}
+                            value={option.icon.value}
+                          >
+                            {Icon && <Icon />}
+                          </CommandItem>
+                        )
+                      })}
+                    </div>
+                  )
+                })}
+              </CommandGroup>
+            )
+          })}
+        </div>
+      </CommandList>
+      <div className="text-tertiary flex h-9 items-center gap-3 border-t px-3 text-xs">
+        <span className="text-primary min-w-0 flex-1 truncate font-medium">
+          {current?.name}
+        </span>
+        <span className="shrink-0 font-mono tabular-nums">
+          {matches.length.toLocaleString()} icons
+          {loading && sets.length > 0 ? ', loading more' : ''}
+        </span>
+      </div>
+    </Command>
+  )
+}
+
+function isUpload(value: string): boolean {
+  return /^(\/|https?:)/.test(value)
+}
+
+/**
+ * The rows of the grid: a heading per icon set, then its matching icons
+ * eight to a row, best match first. `rowOf` maps each icon to its row and
+ * `starts` gives each row's offset from the top.
+ */
+function layout(sets: { options: Option[]; set: string }[], q: string) {
+  const rows: Row[] = []
+  const groups: Group[] = []
+  const matches: Option[] = []
+  const rowOf: number[] = []
+  const starts: number[] = []
+  let offset = 0
+  const push = (row: Row, size: number) => {
+    starts.push(offset)
+    offset += size
+    rows.push(row)
+  }
+  for (const set of sets) {
+    const found = q
+      ? set.options
+          .map((option) => ({ option, rank: rank(option, q) }))
+          .filter((m) => m.rank < 4)
+          .sort((a, b) => a.rank - b.rank)
+          .map((m) => m.option)
+      : set.options
+    if (!found.length) continue
+    const group = groups.length
+    const header = rows.length
+    push({ group, kind: 'header' }, HEADER)
+    for (let i = 0; i < found.length; i += COLUMNS) {
+      const options = found.slice(i, i + COLUMNS)
+      for (let n = 0; n < options.length; n++) rowOf.push(rows.length)
+      push({ group, kind: 'icons', options, start: matches.length }, ROW)
+      matches.push(...options)
+    }
+    groups.push({
+      count: found.length,
+      end: rows.length - 1,
+      header,
+      set: set.set,
+    })
+  }
+  const indexOf = new Map(matches.map((m, i) => [m.icon.value, i]))
+  return { groups, indexOf, matches, rowOf, rows, starts }
+}
+
+function ordered(metas: IconSetMeta[]): IconSetMeta[] {
+  return [...metas].sort(
+    (a, b) => Number(b.id === 'lucide') - Number(a.id === 'lucide'),
+  )
+}
+
+/**
+ * How well an icon matches a search: 0 for the whole name, 1 for the
+ * start of the name, 2 for the start of a word, 3 for anywhere, and 4
+ * for no match.
+ */
+function rank(option: Option, q: string): number {
+  const name = option.name.toLowerCase()
+  if (name === q) return 0
+  const words = [...name.split(' '), ...(option.icon.keywords ?? [])].map((w) =>
+    w.toLowerCase(),
+  )
+  if (name.startsWith(q) || words.includes(q)) return 1
+  if (words.some((w) => w.startsWith(q))) return 2
+  if (name.includes(q) || option.icon.value.includes(q.replace(/\s+/g, '-')))
+    return 3
+  return 4
+}
+
+/** `BotMessageSquare` and `bot-message-square` read "Bot message square". */
+function readable(label: string): string {
+  const words = label
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return words.charAt(0).toUpperCase() + words.slice(1)
 }
