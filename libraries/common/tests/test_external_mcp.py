@@ -590,8 +590,8 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             result = await manager._open_session(server)
-            self.assertIsInstance(result, _FakeClientSession)
-            result.initialize.assert_awaited_once()  # type: ignore
+            assert isinstance(result, _FakeClientSession)
+            result.initialize.assert_awaited_once()
             self.assertIn(server.slug, manager._sessions)
             await manager.aclose()
         transport.__aexit__.assert_awaited_once()
@@ -599,12 +599,14 @@ class OpenSessionTestCase(unittest.IsolatedAsyncioTestCase):
         passed_url = mock_client_ctx.call_args.args[0]
         self.assertIsInstance(passed_url, str)
         self.assertEqual(passed_url, str(server.url))
-        return typing.cast('_FakeClientSession', result)
+        return result
 
     async def test_session_sends_the_client_info(self) -> None:
-        self.addCleanup(setattr, external_mcp, '_client_info', None)
-        external_mcp.set_client_info('imbi-assistant', '1.2.3')
-        with mock.patch('imbi.common.external_mcp.httpx2.AsyncClient'):
+        with (
+            mock.patch.object(external_mcp, '_client_info', None),
+            mock.patch('imbi.common.external_mcp.httpx2.AsyncClient'),
+        ):
+            external_mcp.set_client_info('imbi-assistant', '1.2.3')
             session = await self._run(_make_server())
         self.assertEqual(
             session.client_info,
