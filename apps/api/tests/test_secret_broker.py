@@ -1602,6 +1602,29 @@ class LeaseTestCase(secret_support.SecretCase):
         self.assertEqual(row['revocation_state'], 'succeeded')
         self.assertEqual(self.fake.leases, set())
 
+    async def test_release_paths_skip_a_lease_finish_revokes(self) -> None:
+        # The close hook and the sweep run between the commit of _finish
+        # and its revocation: only _finish revokes the lease.
+        revoke = self.broker._revoke
+        task = {'id': self.task_id}
+
+        async def racing(row: typing.Any, actor: str = 'system') -> bool:
+            if row['state'] == 'active':
+                await self.broker.release_task_resolutions(task)
+                await self.broker.sweep()
+            return await revoke(row, actor)
+
+        with mock.patch.object(self.broker, '_revoke', racing):
+            resolution_id = await self._rejected_during_provider_call(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+            )
+        self.assertEqual(len(self.fake.revoked), 1)
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['revocation_state']), ('released', 'succeeded')
+        )
+
     async def test_task_closed_during_a_provider_call(self) -> None:
         # As if the close hook failed: the resolution is still active.
         await self._change_during_provider_call(

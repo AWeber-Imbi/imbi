@@ -451,6 +451,19 @@ _REASSIGNED = (
     ' COALESCE(t.period_started_at, %(no_period)s))'
 )
 
+#: A revocation attempt this recent is still running (or the sweep
+#: retries it later): the sweep retry claim and the release paths skip
+#: the row, so only one revocation runs.
+_ATTEMPT_WINDOW = "INTERVAL '60 seconds'"
+
+#: Return column of a release ``UPDATE`` on ``r``: revoke the lease
+#: now. It is false for a lease that :meth:`Broker._finish` revokes.
+_REVOKE_NOW = (
+    "r.revocation_state = 'pending' AND (r.revocation_attempted_at IS NULL"
+    ' OR r.revocation_attempted_at < NOW() - ' + _ATTEMPT_WINDOW + ')'
+    ' AS revoke_now'
+)
+
 
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
     """A binding's target list limits every mode but file_descriptor."""
@@ -1340,7 +1353,8 @@ class Broker:
                 if lease_id is not None:
                     # A rejected lease is kept too, so the sweep can
                     # retry its revocation. The attempt time keeps the
-                    # sweep off the row while the revocation below runs.
+                    # sweep retry and the release paths off the row
+                    # while the revocation below runs.
                     saved = await _fetch_one(
                         conn,
                         'UPDATE secrets.resolutions SET lease_id = %s,'
@@ -1629,13 +1643,14 @@ class Broker:
                 ' WHERE t.id = r.task_id AND r.task_id = %(task)s'
                 ' AND '
                 + _REASSIGNED
-                + " AND r.state IN ('pending', 'active') RETURNING r.*",
+                + " AND r.state IN ('pending', 'active') RETURNING r.*, "
+                + _REVOKE_NOW,
                 {'task': task['id'], 'no_period': _NO_PERIOD},
             )
             task_events = await _release_events(conn, released)
         await _publish(task_events)
         for row in released:
-            if row['revocation_state'] == 'pending':
+            if row['revoke_now']:
                 await self._revoke(row)
 
     async def sweep(self) -> int:
@@ -1672,7 +1687,8 @@ class Broker:
                 ' WHERE t.id = r.task_id'
                 ' AND '
                 + _REASSIGNED
-                + " AND r.state IN ('pending', 'active') RETURNING r.*",
+                + " AND r.state IN ('pending', 'active') RETURNING r.*, "
+                + _REVOKE_NOW,
                 {'no_period': _NO_PERIOD},
             )
             # Claim the retries: SKIP LOCKED keeps two replicas off one
@@ -1681,14 +1697,14 @@ class Broker:
             # sweep expired or released are recent, so they are not here.
             retry = await _fetch(
                 conn,
-                'UPDATE secrets.resolutions'
+                'UPDATE secrets.resolutions'  # noqa: S608
                 ' SET revocation_attempted_at = NOW()'
                 ' WHERE id IN (SELECT id FROM secrets.resolutions'
                 " WHERE revocation_state IN ('pending', 'failed')"
                 " AND state IN ('released', 'expired', 'failed')"
                 ' AND COALESCE(revocation_attempted_at, released_at,'
-                " expires_at) < NOW() - INTERVAL '60 seconds'"
-                ' ORDER BY created_at LIMIT 100'
+                ' expires_at) < NOW() - ' + _ATTEMPT_WINDOW + ' ORDER BY'
+                ' created_at LIMIT 100'
                 ' FOR UPDATE SKIP LOCKED) RETURNING *',
                 (),
             )
@@ -1698,8 +1714,11 @@ class Broker:
                 )
             task_events = await _release_events(conn, closed)
         await _publish(task_events)
-        for row in expired + closed:
+        for row in expired:
             if row['revocation_state'] == 'pending':
+                await self._revoke(row)
+        for row in closed:
+            if row['revoke_now']:
                 await self._revoke(row)
         for row in retry:
             await self._revoke(row)
