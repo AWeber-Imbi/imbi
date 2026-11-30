@@ -74,6 +74,40 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.68.0
+
+1. **Before you deploy**, make sure that **Link Documents to an
+   Organization** (`document-org-backfill`) ran after the 2.67.0
+   upgrade (step 9 of 2.67.0). This release finds the organization of
+   a document only by its `BELONGS_TO` edge, so a document without the
+   edge is hidden. If you upgrade from a release before 2.67.0, run
+   the operation right after you deploy; until it runs, documents made
+   before 2.67.0 are hidden.
+2. **Before you deploy**, run `imbi-api setup-clickhouse`. It adds the
+   `org_id` column to the `document_read_events` and
+   `document_read_sessions` tables.
+3. After you deploy imbi-api, run **Backfill Organization IDs to
+   Document Analytics** (`document-clickhouse-org-backfill`). It fills
+   in `org_id` on the document read rows from before the upgrade, so
+   that an organization rename does not hide them. Read events queued
+   before the upgrade can arrive after this run. Before the first
+   organization rename, make sure that the consumers of the
+   `document_read_events` and `document_read_sessions` topics have no
+   lag, then run the operation again.
+4. After you deploy imbi-api, run **Link Prompts to their
+   Organization** (`prompt-org-backfill`) again. An agent prompt with
+   no slug prefix that agents of more than one organization use now
+   gets one copy for each of those organizations, and their agents use
+   the copy. It logs each original that no agent uses after the copy;
+   an installation administrator deletes those. Until it runs, such a
+   prompt is a default prompt: only an installation administrator can
+   change it.
+5. The `/prompts` routes now serve only the default prompts. An API
+   client that reads or writes an agent or workflow prompt through
+   `/prompts` gets 404; change it to use
+   `/organizations/{org_slug}/prompts`. The org routes cannot change
+   the metadata of an organization's prompt (`PATCH`) yet.
+
 ## 2.67.0
 
 1. **Before you deploy**, scale imbi-api to zero and wait until no pod
@@ -159,13 +193,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 5. After you deploy imbi-api, run **Link Prompts to their
    Organization** (`prompt-org-backfill`) one time. It links each agent
    and workflow prompt to its organization (ADR 0035). Until it runs,
-   those prompts act as default prompts: agents and workflows keep
-   working, but the agent and workflow editors cannot save a prompt
-   change. An agent prompt with no slug prefix that agents of more than
-   one organization use gets one copy for each of those organizations,
-   and their agents use the copy. It logs each prompt that it cannot
-   place, and each original that no agent uses after the copy; an
-   installation administrator moves or deletes those.
+   those prompts act as default prompts and keep working. It logs each
+   prompt that it cannot place; an installation administrator moves
+   or deletes those.
 6. Each user approves their MCP clients one more time, and picks the
    organization on the consent page. An MCP token now works in that one
    organization only. A token issued before the upgrade is not limited
@@ -176,11 +206,6 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    skills) for their organization only, through
    `/organizations/{org_slug}/prompts`. An installation administrator
    still owns the default prompts.
-   The `/prompts` routes now serve only the default prompts. An API
-   client that reads or writes an agent or workflow prompt through
-   `/prompts` gets 404; change it to use
-   `/organizations/{org_slug}/prompts`. The org routes cannot change
-   the metadata of an organization's prompt (`PATCH`) yet.
 8. **Before you upgrade**, make sure that PostgreSQL is version 15 or
    later. The new unique index on prompts uses `NULLS NOT DISTINCT`. On
    PostgreSQL 14 or older, schema initialization fails when imbi-api
