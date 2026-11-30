@@ -156,6 +156,17 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    environment routes, the caller's permissions are those of their role
    in that organization only. Give an integration or a script that
    uses these routes a membership in the organization.
+5. After you deploy imbi-api, run **Link Prompts to their
+   Organization** (`prompt-org-backfill`) one time. It links each agent
+   and workflow prompt to its organization (ADR 0035). Until it runs,
+   those prompts act as default prompts and keep working. It logs each
+   prompt that it cannot place; an installation administrator moves
+   or deletes those.
+6. Organization admins can now override a default prompt (the
+   assistant and slackbot system prompts, the helper prompts, and the
+   skills) for their organization only, through
+   `/organizations/{org_slug}/prompts`. An installation administrator
+   still owns the default prompts.
 
 ## 2.66.0
 

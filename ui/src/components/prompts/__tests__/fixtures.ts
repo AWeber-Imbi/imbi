@@ -17,6 +17,7 @@ export const prompt = (overrides: Partial<Prompt> = {}): Prompt => ({
   name: 'Mender core',
   namespace: 'mender',
   ref: 'mender/core',
+  scope: 'default',
   slug: 'core',
   type: 'core_system',
   updated_at: '2026-10-01T12:00:00Z',

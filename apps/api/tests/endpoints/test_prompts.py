@@ -149,7 +149,9 @@ class PromptTestBase(provider_tests.AIProviderTestBase):
         self.addCleanup(member.stop)
 
     def route(self, *rules: tuple[str, typing.Any]) -> Router:
-        router = Router(*rules)
+        # Every organization a test names exists, unless a rule says
+        # otherwise first.
+        router = Router(*rules, (prompts._ORG_ID_QUERY, [{'id': 'org-1'}]))
         self.mock_db.execute.side_effect = router
         return router
 
@@ -1404,3 +1406,151 @@ class ArchiveTestCase(PromptTestBase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['version']['n'], 2)
+
+
+ORG_BASE = f'/organizations/{ORG}/prompts'
+
+
+def org_row(pid: str, org_id: str | None, latest: int = 1, **kw: typing.Any):
+    return {
+        'p': prompt_props(
+            id=pid,
+            namespace='imbi-assistant',
+            slug='system',
+            org_id=org_id,
+            **kw,
+        ),
+        'latest': latest,
+    }
+
+
+class OrgPromptRoutesTestCase(PromptTestBase):
+    """ADR 0035: /organizations/{org_slug}/prompts."""
+
+    URL = ORG_BASE + '/imbi-assistant/system'
+
+    def test_list_shows_the_override_in_place_of_the_default(self) -> None:
+        self.route(
+            (
+                LIST_PROMPTS,
+                [
+                    org_row('default', None, latest=4),
+                    org_row('mine', 'org-1', based_on_version=2),
+                    org_row('theirs', 'org-2', based_on_version=1),
+                    {'p': prompt_props(id='skill', slug='z'), 'latest': 1},
+                    {
+                        'p': prompt_props(
+                            id='beta-agent', namespace='agents', slug='beta.x'
+                        ),
+                        'latest': 1,
+                    },
+                ],
+            )
+        )
+        response = self.client.get(ORG_BASE + '/')
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = {r['id']: r for r in response.json()}
+        self.assertEqual(set(rows), {'mine', 'skill'})
+        self.assertEqual(rows['mine']['scope'], 'override')
+        self.assertEqual(rows['mine']['based_on_version'], 2)
+        self.assertEqual(rows['mine']['default_version'], 4)
+        self.assertEqual(rows['skill']['scope'], 'default')
+
+    def test_read_uses_the_override(self) -> None:
+        self.route(
+            (
+                GET_PROMPT,
+                [org_row('default', None), org_row('mine', 'org-1')],
+            )
+        )
+        response = self.client.get(self.URL)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['id'], 'mine')
+
+    def test_write_never_changes_the_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('default', None)]))
+        response = self.client.put(
+            self.URL + '/labels/stable', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertIn('create an override first', response.text)
+
+    def test_write_on_the_override_uses_the_org_role(self) -> None:
+        # prompt:update in this organization is enough for the
+        # override; for the default prompt it is not (P1).
+        self.as_principal('prompt:read', 'prompt:update')
+        self.route(
+            (GET_PROMPT, [org_row('mine', 'org-1')]),
+            (MODEL, MODEL_ROW),
+            (CREATE_VERSION, [{'v': version_props(2)}]),
+            (GET_VERSION, version_row(1, system='old')),
+        )
+        response = self.client.post(
+            self.URL + '/versions',
+            json={'system': 'new', 'model': 'default-chat'},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
+    def test_org_role_is_needed(self) -> None:
+        self.as_principal('prompt:update')
+        with mock.patch.object(
+            prompts.organizations,
+            'org_permissions',
+            mock.AsyncMock(return_value=set()),
+        ):
+            response = self.client.post(
+                self.URL + '/versions',
+                json={'system': 'new', 'model': 'default-chat'},
+            )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    def test_create_override_copies_the_default_version(self) -> None:
+        router = self.route(
+            (GET_PROMPT, [org_row('default', None, latest=3)]),
+            (GET_VERSION, version_row(1, system='Be brief.')),
+            (MODEL, MODEL_ROW),
+            (CREATE_PROMPT, [{'p': prompt_props()}]),
+        )
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        data = response.json()
+        self.assertEqual(data['scope'], 'override')
+        self.assertEqual(data['based_on_version'], 1)
+        query, params = router.calls[-1]
+        self.assertIn('CREATE (p)-[:BELONGS_TO]->(o)', query)
+        self.assertEqual(params['org_slug'], ORG)
+        self.assertEqual(params['org_id'], 'org-1')
+        self.assertEqual(params['v_system'], 'Be brief.')
+
+    def test_override_needs_a_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('theirs', 'org-2')]))
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 404, response.text)
+        response = self.client.post(ORG_BASE + '/agents/x/override', json={})
+        self.assertEqual(response.status_code, 422, response.text)
+
+    def test_second_override_is_409(self) -> None:
+        self.route(
+            (
+                GET_PROMPT,
+                [org_row('default', None), org_row('mine', 'org-1')],
+            ),
+            (GET_VERSION, version_row(1)),
+            (MODEL, MODEL_ROW),
+        )
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 409, response.text)
+
+    def test_delete_reverts_to_the_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('mine', 'org-1')]))
+        response = self.client.delete(self.URL)
+        self.assertEqual(response.status_code, 204, response.text)
+        _versions, prompt = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(prompt.params['id'], 'mine')
+
+    def test_openapi_declares_org_slug(self) -> None:
+        schema = self.client.get('/openapi.json').json()
+        operation = schema['paths'][
+            '/organizations/{org_slug}/prompts/{namespace}/{slug}/override'
+        ]['post']
+        self.assertIn('org_slug', [p['name'] for p in operation['parameters']])

@@ -3035,6 +3035,225 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/prompts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Org Prompts
+         * @description List the prompts that the organization uses: its own prompts,
+         *     and each default prompt that it does not override. An override
+         *     has the newest version of its default prompt in
+         *     ``default_version``.
+         *
+         *     Parameters:
+         *         namespace: Only list prompts in this namespace.
+         */
+        get: operations["list_org_prompts_api_organizations__org_slug__prompts__get"];
+        put?: never;
+        /**
+         * Create Org Prompt
+         * @description Create a prompt of the organization with its first version. To
+         *     copy a default prompt, use the ``override`` route.
+         *
+         *     Raises:
+         *         403: No ``prompt:create`` in the organization.
+         *         409: The organization has a prompt with that name.
+         *         422: As :func:`create_prompt`.
+         */
+        post: operations["create_org_prompt_api_organizations__org_slug__prompts__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Override
+         * @description Copy a version of a default prompt into version 1 of the
+         *     organization's override of it. From then on, the organization uses
+         *     the override. Delete the override to use the default again.
+         *
+         *     Raises:
+         *         403: No ``prompt:create`` in the organization.
+         *         404: No such default prompt or version.
+         *         409: The organization has a prompt with that name.
+         *         422: An agent or workflow prompt, which has no default.
+         */
+        post: operations["create_override_api_organizations__org_slug__prompts__namespace___slug__override_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Org Get Prompt
+         * @description Get one prompt with its labels.
+         */
+        get: operations["org_get_prompt_api_organizations__org_slug__prompts__namespace___slug__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Org Delete Prompt
+         * @description Delete a prompt and every version of it.
+         *
+         *     Raises:
+         *         404: No such prompt.
+         *         409: The prompt is a workflows prompt, or it changed name after
+         *             the read.
+         */
+        delete: operations["org_delete_prompt_api_organizations__org_slug__prompts__namespace___slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Org List Prompt Versions
+         * @description List every version of a prompt, newest first.
+         */
+        get: operations["org_list_prompt_versions_api_organizations__org_slug__prompts__namespace___slug__versions_get"];
+        put?: never;
+        /**
+         * Org Create Prompt Version
+         * @description Save a new version. Versions are never changed after this.
+         *
+         *     Needs ``prompt:update``. For a ``workflows/<org>.*`` prompt,
+         *     ``workflow:write`` in ``<org>`` is also enough.
+         *
+         *     When the content is the same as the newest version, nothing is
+         *     written and the newest version is returned with status 200.
+         *
+         *     A new version of an archived workflows prompt un-archives it: a
+         *     workflow step with the same key is back.
+         *
+         *     Raises:
+         *         403: No permission.
+         *         404: No such prompt.
+         *         409: The prompt is archived and not a workflows prompt, or
+         *             another version was saved at the same time.
+         *         422: A template does not parse, the model is not in the
+         *             catalog, or a workflows prompt has tools.
+         */
+        post: operations["org_create_prompt_version_api_organizations__org_slug__prompts__namespace___slug__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/versions/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Org Get Prompt Version
+         * @description Get one version of a prompt.
+         */
+        get: operations["org_get_prompt_version_api_organizations__org_slug__prompts__namespace___slug__versions__n__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/labels/{label}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Org Set Prompt Label
+         * @description Point a label at a version, creating the label if needed.
+         *
+         *     This changes what every consumer of ``namespace/slug@label`` gets,
+         *     so it needs :func:`can_promote`.
+         *
+         *     Raises:
+         *         403: The caller cannot promote this prompt.
+         *         404: No such prompt or version.
+         *         409: The prompt is archived, or it changed while this request
+         *             ran.
+         *         422: The label is made only of digits.
+         */
+        put: operations["org_set_prompt_label_api_organizations__org_slug__prompts__namespace___slug__labels__label__put"];
+        post?: never;
+        /**
+         * Org Delete Prompt Label
+         * @description Remove a label. The default label cannot be removed.
+         *
+         *     Raises:
+         *         404: No such prompt or label.
+         *         409: The label is the default label, the prompt is archived,
+         *             or the prompt changed while this request ran.
+         */
+        delete: operations["org_delete_prompt_label_api_organizations__org_slug__prompts__namespace___slug__labels__label__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/prompts/{namespace}/{slug}/default-label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Org Set Prompt Default Label
+         * @description Set the label used when a reference names no usable label.
+         *
+         *     Raises:
+         *         404: No such prompt.
+         *         409: The prompt is archived, or it changed while this request
+         *             ran.
+         *         422: The prompt has no such label.
+         */
+        put: operations["org_set_prompt_default_label_api_organizations__org_slug__prompts__namespace___slug__default_label_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/environments/": {
         parameters: {
             query?: never;
@@ -19086,6 +19305,15 @@ export interface components {
             fields?: components["schemas"]["ObjectField"][] | null;
         };
         /**
+         * OverrideCreate
+         * @description Request body for an organization's override of a default
+         *     prompt.
+         */
+        OverrideCreate: {
+            /** Version */
+            version?: number | null;
+        };
+        /**
          * PRActivityResponse
          * @description PR activity for the org, one row per GitHub author.
          */
@@ -20633,6 +20861,16 @@ export interface components {
             updated_at?: string | null;
             /** Archived At */
             archived_at?: string | null;
+            /**
+             * Scope
+             * @default default
+             * @enum {string}
+             */
+            scope: "default" | "override" | "org";
+            /** Based On Version */
+            based_on_version?: number | null;
+            /** Default Version */
+            default_version?: number | null;
         };
         /**
          * PromptVariable
@@ -30332,6 +30570,388 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_org_prompts_api_organizations__org_slug__prompts__get: {
+        parameters: {
+            query?: {
+                namespace?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_org_prompt_api_organizations__org_slug__prompts__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_override_api_organizations__org_slug__prompts__namespace___slug__override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverrideCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_get_prompt_api_organizations__org_slug__prompts__namespace___slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_delete_prompt_api_organizations__org_slug__prompts__namespace___slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_list_prompt_versions_api_organizations__org_slug__prompts__namespace___slug__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_create_prompt_version_api_organizations__org_slug__prompts__namespace___slug__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptVersionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_get_prompt_version_api_organizations__org_slug__prompts__namespace___slug__versions__n__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                n: number;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_set_prompt_label_api_organizations__org_slug__prompts__namespace___slug__labels__label__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                label: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_delete_prompt_label_api_organizations__org_slug__prompts__namespace___slug__labels__label__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                label: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    org_set_prompt_default_label_api_organizations__org_slug__prompts__namespace___slug__default_label_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                namespace: string;
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefaultLabelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptResponse"];
                 };
             };
             /** @description Validation Error */

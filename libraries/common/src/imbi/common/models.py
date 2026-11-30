@@ -1195,6 +1195,9 @@ class Prompt(Node):
     #: stored before prompts had an organization and not linked yet
     #: (``prompt-org-backfill``).
     org_id: str | None = None
+    #: For an override of a default prompt: the version of the default
+    #: prompt that version 1 was copied from.
+    based_on_version: int | None = None
     kind: PromptKind = 'generative'
     #: Organizing facet only (``core_system``, ``edge_case``).
     type: str | None = None
