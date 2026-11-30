@@ -358,10 +358,7 @@ export function PersonPicker({
   ariaLabel: string
   className?: string
   disabled?: boolean
-  /**
-   * The people of the org could not load. The picker then accepts a
-   * typed email address, because a user can lack `organization:read`.
-   */
+  /** The people of the org could not load. */
   loadError?: boolean
   /** The people of the org are loading. */
   loading?: boolean
@@ -371,13 +368,7 @@ export function PersonPicker({
   value: string
 }) {
   const [open, setOpen] = useState(false)
-  const [search, setSearch] = useState('')
   const picked = people.find((p) => p.email === value)
-  const typed = search.trim()
-  const pick = (email: string) => {
-    onChange(email)
-    setOpen(false)
-  }
   return (
     <Popover modal onOpenChange={setOpen} open={open}>
       <PopoverTrigger asChild>
@@ -425,29 +416,23 @@ export function PersonPicker({
         style={{ width: 'var(--radix-popover-trigger-width)' }}
       >
         <Command>
-          <CommandInput
-            onValueChange={setSearch}
-            placeholder={placeholder}
-            value={search}
-          />
+          <CommandInput placeholder={placeholder} />
           <CommandList>
             <CommandEmpty>
               {loadError
-                ? 'Could not load the people. Type an email address.'
+                ? 'Could not load people.'
                 : loading
                   ? 'Loading people…'
                   : 'No people match.'}
             </CommandEmpty>
             <CommandGroup>
-              {loadError && typed.includes('@') && (
-                <CommandItem onSelect={() => pick(typed)} value={typed}>
-                  Use {typed}
-                </CommandItem>
-              )}
               {people.map((p) => (
                 <CommandItem
                   key={p.email}
-                  onSelect={() => pick(p.email)}
+                  onSelect={() => {
+                    onChange(p.email)
+                    setOpen(false)
+                  }}
                   value={`${p.display_name ?? ''} ${p.email}`}
                 >
                   <span className="truncate font-medium">

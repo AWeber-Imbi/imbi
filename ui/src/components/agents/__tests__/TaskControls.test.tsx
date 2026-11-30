@@ -56,28 +56,18 @@ describe('TaskControls reassign', () => {
     )
   })
 
-  it('reassigns to a typed email when the roster cannot load', async () => {
+  it('shows an error with no options when the roster cannot load', async () => {
     vi.mocked(endpoints.listOrganizationMembers).mockRejectedValue(
       new Error('403'),
     )
     render(<TaskControls orgSlug="acme" task={task()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Reassign ticket' }))
     fireEvent.click(screen.getByRole('button', { name: 'New owner' }))
-    await screen.findByText('Could not load the people. Type an email address.')
+    expect(await screen.findByText('Could not load people.')).toBeTruthy()
     fireEvent.change(screen.getByPlaceholderText(/Search people/), {
       target: { value: 'dev@example.com' },
     })
-    fireEvent.click(
-      await screen.findByRole('option', { name: 'Use dev@example.com' }),
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Reassign' }))
-    await waitFor(() =>
-      expect(endpoints.reassignTicket).toHaveBeenCalledWith(
-        'acme',
-        'T-1',
-        'dev@example.com',
-      ),
-    )
+    expect(screen.queryAllByRole('option')).toHaveLength(0)
   })
 
   it('shows a loading state while the roster loads', async () => {
