@@ -521,7 +521,7 @@ _IN_FLIGHT: dict[pauses.Service, typing.LiteralString] = {
     ),
     'harness': (
         'SELECT count(*) FROM harness.chains'
-        " WHERE state IN ('running', 'fencing')"
+        " WHERE state IN ('running', 'fencing', 'stuck')"
     ),
 }
 
