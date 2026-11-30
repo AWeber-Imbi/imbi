@@ -291,6 +291,9 @@ class WatchJob(pydantic.BaseModel):
     requested_by: str = ''
     #: ``false`` for releasable-only projects: build and release, no deploy.
     deploy: bool = True
+    #: Full sha of the promoted commit, resolved at request time; the
+    #: dispatch gate checks it.  Empty in jobs queued before the field.
+    approved_sha: str = ''
 
 
 async def run_watch(
@@ -443,6 +446,7 @@ async def run_watch(
             release_id=job.release_id,
             tag=job.tag,
             committish=job.committish,
+            approved_sha=job.approved_sha,
             to_environment=job.to_environment,
             from_environment=job.from_environment,
             requested_by=job.requested_by,

@@ -4242,6 +4242,7 @@ async def _dispatch_release_build(
     valkey_client: typing.Any,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     title: str,
     notes_markdown: str,
     to_environment: str = '',
@@ -4421,6 +4422,7 @@ async def _dispatch_release_build(
         run_url=artifact.run_url or '',
         requested_by=auth.principal_name,
         deploy=deploy,
+        approved_sha=approved_sha,
     )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
@@ -4486,6 +4488,14 @@ async def _promote_via_dispatch(
     The workflow creates the annotated tag and the remote Release, so Imbi
     does neither here; the deployment follows once the build is green.
     """
+    # The dispatch gate re-checks this commit once the build is done.
+    # A failed lookup must not block a promote that no period covers:
+    # an empty value makes the gate re-resolve the short sha, and it
+    # refuses there if a period applies and the lookup fails again.
+    approved_sha = await _best_effort(
+        release_periods.resolve_sha(project_id, body.from_committish),
+        f'resolve approved commit for project {project_id}',
+    )
     built = await _dispatch_release_build(
         db,
         org_slug,
@@ -4498,6 +4508,7 @@ async def _promote_via_dispatch(
         valkey_client=valkey_client,
         tag=body.tag,
         committish=versioning.short_committish(body.from_committish),
+        approved_sha=approved_sha or '',
         title=body.release_name or body.tag,
         notes_markdown=body.release_notes_markdown,
         to_environment=body.to_environment,
@@ -5681,6 +5692,7 @@ async def complete_promote_build(
     release_id: str,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     to_environment: str,
     from_environment: str = '',
     requested_by: str = '',
@@ -5722,6 +5734,10 @@ async def complete_promote_build(
     )
     handler = _handler(resolved)
     creds = _resolve_credentials(ctx, credentials)
+    # The commit the request-time gate approved; ``committish`` becomes
+    # the tagged commit below.  A job queued before ``approved_sha``
+    # existed carries only the short sha.
+    approved = approved_sha or committish
 
     tagged = await _best_effort(
         handler.resolve_committish(ctx, creds, committish=tag),
@@ -5828,16 +5844,30 @@ async def complete_promote_build(
         )
         return in_flight
 
-    # The request-time gate saw the requested commit, minutes ago.  A
-    # period may have started since, and the build may have tagged
-    # another commit (a version bump), so gate what ships now.
+    # A period may have started since the request-time gate.  Gate the
+    # requested commit again, not the tag: the build may tag a version
+    # bump commit, which no approval can name before the build.
+    # ponytail: does not check that the bump commit adds only the bump
+    # (#1134).
     await release_periods.assert_not_in_release_period(
-        db,
-        org_slug,
-        project_id,
-        to_environment,
-        [tagged.sha if tagged else '', tag],
+        db, org_slug, project_id, to_environment, [approved]
     )
+    # During a period, a tag that does not resolve ships an unknown
+    # commit: refuse it (fail closed).
+    if tagged is None:
+        periods = await release_periods.load(db, org_slug)
+        if periods.active(to_environment):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail={
+                    'error': release_periods.BLOCKED_ERROR,
+                    'message': (
+                        f'Environment {to_environment!r} is in a sensitive '
+                        f'release period, and Imbi cannot confirm which '
+                        f'commit tag {tag!r} ships.'
+                    ),
+                },
+            )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.
