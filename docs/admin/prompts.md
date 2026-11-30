@@ -15,6 +15,33 @@ Other users can read it.
 An organization's prompt (an agent or workflow prompt) uses the
 caller's role in that organization only.
 
+### Organization overrides
+
+An organization can change a default prompt for its own users with an
+**override** (ADR 0035). The override is a copy of one version of the
+default prompt, and it belongs to the organization. When a consumer
+runs in that organization, such as the assistant or the slack bot for a
+user of the organization, it uses the override. Other organizations
+keep the default.
+
+- `POST /organizations/{org_slug}/prompts/{namespace}/{slug}/override`
+  copies the version of the default label (or the version in
+  `version`) into version 1 of the override. It needs `prompt:create`
+  in the organization.
+- The prompt routes under `/organizations/{org_slug}/prompts` read the
+  prompt that the organization uses, and change only the
+  organization's own prompt. They use the caller's role in that
+  organization.
+- `DELETE /organizations/{org_slug}/prompts/{namespace}/{slug}` deletes
+  the override, and the organization uses the default again.
+- The organization list gives each prompt a `scope` (`default`,
+  `override`, or `org`). For an override, `based_on_version` is the
+  default version it copied and `default_version` is the newest default
+  version, so you can see when the default changed.
+
+A new release that changes a default prompt does not change an
+override.
+
 Moving a label changes what consumers run, so it needs the
 `prompt:promote` permission. An agent's own prompt
 (`agents/<organization slug>.<agent slug>`) is the exception:

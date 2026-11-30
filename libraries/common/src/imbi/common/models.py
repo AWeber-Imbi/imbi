@@ -1181,13 +1181,23 @@ DECISION_QUESTION_ID_PATTERN = r'^[A-Za-z_][A-Za-z0-9_]*$'
 class Prompt(Node):
     """A versioned prompt in the prompt CMS.
 
-    Prompts are global, and a prompt does not know who consumes it.
-    ``namespace`` groups prompts (``imbi-assistant``, ``mender``) and,
-    with ``slug``, is unique by a graph index.
+    A prompt with no organization is a default prompt of the
+    installation. An organization's prompt ``BELONGS_TO`` that
+    organization, and ``org_id`` is a copy of its id (ADR 0035). A
+    prompt does not know who consumes it. ``namespace`` groups prompts
+    (``imbi-assistant``, ``mender``) and, with ``slug``, is unique in an
+    organization and among the default prompts.
     The body, model, and parameters live on :class:`PromptVersion`.
     """
 
     namespace: PromptName
+    #: ``None`` for a default prompt, and for an organization's prompt
+    #: stored before prompts had an organization and not linked yet
+    #: (``prompt-org-backfill``).
+    org_id: str | None = None
+    #: For an override of a default prompt: the version of the default
+    #: prompt that version 1 was copied from.
+    based_on_version: int | None = None
     kind: PromptKind = 'generative'
     #: Organizing facet only (``core_system``, ``edge_case``).
     type: str | None = None

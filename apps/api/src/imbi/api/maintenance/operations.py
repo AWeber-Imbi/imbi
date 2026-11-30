@@ -1204,6 +1204,26 @@ async def execute_mcp_server_org_backfill(
     return 'succeeded'
 
 
+async def execute_prompt_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the agent and workflow prompts that have no organization."""
+    from imbi.api import prompt_orgs
+
+    linked = await prompt_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'prompt-org-backfill',
+        f'Linked {linked} prompts to their organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
 async def execute_conversation_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,

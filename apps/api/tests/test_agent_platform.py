@@ -1805,7 +1805,7 @@ class RenderedPromptTests(unittest.IsolatedAsyncioTestCase):
     async def test_renders_the_pinned_version(self) -> None:
         prompt, error = await harness_api._rendered_prompt(
             mock.Mock(),
-            {'short_id': 'T-1', 'projects': []},
+            {'short_id': 'T-1', 'projects': [], 'organization_id': 'org-1'},
             self.bundle,
             'acme',
         )
@@ -1828,6 +1828,7 @@ class RenderedPromptTests(unittest.IsolatedAsyncioTestCase):
                     {'project_id': 'p1', 'project_slug': 'billing'},
                     {'project_id': 'p2', 'project_slug': 'search'},
                 ],
+                'organization_id': 'org-1',
             },
             self.bundle,
             'acme',
@@ -1840,7 +1841,7 @@ class RenderedPromptTests(unittest.IsolatedAsyncioTestCase):
         self.version.system = '{{ missing.attr }}'
         prompt, error = await harness_api._rendered_prompt(
             mock.Mock(),
-            {'short_id': 'T-1', 'projects': []},
+            {'short_id': 'T-1', 'projects': [], 'organization_id': 'org-1'},
             self.bundle,
             'acme',
         )

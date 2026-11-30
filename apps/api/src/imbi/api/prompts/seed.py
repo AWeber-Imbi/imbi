@@ -29,7 +29,9 @@ async def seed_default_prompts(db: graph.Graph) -> list[SeedResult]:
     results: list[SeedResult] = []
     for default in system.DEFAULT_PROMPTS:
         try:
-            await resolve.fetch_prompt(db, default.namespace, default.slug)
+            await resolve.fetch_prompt(
+                db, default.namespace, default.slug, org_id=None
+            )
         except resolve.PromptNotFound:
             pass
         else:

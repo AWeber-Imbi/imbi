@@ -156,6 +156,26 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    environment routes, the caller's permissions are those of their role
    in that organization only. Give an integration or a script that
    uses these routes a membership in the organization.
+5. After you deploy imbi-api, run **Link Prompts to their
+   Organization** (`prompt-org-backfill`) one time. It links each agent
+   and workflow prompt to its organization (ADR 0035). Until it runs,
+   those prompts act as default prompts and keep working. It logs each
+   prompt that it cannot place; an installation administrator moves
+   or deletes those.
+6. Each user approves their MCP clients one more time, and picks the
+   organization on the consent page. An MCP token now works in that one
+   organization only. A token issued before the upgrade is not limited
+   to one organization, and its refreshes are not either. To limit a
+   client now, sign out of it and sign in again.
+7. Organization admins can now override a default prompt (the
+   assistant and slackbot system prompts, the helper prompts, and the
+   skills) for their organization only, through
+   `/organizations/{org_slug}/prompts`. An installation administrator
+   still owns the default prompts.
+8. **Before you upgrade**, make sure that PostgreSQL is version 15 or
+   later. The new unique index on prompts uses `NULLS NOT DISTINCT`. On
+   PostgreSQL 14 or older, schema initialization fails when imbi-api
+   starts. The `ghcr.io/aweber-imbi/postgres` image is PostgreSQL 18.
 
 ## 2.66.0
 

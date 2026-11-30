@@ -137,6 +137,10 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/projects/{project_id}/score/history',
         'GET /organizations/{org_slug}/projects/{project_id}/score/trend',
         'GET /organizations/{org_slug}/projects/{project_id}/services/',
+        # The prompts the organization uses: its own and the defaults.
+        # The routes of one prompt share their handlers with
+        # /prompts/..., so they have the keys of those routes.
+        'GET /organizations/{org_slug}/prompts/',
         'GET /organizations/{org_slug}/pull-requests/',
         'GET /organizations/{org_slug}/pull-requests/activity',
         'GET /organizations/{org_slug}/pull-requests/pending-deploy',
@@ -267,7 +271,9 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PATCH /prompts/{namespace}/{slug}',
         'POST /organizations/{org_slug}/agent-marketplaces/',
         'POST /organizations/{org_slug}/agent-marketplaces/{slug}/sync',
+        'POST /organizations/{org_slug}/prompts/',
         'POST /organizations/{org_slug}/prompts/run',
+        'POST /organizations/{org_slug}/prompts/{namespace}/{slug}/override',
         'POST /prompts/',
         'POST /prompts/{namespace}/{slug}/versions',
         'PUT /organizations/{org_slug}/agent-platform-config/',

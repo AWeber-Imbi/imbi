@@ -197,6 +197,9 @@ async def _create_vlabel_indexes(
         vlabel = idx['vlabel']
         attrs = idx['attributes']
         unique = idx.get('unique', False)
+        # A missing property is SQL NULL, and two NULLs are distinct in
+        # a unique index unless this is set.
+        nulls_not_distinct = idx.get('nulls_not_distinct', False)
 
         idx_name = _index_name(idx)
 
@@ -214,13 +217,19 @@ async def _create_vlabel_indexes(
             )
 
         unique_clause = sql.SQL('UNIQUE ') if unique else sql.SQL('')
+        nulls_clause = (
+            sql.SQL(' NULLS NOT DISTINCT')
+            if nulls_not_distinct
+            else sql.SQL('')
+        )
 
         await cursor.execute(
             sql.SQL(
                 'CREATE {unique}INDEX IF NOT EXISTS'
-                ' {idx_name} ON {schema}.{table} ({cols})',
+                ' {idx_name} ON {schema}.{table} ({cols}){nulls}',
             ).format(
                 unique=unique_clause,
+                nulls=nulls_clause,
                 idx_name=sql.Identifier(idx_name),
                 schema=sql.Identifier(graph_name),
                 table=sql.Identifier(vlabel),

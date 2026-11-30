@@ -1,5 +1,6 @@
 import typing
 import unittest
+from unittest import mock
 
 import fastmcp
 import httpx2
@@ -36,6 +37,7 @@ PROMPTS = [
 class PromptSkillsTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.status = 200
+        self.prompts = PROMPTS
         self.owners: dict[str, str] = {}
         self.requests: list[httpx2.Request] = []
         client = httpx2.AsyncClient(
@@ -51,9 +53,12 @@ class PromptSkillsTestCase(unittest.IsolatedAsyncioTestCase):
 
     def _api(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        if request.url.path == '/api/prompts/':
+        if request.url.path in (
+            '/api/prompts/',
+            '/api/organizations/acme/prompts/',
+        ):
             assert request.url.params['namespace'] == skills.NAMESPACE
-            return httpx2.Response(self.status, json=PROMPTS)
+            return httpx2.Response(self.status, json=self.prompts)
         *_, slug, _versions, n = request.url.path.split('/')
         owner = self.owners.get(slug, f'id-{slug}')
         return httpx2.Response(
@@ -103,3 +108,36 @@ class PromptSkillsTestCase(unittest.IsolatedAsyncioTestCase):
             again = await client.list_skills()
         self.assertNotIn('review', [s.frontmatter.name for s in listed])
         self.assertIn('review', [s.frontmatter.name for s in again])
+
+
+class OrgSkillsTestCase(PromptSkillsTestCase):
+    """ADR 0035: a token with an org_slug claim reads that
+    organization's skills."""
+
+    def _token(self, claims: dict[str, typing.Any] | None) -> typing.Any:
+        token = None if claims is None else mock.Mock(claims=claims)
+        return mock.patch.object(
+            skills, 'get_access_token', return_value=token
+        )
+
+    async def test_org_claim_reads_the_org_route(self) -> None:
+        with self._token({'org_slug': 'acme'}):
+            async with self._client() as client:
+                await client.read_skill('skill://review/SKILL.md')
+        paths = {r.url.path for r in self.requests}
+        self.assertIn('/api/organizations/acme/prompts/', paths)
+        self.assertIn(
+            '/api/organizations/acme/prompts/mcp-skills/review/versions/2',
+            paths,
+        )
+        self.assertNotIn('/api/prompts/', paths)
+
+    async def test_without_an_org_only_default_skills(self) -> None:
+        self.prompts = [
+            _prompt('review', {'stable': 2}, scope='default'),
+            _prompt('mine', {'stable': 1}, scope='override'),
+        ]
+        with self._token({}):
+            async with self._client() as client:
+                listed = await client.list_skills()
+        self.assertEqual([s.frontmatter.name for s in listed], ['review'])

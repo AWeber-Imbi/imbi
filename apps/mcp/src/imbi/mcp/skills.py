@@ -10,7 +10,10 @@ organization, and the client gives the skill its input in the
 conversation.
 
 The prompts are read from the Imbi API with the caller's credentials,
-so a caller without ``prompt:read`` gets no skills.
+so a caller without ``prompt:read`` gets no skills. A token with an
+``org_slug`` claim reads the skills of that organization: its own and
+the default skills it does not override (ADR 0035). Any other caller
+gets the default skills.
 """
 
 import asyncio
@@ -19,6 +22,7 @@ import typing
 
 import fastmcp.skills
 import httpx2
+from fastmcp.server.dependencies import get_access_token
 from fastmcp.skills import provider
 
 from imbi.common import cache
@@ -61,7 +65,7 @@ class PromptSkills(provider.SkillCatalogProvider):
     def __init__(self, client: httpx2.AsyncClient, prefix: str) -> None:
         super().__init__()
         self._client = client
-        self._path = f'{prefix}/prompts'
+        self._prefix = prefix
         # Keyed by prompt id: a body is cached only after the API says
         # that it belongs to that prompt, and a version never changes.
         # The list call checks each caller's access; this cache only
@@ -70,11 +74,23 @@ class PromptSkills(provider.SkillCatalogProvider):
             CACHE_ENTRIES
         )
 
+    def _org_slug(self) -> str | None:
+        """The organization of the caller's token, if it names one."""
+        token = get_access_token()
+        org_slug = (token.claims or {}).get('org_slug') if token else None
+        return str(org_slug) if org_slug else None
+
     async def load_skills(self) -> list[fastmcp.skills.Skill]:
         """The skills that the caller can read. Never raises."""
+        org_slug = self._org_slug()
+        path = (
+            f'{self._prefix}/organizations/{org_slug}/prompts'
+            if org_slug
+            else f'{self._prefix}/prompts'
+        )
         try:
             response = await self._client.get(
-                f'{self._path}/', params={'namespace': NAMESPACE}
+                f'{path}/', params={'namespace': NAMESPACE}
             )
             if response.status_code == int(httpx2.codes.FORBIDDEN):
                 return []
@@ -85,16 +101,19 @@ class PromptSkills(provider.SkillCatalogProvider):
             return []
         skills = await asyncio.gather(
             *(
-                self._skill(prompt, version)
+                self._skill(path, prompt, version)
                 for prompt in prompts
                 if prompt.get('kind') == 'generative'
+                # With no organization, the list can also hold the
+                # prompts of the caller's organizations.
+                and (org_slug or prompt.get('scope', 'default') == 'default')
                 and (version := _version(prompt)) is not None
             )
         )
         return [skill for skill in skills if skill is not None]
 
     async def _skill(
-        self, prompt: Body, version: int
+        self, path: str, prompt: Body, version: int
     ) -> fastmcp.skills.Skill | None:
         """The skill of one prompt, or ``None`` when it is not valid."""
         slug = prompt['slug']
@@ -103,7 +122,7 @@ class PromptSkills(provider.SkillCatalogProvider):
             system = self._bodies.get(key)
             if system is None:
                 response = await self._client.get(
-                    f'{self._path}/{NAMESPACE}/{slug}/versions/{version}'
+                    f'{path}/{NAMESPACE}/{slug}/versions/{version}'
                 )
                 response.raise_for_status()
                 body = response.json()

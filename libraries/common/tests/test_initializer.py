@@ -45,6 +45,22 @@ class UniqueIndexTestCase(unittest.IsolatedAsyncioTestCase):
             await initializer._create_vlabel_indexes(cur, 'imbi', SCHEMATA)
         self.assertFalse(any('CREATE' in q for q in executed(cur)))
 
+    async def test_nulls_not_distinct(self) -> None:
+        schemata = {
+            'vlabel_indexes': [
+                {
+                    'vlabel': 'Prompt',
+                    'attributes': ['org_id', 'slug'],
+                    'unique': True,
+                    'nulls_not_distinct': True,
+                },
+            ],
+        }
+        cur = cursor(index_exists=True, duplicates=[])
+        await initializer._create_vlabel_indexes(cur, 'imbi', schemata)
+        (create,) = [q for q in executed(cur) if 'CREATE' in q]
+        self.assertIn("SQL(' NULLS NOT DISTINCT')", create)
+
 
 ORG_SCHEMATA = {
     'vlabel_indexes': [

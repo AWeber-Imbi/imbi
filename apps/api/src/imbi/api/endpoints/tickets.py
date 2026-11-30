@@ -2341,6 +2341,7 @@ def _first_line(text: str) -> str:
 @tickets_router.post('/subject', response_model=TicketSubjectResponse)
 async def suggest_ticket_subject(
     data: TicketSubjectRequest,
+    org_id: organizations.MemberOrgId,
     db: graph.Pool,
     anthropic: InjectAnthropicClient,
     auth: typing.Annotated[
@@ -2370,6 +2371,7 @@ async def suggest_ticket_subject(
         description,
         fallback,
         auth,
+        org_id=org_id,
     )
     subject = _first_line(result.data.subject)
     return {

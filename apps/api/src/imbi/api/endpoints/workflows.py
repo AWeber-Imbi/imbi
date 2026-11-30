@@ -476,7 +476,7 @@ async def _check_llm_call(
             raise _llm_call_error(node, f'the prompt must be {ref!r}')
         try:
             prompt, version, _ = await prompt_resolve.resolve(
-                db, f'{ref}@{params.prompt_version}'
+                db, f'{ref}@{params.prompt_version}', org_id=org_id
             )
         except prompt_resolve.PromptError as e:
             raise _llm_call_error(node, str(e)) from e
@@ -768,6 +768,7 @@ def _outline(
 async def _describe(
     db: graph.Graph,
     anthropic: AnthropicClient,
+    org_id: str,
     org_slug: str,
     outline: dict[str, typing.Any],
     current: str,
@@ -802,7 +803,13 @@ async def _describe(
         ],
     }
     return await prompted.describe(
-        db, anthropic, system_prompts.WORKFLOW_DESCRIPTION, sent, current, auth
+        db,
+        anthropic,
+        system_prompts.WORKFLOW_DESCRIPTION,
+        sent,
+        current,
+        auth,
+        org_id=org_id,
     )
 
 
@@ -934,6 +941,7 @@ async def create_workflow(
         description=await _describe(
             db,
             anthropic,
+            org_id,
             org_slug,
             _outline(definition.name, definition.graph),
             '',
@@ -1034,7 +1042,7 @@ async def save_workflow(
         current['name'], current['graph']
     ):
         description = await _describe(
-            db, anthropic, org_slug, outline, description, auth
+            db, anthropic, org_id, org_slug, outline, description, auth
         )
     definition = dataclasses.replace(definition, description=description)
 

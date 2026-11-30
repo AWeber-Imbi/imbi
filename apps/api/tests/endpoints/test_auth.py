@@ -1168,6 +1168,55 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
             claims = core.verify_token(data[name], auth_settings)
             self.assertEqual('project:read', claims.get('scope'))
 
+    def test_refresh_keeps_the_org_of_an_oauth_token(self) -> None:
+        """ADR 0035: an org-scoped token stays in its org on refresh,
+        while the user is still a member of it."""
+        from imbi.api import models
+        from imbi.common.auth import core
+
+        auth_settings = settings.Auth(
+            jwt_secret='test-secret-key-min-32-chars-long',
+        )
+        refresh_token = core.create_refresh_token(
+            'test@example.com',
+            extra_claims={'auth_method': 'oauth', 'org_slug': 'acme'},
+            auth_settings=auth_settings,
+        )
+        self.mock_db.match.return_value = [
+            models.User(
+                email='test@example.com',
+                display_name='Test User',
+                is_active=True,
+                password_hash=None,
+                created_at=datetime.datetime.now(datetime.UTC),
+            )
+        ]
+        for orgs, status in (
+            ([{'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}], 200),
+            ([], 401),
+        ):
+            with self.subTest(status=status):
+                self.mock_db.execute.side_effect = [
+                    [{'family_id': 'fam-test'}],
+                    orgs,
+                    [{'principal_count': 1}],
+                ]
+                with mock.patch(
+                    'imbi.api.settings.get_auth_settings',
+                    return_value=auth_settings,
+                ):
+                    response = self.client.post(
+                        '/auth/token/refresh',
+                        json={'refresh_token': refresh_token},
+                    )
+                self.assertEqual(response.status_code, status, response.text)
+                if status == 200:
+                    claims = core.verify_token(
+                        response.json()['access_token'], auth_settings
+                    )
+                    self.assertEqual(claims.get('org_slug'), 'acme')
+                    self.assertEqual(claims.get('auth_method'), 'oauth')
+
     def test_refresh_token_via_cookie(self) -> None:
         """Refresh succeeds from the HttpOnly cookie with no request body."""
         from imbi.api import models

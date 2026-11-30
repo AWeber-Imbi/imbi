@@ -370,7 +370,9 @@ async def load_model(
 
     """
     try:
-        _prompt, version, _label = await resolve.resolve(db, ref)
+        _prompt, version, _label = await resolve.resolve(
+            db, ref, org_id=org_id
+        )
     except resolve.PromptError:
         return None
     except Exception:  # noqa: BLE001 - creating a conversation must not fail
@@ -404,7 +406,9 @@ async def load_system_prompt(
         override: An operator-supplied template that replaces both.
         email: The user of the turn, for a ``restricted`` model.
         org_id: The organization of the turn, whose membership the
-            consumer checked. ``None``: each organization of the user.
+            consumer checked. Its override of ``ref`` is used when it
+            has one (ADR 0035). ``None``: the default prompt, and a
+            model from each organization of the user.
         admin: The user is an admin, who may use a ``restricted`` model.
         check_model: ``False`` for a consumer whose turn does not use the
             model of the version. A model that cannot be used is then
@@ -433,7 +437,7 @@ async def load_system_prompt(
         return await _fallback(default, variables)
 
     try:
-        prompt, version, _label = await resolve.resolve(db, ref)
+        prompt, version, _label = await resolve.resolve(db, ref, org_id=org_id)
         declared = {
             name: value
             for name, value in variables.items()

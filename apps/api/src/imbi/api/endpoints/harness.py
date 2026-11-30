@@ -667,7 +667,7 @@ async def _rendered_prompt(
     try:
         namespace, slug, _label = prompt_resolve.parse_ref(bundle.prompt_ref)
         prompt, _latest = await prompt_resolve.fetch_prompt(
-            db, namespace, slug
+            db, namespace, slug, org_id=task['organization_id']
         )
         version = await prompt_resolve.fetch_version(
             db, prompt, bundle.prompt_version

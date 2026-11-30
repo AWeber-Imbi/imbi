@@ -42,6 +42,7 @@ MaintenanceSlug = typing.Literal[
     'ai-model-calls-prune',
     'plugin-step-calls-prune',
     'mcp-server-org-backfill',
+    'prompt-org-backfill',
     'conversation-org-backfill',
     'document-org-backfill',
     'ai-catalog-org-copy',
@@ -394,6 +395,23 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_mcp_server_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='prompt-org-backfill',
+            label='Link Prompts to their Organization',
+            description=(
+                'Link each agent and workflow prompt that has no '
+                'organization (one made before prompts had an '
+                'organization). A prompt named <org>.<rest> goes to that '
+                'organization; an older agent prompt goes to the '
+                'organization of the agents that use it. It logs each '
+                'prompt it cannot place. Run it one time after the '
+                'upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_prompt_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

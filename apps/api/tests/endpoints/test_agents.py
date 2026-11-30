@@ -457,7 +457,9 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'model_not_allowed'
         )
-        resolve.assert_awaited_once_with(self.mock_db, 'agents/triage@2')
+        resolve.assert_awaited_once_with(
+            self.mock_db, 'agents/triage@2', org_id=mock.ANY
+        )
         # The model and its teams come from the catalog of the org.
         self.assertEqual(
             self.mock_db.execute.await_args_list[1].args[1]['org_ids'],
@@ -2507,7 +2509,13 @@ class DescribeTests(unittest.IsolatedAsyncioTestCase):
         self, target: agents.AgentSnapshot, current: typing.Any = None
     ) -> str | None:
         return await agents._describe(
-            self.db, self.anthropic, 'engineering', target, current, self.auth
+            self.db,
+            self.anthropic,
+            'org-1',
+            'engineering',
+            target,
+            current,
+            self.auth,
         )
 
     async def test_unchanged_keeps_description(self) -> None:
