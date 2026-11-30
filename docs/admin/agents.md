@@ -332,7 +332,15 @@ An agent can name itself, for example to give each repository of a ticket
 its own child task. Cycles are allowed. Delegation depth is capped at 2: a
 child task gets no subagents, and the harness refuses a child of a child
 with `delegation_depth`. A link uses the id of the subagent, so a rename
-does not break it.
+does not break it, also for a task that is running when the rename
+happens.
+
+The `create_child_task` tool returns the child's last message in
+`result`. To get values back that the parent can rely on, the parent
+sends `output_fields`, in the same shape as the output fields of a
+workflow agent step. The child then must return structured output, and
+the result has it in `output`. A child that ends without it fails with
+`no_structured_output`.
 
 ### Settings
 

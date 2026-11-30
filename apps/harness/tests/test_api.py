@@ -106,6 +106,30 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             ' (permission_or_repository_not_granted)',
         )
 
+    async def test_error_message_from_the_detail(self) -> None:
+        self.mock.post('/harness/runners/r/finish').mock(
+            side_effect=[
+                httpx.Response(
+                    422, json={'detail': "Agent 'x' not found; use: y"}
+                ),
+                httpx.Response(
+                    403,
+                    json={
+                        'detail': {
+                            'error': 'subagent_forbidden',
+                            'message': 'Use one of: y',
+                        }
+                    },
+                ),
+                httpx.Response(502, text='bad gateway'),
+            ]
+        )
+        messages = ["Agent 'x' not found; use: y", 'Use one of: y', '']
+        for message in messages:
+            with self.assertRaises(api.Refused) as ctx:
+                await self.api.finish('r', 't')
+            self.assertEqual(ctx.exception.message, message)
+
     async def test_error_without_envelope(self) -> None:
         self.mock.post('/harness/runners/r/heartbeat').respond(
             502, text='bad gateway'

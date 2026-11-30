@@ -39,6 +39,9 @@ class Refused(Exception):
         self.hint = hint
         #: The broker reason code (``detail.reason``), if any.
         self.reason = reason
+        #: What went wrong, for a person: ``detail.message``, or the
+        #: ``detail`` text. Empty when there is none.
+        self.message = ''
 
     @property
     def detail(self) -> str:
@@ -77,11 +80,16 @@ class Api:
                 else None
             )
             hint = reason = ''
+            message = detail if isinstance(detail, str) else ''
             if isinstance(detail, dict):
-                code = str(typing.cast('Body', detail).get('error', code))
-                hint = str(typing.cast('Body', detail).get('hint') or '')
-                reason = str(typing.cast('Body', detail).get('reason') or '')
-            raise Refused(response.status_code, code, hint, reason)
+                fields = typing.cast('Body', detail)
+                code = str(fields.get('error', code))
+                hint = str(fields.get('hint') or '')
+                reason = str(fields.get('reason') or '')
+                message = str(fields.get('message') or '')
+            refused = Refused(response.status_code, code, hint, reason)
+            refused.message = message
+            raise refused
         return response
 
     async def pool_token(self, client_id: str, client_secret: str) -> str:

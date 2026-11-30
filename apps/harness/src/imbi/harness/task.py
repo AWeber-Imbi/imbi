@@ -144,6 +144,8 @@ SETUP_PURPOSES = frozenset(
     }
 )
 _REASON = re.compile(r'^[a-z0-9][a-z0-9_.-]{0,99}$')
+_NOT_SLUG = re.compile(r'[^a-z0-9_.-]+')
+_REPEATED = re.compile(r'([_.-])[_.-]+')
 #: The secret purpose format of imbi-api (``secret_broker.Purpose``).
 _PURPOSE = re.compile(r'[a-z][a-z0-9_]{0,63}')
 #: The ADR 0020 outcomes that the model can report for a run that ends
@@ -238,6 +240,28 @@ _CHILD_TASK_SCHEMA: dict[str, typing.Any] = {
             'description': 'Optional custom field values of the child, by '
             'field name. The child gets the values of this ticket for '
             'the fields that it has.',
+        },
+        'output_fields': {
+            'type': 'array',
+            'description': 'Optional. The fields of the structured output '
+            'that the child must return, as in a workflow agent step. '
+            'The result then has the values in `output`, so you do not '
+            'need to read them from the text of the child. Each item: '
+            '`name` (a-z, 0-9, _), `type` (string, integer, number, '
+            'boolean, array, or object), and optionally `description`, '
+            '`required` (default true), `enum`, `items` (the type of '
+            'each value of an array), and `fields` (the scalar fields of '
+            'an object, or of each object of an array).',
+            'items': {
+                'type': 'object',
+                'properties': {
+                    'name': {'type': 'string'},
+                    'type': {'type': 'string'},
+                    'description': {'type': 'string'},
+                    'required': {'type': 'boolean'},
+                },
+                'required': ['name', 'type'],
+            },
         },
     },
     'required': ['agent_slug', 'title', 'instruction'],
@@ -472,6 +496,15 @@ def _output_format(task: Body) -> Body | None:
     """The SDK ``output_format`` of a task with an output schema."""
     schema = task.get('output_schema')
     return {'type': 'json_schema', 'schema': schema} if schema else None
+
+
+def slug(reason: str) -> str:
+    """``reason`` as a slug that matches :data:`_REASON`: lower case,
+    ``_`` for each run of other characters, no repeated separators, and
+    at most 100 characters. Empty when nothing of it is left."""
+    value = _NOT_SLUG.sub('_', reason.lower())
+    value = _REPEATED.sub(r'\1', value).lstrip('_.-')
+    return value[:100].rstrip('_.-')
 
 
 def _deny_rule(rule: str) -> list[str]:
@@ -1072,7 +1105,13 @@ class TaskRun:
             'outcome': self.state.get('outcome'),
             'outcome_reason': self.state.get('outcome_reason'),
             'result': self.result_text,
-        }
+        } | (
+            # A child with output_fields: the parent reads the values
+            # here, not from the text.
+            {'output': self.structured_output}
+            if self.structured_output is not None
+            else {}
+        )
 
     async def run(self) -> Body:
         """Run the task to its outcome and return :meth:`summary`.
@@ -1757,6 +1796,21 @@ class TaskRun:
             )
             if entry.get('slug')
         }
+
+    def subagent_id(self, slug: str) -> str | None:
+        """The agent id of the subagent with ``slug`` in the identity
+        bundle: imbi-api finds the agent by it even when it was renamed
+        after the claim."""
+        return next(
+            (
+                str(entry['agent_id'])
+                for entry in typing.cast(
+                    'list[Body]', api.items(self.bundle, 'subagents')
+                )
+                if entry.get('slug') == slug and entry.get('agent_id')
+            ),
+            None,
+        )
 
     async def start_relay(self) -> None:
         """Relay the agent's mapped Imbi tools (plan P7), when the pool
@@ -2914,12 +2968,20 @@ class TaskRun:
                 body['budget'] = str(args['budget'])
             if args.get('custom_fields'):
                 body['custom_fields'] = dict(args['custom_fields'])
+            if args.get('output_fields'):
+                body['output_fields'] = list(args['output_fields'])
             body['idempotency_key'] = hashlib.sha256(
                 json.dumps(body, sort_keys=True).encode()
             ).hexdigest()
+            # Not in the key: the key of a repeated call stays the same.
+            if agent_id := self.subagent_id(body['agent_slug']):
+                body['agent_id'] = agent_id
             child = await self.api.create_child(body)
         except api.Refused as err:
-            return _tool_error(f'The child task was refused: {err.code}')
+            text = f'The child task was refused: {err.code}'
+            return _tool_error(
+                f'{text}: {err.message}' if err.message else text
+            )
         except httpx.HTTPError:
             return _tool_error('Imbi is not available')
         except (KeyError, TypeError):
@@ -3096,20 +3158,26 @@ class TaskRun:
 
     def report_outcome(self, args: Body) -> Body:
         """Keep the outcome for :meth:`run`. The reason is model output:
-        it must be a slug, as imbi-api requires for ``outcome_reason``."""
+        it becomes a slug, as imbi-api requires for ``outcome_reason``.
+        A refusal here can end a task that did its work with
+        ``no_outcome_reported``, so only an empty reason is refused."""
         kind = args.get('outcome')
-        reason = args.get('reason')
+        raw = args.get('reason')
         if kind not in REPORTED_OUTCOMES:
             return _tool_error(
                 f'The outcome must be one of: {", ".join(REPORTED_OUTCOMES)}'
             )
-        if not isinstance(reason, str) or not _REASON.fullmatch(reason):
+        reason = slug(raw) if isinstance(raw, str) else ''
+        if not _REASON.fullmatch(reason):
             return _tool_error(
-                'The reason must be a lower-case slug of at most 100 '
-                'characters: a-z, 0-9, _ . -'
+                'The reason must be a short lower-case slug: a-z, 0-9, '
+                '_ . -, for example `project_not_found`'
             )
         self.reported = (kind, reason)
-        return {'content': [{'type': 'text', 'text': 'Outcome recorded.'}]}
+        text = 'Outcome recorded.'
+        if reason != raw:
+            text = f'Outcome recorded, with the reason `{reason}`.'
+        return {'content': [{'type': 'text', 'text': text}]}
 
     # --- hand_off -----------------------------------------------------
 
