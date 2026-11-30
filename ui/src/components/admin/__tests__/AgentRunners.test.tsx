@@ -24,6 +24,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 }))
 
 const NOW = new Date().toISOString()
+const THREE_HOURS_AGO = new Date(Date.now() - 3 * 3_600_000).toISOString()
 
 function pool(): HarnessPool {
   return {
@@ -56,7 +57,7 @@ function pool(): HarnessPool {
         labels: ['general'],
         last_heartbeat: NOW,
         lease_expires_at: NOW,
-        registered_at: NOW,
+        registered_at: THREE_HOURS_AGO,
         state: 'fenced',
       },
       {
@@ -112,6 +113,7 @@ describe('AgentRunners', () => {
     expect(screen.getByText('stuck')).toBeInTheDocument()
     expect(screen.getByText('attempt 2')).toBeInTheDocument()
     expect(screen.getByText('pg-main g3')).toBeInTheDocument()
+    expect(screen.getByText('3h')).toBeInTheDocument()
     expect(await screen.findByText(/Last egress sync/)).toBeInTheDocument()
     // A busy runner with a chain of another organization.
     expect(screen.getAllByText('Another organization')).toHaveLength(1)
