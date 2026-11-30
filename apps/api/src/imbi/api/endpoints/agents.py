@@ -57,7 +57,6 @@ LOGGER = logging.getLogger(__name__)
 
 agents_router = fastapi.APIRouter(
     tags=['Agents'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 #: The prompt CMS namespace that holds the prompts the UI makes for

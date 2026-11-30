@@ -92,6 +92,7 @@ class _AutonomousBase(support.SharedAppTestCase):
             organizations.member_project_org_id
         ] = lambda: 'org-id'
 
+        support.as_org_member(self.test_app, 'org-id')
         self.mocks = {
             'resolve_capability': self._start(
                 mock.patch(

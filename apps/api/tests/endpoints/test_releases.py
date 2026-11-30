@@ -102,6 +102,7 @@ class _ReleasesTestBase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
             lambda: 'org-1'
         )
+        support.as_org_member(self.test_app, 'org-1')
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             _current_user
         )

@@ -36,14 +36,12 @@ LOGGER = logging.getLogger(__name__)
 
 ai_models_router = fastapi.APIRouter(
     tags=['AI Models'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 #: Shares the ``ai-providers`` prefix with ``ai_providers_router``: the
 #: route is addressed by provider, but its whole job is creating models.
 ai_provider_imports_router = fastapi.APIRouter(
     tags=['AI Models'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 OrgId = organizations.MemberOrgId

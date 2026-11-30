@@ -460,7 +460,6 @@ def _resolution(row: store.Row) -> dict[str, typing.Any]:
 
 providers_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -706,7 +705,6 @@ async def test_provider(
 
 bindings_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -1171,7 +1169,6 @@ async def validate_binding(
 
 grants_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -1441,7 +1438,6 @@ async def remove_grant_agent(
 
 resolutions_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -1537,7 +1533,6 @@ async def revoke_provider_lease(
 
 identity_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -1648,7 +1643,6 @@ async def delete_workload_identity(
 
 audit_router = fastapi.APIRouter(
     tags=['Secrets'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

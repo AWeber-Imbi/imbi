@@ -365,6 +365,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
             organizations.member_project_org_id
         ] = lambda: 'org-id'
 
+        support.as_org_member(self.test_app, 'org-id')
         self.mock_anthropic = mock.MagicMock(spec=AnthropicClient)
         self.mock_anthropic.complete_json = mock.AsyncMock(
             return_value=CompletionResult(
