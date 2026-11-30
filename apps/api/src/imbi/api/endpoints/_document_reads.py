@@ -273,8 +273,13 @@ async def record_events(rows: list[DocumentReadEventRow]) -> None:
 # result independent of merge state, which ``FINAL`` would not do
 # cheaply here: ``session_id`` is the third key column, so filtering on
 # it alone cannot use the primary key.
+#
+# Neither level groups on ``org_slug``. A document is in one organization,
+# so ``document_id`` already sets the organization. A session that spans
+# an organization rename then gives one row with the newest slug, not
+# one row for each slug.
 _SESSION_AGGREGATE_SQL = """
-SELECT org_slug,
+SELECT argMax(seq_org_slug, seq_recorded_at) AS org_slug,
        max(seq_org_id)         AS org_id,
        document_id,
        session_id,
@@ -288,11 +293,11 @@ SELECT org_slug,
        sum(engaged_ms)         AS engaged_ms,
        max(max_scroll_pct)     AS max_scroll_pct
 FROM (
-    SELECT org_slug,
+    SELECT argMax(org_slug, recorded_at)           AS seq_org_slug,
            -- An old row has an empty `org_id`; `max` keeps the one that
            -- a newer row of the same session has. Not aliased back to
-           -- `org_id`, for the same reason as `seq_started_at` below:
-           -- the scoped WHERE filters on the column.
+           -- `org_id` or `org_slug`, for the same reason as
+           -- `seq_started_at` below: the scoped WHERE filters on them.
            max(org_id)                             AS seq_org_id,
            document_id,
            session_id,
@@ -313,9 +318,9 @@ FROM (
            argMax(max_scroll_pct, recorded_at)     AS max_scroll_pct
     FROM imbi.document_read_events
     WHERE session_id IN {session_ids:Array(String)}
-    GROUP BY org_slug, document_id, session_id, seq
+    GROUP BY document_id, session_id, seq
 )
-GROUP BY org_slug, document_id, session_id
+GROUP BY document_id, session_id
 """
 
 # A reader's own final flush finalizes only its own sessions: the

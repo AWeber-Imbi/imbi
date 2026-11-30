@@ -353,3 +353,40 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         # A second run changes nothing of these rows.
         await document_orgs.clickhouse_backfill(db)
         self.assertEqual(filled, await org_ids())
+
+    async def test_session_across_a_rename_is_one_row(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        session_id = f'org-test-{uuid.uuid4()}'
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_events',
+                'documents',
+                [
+                    _document_reads.DocumentReadEventRow(
+                        org_slug=slug,
+                        document_id='doc',
+                        session_id=session_id,
+                        seq=seq,
+                        principal='nobody@example.com',
+                        surface='web',
+                        project_id='',
+                        document_version=1,
+                        estimated_read_ms=1000,
+                        session_started_at=now,
+                        recorded_at=now + datetime.timedelta(seconds=seq),
+                        engaged_ms=4000,
+                        max_scroll_pct=50,
+                        clamped=0,
+                        is_final=0,
+                        org_id=self.org_id,
+                    )
+                    for seq, slug in ((1, self.slug), (2, 'renamed'))
+                ],
+            )
+        rows = await clickhouse.query(
+            _document_reads._SESSION_AGGREGATE_SQL,
+            {'session_ids': [session_id]},
+        )
+        self.assertEqual(1, len(rows))
+        self.assertEqual('renamed', rows[0]['org_slug'])
+        self.assertEqual(8000, int(rows[0]['engaged_ms']))
