@@ -143,6 +143,8 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
         self.team = f'team-{suffix}'
         self.project = f'proj-{suffix}'
         self.email = f'dev-{suffix}@example.com'
+        # The decision model of :func:`_graph`, which names it by slug.
+        self.model = f'jev-{suffix}'
         self.base = f'/organizations/{self.org}/workflows'
         await graph.initialize()
         await workflows.initialize()
@@ -164,6 +166,9 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
             CREATE (u)-[:MEMBER_OF]->(t)
             CREATE (p:Project {{id: {project}, slug: {project}, name: 'P'}})
             CREATE (p)-[:OWNED_BY]->(t)
+            CREATE (m:AIModel {{id: {model}, slug: 'jev',
+                                model_type: 'decision', enabled: true}})
+            CREATE (m)-[:BELONGS_TO]->(o)
             RETURN o.id AS id
             """,
             {
@@ -171,6 +176,7 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
                 'team': self.team,
                 'email': self.email,
                 'project': self.project,
+                'model': self.model,
             },
             ['id'],
         )
@@ -209,7 +215,15 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
             DETACH DELETE n
             RETURN 1 AS ok
             """,
-            {'ids': [self.org, self.team, self.email, self.project]},
+            {
+                'ids': [
+                    self.org,
+                    self.team,
+                    self.email,
+                    self.project,
+                    self.model,
+                ]
+            },
             ['ok'],
         )
         async with self.pool.connection() as conn:

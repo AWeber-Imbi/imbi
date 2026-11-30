@@ -8,6 +8,7 @@ import psycopg.errors
 
 from apps.api.tests.endpoints import test_ai_providers as provider_tests
 from imbi.api import teams as org_teams
+from imbi.api import workflows
 from imbi.api.endpoints import ai_models
 from imbi.common.llm import discovery
 from imbi.common.llm import resolve as llm_resolve
@@ -31,6 +32,7 @@ DELETE = 'DETACH DELETE m'
 CLEAR_TEAMS = ai_models._CLEAR_TEAMS_QUERY
 ADD_TEAM = ai_models._ADD_TEAM_QUERY
 PRICE_ROWS = ai_models._PRICE_SYNC_QUERY
+SLUG_OF = ai_models._SLUG_QUERY
 
 
 def model_props(**overrides: typing.Any) -> dict[str, typing.Any]:
@@ -104,6 +106,11 @@ class AIModelTestBase(provider_tests.AIProviderTestBase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.workflow_store = mock.AsyncMock()
+        self.workflow_store.model_references.return_value = []
+        self.test_app.dependency_overrides[workflows._inject_store] = (
+            lambda: self.workflow_store
+        )
 
 
 class ReadModelTestCase(AIModelTestBase):
@@ -713,13 +720,44 @@ class DeleteModelTestCase(AIModelTestBase):
 
     def test_delete(self) -> None:
         """A model is removed with its edges."""
-        self.route((DELETE, [{'m': model_props()}]))
+        self.route(
+            (SLUG_OF, [{'slug': 'default-chat'}]),
+            (DELETE, [{'m': model_props()}]),
+        )
         response = self.client.delete(f'{BASE}/mdl-1')
         self.assertEqual(response.status_code, 204)
+        self.workflow_store.model_references.assert_awaited_once_with(
+            provider_tests.ORG_ID, ['mdl-1', 'default-chat']
+        )
+
+    def test_missing_model_is_404(self) -> None:
+        """A model that is not in the org is not found."""
+        router = self.route((DELETE, [{'m': model_props()}]))
+        response = self.client.delete(f'{BASE}/mdl-1')
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(any(DELETE in q for q, _ in router.calls))
+
+    def test_model_used_by_workflows_is_409(self) -> None:
+        """A model that a model decision step names stays."""
+        self.workflow_store.model_references.return_value = [
+            'deploy-guard',
+            'triage',
+        ]
+        router = self.route(
+            (SLUG_OF, [{'slug': 'default-chat'}]),
+            (DELETE, [{'m': model_props()}]),
+        )
+        response = self.client.delete(f'{BASE}/mdl-1')
+        self.assertEqual(response.status_code, 409)
+        detail = response.json()['detail']
+        self.assertIn('deploy-guard, triage', detail)
+        self.assertIn("'default-chat'", detail)
+        self.assertFalse(any(DELETE in q for q, _ in router.calls))
 
     def test_default_model_is_409(self) -> None:
         """A default model of an organization or a team stays."""
         router = self.route(
+            (SLUG_OF, [{'slug': 'default-chat'}]),
             (
                 ai_models._DEFAULT_OF_QUERY,
                 [{'slug': 'platform'}, {'slug': 'acme'}],
@@ -1084,5 +1122,5 @@ class OrgScopeTestCase(AIModelTestBase):
         )
         self.assertEqual(self.client.delete(f'{BASE}/mdl-9').status_code, 404)
         self.assertEqual(
-            router.params_for(DELETE), {'id': 'mdl-9', 'org_id': self.ORG_ID}
+            router.params_for(SLUG_OF), {'id': 'mdl-9', 'org_id': self.ORG_ID}
         )

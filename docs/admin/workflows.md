@@ -1000,6 +1000,7 @@ graph is too large.
 | Each step can be reached from a trigger | `unreachable` |
 | Templates are valid, and references name earlier steps | `invalid_template`, `unknown_reference` |
 | Ids are literal where required, and exist in the organization | `invalid_reference`, `resource_not_in_organization` |
+| The model of a **Model decision** step is an enabled decision model of the organization | `model_not_found`, `model_disabled`, `model_not_decision` |
 | Concurrency key rules | `missing_concurrency_key` (warning), `invalid_concurrency_key`, `concurrency_key_with_schedule`, `concurrency_key_input_missing` |
 | Dedupe key rules | `invalid_dedupe_key`, `dedupe_key_with_schedule`, `dedupe_window_without_key` |
 | An **Any input arrives** step can get two inputs | `any_join_overlap` (warning) |
