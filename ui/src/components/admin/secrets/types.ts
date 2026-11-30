@@ -27,6 +27,11 @@ export const DELIVERY_MODES = [
   'environment',
 ] as const
 
+export const TARGETED_DELIVERY_MODES: readonly string[] = [
+  'environment',
+  'file',
+]
+
 export const CREDENTIAL_CLASSES = ['static', 'rotated', 'dynamic'] as const
 
 /**

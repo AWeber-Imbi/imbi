@@ -40,6 +40,7 @@ import {
   type SecretBinding,
   type SecretProvider,
   type SecretProviderType,
+  TARGETED_DELIVERY_MODES,
   titleList,
 } from './types'
 
@@ -191,6 +192,9 @@ export function BindingDialog({
     }))
   const hosts = [...new Set([...appHosts, form.host].filter(Boolean))]
   const ttl = Number(form.max_ttl_seconds)
+  const targeted = form.allowed_delivery_modes.some((mode) =>
+    TARGETED_DELIVERY_MODES.includes(mode),
+  )
   const ready =
     (!!original || (/^[a-z0-9]/.test(form.path) && !!form.provider_id)) &&
     form.allowed_delivery_modes.length > 0 &&
@@ -202,7 +206,7 @@ export function BindingDialog({
   const submit = () => {
     const body: Record<string, unknown> = {
       allowed_delivery_modes: form.allowed_delivery_modes,
-      allowed_delivery_targets: form.allowed_delivery_targets,
+      allowed_delivery_targets: targeted ? form.allowed_delivery_targets : [],
       allowed_fields: form.allowed_fields,
       credential_class: form.credential_class,
       description: form.description.trim(),
@@ -388,18 +392,20 @@ export function BindingDialog({
             ))}
           </ChipGroup>
           <div className="grid grid-cols-[1fr_auto] gap-4">
-            <Field
-              help="For example GH_TOKEN. Empty allows any safe target."
-              htmlFor="binding-targets"
-              label="Allowed delivery targets"
-            >
-              <TagInput
-                id="binding-targets"
-                onChange={(values) => set('allowed_delivery_targets', values)}
-                placeholder="Add a target, press Enter"
-                values={form.allowed_delivery_targets}
-              />
-            </Field>
+            {targeted && (
+              <Field
+                help="Environment names such as GH_TOKEN, or file names. Empty allows any safe target."
+                htmlFor="binding-targets"
+                label="Allowed delivery targets"
+              >
+                <TagInput
+                  id="binding-targets"
+                  onChange={(values) => set('allowed_delivery_targets', values)}
+                  placeholder="Add a target, press Enter"
+                  values={form.allowed_delivery_targets}
+                />
+              </Field>
+            )}
             <Field htmlFor="binding-ttl" label="Maximum TTL">
               <span className="flex items-center gap-2">
                 <Input
