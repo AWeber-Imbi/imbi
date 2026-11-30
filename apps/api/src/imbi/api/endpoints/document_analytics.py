@@ -234,7 +234,11 @@ async def record_read_events(
         )
 
     meta = await _document_reads.load_document_meta(
-        db, client, org_slug, org_id, document_id
+        db,
+        client,
+        org_slug=org_slug,
+        org_id=org_id,
+        document_id=document_id,
     )
     if meta is None:
         raise fastapi.HTTPException(
@@ -350,7 +354,11 @@ async def get_document_analytics(
     # as the org-scoped existence check and carries the author.
     meta, setting = await asyncio.gather(
         _document_reads.load_document_meta(
-            db, client, org_slug, org_id, document_id
+            db,
+            client,
+            org_slug=org_slug,
+            org_id=org_id,
+            document_id=document_id,
         ),
         _identities_setting(db, org_slug),
     )
@@ -502,7 +510,11 @@ async def list_document_readers(
         )
     meta, setting = await asyncio.gather(
         _document_reads.load_document_meta(
-            db, client, org_slug, org_id, document_id
+            db,
+            client,
+            org_slug=org_slug,
+            org_id=org_id,
+            document_id=document_id,
         ),
         _identities_setting(db, org_slug),
     )

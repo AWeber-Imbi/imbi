@@ -187,6 +187,7 @@ _META_QUERY: typing.LiteralString = (
 async def load_document_meta(
     db: graph.Pool,
     client: valkey_asyncio.Valkey | None,
+    *,
     org_slug: str,
     org_id: str,
     document_id: str,
