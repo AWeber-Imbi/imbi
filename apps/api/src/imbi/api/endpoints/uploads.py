@@ -36,6 +36,24 @@ uploads_router = fastapi.APIRouter(
 )
 
 
+_SERVE_HEADERS = {
+    'Cache-Control': 'public, max-age=3600',
+    'X-Content-Type-Options': 'nosniff',
+}
+
+# SVG can carry script. The sandbox keeps it inert when the file is
+# opened directly in the app's origin; <img> never runs it anyway.
+_SVG_CSP = (
+    "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
+)
+
+
+def _serve_headers(content_type: str) -> dict[str, str]:
+    if content_type.split(';')[0].strip().lower() == 'image/svg+xml':
+        return {**_SERVE_HEADERS, 'Content-Security-Policy': _SVG_CSP}
+    return dict(_SERVE_HEADERS)
+
+
 class UploadResponse(typing.TypedDict):
     """Response body for upload metadata."""
 
@@ -253,7 +271,7 @@ async def get_upload(
     return fastapi.responses.Response(
         content=data,
         media_type=upload.content_type,
-        headers={'Cache-Control': 'public, max-age=3600'},
+        headers=_serve_headers(upload.content_type),
     )
 
 
@@ -341,7 +359,7 @@ async def get_upload_thumbnail(
     return fastapi.responses.Response(
         content=data,
         media_type='image/webp',
-        headers={'Cache-Control': 'public, max-age=3600'},
+        headers=_serve_headers('image/webp'),
     )
 
 
