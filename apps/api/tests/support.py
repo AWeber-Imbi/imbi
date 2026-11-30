@@ -58,6 +58,15 @@ def _use_given_permissions(case: unittest.TestCase) -> None:
     case.addCleanup(patcher.stop)
 
 
+def as_org_member(test_app: fastapi.FastAPI, org_id: str = 'org-1') -> None:
+    """Skip the organization membership check: each route sees the
+    caller as a member of ``org_id``. For tests that mock the graph and
+    do not test the check."""
+    from imbi.api.auth import organizations
+
+    test_app.dependency_overrides[organizations.member_org_id] = lambda: org_id
+
+
 def use_anthropic(
     test_app: fastapi.FastAPI, client: typing.Any = None
 ) -> None:
