@@ -2,6 +2,7 @@
 
 import unittest
 import uuid
+from unittest import mock
 
 from imbi.api import document_orgs
 from imbi.common import graph
@@ -98,3 +99,24 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs('imbi.api.document_orgs', 'WARNING'):
             self.assertEqual(await document_orgs.backfill(self.graph), 0)
         self.assertEqual(await self.orgs(self.p['d_proj']), [self.p['a']])
+
+
+class ClickHouseOperationTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_clickhouse_operation_calls_its_backfill(self) -> None:
+        from imbi.api.maintenance import registry
+
+        definition = registry.OPERATIONS['document-clickhouse-org-backfill']
+        self.assertFalse(definition.items_are_projects)
+        db, ctx = mock.AsyncMock(), mock.Mock()
+        with mock.patch.object(
+            document_orgs,
+            'clickhouse_backfill',
+            mock.AsyncMock(return_value=5),
+        ) as backfill:
+            items = await definition.enumerate(db)
+            outcome = await definition.execute(
+                db, mock.AsyncMock(), items[0], ctx=ctx
+            )
+        self.assertEqual(outcome, 'succeeded')
+        backfill.assert_awaited_once_with(db)
+        self.assertEqual(ctx.log.record.call_args.kwargs['changed'], 5)

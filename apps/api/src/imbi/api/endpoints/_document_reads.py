@@ -53,6 +53,13 @@ META_CACHE_TTL_SECONDS = 300
 
 _META_KEY_PREFIX = 'imbi:document:readmeta'
 
+#: Restricts read rows to one organization. Rows written before
+#: ``org_id`` existed have an empty one and match on ``org_slug``.
+ORG_FILTER: typing.LiteralString = (
+    '(org_id = {org_id:String}'
+    " OR (org_id = '' AND org_slug = {org_slug:String}))"
+)
+
 
 class DocumentReadMeta(pydantic.BaseModel):
     """Facts about a document needed to record and classify a read.
@@ -86,6 +93,7 @@ class DocumentReadEventRow(pydantic.BaseModel):
     max_scroll_pct: int
     clamped: int
     is_final: int
+    org_id: str
 
 
 class DocumentReadSessionRow(pydantic.BaseModel):
@@ -105,6 +113,7 @@ class DocumentReadSessionRow(pydantic.BaseModel):
     is_view: int
     is_read: int
     finalized_at: datetime.datetime
+    org_id: str
 
 
 def estimated_read_ms(content: str) -> int:
@@ -159,8 +168,9 @@ def classify(
     return True, is_read
 
 
-def _meta_key(org_slug: str, document_id: str) -> str:
-    return f'{_META_KEY_PREFIX}:{org_slug}:{document_id}'
+def _meta_key(org_id: str, document_id: str) -> str:
+    # Keyed by org ID, not slug: a slug changes when the org is renamed.
+    return f'{_META_KEY_PREFIX}:{org_id}:{document_id}'
 
 
 # Resolves the document within the org through whichever vertex it is
@@ -178,6 +188,7 @@ async def load_document_meta(
     db: graph.Pool,
     client: valkey_asyncio.Valkey | None,
     org_slug: str,
+    org_id: str,
     document_id: str,
 ) -> DocumentReadMeta | None:
     """Read-meta for a document, cached in Valkey.
@@ -192,7 +203,7 @@ async def load_document_meta(
     costs at most :data:`META_CACHE_TTL_SECONDS` of reads classified
     against the previous revision's length.
     """
-    key = _meta_key(org_slug, document_id)
+    key = _meta_key(org_id, document_id)
     if client is not None:
         try:
             cached = await client.get(key)
@@ -263,6 +274,7 @@ async def record_events(rows: list[DocumentReadEventRow]) -> None:
 # it alone cannot use the primary key.
 _SESSION_AGGREGATE_SQL = """
 SELECT org_slug,
+       max(seq_org_id)         AS org_id,
        document_id,
        session_id,
        any(reader_principal)   AS principal,
@@ -276,6 +288,11 @@ SELECT org_slug,
        max(max_scroll_pct)     AS max_scroll_pct
 FROM (
     SELECT org_slug,
+           -- An old row has an empty `org_id`; `max` keeps the one that
+           -- a newer row of the same session has. Not aliased back to
+           -- `org_id`, for the same reason as `seq_started_at` below:
+           -- the scoped WHERE filters on the column.
+           max(org_id)                             AS seq_org_id,
            document_id,
            session_id,
            seq,
@@ -305,8 +322,7 @@ GROUP BY org_slug, document_id, session_id
 _SCOPED_SESSION_AGGREGATE_SQL = _SESSION_AGGREGATE_SQL.replace(
     'WHERE session_id IN {session_ids:Array(String)}',
     'WHERE session_id IN {session_ids:Array(String)}'
-    ' AND org_slug = {org_slug:String}'
-    ' AND document_id = {document_id:String}'
+    ' AND ' + ORG_FILTER + ' AND document_id = {document_id:String}'
     ' AND principal = {principal:String}',
 )
 
@@ -315,6 +331,7 @@ class SessionScope(typing.NamedTuple):
     """The organization, document, and reader of the sessions."""
 
     org_slug: str
+    org_id: str
     document_id: str
     principal: str
 
@@ -373,6 +390,7 @@ async def finalize_sessions(
                 is_view=int(is_view),
                 is_read=int(is_read),
                 finalized_at=now,
+                org_id=str(row.get('org_id') or ''),
             )
         )
     if not rows:

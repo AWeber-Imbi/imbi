@@ -14,7 +14,7 @@ import fastapi
 import pydantic
 
 from imbi.api import tags as org_tags
-from imbi.api.auth import permissions
+from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import documents
 from imbi.api.endpoints._document_history import ChangeKind
 from imbi.api.endpoints._helpers import fetch_or_404
@@ -54,6 +54,7 @@ def _row_to_dict(row: dict[str, typing.Any]) -> dict[str, typing.Any]:
 @document_versions_router.get('', response_model=DocumentVersionListResponse)
 async def list_document_versions(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     db: graph.Pool,
     _auth: typing.Annotated[
@@ -69,25 +70,29 @@ async def list_document_versions(
         document_id,
         detail=f'Document {document_id!r} not found',
     )
+    # A row written before ``org_id`` existed has an empty one; the
+    # graph check above already scoped the document to the org.
     rows = await clickhouse.query(
         'SELECT version, title, change_kind, updated_by, updated_at '
         'FROM document_versions FINAL '
         'WHERE document_id = {document_id:String} '
+        "AND org_id IN ({org_id:String}, '') "
         'ORDER BY version DESC',
-        {'document_id': document_id},
+        {'document_id': document_id, 'org_id': org_id},
     )
     return {'data': [_row_to_dict(r) for r in rows]}
 
 
 async def _fetch_version(
-    document_id: str, version: int
+    org_id: str, document_id: str, version: int
 ) -> dict[str, typing.Any] | None:
     rows = await clickhouse.query(
         'SELECT version, title, content, tags, change_kind, updated_by, '
         'updated_at FROM document_versions FINAL '
         'WHERE document_id = {document_id:String} '
+        "AND org_id IN ({org_id:String}, '') "
         'AND version = {version:UInt32} LIMIT 1',
-        {'document_id': document_id, 'version': version},
+        {'document_id': document_id, 'version': version, 'org_id': org_id},
     )
     return _row_to_dict(rows[0]) if rows else None
 
@@ -97,6 +102,7 @@ async def _fetch_version(
 )
 async def get_document_version(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     version: int,
     db: graph.Pool,
@@ -115,6 +121,7 @@ async def get_document_version(
     )
     return await fetch_or_404(
         _fetch_version,
+        org_id,
         document_id,
         version,
         detail=f'Version {version} of document {document_id!r} not found',
@@ -126,6 +133,7 @@ async def get_document_version(
 )
 async def restore_document_version(
     org_slug: str,
+    org_id: organizations.MemberOrgId,
     document_id: str,
     version: int,
     db: graph.Pool,
@@ -151,6 +159,7 @@ async def restore_document_version(
     )
     row = await fetch_or_404(
         _fetch_version,
+        org_id,
         document_id,
         version,
         detail=f'Version {version} of document {document_id!r} not found',

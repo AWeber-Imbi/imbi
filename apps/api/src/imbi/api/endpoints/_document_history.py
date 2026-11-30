@@ -37,6 +37,7 @@ class DocumentVersionRow(pydantic.BaseModel):
     updated_by: str
     updated_at: datetime.datetime
     recorded_at: datetime.datetime
+    org_id: str
 
 
 def has_changed(
@@ -70,6 +71,7 @@ async def _has_history(document_id: str) -> bool:
 
 
 async def record_created(
+    org_id: str,
     document_id: str,
     title: str,
     content: str,
@@ -93,6 +95,7 @@ async def record_created(
                     updated_by=created_by,
                     updated_at=created_at,
                     recorded_at=created_at,
+                    org_id=org_id,
                 )
             ],
         )
@@ -103,6 +106,7 @@ async def record_created(
 
 
 async def record_updated(
+    org_id: str,
     document_id: str,
     previous: dict[str, typing.Any],
     new_version: int,
@@ -148,6 +152,7 @@ async def record_updated(
                         else now
                     ),
                     recorded_at=now,
+                    org_id=org_id,
                 )
             )
         rows.append(
@@ -161,6 +166,7 @@ async def record_updated(
                 updated_by=updated_by,
                 updated_at=updated_at,
                 recorded_at=now,
+                org_id=org_id,
             )
         )
         await iggy.publish('document_versions', 'documents', rows)

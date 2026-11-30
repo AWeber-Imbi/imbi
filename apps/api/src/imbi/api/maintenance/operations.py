@@ -1264,6 +1264,26 @@ async def execute_document_org_backfill(
     return 'succeeded'
 
 
+async def execute_document_clickhouse_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fill ``org_id`` in on the document rows in ClickHouse."""
+    from imbi.api import document_orgs
+
+    changed = await document_orgs.clickhouse_backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'document-clickhouse-org-backfill',
+        f'Filled the organization ID in on {changed} document rows',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
 async def execute_ai_catalog_org_copy(
     db: graph.Graph,
     client: valkey.Valkey,

@@ -254,7 +254,7 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
     CREATE (n)-[:ATTACHED_TO]->(target)
     CREATE (n)-[:BELONGS_TO]->(o)
 """
-_RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
+_RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id, o.id AS org_id\n'
 
 
 async def _create_document_impl(
@@ -285,10 +285,11 @@ async def _create_document_impl(
             'created_at': now.isoformat(),
             'is_pinned': False,
         },
-        columns=['id'],
+        columns=['id', 'org_id'],
     )
     if not records:
         raise fastapi.HTTPException(status_code=404, detail=not_found_detail)
+    org_id = str(graph.parse_agtype(records[0]['org_id']))
 
     if tag_slugs:
         await org_tags.execute(
@@ -308,6 +309,7 @@ async def _create_document_impl(
     # (or outage stalls) to the save path.
     background_tasks.add_task(
         _document_history.record_created,
+        org_id=org_id,
         document_id=document_id,
         title=data.title,
         content=data.content,
@@ -912,7 +914,7 @@ async def apply_document_update(
         n.updated_at = {updated_at},
         n.is_pinned = {is_pinned},
         n.version = coalesce(n.version, 1) + {version_bump}
-    RETURN n.id AS id, n.version AS version
+    RETURN n.id AS id, n.version AS version, o.id AS org_id
     """
     )
     records = await db.execute(
@@ -928,7 +930,7 @@ async def apply_document_update(
             'version_bump': 1 if content_changed else 0,
             **scope_params,
         },
-        columns=['id', 'version'],
+        columns=['id', 'version', 'org_id'],
     )
     if not records:
         raise fastapi.HTTPException(
@@ -950,6 +952,7 @@ async def apply_document_update(
         # ClickHouse latency (or outage stalls) to the save path.
         background_tasks.add_task(
             _document_history.record_updated,
+            org_id=str(graph.parse_agtype(records[0]['org_id'])),
             document_id=document_id,
             previous=existing,
             new_version=new_version,

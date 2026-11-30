@@ -16,7 +16,7 @@ organizations) is logged and keeps no edge: no organization shows it.
 import logging
 import typing
 
-from imbi.common import graph
+from imbi.common import clickhouse, graph
 
 LOGGER = logging.getLogger(__name__)
 
@@ -64,3 +64,85 @@ async def backfill(db: graph.Graph) -> int:
     if linked:
         LOGGER.info('Linked %d documents to an organization', linked)
     return linked
+
+
+# The ClickHouse rows of documents written before they had ``org_id``.
+# Read rows have the org slug; version rows have only the document ID.
+# ``mutations_sync = 2`` waits until every replica has the change, so
+# the next run sees it. The WHERE matches only rows without ``org_id``,
+# so a re-run changes nothing that an earlier run filled in.
+_SLUG_TABLES: tuple[str, ...] = (
+    'document_read_events',
+    'document_read_sessions',
+)
+_ORGS: typing.LiteralString = (
+    'MATCH (o:Organization) WHERE o.id IS NOT NULL'
+    ' RETURN o.slug AS slug, o.id AS id'
+)
+_DOCUMENT_ORG_IDS: typing.LiteralString = (
+    'MATCH (d:Document)-[:BELONGS_TO]->(o:Organization)'
+    ' WHERE o.id IS NOT NULL'
+    ' RETURN d.id AS id, o.id AS org_id'
+)
+# Two parallel arrays, not a Map: the driver sends a dict parameter as
+# JSON, which ClickHouse cannot parse as a Map.
+_MISSING = (
+    "SELECT count() AS c FROM imbi.{table} WHERE org_id = ''"
+    ' AND has({{keys:Array(String)}}, {key})'
+)
+_FILL = (
+    'ALTER TABLE imbi.{table} UPDATE org_id = transform('
+    "{key}, {{keys:Array(String)}}, {{ids:Array(String)}}, '')"
+    " WHERE org_id = '' AND has({{keys:Array(String)}}, {key})"
+    ' SETTINGS mutations_sync = 2'
+)
+#: Documents per version mutation. ClickHouse refuses a bound parameter
+#: longer than 131072 bytes.
+_CHUNK = 1000
+
+
+async def _fill(table: str, key: str, ids: dict[str, str]) -> int:
+    """Set ``org_id`` to ``ids[key]`` on the rows of ``table`` that have
+    none; return the count of rows changed."""
+    if not ids:
+        return 0
+    params = {'keys': list(ids), 'ids': list(ids.values())}
+    rows = await clickhouse.query(
+        _MISSING.format(table=table, key=key), params
+    )
+    missing = int(rows[0]['c']) if rows else 0
+    if missing:
+        await clickhouse.command(_FILL.format(table=table, key=key), params)
+    return missing
+
+
+async def clickhouse_backfill(db: graph.Graph) -> int:
+    """Fill ``org_id`` in on the document read and version rows in
+    ClickHouse that have none; return the count of rows changed.
+
+    A read row of an organization that no longer exists, or a version
+    row of a document that has no organization, keeps no ``org_id``.
+    """
+    orgs = {
+        str(graph.parse_agtype(r['slug'])): str(graph.parse_agtype(r['id']))
+        for r in await db.execute(_ORGS, {}, ['slug', 'id'])
+    }
+    changed = 0
+    for table in _SLUG_TABLES:
+        changed += await _fill(table, 'org_slug', orgs)
+    documents = [
+        (
+            str(graph.parse_agtype(r['id'])),
+            str(graph.parse_agtype(r['org_id'])),
+        )
+        for r in await db.execute(_DOCUMENT_ORG_IDS, {}, ['id', 'org_id'])
+    ]
+    for start in range(0, len(documents), _CHUNK):
+        changed += await _fill(
+            'document_versions',
+            'document_id',
+            dict(documents[start : start + _CHUNK]),
+        )
+    if changed:
+        LOGGER.info('Filled org_id in on %d document rows', changed)
+    return changed
