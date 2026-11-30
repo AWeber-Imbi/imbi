@@ -150,18 +150,18 @@ starts no new work and finishes the work in progress
 
 Before a deployment or a maintenance window:
 
-1. Click **Pause** on each service, and type a reason.
-2. Wait until each row shows **Drained**. The page refreshes the count
+1. Click **Pause** on the workflow engine, and type a reason. Wait until
+   its row shows **Drained**. A workflow run that is in progress can
+   start new agent tasks, so pause the workflow engine first.
+2. Click **Pause** on the scheduler and on the agent harness, and type a
+   reason.
+3. Wait until each row shows **Drained**. The page refreshes the count
    every 5 seconds. A row that shows **Draining — unknown in progress**
    never shows Drained: Imbi cannot count the work of that service.
    Make sure by a different method that its work is complete before you
    continue.
-3. Do the deployment or the maintenance.
-4. Click **Resume** on each service.
-
-A workflow run that is in progress can start new agent tasks. Pause the
-workflow engine first. Wait until the workflow engine shows Drained. Then
-pause the agent harness.
+4. Do the deployment or the maintenance.
+5. Click **Resume** on each service.
 
 ### Activity log
 
