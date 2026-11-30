@@ -3268,14 +3268,14 @@ class TicketStore:
         try:
             async with self._write(organization_id, short_id) as write:
                 task = write.task
-                if task['assignee_kind'] == 'person':
-                    raise WrongAssigneeKind(short_id)
                 # Two reports with one key wait for the same task lock.
                 existing = await _ledger_row(
                     write.conn, task['id'], usage.idempotency_key
                 )
                 if existing is not None:
                     return task, existing, False
+                if task['assignee_kind'] == 'person':
+                    raise WrongAssigneeKind(short_id)
                 if usage.session_id is not None:
                     await _open_session(
                         write.conn, task['id'], usage.session_id
@@ -4071,9 +4071,11 @@ def _needs_review(task: Row, outcome: Outcome) -> bool:
     its owner for review when it ends with ``outcome``. The step ticket
     of a workflow run that a person started has a ``human`` origin too;
     it closes, so that the run goes on. A ticket that a person cancels
-    closes too."""
+    closes too. A ``held`` ticket closes, so that its outcome stays on
+    it."""
     return (
-        task['assignee_kind'] == 'agent'
+        task['status'] != 'held'
+        and task['assignee_kind'] == 'agent'
         and task['origin_kind'] == 'human'
         and workflow_step_origin(task) is None
         and task['control'] != 'cancel'

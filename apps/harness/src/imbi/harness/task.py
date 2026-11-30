@@ -1193,6 +1193,10 @@ class TaskRun:
         if self.handed_off:
             LOGGER.info('Task %s handed off', self.api.short_id)
             return
+        if self.closed:
+            # A post now would close a needs_review ticket of the owner.
+            LOGGER.info('Task %s ended by Imbi', self.api.short_id)
+            return
         try:
             if self.control == 'cancel':
                 state = await self.api.close_session(

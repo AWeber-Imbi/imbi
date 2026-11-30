@@ -2247,10 +2247,8 @@ class RunTestCase(TaskTestCase):
         self.run_task._state({'status': 'closed'})
         with self.assertLogs('imbi.harness.task', 'INFO'):
             await asyncio.wait_for(running, 5)
-        self.assertEqual(
-            self.posted('/outcome'),
-            [{'outcome': 'failed_external', 'reason': 'no_outcome_reported'}],
-        )
+        # Imbi ended the task, so the harness posts no outcome.
+        self.assertEqual(self.posted('/outcome'), [])
 
     async def test_no_report_fails_the_task(self) -> None:
         FakeClient.messages = [
