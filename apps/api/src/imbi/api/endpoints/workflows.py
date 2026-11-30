@@ -51,11 +51,12 @@ from imbi.common.workflows import (
 )
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import llm_call as llm_call_step
-from imbi.common.workflows.registry import script as script_step
 from imbi.common.workflows.registry import (
+    model_decision,
     ticket_commented,
     ticket_state_changed,
 )
+from imbi.common.workflows.registry import script as script_step
 
 LOGGER = logging.getLogger(__name__)
 
@@ -344,8 +345,8 @@ async def _validate(
 
     A literal id in step params must name a resource in the org: a
     project, a gateway Webhook, a team, an agent, or a user who is a
-    member. AI models are a global catalog, so ``model_id`` is not
-    checked here.
+    member. The model of a ``model_decision`` step must be an enabled
+    decision model of the org (:func:`_check_decision_models`).
     One graph query runs for each kind of resource.
     """
     result = validation.validate(wf_graph, settings)
@@ -384,7 +385,76 @@ async def _validate(
                         node_id=node_id,
                     )
                 )
+    await _check_decision_models(db, org_id, wf_graph, result)
     return result
+
+
+#: The models of the org whose id or slug is in ``names``.
+_DECISION_MODELS_QUERY: typing.LiteralString = """
+MATCH (m:AIModel)-[:BELONGS_TO]->(:Organization {{id: {org}}})
+WHERE m.id IN {names} OR m.slug IN {names}
+RETURN m.id AS id, m.slug AS slug, m.enabled AS enabled,
+       m.model_type AS model_type
+"""
+
+
+async def _check_decision_models(
+    db: graph.Graph,
+    org_id: str,
+    wf_graph: wf.Graph,
+    result: wf.ValidationResult,
+) -> None:
+    """Report each ``model_decision`` step whose model would fail.
+
+    The step names its model by id or slug, as the executor resolves
+    it. A model that is missing, disabled, or not a decision model
+    fails every run at the step with ``model_unavailable``. A templated
+    ``model_id`` is only known at run time and is not checked.
+    """
+    refs = [
+        (node.id, str(node.params['model_id']))
+        for node in wf_graph.nodes
+        if node.type == model_decision.STEP.type
+        and isinstance(node.params.get('model_id'), str)
+        and node.params['model_id']
+        and not any(m in node.params['model_id'] for m in _TEMPLATE_MARKERS)
+    ]
+    if not refs:
+        return
+    records = await db.execute(
+        _DECISION_MODELS_QUERY,
+        {'org': org_id, 'names': sorted({name for _, name in refs})},
+        ['id', 'slug', 'enabled', 'model_type'],
+    )
+    found: dict[str, dict[str, typing.Any]] = {}
+    for record in records:
+        row = {k: graph.parse_agtype(v) for k, v in record.items()}
+        found[str(row['id'])] = row
+        found[str(row['slug'])] = row
+    for node_id, name in refs:
+        model = found.get(name)
+        if model is None:
+            code, message = (
+                'model_not_found',
+                f'No AI model {name!r} in the organization',
+            )
+        elif model['enabled'] is False:
+            code, message = (
+                'model_disabled',
+                f'AI model {name!r} is disabled',
+            )
+        elif model['model_type'] != 'decision':
+            code, message = (
+                'model_not_decision',
+                f'AI model {name!r} is not a decision model',
+            )
+        else:
+            continue
+        result.issues.append(
+            wf.ValidationIssue(
+                severity='error', code=code, message=message, node_id=node_id
+            )
+        )
 
 
 def _check_trigger_project(
