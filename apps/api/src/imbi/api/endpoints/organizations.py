@@ -421,17 +421,17 @@ organizations_router.include_router(org_router)
 # The document presence router and all of the document analytics
 # router (the read-event heartbeat, GET /analytics, and
 # GET /analytics/readers) stay out of org_router, because the presence
-# and heartbeat routes are polled. #1112 gives them a cached
-# membership check.
+# and heartbeat routes are polled. They use cached_member_org_id, which
+# caches the membership check in Valkey for a short TTL (#1112).
 organizations_router.include_router(
     document_presence_router,
     prefix='/{org_slug}/documents/{document_id}/editing',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 organizations_router.include_router(
     document_analytics_router,
     prefix='/{org_slug}/documents/{document_id}',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 # The harness routes take the organization-membership dependency of the
 # task routes, in the variant that also accepts an agent token (ADR
@@ -791,6 +791,9 @@ async def _persist_organization(
             status_code=404,
             detail=f'Organization with slug {original_slug!r} not found',
         )
+    if previous_slugs is not None:
+        # The rename is committed: purge before a later step can fail.
+        await org_auth.forget_member_cache(original_slug)
     count_query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {slug}}})'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
@@ -1047,7 +1050,7 @@ async def delete_organization(
     async def check_and_delete(
         execute: graph.CypherExecute,
         conn: psycopg.AsyncConnection[typing.Any],
-    ) -> None:
+    ) -> str:
         contents = await execute(
             'MATCH (n)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
             ' RETURN label(n) AS label, count(n) AS n',
@@ -1087,7 +1090,8 @@ async def delete_organization(
         # the organization in place or delete a new one with the slug.
         deleted = await execute(
             'MATCH (o:Organization {{id: {org_id}}})'
-            ' DETACH DELETE o RETURN 1 AS deleted',
+            ' WITH o, o.slug AS deleted'
+            ' DETACH DELETE o RETURN deleted',
             {'org_id': org_id},
             ['deleted'],
         )
@@ -1099,13 +1103,16 @@ async def delete_organization(
         # A writer that read the organization before this delete gets
         # the lock after the commit; the marker makes it stop.
         await relational.mark_organization_deleted(conn, org_id)
+        # The slug under the lock: a rename since the lookup changed it.
+        return str(graph.parse_agtype(deleted[0]['deleted']))
 
     # The writers of the relational rows take this lock shared
     # (relational.lock_organization_shared). ponytail: graph writers do
     # not, so a node added during the delete can still be left behind.
-    await db.locked_with_connection(
+    deleted_slug = await db.locked_with_connection(
         relational.organization_delete_lock_key(org_id), check_and_delete
     )
+    await org_auth.forget_member_cache(deleted_slug)
 
 
 async def _count_org_rows(

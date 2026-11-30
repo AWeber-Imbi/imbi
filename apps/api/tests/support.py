@@ -68,6 +68,9 @@ def as_org_member(test_app: fastapi.FastAPI, org_id: str = 'org-1') -> None:
     test_app.dependency_overrides[organizations.member_project_org_id] = (
         lambda: org_id
     )
+    test_app.dependency_overrides[organizations.cached_member_org_id] = (
+        lambda: org_id
+    )
 
 
 def use_anthropic(
