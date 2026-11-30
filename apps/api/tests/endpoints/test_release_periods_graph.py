@@ -21,12 +21,12 @@ OTHER = '1234567890123456789012345678901234567890'
 _TAGS = {'v2.36.0': FULL, 'v9.9.9': OTHER}
 
 
-async def _resolve(_project_id: str, ref: str) -> str | None:
+async def _candidates(_project_id: str, ref: str) -> set[str]:
     """A stand-in for the ClickHouse lookup of synced commits and tags."""
     for sha in (FULL, OTHER):
         if len(ref) >= 7 and sha.startswith(ref.lower()):
-            return sha
-    return _TAGS.get(ref)
+            return {sha}
+    return {_TAGS[ref]} if ref in _TAGS else set()
 
 
 def _today() -> datetime.date:
@@ -48,7 +48,7 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.graph = graph.Graph()
         await self.graph.open()
         self.addAsyncCleanup(self._cleanup)
-        resolver = mock.patch.object(core, 'resolve_sha', new=_resolve)
+        resolver = mock.patch.object(core, '_candidates', new=_candidates)
         resolver.start()
         self.addCleanup(resolver.stop)
         await self.graph.execute(
@@ -207,6 +207,11 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         await promote('v2.36.0')  # exists, names the approved commit
         with self.assertRaises(fastapi.HTTPException):
             await promote('v9.9.9')  # exists, names another commit
+        with mock.patch.object(
+            core, '_candidates', new=mock.AsyncMock(return_value={FULL, OTHER})
+        ):
+            with self.assertRaises(fastapi.HTTPException):
+                await promote('v2.36.0')  # ambiguous
 
     async def test_upcoming_period_does_not_block(self) -> None:
         await self.create_period('Later', 3, 4, ['production'])

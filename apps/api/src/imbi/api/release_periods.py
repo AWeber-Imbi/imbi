@@ -138,6 +138,12 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
     can share a short prefix), or a hex-looking ref that is also a tag
     of another commit (git can dispatch the tag).
     """
+    names = await _candidates(project_id, ref)
+    return names.pop() if len(names) == 1 else None
+
+
+async def _candidates(project_id: str, ref: str) -> set[str]:
+    """Every synced commit that ``ref`` can name (see resolve_sha)."""
     ref = ref.strip()
     tag_query = _shas(
         'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
@@ -161,8 +167,7 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
         )
     else:
         found, tagged = set[str](), await tag_query
-    names = found | tagged
-    return names.pop() if len(names) == 1 else None
+    return found | tagged
 
 
 async def _shas(query: str, project_id: str, ref: str) -> set[str]:
@@ -215,9 +220,14 @@ async def assert_not_in_release_period(
     resolved = await asyncio.gather(
         *(resolve_sha(project_id, ref) for ref in refs if ref)
     )
-    shas = set(resolved)
-    if new_tag and (tagged := await resolve_sha(project_id, new_tag)):
-        shas.add(tagged)
+    shas: set[str | None] = set(resolved)
+    if new_tag:
+        # A tag with no synced match is not cut yet; one that names a
+        # commit must name this one, and an ambiguous one refuses.
+        tagged = await _candidates(project_id, new_tag)
+        shas |= tagged
+        if len(tagged) > 1:
+            shas.add(None)
     sha = shas.pop() if len(shas) == 1 else None
     if sha is not None and covers(
         await approvals(db, org.org_id, project_id=project_id),
