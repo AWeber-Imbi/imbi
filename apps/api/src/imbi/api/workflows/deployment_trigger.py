@@ -177,6 +177,10 @@ def _text(value: typing.Any) -> str | None:
     return None if parsed is None or parsed == '' else str(parsed)
 
 
+class DeploymentGone(LookupError):
+    """The deployment of an outbox row is not in the graph."""
+
+
 class Facts:
     """Builds the payload of a run from the graph, the pull requests in
     ClickHouse, and the ticket links in Postgres."""
@@ -193,13 +197,13 @@ class Facts:
         """Return the run payload of an outbox row.
 
         Raises:
-            LookupError: The deployment is gone, or the graph is not
-                open.
+            DeploymentGone: The deployment is not in the graph.
+            RuntimeError: The graph is not open.
 
         """
         db = self._db()
         if db is None:
-            raise LookupError('The graph is not open')
+            raise RuntimeError('The graph is not open')
         found = await db.execute(
             _DEPLOYMENT_QUERY,
             {'ids': [row['deployment_id']]},
@@ -212,7 +216,7 @@ class Facts:
             ],
         )
         if not found:
-            raise LookupError(f'Deployment {row["deployment_id"]} is gone')
+            raise DeploymentGone(row['deployment_id'])
         deployment = found[0]
         sha = _text(deployment['committish'])
         tag = _text(deployment['tag'])
@@ -518,7 +522,16 @@ class DeploymentTrigger:
         ]
         if not bindings:
             return True
-        payload = await self._payload(row)
+        try:
+            payload = await self._payload(row)
+        except DeploymentGone:
+            # A deleted deployment has nothing to report: drop the row
+            # rather than retry it on every sweep.
+            LOGGER.warning(
+                'Deployment %s is gone; its workflows do not start',
+                row['deployment_id'],
+            )
+            return True
         failed = False
         for binding in bindings:
             failed = not await self._run(row, binding, payload) or failed

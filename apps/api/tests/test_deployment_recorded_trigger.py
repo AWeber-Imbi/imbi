@@ -281,11 +281,19 @@ class DeploymentTriggerTestCase(_WorkflowTestCase):
 
     async def test_failed_payload_keeps_the_row(self) -> None:
         await self._activate()
-        self.payload.side_effect = LookupError('gone')
+        self.payload.side_effect = RuntimeError('The graph is not open')
         deployment_id = await self._row()
         await self.trigger.start(deployment_id)
         self.assertEqual(await self._runs(), [])
         self.assertEqual(len(await self._pending(deployment_id)), 1)
+
+    async def test_deleted_deployment_drops_the_row(self) -> None:
+        await self._activate()
+        self.payload.side_effect = deployment_trigger.DeploymentGone('d1')
+        deployment_id = await self._row()
+        await self.trigger.start(deployment_id)
+        self.assertEqual(await self._runs(), [])
+        self.assertEqual(await self._pending(deployment_id), [])
 
     async def test_sweep_starts_missed_runs(self) -> None:
         trigger = mock.AsyncMock()
@@ -623,7 +631,7 @@ class FactsTestCase(_WorkflowTestCase):
 
     async def test_missing_deployment_raises(self) -> None:
         self.graph.deployment = {}
-        with self.assertRaises(LookupError):
+        with self.assertRaises(deployment_trigger.DeploymentGone):
             await self.facts.payload(self._row())
 
 
