@@ -316,7 +316,7 @@ class ApplyNoteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.db = mock.AsyncMock(spec=graph.Graph)
         patcher = mock.patch(
-            'imbi.api.endpoints.project_deployments.sync_drift_blocker',
+            'imbi.api.endpoints.project_deployments.resolve_drift_blocker',
             new_callable=mock.AsyncMock,
         )
         self.sync_blocker = patcher.start()
@@ -349,11 +349,11 @@ class ApplyNoteTests(unittest.IsolatedAsyncioTestCase):
         for call in set_calls:
             self.assertIs(True, call.args[1]['value'])
             self.assertIn('drift_checked_at', call.args[0])
-        # Only the tagged release gets the blocker tie-in.
+        # Only the tagged release gets the blocker cleanup.
         self.sync_blocker.assert_awaited_once()
         kwargs = self.sync_blocker.await_args.kwargs
         self.assertEqual('v1.0.0', kwargs['tag'])
-        self.assertIs(True, kwargs['drift_detected'])
+        self.assertNotIn('drift_detected', kwargs)
 
     async def test_invalid_note_stamps_null_without_failing(self) -> None:
         self.db.execute.side_effect = [
@@ -371,11 +371,8 @@ class ApplyNoteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, updated)
         set_call = self.db.execute.await_args_list[1]
         self.assertIsNone(set_call.args[1]['value'])
-        # A null verdict still reaches the blocker sync so a stale
-        # drift blocker is resolved when its note goes away.
-        self.assertIsNone(
-            self.sync_blocker.await_args.kwargs['drift_detected']
-        )
+        # A null verdict still reaches the blocker cleanup.
+        self.sync_blocker.assert_awaited_once()
 
     async def test_no_matching_release_is_zero(self) -> None:
         self.db.execute.return_value = []
@@ -496,7 +493,7 @@ class SweepProjectTests(unittest.IsolatedAsyncioTestCase):
                 self.resolve,
             ),
             (
-                'imbi.api.endpoints.project_deployments.sync_drift_blocker',
+                'imbi.api.endpoints.project_deployments.resolve_drift_blocker',
                 mock.AsyncMock(),
             ),
         ):
@@ -647,7 +644,7 @@ class ResyncVerdictsTests(unittest.IsolatedAsyncioTestCase):
                 self.resolve,
             ),
             (
-                'imbi.api.endpoints.project_deployments.sync_drift_blocker',
+                'imbi.api.endpoints.project_deployments.resolve_drift_blocker',
                 mock.AsyncMock(),
             ),
         ):

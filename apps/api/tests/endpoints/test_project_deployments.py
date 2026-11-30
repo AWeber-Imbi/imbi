@@ -4236,6 +4236,67 @@ class BuildFailureBlockScopeTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ResolveDriftBlockerTestCase(unittest.IsolatedAsyncioTestCase):
+    """A CI drift note never blocks a release; it clears an old block."""
+
+    def setUp(self) -> None:
+        self.db = mock.AsyncMock(spec=graph.Graph)
+        self.list_blockers = self._patch('_list_blockers')
+        self.resolve = self._patch('_resolve_open_blockers')
+        self.create = self._patch('_create_blocker')
+
+    def _patch(self, name: str) -> mock.AsyncMock:
+        patcher = mock.patch.object(
+            project_deployments, name, new_callable=mock.AsyncMock
+        )
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    async def _resolve(self) -> None:
+        await project_deployments.resolve_drift_blocker(
+            self.db,
+            org_slug='octo',
+            project_id='p1',
+            tag='4.1.0',
+            requested_by='drift-sync',
+        )
+
+    async def test_never_files_a_blocker(self) -> None:
+        self.list_blockers.return_value = []
+        await self._resolve()
+        self.create.assert_not_awaited()
+        self.resolve.assert_not_awaited()
+
+    async def test_resolves_a_blocker_an_earlier_note_filed(self) -> None:
+        self.list_blockers.return_value = [
+            mock.Mock(id='b1'),
+            mock.Mock(id='b2'),
+        ]
+        await self._resolve()
+        self.create.assert_not_awaited()
+        lookup = self.list_blockers.await_args.kwargs
+        self.assertEqual('open', lookup['status'])
+        # Only the note's own blocker: a person's ``drift`` blocker has
+        # no external reference and stays open.
+        self.assertEqual(
+            project_deployments.DRIFT_BLOCKER_REF, lookup['external_ref']
+        )
+        self.assertEqual(
+            ['b1', 'b2'],
+            [
+                call.kwargs['blocker_id']
+                for call in self.resolve.await_args_list
+            ],
+        )
+        for call in self.resolve.await_args_list:
+            self.assertEqual('4.1.0', call.kwargs['tag'])
+            self.assertEqual('drift-sync', call.kwargs['resolved_by'])
+            self.assertEqual(
+                'CI drift notes no longer block releases',
+                call.kwargs['note'],
+            )
+
+
 class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
     """A tagged release is looked up by tag, not by commit.
 

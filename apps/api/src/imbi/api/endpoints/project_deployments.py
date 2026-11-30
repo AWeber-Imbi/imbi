@@ -5241,47 +5241,25 @@ async def resolve_deployment_capability(
     return _handler(resolved), ctx, _resolve_credentials(ctx, credentials)
 
 
-async def sync_drift_blocker(
+async def resolve_drift_blocker(
     db: graph.Graph,
     *,
     org_slug: str,
     project_id: str,
     tag: str,
-    committish: str,
-    drift_detected: bool | None,
     requested_by: str,
 ) -> None:
-    """File or resolve the ``drift`` blocker to match a note's verdict.
+    """Resolve the ``drift`` blocker that a CI note filed on ``tag``.
 
-    ``True`` files (or refreshes) the blocker under
-    :data:`DRIFT_BLOCKER_REF` -- the ``external_ref`` keeps repeated
-    notes landing on one blocker instead of stacking a new one per push.
-    Any other verdict resolves it: the evidence for the block is gone,
-    whether the note flipped to ``false`` or was removed.  Scoped to the
-    commit (the default), because the note describes the commit itself
-    rather than one version cut from it.
+    A CI drift verdict says whether a commit changes something that
+    needs a release.  ``True`` on the commit a release tag points at
+    thus describes what the release ships, not a reason to hold it, so
+    a note never blocks a release.  Earlier versions filed a blocker
+    under :data:`DRIFT_BLOCKER_REF` for each ``True`` verdict.  This
+    resolves one that is still open when a verdict for the release's
+    commit is applied.  A ``drift`` blocker that a person adds has no
+    ``external_ref`` and is left alone.
     """
-    if drift_detected:
-        blocked = await _create_blocker(
-            db,
-            org_slug=org_slug,
-            project_id=project_id,
-            tag=tag,
-            blocker_type='drift',
-            description=(
-                f'CI reported configuration drift on commit {committish}'
-            ),
-            created_by=requested_by,
-            external_ref=DRIFT_BLOCKER_REF,
-        )
-        if blocked is None:
-            LOGGER.warning(
-                'drift ingestion could not block tag %s on project %s: '
-                'no Release node found',
-                tag,
-                project_id,
-            )
-        return
     open_drift = await _list_blockers(
         db,
         org_slug=org_slug,
@@ -5298,7 +5276,7 @@ async def sync_drift_blocker(
             tag=tag,
             resolved_by=requested_by,
             blocker_id=blocker.id,
-            note='drift note cleared',
+            note='CI drift notes no longer block releases',
         )
 
 

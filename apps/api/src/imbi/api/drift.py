@@ -24,9 +24,12 @@ note seen yet" -- a real state, because CI pushes notes asynchronously
 to a separate ref.  ``drift_checked_at`` records when something last
 looked, so "never looked" and "looked, no note" stay distinguishable.
 
-A note flipping a tagged Release to ``drift_detected=true`` files a
-``type='drift'`` blocker; any verdict that is not ``true`` resolves it
-again (see ``sync_drift_blocker`` in the deployments endpoint module).
+A verdict never blocks a Release.  A ``true`` verdict on the commit a
+tag points at means the commit changes something that needs a release,
+which is what the release ships.  Applying any verdict to a tagged
+Release resolves a ``type='drift'`` blocker that an earlier version
+filed from a note (see ``resolve_drift_blocker`` in the deployments
+endpoint module).
 """
 
 from __future__ import annotations
@@ -280,21 +283,18 @@ async def _stamp_release(
     project_id: str,
     release_id: str,
     tag: object,
-    committish: str,
     value: bool | None,
 ) -> None:
-    """Write one verdict: the Release fields, then the blocker tie-in."""
+    """Write one verdict: the Release fields, then the blocker cleanup."""
     from imbi.api.endpoints import project_deployments
 
     await _set_drift(db, project_id, release_id, value)
     if tag:
-        await project_deployments.sync_drift_blocker(
+        await project_deployments.resolve_drift_blocker(
             db,
             org_slug=org_slug,
             project_id=project_id,
             tag=str(tag),
-            committish=committish,
-            drift_detected=value,
             requested_by=REQUESTED_BY,
         )
 
@@ -328,7 +328,6 @@ async def apply_note(
             project_id=project_id,
             release_id=str(graph.parse_agtype(row['id'])),
             tag=graph.parse_agtype(row['tag']),
-            committish=committish,
             value=value,
         )
     return len(rows)
@@ -603,7 +602,6 @@ async def sweep_project(
             project_id=project_id,
             release_id=str(graph.parse_agtype(row['id'])),
             tag=graph.parse_agtype(row['tag']),
-            committish=committish,
             value=parse_note(body),
         )
         stamped += 1
@@ -855,7 +853,6 @@ async def _stamp_releases_from(
             project_id=project_id,
             release_id=str(graph.parse_agtype(row['id'])),
             tag=graph.parse_agtype(row['tag']),
-            committish=committish,
             value=candidates[0],
         )
         stamped += 1
