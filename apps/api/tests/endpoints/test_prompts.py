@@ -11,7 +11,6 @@ from apps.api.tests.endpoints import test_ai_providers as provider_tests
 from imbi.api import model_calls, workflows
 from imbi.api.endpoints import projects, prompts
 from imbi.common import graph
-from imbi.common.prompts import skills
 
 ORG = provider_tests.ORG
 BASE = '/prompts'
@@ -33,6 +32,9 @@ DELETE_VERSIONS = prompts._DELETE_VERSIONS_QUERY
 DELETE_PROMPT = prompts._DELETE_PROMPT_QUERY
 
 STAMP = '2026-10-01T12:00:00Z'
+
+#: An agent prompt of the ``engineering`` organization.
+AGENT_PROMPT = {'namespace': 'agents', 'slug': 'engineering.core'}
 
 
 class Router(provider_tests.QueryRouter):
@@ -148,6 +150,16 @@ class PromptTestBase(provider_tests.AIProviderTestBase):
         self.user.is_admin = False
         self.auth_context.permissions = set(grants)
 
+    def in_orgs(self, *orgs: str) -> None:
+        """Make the caller a member of ``orgs`` only."""
+        patcher = mock.patch.object(
+            prompts,
+            'caller_org_slugs',
+            mock.AsyncMock(return_value=set(orgs)),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
 
 class ReadPromptTestCase(PromptTestBase):
     def test_list_sorts_and_parses_labels(self) -> None:
@@ -244,10 +256,13 @@ class CreatePromptTestCase(PromptTestBase):
         # A developer may create a prompt, but pointing a label at a
         # version changes what consumers run, which needs promote.
         self.as_principal('prompt:create', 'prompt:update')
+        self.in_orgs('engineering')
         router = self.route(
             (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
         )
-        response = self.client.post(BASE + '/', json=self._body())
+        response = self.client.post(
+            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['labels'], [])
         self.assertEqual(response.json()['default_label'], 'stable')
@@ -282,10 +297,13 @@ class CreatePromptTestCase(PromptTestBase):
 
     def test_create_with_promote_labels_version_one(self) -> None:
         self.as_principal('prompt:create', 'prompt:promote')
+        self.in_orgs('engineering')
         self.route(
             (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
         )
-        response = self.client.post(BASE + '/', json=self._body())
+        response = self.client.post(
+            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(
             [(lb['name'], lb['version']) for lb in response.json()['labels']],
@@ -456,12 +474,15 @@ class CreateVersionTestCase(PromptTestBase):
 
     def test_update_permission_is_enough(self) -> None:
         self.as_principal('prompt:update')
+        self.in_orgs('engineering')
         self.route(
-            (GET_PROMPT, prompt_row(0)),
+            (GET_PROMPT, prompt_row(0, **AGENT_PROMPT)),
             (MODEL, MODEL_ROW),
             (CREATE_VERSION, [{'v': version_props(1)}]),
         )
-        response = self.client.post(self.URL, json=self.BODY)
+        response = self.client.post(
+            BASE + '/agents/engineering.core/versions', json=self.BODY
+        )
         self.assertEqual(response.status_code, 201, response.text)
 
 
@@ -598,17 +619,33 @@ class PatchPromptTestCase(PromptTestBase):
 
     def test_update_can_change_name(self) -> None:
         self.as_principal('prompt:update')
-        router = self.route((GET_PROMPT, prompt_row()), (UPDATE, prompt_row()))
+        self.in_orgs('engineering')
+        row = prompt_row(**AGENT_PROMPT)
+        router = self.route((GET_PROMPT, row), (UPDATE, row))
         response = self.client.patch(
-            self.URL, json=[{'op': 'replace', 'path': '/name', 'value': 'X'}]
+            BASE + '/agents/engineering.core',
+            json=[{'op': 'replace', 'path': '/name', 'value': 'X'}],
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['name'], 'X')
         params = router.params_for(UPDATE)
         self.assertEqual(
             (params['read_namespace'], params['read_slug']),
-            ('mender', 'core'),
+            ('agents', 'engineering.core'),
         )
+
+    def test_org_promoter_cannot_rename_into_a_default_prompt(self) -> None:
+        self.as_principal('prompt:update', 'prompt:promote')
+        self.in_orgs('engineering')
+        self.route((GET_PROMPT, prompt_row(**AGENT_PROMPT)))
+        response = self.client.patch(
+            BASE + '/agents/engineering.core',
+            json=[
+                {'op': 'replace', 'path': '/namespace', 'value': 'mender'},
+                {'op': 'replace', 'path': '/slug', 'value': 'core'},
+            ],
+        )
+        self.assertEqual(response.status_code, 403, response.text)
 
     def test_update_after_a_move_is_409(self) -> None:
         # #780: the prompt moved (an organization rename) after the
@@ -671,41 +708,6 @@ class PatchPromptTestCase(PromptTestBase):
             json=[{'op': 'replace', 'path': '/slug', 'value': 'other'}],
         )
         self.assertEqual(response.status_code, 403)
-
-    def test_skill_description_needs_promote(self) -> None:
-        # A skill's description goes into every consumer's system
-        # prompt, so changing it needs prompt:promote, like a label move.
-        patch = [{'op': 'replace', 'path': '/description', 'value': 'X'}]
-        for namespace, granted, status in (
-            (skills.NAMESPACE, ('prompt:update',), 403),
-            (skills.NAMESPACE, ('prompt:update', 'prompt:promote'), 200),
-            ('mcp-skills', ('prompt:update',), 403),
-            ('mender', ('prompt:update',), 200),
-        ):
-            with self.subTest(namespace=namespace, granted=granted):
-                self.as_principal(*granted)
-                row = prompt_row(namespace=namespace)
-                self.route((GET_PROMPT, row), (UPDATE, row))
-                response = self.client.patch(
-                    f'{BASE}/{namespace}/core', json=patch
-                )
-                self.assertEqual(response.status_code, status, response.text)
-
-    def test_skill_patch_without_promote_keeps_text(self) -> None:
-        # Without prompt:promote, the write leaves out the skill name
-        # and description, so a stale read cannot revert a promoter.
-        self.as_principal('prompt:update')
-        row = prompt_row(namespace=skills.NAMESPACE)
-        router = self.route((GET_PROMPT, row), (UPDATE, row))
-        response = self.client.patch(
-            f'{BASE}/{skills.NAMESPACE}/core',
-            json=[{'op': 'replace', 'path': '/icon', 'value': 'star'}],
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        params = router.params_for(UPDATE)
-        self.assertNotIn('name', params)
-        self.assertNotIn('description', params)
-        self.assertEqual(params['icon'], 'star')
 
     def test_rename_to_taken_ref_is_409(self) -> None:
         self.route(
@@ -896,13 +898,96 @@ class EvaluationAndDeleteTestCase(PromptTestBase):
         )
 
     def test_delete_removes_versions_then_prompt(self) -> None:
-        router = self.route((GET_PROMPT, prompt_row()))
+        self.route((GET_PROMPT, prompt_row()))
         response = self.client.delete(BASE + '/mender/core')
         self.assertEqual(response.status_code, 204)
-        queries = [query for query, _ in router.calls]
-        self.assertLess(
-            queries.index(DELETE_VERSIONS), queries.index(DELETE_PROMPT)
+        versions, prompt = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(
+            (versions.cypher, prompt.cypher), (DELETE_VERSIONS, DELETE_PROMPT)
         )
+        self.assertTrue(prompt.expect_rows)
+        self.assertEqual(
+            (prompt.params['namespace'], prompt.params['slug']),
+            ('mender', 'core'),
+        )
+
+    def test_delete_after_rename_is_409(self) -> None:
+        # A rename after the read moves the prompt, so the prompt delete
+        # matches nothing and the batch rolls back.
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing(DELETE_PROMPT)
+        )
+        self.route((GET_PROMPT, prompt_row()))
+        response = self.client.delete(BASE + '/mender/core')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail'], prompts.PROMPT_CHANGED_DETAIL
+        )
+
+
+class DefaultPromptTestCase(PromptTestBase):
+    """Every organization uses a default prompt, so only an installation
+    admin changes it: a role in one organization is not enough."""
+
+    WRITES: typing.ClassVar[list[tuple[str, str, typing.Any]]] = [
+        ('post', '/versions', {'system': 'x', 'model': 'default-chat'}),
+        ('patch', '', [{'op': 'replace', 'path': '/name', 'value': 'X'}]),
+        ('delete', '', None),
+        ('put', '/labels/stable', {'version': 1}),
+        ('delete', '/labels/canary', None),
+        ('put', '/default-label', {'label': 'stable'}),
+        ('put', '/versions/1/evaluation', {'verdict': 'pass'}),
+    ]
+
+    def test_org_admin_cannot_change_a_default_prompt(self) -> None:
+        self.as_principal(
+            'prompt:create',
+            'prompt:read',
+            'prompt:update',
+            'prompt:promote',
+            'prompt:delete',
+            'prompt:evaluate',
+        )
+        url = BASE + '/imbi-assistant/system'
+        for method, path, body in self.WRITES:
+            with self.subTest(method=method, path=path):
+                router = self.route((GET_PROMPT, prompt_row()))
+                response = self.client.request(method, url + path, json=body)
+                self.assertEqual(response.status_code, 403, response.text)
+                # 403 comes before the read.
+                self.assertEqual(router.calls, [])
+        response = self.client.post(
+            BASE + '/',
+            json={
+                'namespace': 'imbi-assistant',
+                'slug': 'other',
+                'name': 'Other',
+                'version': {'system': 'x', 'model': 'default-chat'},
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    def test_org_admin_can_read_a_default_prompt(self) -> None:
+        self.as_principal('prompt:read', 'prompt:update')
+        self.route((GET_PROMPT, prompt_row()))
+        response = self.client.get(BASE + '/imbi-assistant/system')
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_org_prompt_uses_the_role_in_its_org_only(self) -> None:
+        # The caller has prompt:update from a role in another
+        # organization, and no role in the organization of the prompt.
+        self.as_principal('prompt:update')
+        self.in_orgs('engineering')
+        with mock.patch.object(
+            prompts.organizations,
+            'org_permissions',
+            mock.AsyncMock(return_value=set()),
+        ):
+            response = self.client.post(
+                BASE + '/agents/engineering.core/versions',
+                json={'system': 'x', 'model': 'default-chat'},
+            )
+        self.assertEqual(response.status_code, 403, response.text)
 
 
 class WorkflowPromptTestCase(PromptTestBase):
