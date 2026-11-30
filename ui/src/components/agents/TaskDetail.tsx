@@ -44,7 +44,6 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DatePicker } from '@/components/ui/date-picker'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -55,7 +54,6 @@ import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Ticket, TicketDetail, TicketEvent, TicketUpdate } from '@/types'
@@ -106,6 +104,7 @@ import {
   DueDate,
   LabelInput,
   LabelLink,
+  PersonPicker,
   roleErrors,
   roleRows,
   RolesEditor,
@@ -663,12 +662,22 @@ const BACKLOG = new Set<Ticket['status']>(['held', 'open', 'queued'])
  * Pause or resume, cancel, and reassign. Hidden without
  * `ticket:manage`.
  */
-function TaskControls({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
+export function TaskControls({
+  orgSlug,
+  task,
+}: {
+  orgSlug: string
+  task: Ticket
+}) {
   const canManage = useHasPermission('ticket:manage', orgSlug)
   const [owner, setOwner] = useState('')
   const [open, setOpen] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const { users } = useUserDisplayNames()
+  const {
+    isError: peopleError,
+    isLoading: peopleLoading,
+    people,
+  } = usePeople(orgSlug)
   const paused = task.control === 'pause'
   const control = useTicketMutation(orgSlug, task.short_id, () =>
     controlTicket(orgSlug, task.short_id, paused ? 'resume' : 'pause'),
@@ -743,7 +752,7 @@ function TaskControls({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
             className="flex gap-2"
             onSubmit={(e) => {
               e.preventDefault()
-              reassign.mutate(owner.trim(), {
+              reassign.mutate(owner, {
                 onSuccess: () => {
                   setOpen(false)
                   setOwner('')
@@ -751,24 +760,19 @@ function TaskControls({ orgSlug, task }: { orgSlug: string; task: Ticket }) {
               })
             }}
           >
-            <Input
-              aria-label="New owner email"
-              className="h-9 text-sm"
-              list="agent-task-owners"
-              onChange={(e) => setOwner(e.target.value)}
-              placeholder="person@example.com"
-              required
-              type="email"
+            <PersonPicker
+              ariaLabel="New owner"
+              loadError={peopleError}
+              loading={peopleLoading}
+              onChange={setOwner}
+              people={people}
               value={owner}
             />
-            <datalist id="agent-task-owners">
-              {users.map((u) => (
-                <option key={u.email} value={u.email}>
-                  {u.display_name}
-                </option>
-              ))}
-            </datalist>
-            <Button disabled={reassign.isPending} size="sm" type="submit">
+            <Button
+              disabled={reassign.isPending || !owner}
+              size="sm"
+              type="submit"
+            >
               Reassign
             </Button>
           </form>

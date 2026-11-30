@@ -349,6 +349,7 @@ export function PersonPicker({
   className,
   disabled,
   loadError,
+  loading,
   onChange,
   people,
   placeholder = 'Search people by name or email',
@@ -359,6 +360,8 @@ export function PersonPicker({
   disabled?: boolean
   /** The people of the org could not load. */
   loadError?: boolean
+  /** The people of the org are loading. */
+  loading?: boolean
   onChange: (email: string) => void
   people: Person[]
   placeholder?: string
@@ -416,7 +419,11 @@ export function PersonPicker({
           <CommandInput placeholder={placeholder} />
           <CommandList>
             <CommandEmpty>
-              {loadError ? 'Could not load the people.' : 'No people match.'}
+              {loadError
+                ? 'Could not load people.'
+                : loading
+                  ? 'Loading people…'
+                  : 'No people match.'}
             </CommandEmpty>
             <CommandGroup>
               {people.map((p) => (
@@ -656,7 +663,11 @@ export function TypePicker({
  * name. The org roster needs only `organization:read`.
  */
 export function usePeople(orgSlug: string) {
-  const { data: members = [], isError } = useQuery({
+  const {
+    data: members = [],
+    isError,
+    isLoading,
+  } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listOrganizationMembers(orgSlug, signal),
     queryKey: queryKeys.organizationMembers(orgSlug),
@@ -673,7 +684,7 @@ export function usePeople(orgSlug: string) {
   )
   const nameOf = (email: string) =>
     people.find((p) => p.email === email)?.display_name || email
-  return { isError, nameOf, people }
+  return { isError, isLoading, nameOf, people }
 }
 
 function formatDue(due: string): string {
