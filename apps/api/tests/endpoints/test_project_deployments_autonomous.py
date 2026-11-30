@@ -59,6 +59,13 @@ class _AutonomousBase(support.SharedAppTestCase):
     allow_autonomous: typing.ClassVar[bool] = True
 
     def setUp(self) -> None:
+        # The release-period gate has its own graph tests.
+        gate = mock.patch(
+            'imbi.api.release_periods.assert_not_in_release_period',
+            new=mock.AsyncMock(),
+        )
+        gate.start()
+        self.addCleanup(gate.stop)
         self.auth_context = permissions.AuthContext(
             service_account=models.ServiceAccount(
                 slug='rollback-daemon', display_name='Rollback Daemon'

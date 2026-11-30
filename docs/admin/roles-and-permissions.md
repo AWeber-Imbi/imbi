@@ -228,6 +228,10 @@ it.
 | `operations_log:delete` | Delete operations log entries | yes | yes |  |  |  |  |  |  |  |
 | `component:read` | View package governance and the package reports | yes | yes | yes | yes |  |  |  |  |  |
 | `component:write` | Mark packages, record advisories, and add package notes | yes |  |  |  |  |  |  |  |  |
+| `release_period:read` | View release periods | yes |  |  |  |  |  |  |  |  |
+| `release_period:write` | Create, update, and delete release periods | yes |  |  |  |  |  |  |  |  |
+| `release_approval:read` | View pending and granted release approvals | yes |  |  |  |  |  |  |  |  |
+| `release_approval:write` | Approve and revoke changes during a release period | yes |  |  |  |  |  |  |  |  |
 | `tag:create` | Create tags | yes | yes |  |  |  |  |  |  |  |
 | `tag:read` | View tags | yes | yes | yes | yes | yes |  |  |  |  |
 | `tag:write` | Update tags | yes | yes |  |  |  |  |  |  |  |

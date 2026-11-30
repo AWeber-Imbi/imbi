@@ -318,6 +318,14 @@ _UPDATE_LINK = 'imbi.api.endpoints._helpers.update_project_link'
 
 class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
+        # The release-period gate has its own graph tests; here it
+        # must not consume the scripted ``execute`` results.
+        gate = mock.patch(
+            'imbi.api.release_periods.assert_not_in_release_period',
+            new=mock.AsyncMock(),
+        )
+        gate.start()
+        self.addCleanup(gate.stop)
         self.test_user = models.User(
             email='admin@example.com',
             display_name='Admin User',
@@ -1310,6 +1318,48 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         # Trigger was dispatched -- run id and url are present.
         self.assertEqual(call.kwargs['external_run_id'], '42')
         self.assertEqual(call.kwargs['external_run_url'], 'https://gh/runs/42')
+
+    def test_promote_refused_by_release_period_cuts_no_tag(self) -> None:
+        cut: dict[str, bool] = {'tag': False}
+
+        class _WatchTag(_FakeDeploymentPlugin):
+            async def create_tag(self, *args, **kwargs):  # type: ignore[override]
+                cut['tag'] = True
+                return await super().create_tag(*args, **kwargs)
+
+        self.mocks['resolve_capability'].return_value = _make_resolved(
+            _WatchTag
+        )
+        refusal = fastapi.HTTPException(
+            status_code=409,
+            detail={'error': 'release_period_blocked', 'message': 'held'},
+        )
+        with (
+            mock.patch(
+                'imbi.api.release_periods.assert_not_in_release_period',
+                new=mock.AsyncMock(side_effect=refusal),
+            ) as gate,
+            testclient.TestClient(self.test_app) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments',
+                json={
+                    'action': 'promote',
+                    'from_environment': 'staging',
+                    'to_environment': 'production',
+                    'from_committish': '1a9c610',
+                    'tag': '1a9c610abcdef',
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()['detail']['error'], 'release_period_blocked'
+        )
+        gate.assert_awaited_once()
+        self.assertEqual(
+            gate.await_args.args[2:], ('proj1', 'production', '1a9c610')
+        )
+        self.assertFalse(cut['tag'])
 
     def test_promote_semver_tag_dispatches_without_publishing(self) -> None:
         # Promote target is a semver tag -- the handler attempts create_tag

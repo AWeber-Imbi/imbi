@@ -74,6 +74,17 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Run `imbi-api setup-permissions`. It adds `release_period:read`,
+   `release_period:write`, `release_approval:read`, and
+   `release_approval:write` for sensitive release periods. Only the
+   `admin` role gets them.
+2. An organization now has a time zone (`timezone`, default `UTC`). The
+   dates of a release period are days in that zone. Before you create a
+   release period, set the time zone of the organization, for example
+   `America/New_York`.
+
 ## 2.66.0
 
 1. **Before you upgrade from a release older than 2.65.0**, upgrade to

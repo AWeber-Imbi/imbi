@@ -362,6 +362,31 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'write',
         'Mark packages, record advisories, and add package notes',
     ),
+    # Release periods: admin only (granted to no other default role)
+    (
+        'release_period:read',
+        'release_period',
+        'read',
+        'View release periods',
+    ),
+    (
+        'release_period:write',
+        'release_period',
+        'write',
+        'Create, update, and delete release periods',
+    ),
+    (
+        'release_approval:read',
+        'release_approval',
+        'read',
+        'View pending and granted release approvals',
+    ),
+    (
+        'release_approval:write',
+        'release_approval',
+        'write',
+        'Approve and revoke changes during a release period',
+    ),
     # Tag management
     ('tag:create', 'tag', 'create', 'Create tags'),
     ('tag:read', 'tag', 'read', 'View tags'),

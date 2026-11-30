@@ -74,6 +74,10 @@ from .prompts import (
     prompt_render_router,
 )
 from .pull_requests import pull_requests_project_router, pull_requests_router
+from .release_periods import (
+    release_period_status_router,
+    release_periods_router,
+)
 from .releases import releases_router
 from .search import search_router
 from .secret_broker import (
@@ -203,6 +207,15 @@ organizations_router.include_router(
 organizations_router.include_router(
     tags_router,
     prefix='/{org_slug}/tags',
+)
+organizations_router.include_router(
+    release_periods_router,
+    prefix='/{org_slug}',
+)
+organizations_router.include_router(
+    release_period_status_router,
+    prefix='/{org_slug}/projects/{project_id}',
+    dependencies=org_auth.PROJECT_MEMBER,
 )
 organizations_router.include_router(
     documents_router,
@@ -673,6 +686,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.timezone = {timezone},'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at},'
@@ -687,6 +701,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.timezone = {timezone},'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at}'
@@ -701,6 +716,7 @@ async def _persist_organization(
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
         'slack_team_id': props.get('slack_team_id'),
+        'timezone': props['timezone'],
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
