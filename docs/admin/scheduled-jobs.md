@@ -57,7 +57,10 @@ The detail page has these actions: **Run now**, **Pause** or
 **Resume**, **Edit**, and **Delete**. It has three tabs:
 
 - **Run history**: the last 50 runs, with the status code and the
-  start of the response.
+  start of the response. When a run started a maintenance operation,
+  click its time to open the attempts of that operation run, from the
+  [maintenance activity log](maintenance.md#activity-log). To see them,
+  you need `admin:maintenance:read`.
 - **Definition**: the trigger, the identity, the target, and the
   failure policy.
 - **Dry run**: the request that the job sends, rendered without sending
