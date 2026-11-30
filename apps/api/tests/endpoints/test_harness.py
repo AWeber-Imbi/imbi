@@ -1560,6 +1560,78 @@ class ChildTaskTests(RunnerTestCase):
             (await self.child('helper')).status_code, 201, 'a subagent'
         )
 
+    async def test_refusals_name_the_subagents(self) -> None:
+        await self.helper()
+        await self.make_agent('stranger', name='Stranger')
+        response = await self.child('stranger')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn(
+            'its subagents are: helper', response.json()['detail']['message']
+        )
+        response = await self.child('watchbee-judge')
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail'],
+            "Agent 'watchbee-judge' not found; the subagents of this "
+            'agent are: helper',
+        )
+
+    async def test_agent_id_survives_a_rename(self) -> None:
+        helper_id = await self.make_agent('watchbee-judge', name='Judge')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        await self.graph.execute(
+            'MATCH (a:Agent {{id: {id}}}) SET a.slug = {slug} RETURN a',
+            {'id': helper_id, 'slug': 'deploy-health-check'},
+            ['a'],
+        )
+        response = await self.child('watchbee-judge')
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('deploy-health-check', response.json()['detail'])
+        response = await self.child('watchbee-judge', agent_id=helper_id)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['agent_id'], helper_id)
+
+    async def test_agent_id_must_be_a_subagent(self) -> None:
+        await self.helper()
+        stranger_id = await self.make_agent('stranger', name='Stranger')
+        response = await self.child('helper', agent_id=stranger_id)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'subagent_forbidden'
+        )
+
+    async def test_output_fields_become_the_output_schema(self) -> None:
+        await self.helper()
+        response = await self.child(
+            'helper',
+            output_fields=[
+                {'name': 'merged', 'type': 'boolean'},
+                {'name': 'note', 'type': 'string', 'required': False},
+            ],
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(
+            response.json()['output_schema'],
+            {
+                'type': 'object',
+                'properties': {
+                    'merged': {'type': 'boolean'},
+                    'note': {'type': 'string'},
+                },
+                'required': ['merged'],
+                'additionalProperties': False,
+            },
+        )
+        response = await self.child('helper', title='Plain')
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertIsNone(response.json()['output_schema'])
+        response = await self.child(
+            'helper',
+            title='Bad',
+            output_fields=[{'name': 'Bad Name', 'type': 'string'}],
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_agent_delegates_to_itself_one_level(self) -> None:
         await self.make_version({'subagents': [{'agent_id': self.agent_id}]})
         response = await self.child('triage')

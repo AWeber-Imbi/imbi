@@ -1433,7 +1433,9 @@ export interface paths {
          * @description Make a child ticket (origin ``ticket``) in the chain of a ticket.
          *
          *     The child agent must be a subagent of the parent's pinned agent
-         *     version.
+         *     version. ``agent_id``, when set, names it instead of ``agent_slug``.
+         *     With ``output_fields``, the child must return structured output, as
+         *     the agent of a workflow agent step does.
          *
          *     The child has the owner and the project of its parent. Only the
          *     runner of the chain can claim it, so its agent must not need a
@@ -14818,6 +14820,11 @@ export interface components {
         ChildTaskCreate: {
             /** Agent Slug */
             agent_slug: string;
+            /**
+             * Agent Id
+             * @description The id of the child agent. When set, it names the agent instead of ``agent_slug``, so a rename of the agent while the parent runs does not break the call.
+             */
+            agent_id?: string | null;
             /** Title */
             title: string;
             /**
@@ -14839,6 +14846,11 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             };
+            /**
+             * Output Fields
+             * @description The structured output that the child must return, as the ``output_fields`` of a workflow agent step. The harness gives it to the parent in the ``output`` of the result.
+             */
+            output_fields?: components["schemas"]["OutputField"][];
         };
         /**
          * Choice
