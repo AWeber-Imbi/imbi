@@ -5722,6 +5722,9 @@ async def complete_promote_build(
     )
     handler = _handler(resolved)
     creds = _resolve_credentials(ctx, credentials)
+    # The commit the request-time gate approved; ``committish`` becomes
+    # the tagged commit below.
+    requested = committish
 
     tagged = await _best_effort(
         handler.resolve_committish(ctx, creds, committish=tag),
@@ -5828,15 +5831,12 @@ async def complete_promote_build(
         )
         return in_flight
 
-    # The request-time gate saw the requested commit, minutes ago.  A
-    # period may have started since, and the build may have tagged
-    # another commit (a version bump), so gate what ships now.
+    # A period may have started since the request-time gate.  Gate the
+    # requested commit again, not the tag: the build may tag a version
+    # bump commit, which no approval can name before the build.
+    # ponytail: does not check that the bump commit adds only the bump.
     await release_periods.assert_not_in_release_period(
-        db,
-        org_slug,
-        project_id,
-        to_environment,
-        [tagged.sha if tagged else '', tag],
+        db, org_slug, project_id, to_environment, [requested]
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote

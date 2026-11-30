@@ -4408,6 +4408,10 @@ class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
         schedule.assert_not_called()
 
 
+#: The full sha that the promoted short sha ``3c1ea7b`` resolves to.
+_APPROVED_SHA = '3c1ea7b' + 'f' * 33
+
+
 class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     """The Release adopts the commit its tag actually points at.
 
@@ -4419,6 +4423,11 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.tagged = mock.Mock(sha='27f2f81abcdef')
+        # The real release-period gate runs; no period is active unless
+        # a test sets ``self.periods``.
+        self.periods: list[mock.Mock] = []
+        self.approved: list[mock.Mock] = []
+        self.resolve_sha = mock.AsyncMock(return_value=_APPROVED_SHA)
         for target, replacement in (
             ('_resolve_and_context', mock.AsyncMock()),
             (
@@ -4435,7 +4444,28 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             ('_get_release', mock.AsyncMock(return_value=None)),
             ('persist_link_writeback', mock.AsyncMock()),
             ('_sync_promoted_tag', mock.AsyncMock()),
-            ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
+            ('_record_deployment_audit', mock.AsyncMock()),
+            (
+                '_release_ci_override',
+                mock.AsyncMock(return_value=(None, False)),
+            ),
+            (
+                'append_deployment_event',
+                mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
+            ),
+            (
+                'release_periods.load',
+                mock.AsyncMock(
+                    return_value=mock.Mock(
+                        org_id='o1', active=lambda _env: self.periods
+                    )
+                ),
+            ),
+            (
+                'release_periods.approvals',
+                mock.AsyncMock(return_value=self.approved),
+            ),
+            ('release_periods.resolve_sha', self.resolve_sha),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)
@@ -4445,6 +4475,11 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             mock.Mock(environment_config=None),
             {},
         )
+
+    def _start_period(self) -> None:
+        period = mock.Mock(slug='freeze', end_date=datetime.date(2026, 12, 31))
+        period.name = 'Freeze'
+        self.periods.append(period)
 
     async def _complete(self, db: mock.AsyncMock) -> None:
         await project_deployments.complete_promote_build(
@@ -4573,34 +4608,43 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         audit.assert_awaited_once()
         self.assertEqual('27f2f81', audit.await_args.kwargs['committish'])
 
-    async def test_a_release_period_refusal_stops_the_dispatch(self) -> None:
-        """The gate runs again on what the tag resolves to (#1119).
-
-        The request-time gate saw the requested commit; the build may
-        have tagged another one, and a period may have started since.
-        """
-        handler = project_deployments._handler.return_value
-        handler.trigger_deployment = mock.AsyncMock()
-        with (
-            mock.patch(
-                f'{_MODULE}.release_periods.assert_not_in_release_period',
-                side_effect=fastapi.HTTPException(409),
-            ) as gate,
-            self.assertRaises(fastapi.HTTPException),
-        ):
-            await project_deployments.complete_promote_build(
-                self._db_recording('27f2f81'),
-                org_slug='octo',
-                project_id='p1',
-                release_id='rel1',
-                tag='2.45.3',
-                committish='3c1ea7b',
-                to_environment='production',
-            )
-        gate.assert_awaited_once_with(
-            mock.ANY, 'octo', 'p1', 'production', ['27f2f81abcdef', '2.45.3']
+    async def _promote_to_production(self) -> None:
+        """Finish a promote of 3c1ea7b whose build tagged 27f2f81."""
+        self.trigger = mock.AsyncMock(
+            return_value=DeploymentRun(run_id='run-1', status='queued')
         )
-        handler.trigger_deployment.assert_not_awaited()
+        handler = project_deployments._handler.return_value
+        handler.trigger_deployment = self.trigger
+        await project_deployments.complete_promote_build(
+            self._db_recording('27f2f81'),
+            org_slug='octo',
+            project_id='p1',
+            release_id='rel1',
+            tag='2.45.3',
+            committish='3c1ea7b',
+            to_environment='production',
+        )
+
+    async def test_a_period_started_after_the_request_refuses(self) -> None:
+        """#1119: the gate runs again at dispatch, not only at request."""
+        self._start_period()
+        with self.assertRaises(fastapi.HTTPException) as refused:
+            await self._promote_to_production()
+        self.assertEqual(409, refused.exception.status_code)
+        self.trigger.assert_not_awaited()
+
+    async def test_an_approved_commit_ships_its_version_bump_tag(
+        self,
+    ) -> None:
+        """The build tags a bump commit; the approval names the request."""
+        self._start_period()
+        self.approved.append(
+            mock.Mock(environment='production', committish=_APPROVED_SHA)
+        )
+        await self._promote_to_production()
+        self.trigger.assert_awaited_once()
+        # The approved commit is gated, not the bump commit 27f2f81.
+        self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')
 
 
 class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
