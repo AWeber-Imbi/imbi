@@ -111,6 +111,29 @@ class PersonReopenTests(ReopenTestCase):
         )
         self.assertEqual(response.json()['outcome'], 'superseded')
 
+    async def test_pending_comment_is_refused(self) -> None:
+        """A comment run reads the chain at its start, so the chain stays
+        while a comment_outbox row is pending."""
+        short_id = await self.closed_person_ticket()
+        task = await self.store.get(self.org, short_id)
+        assert task is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.comment_outbox'
+                ' (ticket_id, seq, status, body, author, channel)'
+                " VALUES (%s, 1, 'closed', 'x', %s, 'web')",
+                (task['id'], self.email),
+            )
+        response = await self.reopen(short_id)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'triggers_pending'
+        )
+        rows = await self.store.comments(task['id'])
+        await self.store.comments_started([r['id'] for r in rows])
+        response = await self.reopen(short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_an_open_ticket_is_refused(self) -> None:
         short_id = (await self.create_person()).json()['short_id']
         response = await self.reopen(short_id)

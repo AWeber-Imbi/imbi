@@ -378,8 +378,9 @@ class AgentTaskOrigin(pydantic.BaseModel):
 
     A ``schedule`` origin also has ``scheduled_task_id``. A ``webhook``
     origin also has ``webhook_id`` and ``delivery_id``. A
-    ``ticket_state_changed`` origin is a workflow run that a ticket
-    change started; it also has ``task_id``.
+    ``ticket_state_changed`` or ``ticket_commented`` origin is a
+    workflow run that a ticket change or comment started; it also has
+    ``task_id``.
     """
 
     model_config = pydantic.ConfigDict(extra='allow')
@@ -394,6 +395,7 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'task',
         'ticket',
         'ticket_state_changed',
+        'ticket_commented',
         'service_account',
     ]
     #: The email of the person, for a ``human`` origin.

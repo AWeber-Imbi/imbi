@@ -890,3 +890,23 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
 columns = ["ticket_id", "id"]
+
+# One row per comment of a person whose workflow `ticket_commented`
+# triggers have not all started their runs, as `trigger_outbox` is for
+# changes. The row copies the comment, because a closed ticket's log is
+# archived. `status` is the status of the ticket at the comment.
+[[tables]]
+name = "comment_outbox"
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
+seq = "BIGINT NOT NULL"
+status = "TEXT NOT NULL"
+body = "TEXT NOT NULL"
+author = "TEXT NOT NULL"
+channel = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["ticket_id", "id"]

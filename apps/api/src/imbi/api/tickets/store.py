@@ -70,8 +70,9 @@ ORIGIN_IDEMPOTENCY_KEYS = frozenset(
 )
 
 #: A change hook gets the ticket row after a transaction that created
-#: the ticket or changed its status commits, and whether the
-#: transaction wrote a ``trigger_outbox`` row. The secrets broker
+#: the ticket, changed its status, or wrote a person's comment that a
+#: workflow can start on commits, and whether the transaction wrote a
+#: ``trigger_outbox`` or ``comment_outbox`` row. The secrets broker
 #: releases the resolutions of a closed ticket here; the workflow
 #: ``ticket_state_changed`` trigger starts its runs.
 type ChangeHook = abc.Callable[[Row, bool], abc.Awaitable[None]]
@@ -83,6 +84,8 @@ type OutboxFilter = abc.Callable[[Conn, str], abc.Awaitable[bool]]
 
 _change_hooks: list[ChangeHook] = []
 _outbox_filter: OutboxFilter | None = None
+#: The same for ``ticket_commented`` runs and ``comment_outbox`` rows.
+_comment_filter: OutboxFilter | None = None
 
 #: The event types of a creation and a status change.
 _CHANGE_EVENTS = frozenset({'ticket.created', 'state.changed'})
@@ -107,6 +110,13 @@ def register_outbox_filter(outbox_filter: OutboxFilter | None) -> None:
     _outbox_filter = outbox_filter
 
 
+def register_comment_filter(comment_filter: OutboxFilter | None) -> None:
+    """Set the comment filter. ``None`` writes no ``comment_outbox``
+    rows."""
+    global _comment_filter
+    _comment_filter = comment_filter
+
+
 async def after_commit(
     task: Row,
     events: list[Row],
@@ -116,11 +126,13 @@ async def after_commit(
 ) -> None:
     """Publish the events of a commit, tell the slackbot about closed
     requests, then call every change hook when the events created the
-    ticket or changed its status. A hook failure is logged; the change
-    stays."""
+    ticket or changed its status, or the commit wrote an outbox row. A
+    hook failure is logged; the change stays."""
     await log.publish(task, events, ledger)
     await announce.publish_closed(task['short_id'], events)
-    if not any(event['type'] in _CHANGE_EVENTS for event in events):
+    if not outbox and not any(
+        event['type'] in _CHANGE_EVENTS for event in events
+    ):
         return
     for hook in list(_change_hooks):
         try:
@@ -1787,7 +1799,8 @@ class TicketStore:
         return None if body is None else str(body)
 
     async def pending_triggers(self) -> list[Row]:
-        """Return the tickets that have a ``trigger_outbox`` row."""
+        """Return the tickets that have a ``trigger_outbox`` or
+        ``comment_outbox`` row."""
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -1795,7 +1808,8 @@ class TicketStore:
             await cursor.execute(
                 _SELECT_TASKS  # noqa: S608 - constant SQL
                 + ' WHERE t.id IN'
-                ' (SELECT ticket_id FROM tickets.trigger_outbox)'
+                ' (SELECT ticket_id FROM tickets.trigger_outbox'
+                ' UNION SELECT ticket_id FROM tickets.comment_outbox)'
             )
             return await cursor.fetchall()
 
@@ -1811,6 +1825,30 @@ class TicketStore:
                 (task_id,),
             )
             return await cursor.fetchall()
+
+    async def comments(self, task_id: uuid.UUID) -> list[Row]:
+        """Return the ``comment_outbox`` rows of a ticket, oldest
+        first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT * FROM tickets.comment_outbox WHERE ticket_id = %s'
+                ' ORDER BY created_at, id',
+                (task_id,),
+            )
+            return await cursor.fetchall()
+
+    async def comments_started(self, comment_ids: list[uuid.UUID]) -> None:
+        """Delete ``comment_outbox`` rows."""
+        if not comment_ids:
+            return
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.comment_outbox WHERE id = ANY(%s)',
+                (comment_ids,),
+            )
 
     async def triggers_started(self, change_ids: list[uuid.UUID]) -> None:
         """Delete ``trigger_outbox`` rows."""
@@ -1915,7 +1953,8 @@ class TicketStore:
             TaskOpen: The task, or a child or chain task, is not closed,
                 the log of the task is not archived, its harness chain
                 is not done, it has open secret resolutions, or it or a
-                task in its chain has a ``trigger_outbox`` row.
+                task in its chain has a ``trigger_outbox`` or
+                ``comment_outbox`` row.
 
         """
         async with self._pool.connection() as conn, conn.transaction():
@@ -1954,8 +1993,9 @@ class TicketStore:
             # The lease sweep still needs the chain row of a root that
             # waits for its fencers, and Broker.sweep joins the open
             # resolutions of a failed change hook to the task. A pending
-            # trigger_outbox row of the task, or of a task in the chain
-            # of a root, needs the root for its depth (ticket_trigger).
+            # trigger_outbox or comment_outbox row of the task, or of a
+            # task in the chain of a root, needs the root for its depth
+            # (ticket_trigger).
             cursor = await conn.execute(
                 'SELECT 1 FROM harness.chains WHERE root_ticket_id = %s'
                 " AND state IN ('running', 'fencing', 'stuck')"
@@ -1964,8 +2004,11 @@ class TicketStore:
                 ' UNION ALL SELECT 1 FROM tickets.trigger_outbox AS o'
                 ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
                 ' WHERE c.id = %s OR c.chain_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.comment_outbox AS o'
+                ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
+                ' WHERE c.id = %s OR c.chain_id = %s'
                 ' LIMIT 1',
-                (task['id'], task['id'], task['id'], task['id']),
+                (task['id'],) * 6,
             )
             if await cursor.fetchone() is not None:
                 raise TaskOpen(short_id)
@@ -2061,7 +2104,11 @@ class TicketStore:
 
         """
         async with self._write(organization_id, short_id) as write:
-            await write.event('turn', {'body': body}, actor)
+            turn = await write.event('turn', {'body': body}, actor)
+            if actor.kind == 'human':
+                write.outbox |= await _write_comment_outbox(
+                    write.conn, write.task, turn
+                )
             if hold:
                 await _apply_control(write, 'pause', actor, short_id)
         return write.task
@@ -3633,7 +3680,8 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskOpen: The task is not closed.
             ReopenRefused: The chain of the ticket is pinned, or the
-                workflow runs of an earlier change have not all started.
+                workflow runs of an earlier change or comment have not
+                all started.
 
         """
         async with self._write(
@@ -3642,8 +3690,10 @@ class TicketStore:
             task = write.task
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
+                ' WHERE ticket_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.comment_outbox'
                 ' WHERE ticket_id = %s)',
-                (task['id'],),
+                (task['id'], task['id']),
             )
             row = await cursor.fetchone()
             if row and row[0]:
@@ -4547,6 +4597,34 @@ async def _write_outbox(
             None if before is None else _holder(before),
             task['assignee_kind'],
             _holder(task),
+        ),
+    )
+    return True
+
+
+async def _write_comment_outbox(conn: Conn, task: Row, turn: Row) -> bool:
+    """Write the ``comment_outbox`` row of a person's ``turn`` on
+    ``task``, in its transaction, so its ``ticket_commented`` runs start
+    even when the change hook fails. The row copies the comment: the
+    log of a ticket that closes is archived, maybe before the runs
+    start. Written only when the comment filter says the org can start
+    one. Return whether it was."""
+    if _comment_filter is None or not await _comment_filter(
+        conn, task['organization_id']
+    ):
+        return False
+    # clock_timestamp(), as in _write_outbox.
+    await conn.execute(
+        'INSERT INTO tickets.comment_outbox'
+        ' (ticket_id, seq, status, body, author, channel, created_at)'
+        ' VALUES (%s, %s, %s, %s, %s, %s, clock_timestamp())',
+        (
+            task['id'],
+            turn['seq'],
+            task['status'],
+            turn['payload']['body'],
+            turn['actor_id'],
+            turn['channel'],
         ),
     )
     return True

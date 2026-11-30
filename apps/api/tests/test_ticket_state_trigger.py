@@ -55,6 +55,44 @@ class FakeTasks:
         self.roots: dict[uuid.UUID, dict[str, typing.Any]] = {}
         self.changes: dict[uuid.UUID, list[dict[str, typing.Any]]] = {}
         self.started: list[uuid.UUID] = []
+        self.pending_comments: dict[
+            uuid.UUID, list[dict[str, typing.Any]]
+        ] = {}
+        self.comments_done: list[uuid.UUID] = []
+
+    def comment(
+        self,
+        task: dict[str, typing.Any],
+        body: str = 'Looks good, go ahead.',
+        status: str = 'needs_review',
+        created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+    ) -> dict[str, typing.Any]:
+        """Add a ``comment_outbox`` row for ``task`` and return it."""
+        row = {
+            'id': uuid.uuid4(),
+            'ticket_id': task['id'],
+            'seq': 9,
+            'status': status,
+            'body': body,
+            'author': 'person@example.com',
+            'channel': 'slack',
+            'created_at': created_at,
+        }
+        self.pending_comments.setdefault(task['id'], []).append(row)
+        return row
+
+    async def comments(
+        self, task_id: uuid.UUID
+    ) -> list[dict[str, typing.Any]]:
+        done = set(self.comments_done)
+        return [
+            c
+            for c in self.pending_comments.get(task_id, [])
+            if c['id'] not in done
+        ]
+
+    async def comments_started(self, comment_ids: list[uuid.UUID]) -> None:
+        self.comments_done.extend(comment_ids)
 
     def change(
         self,
@@ -174,13 +212,15 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
                 )
         await self.pool.close()
 
-    async def _activate(self, **params: typing.Any) -> None:
+    async def _activate(
+        self, kind: str = ticket_trigger.KIND, **params: typing.Any
+    ) -> None:
         await self.definitions.activate(
             self.org,
             self.slug,
             1,
             'ops@example.com',
-            [workflows.Trigger('done', ticket_trigger.KIND, params)],
+            [workflows.Trigger('done', kind, params)],
         )
 
     async def _runs(self) -> list[dict[str, typing.Any]]:
@@ -646,3 +686,98 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
             _task(organization_id=self.org, chain_id=uuid.uuid4())
         )
         self.assertEqual(await self._runs(), [])
+
+    async def test_comment_starts_a_run(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(
+            organization_id=self.org,
+            assignee_kind='person',
+            assignee='owner@example.com',
+        )
+        self.tasks.comment(task)
+        await self.trigger(task)
+        [run] = await self._runs()
+        self.assertEqual(run['origin_kind'], 'ticket_commented')
+        self.assertEqual(run['origin']['lineage'], str(task['id']))
+        payload = run['payload']
+        self.assertEqual(
+            {
+                k: payload[k]
+                for k in (
+                    'task_id',
+                    'comment',
+                    'author',
+                    'channel',
+                    'seq',
+                    'status',
+                    'origin_kind',
+                    'owner',
+                    'assignee_kind',
+                    'assignee',
+                    'description',
+                    'title',
+                )
+            },
+            {
+                'task_id': 'T-7',
+                'comment': 'Looks good, go ahead.',
+                'author': 'person@example.com',
+                'channel': 'slack',
+                'seq': 9,
+                'status': 'needs_review',
+                'origin_kind': 'human',
+                'owner': 'owner@example.com',
+                'assignee_kind': 'person',
+                'assignee': 'owner@example.com',
+                'description': 'The build fails on main.',
+                'title': 'Fix the build',
+            },
+        )
+        self.assertEqual(await self.tasks.comments(task['id']), [])
+
+    async def test_comment_states_filter(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND, states=['open'])
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task, status='running')
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+        # The row is done: the binding does not match it.
+        self.assertEqual(await self.tasks.comments(task['id']), [])
+
+    async def test_comment_does_not_start_a_change_binding(self) -> None:
+        await self._activate()
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task)
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+
+    async def test_change_does_not_start_a_comment_binding(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        await self._trigger(_task(organization_id=self.org))
+        self.assertEqual(await self._runs(), [])
+
+    async def test_comment_before_activation_starts_nothing(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task, created_at=CLOSED_BEFORE_ACTIVATION)
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+
+    async def test_comment_run_ticket_keeps_the_chain_depth(self) -> None:
+        """A ticket that a comment run's agent step makes carries the
+        run origin; its own comment runs are one level deeper."""
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(
+            organization_id=self.org,
+            origin_kind='ticket_commented',
+            origin={
+                'kind': 'ticket_commented',
+                'depth': 2,
+                'lineage': 'first',
+            },
+        )
+        self.tasks.comment(task)
+        await self.trigger(task)
+        [run] = await self._runs()
+        self.assertEqual(run['origin']['depth'], 3)
+        self.assertEqual(run['origin']['lineage'], 'first')

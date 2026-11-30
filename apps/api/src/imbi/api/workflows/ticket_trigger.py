@@ -1,4 +1,9 @@
-"""Start the ``ticket_state_changed`` triggers of a ticket that changes.
+"""Start the ``ticket_state_changed`` triggers of a ticket that changes,
+and the ``ticket_commented`` triggers of a person's comment on it.
+
+A comment works as a change does, with its own ``comment_outbox`` row
+(the comment filter, :func:`has_comment_bindings`) and its own
+bindings; its runs count in the same depth and lineage.
 
 A ticket change hook (:func:`imbi.api.tickets.store.
 register_change_hook`). The transaction that creates a ticket or changes
@@ -27,6 +32,7 @@ records the lineage: the id of the first ticket, which no run started.
 :data:`MAX_LINEAGE_RUNS` caps the runs of one lineage.
 """
 
+import dataclasses
 import logging
 import typing
 import uuid
@@ -37,11 +43,20 @@ from imbi.api.workflows import runs as runs_module
 from imbi.api.workflows import store, tickets
 from imbi.common import graph as graph_db
 from imbi.common.workflows import graph, validation
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_commented,
+    ticket_state_changed,
+)
 
 LOGGER = logging.getLogger(__name__)
 
 KIND = ticket_state_changed.TYPE
+COMMENT_KIND = ticket_commented.TYPE
+
+#: The origin kinds of the runs that tickets start. A ticket that an
+#: agent step of such a run makes carries the run origin, so both count
+#: in the depth and the lineage of a chain.
+KINDS = frozenset({KIND, COMMENT_KIND})
 
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5
@@ -73,6 +88,35 @@ async def has_bindings(conn: task_store.Conn, organization_id: str) -> bool:
 #: The states whose change carries an outcome: a close, and the end of
 #: the agent of a ticket that goes to its owner for review.
 OUTCOME_STATES = frozenset({'closed', 'needs_review'})
+
+
+async def has_comment_bindings(
+    conn: task_store.Conn, organization_id: str
+) -> bool:
+    """Return whether the org has an enabled ``ticket_commented``
+    binding of an active workflow: the comment filter of the ticket
+    store (:func:`imbi.api.tickets.store.register_comment_filter`)."""
+    cursor = await conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM workflows.trigger_bindings AS b'
+        ' JOIN workflows.workflows AS w ON w.id = b.workflow_id'
+        # A literal type, so the planner uses the partial index.
+        " WHERE b.type = 'ticket_commented' AND b.organization_id = %s"
+        " AND b.enabled AND NOT b.removed AND w.status = 'active')",
+        (organization_id,),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
+
+
+def _comment_matches(binding: store.Row, comment: store.Row) -> bool:
+    """Return whether a comment starts a run of ``binding``: its
+    ``states`` name the status of the ticket at the comment. A workflow
+    activated after the comment does not match, as for changes."""
+    params: dict[str, typing.Any] = binding['params']
+    states: list[str] = params.get('states') or []
+    return binding['activated_at'] <= comment['created_at'] and (
+        not states or comment['status'] in states
+    )
 
 
 def _outcome(task: store.Row, change: store.Row) -> str | None:
@@ -164,7 +208,7 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
 def _lineage(root: store.Row) -> str:
     """Return the lineage of the runs that a ticket of the chain of
     ``root`` starts."""
-    if root['origin_kind'] == KIND:
+    if root['origin_kind'] in KINDS:
         origin: dict[str, typing.Any] = root['origin'] or {}
         return str(origin.get('lineage') or root['id'])
     return str(root['id'])
@@ -175,10 +219,20 @@ def _depth(root: store.Row | None) -> int:
     starts. A missing root counts as the deepest chain."""
     if root is None:
         return MAX_DEPTH + 1
-    if root['origin_kind'] != KIND:
+    if root['origin_kind'] not in KINDS:
         return 1
     origin: dict[str, typing.Any] = root['origin'] or {}
     return int(origin.get('depth', 0)) + 1
+
+
+@dataclasses.dataclass
+class _Chain:
+    """The depth and lineage of the runs that a ticket starts, and how
+    many more runs the lineage can start."""
+
+    depth: int
+    lineage: str
+    capacity: int
 
 
 class TaskTrigger:
@@ -197,12 +251,14 @@ class TaskTrigger:
         self._db = db
 
     async def __call__(self, task: store.Row, outbox: bool = True) -> None:
-        """Start the runs of each pending change of ``task``. Without an
-        ``outbox`` row from the change, there is nothing to start."""
+        """Start the runs of each pending change and comment of
+        ``task``. Without an outbox row from the transaction, there is
+        nothing to start."""
         if not outbox:
             return
         changes = await self._tasks.state_changes(task['id'])
-        if not changes:
+        comments = await self._tasks.comments(task['id'])
+        if not changes and not comments:
             return
         root = await self._tasks.chain_root(task)
         depth = _depth(root)
@@ -215,18 +271,32 @@ class TaskTrigger:
         if capacity <= 0:
             self._warn_capped(task, lineage)
             await self._tasks.triggers_started([c['id'] for c in changes])
+            await self._tasks.comments_started([c['id'] for c in comments])
             return
         bindings = await self._definitions.active_bindings(
-            task['organization_id'], [KIND]
+            task['organization_id'], [KIND, COMMENT_KIND]
         )
+        chain = _Chain(depth, lineage, capacity)
         started: list[uuid.UUID] = []
         for change in changes:
-            ok, capacity = await self._start(
-                task, change, bindings, depth, lineage, capacity
-            )
-            if ok:
+            if await self._start(
+                task,
+                change,
+                [b for b in bindings if b['type'] == KIND],
+                chain,
+            ):
                 started.append(change['id'])
         await self._tasks.triggers_started(started)
+        started = []
+        for comment in comments:
+            if await self._start_comment(
+                task,
+                comment,
+                [b for b in bindings if b['type'] == COMMENT_KIND],
+                chain,
+            ):
+                started.append(comment['id'])
+        await self._tasks.comments_started(started)
 
     @staticmethod
     def _warn_capped(task: store.Row, lineage: str) -> None:
@@ -244,22 +314,19 @@ class TaskTrigger:
         task: store.Row,
         change: store.Row,
         bindings: list[store.Row],
-        depth: int,
-        lineage: str,
-        capacity: int,
-    ) -> tuple[bool, int]:
+        chain: _Chain,
+    ) -> bool:
         """Start a run for each binding that ``change`` matches, while
-        the lineage has ``capacity`` for new runs. Return ``False`` when
-        a run failed to start, and the capacity that remains."""
-        org = task['organization_id']
+        the lineage has capacity for new runs. Return ``False`` when a
+        run failed to start."""
         failed = False
         # Built for the first match only: most changes start no run.
         payload: dict[str, typing.Any] | None = None
         for binding in bindings:
             if not _matches(binding, task, change):
                 continue
-            if capacity <= 0:
-                self._warn_capped(task, lineage)
+            if chain.capacity <= 0:
+                self._warn_capped(task, chain.lineage)
                 break
             if payload is None:
                 ended = change['to_state'] in OUTCOME_STATES
@@ -275,42 +342,109 @@ class TaskTrigger:
                         self._db(), {**task, 'agent_id': change['agent_id']}
                     ),
                 }
-            workflow_id = binding['workflow_id']
-            try:
-                settings = graph.Settings.model_validate(binding['settings'])
-                _, created = await self._runs.create(
-                    runs_module.NewRun(
-                        organization_id=org,
-                        workflow_id=workflow_id,
-                        version=binding['active_version'],
-                        trigger_node_id=binding['node_id'],
-                        origin_kind=KIND,
-                        origin_id=str(task['id']),
-                        origin={
-                            'kind': KIND,
-                            'task_id': task['short_id'],
-                            'depth': depth,
-                            'lineage': lineage,
-                        },
-                        # One run per binding and change.
-                        idempotency_key=f'{binding["node_id"]}:{change["id"]}',
-                        payload=payload,
-                        concurrency_key=validation.concurrency_key(
-                            settings, str(workflow_id), payload
-                        ),
-                        activated_by=binding['activated_by'],
-                        dedupe_key=validation.dedupe_key(settings, payload),
-                        dedupe_window_seconds=settings.dedupe_window_seconds,
-                        skip_duplicate=True,
-                    )
+            failed = (
+                not await self._run(
+                    task, binding, KIND, change['id'], payload, chain
                 )
-                capacity -= created
-            except Exception as error:  # one workflow must not stop the rest
-                # A workflow that is no longer active has no run to start.
-                failed = failed or not isinstance(error, runs_module.NotActive)
-                LOGGER.exception(
-                    'Ticket %s did not start workflow %s',
-                    task['id'],
-                    workflow_id,
+                or failed
+            )
+        return not failed
+
+    async def _start_comment(
+        self,
+        task: store.Row,
+        comment: store.Row,
+        bindings: list[store.Row],
+        chain: _Chain,
+    ) -> bool:
+        """Start a run for each binding that ``comment`` matches, as
+        :meth:`_start` does for a change."""
+        failed = False
+        payload: dict[str, typing.Any] | None = None
+        for binding in bindings:
+            if not _comment_matches(binding, comment):
+                continue
+            if chain.capacity <= 0:
+                self._warn_capped(task, chain.lineage)
+                break
+            if payload is None:
+                payload = await self._comment_payload(task, comment)
+            failed = (
+                not await self._run(
+                    task, binding, COMMENT_KIND, comment['id'], payload, chain
                 )
-        return not failed, capacity
+                or failed
+            )
+        return not failed
+
+    async def _comment_payload(
+        self, task: store.Row, comment: store.Row
+    ) -> dict[str, typing.Any]:
+        person = task['assignee_kind'] == 'person'
+        return {
+            'task_id': task['short_id'],
+            'comment': comment['body'],
+            'author': comment['author'],
+            'channel': comment['channel'],
+            'seq': comment['seq'],
+            'status': comment['status'],
+            'origin_kind': task['origin_kind'],
+            'owner': task['owner'],
+            'assignee_kind': task['assignee_kind'],
+            'assignee': task['assignee'] if person else None,
+            'description': task['description'],
+            **await tickets.attributes(self._db(), task),
+        }
+
+    async def _run(
+        self,
+        task: store.Row,
+        binding: store.Row,
+        kind: str,
+        key: uuid.UUID,
+        payload: dict[str, typing.Any],
+        chain: _Chain,
+    ) -> bool:
+        """Start the run of ``binding`` for the outbox row ``key``, and
+        take its place from the capacity of ``chain``. Return ``False``
+        when it failed to start for a reason other than an inactive
+        workflow."""
+        workflow_id = binding['workflow_id']
+        try:
+            settings = graph.Settings.model_validate(binding['settings'])
+            _, created = await self._runs.create(
+                runs_module.NewRun(
+                    organization_id=task['organization_id'],
+                    workflow_id=workflow_id,
+                    version=binding['active_version'],
+                    trigger_node_id=binding['node_id'],
+                    origin_kind=kind,
+                    origin_id=str(task['id']),
+                    origin={
+                        'kind': kind,
+                        'task_id': task['short_id'],
+                        'depth': chain.depth,
+                        'lineage': chain.lineage,
+                    },
+                    # One run per binding and outbox row.
+                    idempotency_key=f'{binding["node_id"]}:{key}',
+                    payload=payload,
+                    concurrency_key=validation.concurrency_key(
+                        settings, str(workflow_id), payload
+                    ),
+                    activated_by=binding['activated_by'],
+                    dedupe_key=validation.dedupe_key(settings, payload),
+                    dedupe_window_seconds=settings.dedupe_window_seconds,
+                    skip_duplicate=True,
+                )
+            )
+            chain.capacity -= created
+        except Exception as error:  # one workflow must not stop the rest
+            LOGGER.exception(
+                'Ticket %s did not start workflow %s',
+                task['id'],
+                workflow_id,
+            )
+            # A workflow that is no longer active has no run to start.
+            return isinstance(error, runs_module.NotActive)
+        return True
