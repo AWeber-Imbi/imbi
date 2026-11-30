@@ -1224,6 +1224,26 @@ async def execute_conversation_org_backfill(
     return 'succeeded'
 
 
+async def execute_document_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the documents that have no organization."""
+    from imbi.api import document_orgs
+
+    linked = await document_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'document-org-backfill',
+        f'Linked {linked} documents to an organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
 async def execute_ai_catalog_org_copy(
     db: graph.Graph,
     client: valkey.Valkey,
