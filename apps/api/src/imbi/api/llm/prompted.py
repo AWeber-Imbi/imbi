@@ -22,10 +22,13 @@ async def complete[T: pydantic.BaseModel](
     text: str,
     fallback: T,
     auth: permissions.AuthContext,
+    *,
+    org_id: str,
 ) -> CompletionResult[T]:
     """Answer ``text`` with ``default``'s CMS prompt at ``@stable`` and
     its model (the packaged prompt and the default model when the CMS
-    has none).
+    has none), in the organization ``org_id``: its override of the
+    prompt, and a model from its catalog.
 
     The answer is a JSON object with the one field of ``fallback``'s
     model. The reply format is added after the prompt in code, so that
@@ -43,6 +46,7 @@ async def complete[T: pydantic.BaseModel](
             {},
             default,
             email=auth.user.email if auth.user else None,
+            org_id=org_id,
         )
     except llm_resolve.ModelUnusable as e:
         LOGGER.warning('Not calling a model for %s: %s', default.ref, e)
@@ -76,6 +80,8 @@ async def describe(
     sent: dict[str, typing.Any],
     current: str,
     auth: permissions.AuthContext,
+    *,
+    org_id: str,
 ) -> str:
     """Write one description of ``sent`` with ``default`` (see
     :func:`complete`). Whitespace is collapsed and the text is cut to
@@ -89,6 +95,7 @@ async def describe(
         json.dumps(sent),
         Description(description=current),
         auth,
+        org_id=org_id,
     )
     if result.degraded:
         return current

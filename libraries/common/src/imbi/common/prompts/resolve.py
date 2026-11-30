@@ -3,6 +3,11 @@
 A reference is ``namespace/slug``, ``namespace/slug@label``, or
 ``namespace/slug@n``. ``@n`` names a version. A label the prompt does
 not have, or no ``@`` at all, falls back to the prompt's default label.
+
+A reference resolves in one organization (ADR 0035): to the prompt of
+that organization when it has one with the name, else to the default
+prompt (a prompt with no organization). With no organization, only
+default prompts resolve.
 """
 
 import collections.abc
@@ -19,6 +24,8 @@ REF_PATTERN = re.compile(
     r'(?:@(?P<label>[a-z0-9][a-z0-9._-]*))?$'
 )
 
+#: Every prompt with the name: the default prompt and the prompts of
+#: organizations. :func:`for_org` picks the one an organization uses.
 PROMPT_QUERY: typing.LiteralString = """
 MATCH (p:Prompt {{namespace: {namespace}, slug: {slug}}})
 OPTIONAL MATCH (v:PromptVersion)-[:VERSION_OF]->(p)
@@ -161,25 +168,82 @@ def parse_ref(ref: str) -> tuple[str, str, str | None]:
     return match['namespace'], match['slug'], match['label']
 
 
-async def fetch_prompt(
+def for_org(
+    prompts: collections.abc.Iterable[models.Prompt], org_id: str | None
+) -> list[models.Prompt]:
+    """The prompts that the organization ``org_id`` uses: its own
+    prompts, and each default prompt that it does not override. With
+    ``None``, only the default prompts. The order does not change."""
+    prompts = list(prompts)
+    own = {
+        (p.namespace, p.slug)
+        for p in prompts
+        if org_id is not None and p.org_id == org_id
+    }
+    return [
+        p
+        for p in prompts
+        if (org_id is not None and p.org_id == org_id)
+        or (p.org_id is None and (p.namespace, p.slug) not in own)
+    ]
+
+
+async def _fetch_named(
     db: graph.Graph, namespace: str, slug: str
-) -> tuple[models.Prompt, int]:
-    """Read a prompt and its newest version number.
-
-    Raises:
-        PromptNotFound: No such prompt.
-
-    """
+) -> list[tuple[models.Prompt, int]]:
+    """Every prompt named ``namespace/slug``, with its newest version
+    number."""
     records = await db.execute(
         PROMPT_QUERY,
         {'namespace': namespace, 'slug': slug},
         ['p', 'latest'],
     )
-    props = vertex_props(records[0]['p']) if records else None
-    if props is None:
-        raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
-    latest = graph.parse_agtype(records[0]['latest'])
-    return parse_prompt(props), int(latest or 0)
+    return [
+        (parse_prompt(props), int(graph.parse_agtype(r['latest']) or 0))
+        for r in records
+        if (props := vertex_props(r['p'])) is not None
+    ]
+
+
+async def fetch_prompt(
+    db: graph.Graph, namespace: str, slug: str, *, org_id: str | None
+) -> tuple[models.Prompt, int]:
+    """Read the prompt that the organization ``org_id`` uses for
+    ``namespace/slug`` (see :func:`for_org`), and its newest version
+    number.
+
+    Raises:
+        PromptNotFound: No such prompt.
+
+    """
+    named = await _fetch_named(db, namespace, slug)
+    used = for_org([p for p, _ in named], org_id)
+    for prompt, latest in named:
+        if used and prompt is used[0]:
+            return prompt, latest
+    raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
+
+
+async def fetch_by_name(
+    db: graph.Graph, namespace: str, slug: str
+) -> tuple[models.Prompt, int]:
+    """Read the default prompt ``namespace/slug``, else the only prompt
+    with that name, and its newest version number.
+
+    For the routes that name a prompt with no organization. An agent
+    or workflow prompt (``<org>.<rest>``) has a name of its own, so
+    it is found here too.
+
+    Raises:
+        PromptNotFound: No such prompt, or only organization prompts
+            of more than one organization.
+
+    """
+    named = await _fetch_named(db, namespace, slug)
+    default = [row for row in named if row[0].org_id is None]
+    if default or len(named) == 1:
+        return (default or named)[0]
+    raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
 
 
 async def fetch_version(
@@ -203,9 +267,10 @@ async def fetch_version(
 
 
 async def resolve(
-    db: graph.Graph, ref: str
+    db: graph.Graph, ref: str, *, org_id: str | None
 ) -> tuple[models.Prompt, models.PromptVersion, str | None]:
-    """Find the version a reference names.
+    """Find the version a reference names, in the organization
+    ``org_id`` (see :func:`fetch_prompt`).
 
     Returns:
         The prompt, the version, and the label used (``None`` when the
@@ -218,7 +283,21 @@ async def resolve(
 
     """
     namespace, slug, selector = parse_ref(ref)
-    prompt, _latest = await fetch_prompt(db, namespace, slug)
+    prompt, _latest = await fetch_prompt(db, namespace, slug, org_id=org_id)
+    return await resolve_version(db, prompt, selector)
+
+
+async def resolve_version(
+    db: graph.Graph, prompt: models.Prompt, selector: str | None
+) -> tuple[models.Prompt, models.PromptVersion, str | None]:
+    """Find the version of ``prompt`` that ``selector`` (the part of a
+    reference after ``@``) names; see :func:`resolve`.
+
+    Raises:
+        PromptNotFound: The version, or a usable label, does not exist.
+
+    """
+    namespace, slug = prompt.namespace, prompt.slug
     if selector is not None and selector.isascii() and selector.isdigit():
         return prompt, await fetch_version(db, prompt, int(selector)), None
     by_name = {label.name: label for label in prompt.labels}

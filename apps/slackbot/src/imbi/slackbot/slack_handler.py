@@ -257,7 +257,8 @@ async def _process(
             else external_mcp.ExternalMCPManager(user.org_id)
         )
         _, skill_list = await asyncio.gather(
-            external.sync_enabled(db), skills.list_skills(db)
+            external.sync_enabled(db),
+            skills.list_skills(db, org_id=user.org_id),
         )
         if skill_list:
             tools = [*(tools or []), skills.TOOL]

@@ -1004,11 +1004,21 @@ async def _fetch_prompt(
     namespace: str,
     slug: str,
     auth: permissions.AuthContext,
+    org_id: str | None = None,
 ) -> tuple[models.Prompt, int]:
-    """Read a prompt and its newest version number, or raise 404."""
+    """Read a prompt and its newest version number, or raise 404.
+
+    With ``org_id``, the prompt that organization uses (its override,
+    else the default). Without, the prompt with that name
+    (:func:`~imbi.common.prompts.resolve.fetch_by_name`).
+    """
     await _require_access(db, auth, namespace, slug)
     try:
-        return await prompt_resolve.fetch_prompt(db, namespace, slug)
+        if org_id is None:
+            return await prompt_resolve.fetch_by_name(db, namespace, slug)
+        return await prompt_resolve.fetch_prompt(
+            db, namespace, slug, org_id=org_id
+        )
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
 
@@ -1148,18 +1158,20 @@ def parse_ref(ref: str) -> tuple[str, str, str | None]:
 
 
 async def _resolve(
-    db: graph.Graph, ref: str, auth: permissions.AuthContext
+    db: graph.Graph,
+    ref: str,
+    auth: permissions.AuthContext,
+    org_id: str | None = None,
 ) -> tuple[models.Prompt, models.PromptVersion, str | None]:
-    """Find the version a reference names, or raise 404 / 422."""
+    """Find the version a reference names, or raise 404 / 422. The
+    prompt is read as :func:`_fetch_prompt` reads it."""
     try:
-        namespace, slug, _selector = prompt_resolve.parse_ref(ref)
+        namespace, slug, selector = prompt_resolve.parse_ref(ref)
     except prompt_resolve.InvalidRef as e:
         raise _unprocessable(str(e)) from e
-    await _require_access(db, auth, namespace, slug)
+    prompt, _latest = await _fetch_prompt(db, namespace, slug, auth, org_id)
     try:
-        return await prompt_resolve.resolve(db, ref)
-    except prompt_resolve.InvalidRef as e:
-        raise _unprocessable(str(e)) from e
+        return await prompt_resolve.resolve_version(db, prompt, selector)
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
 
@@ -1407,7 +1419,8 @@ async def render_prompt(
             template fails.
 
     """
-    prompt, version, label = await _resolve(db, data.ref, auth)
+    org_id = await organizations.check_member(org_slug, db, auth)
+    prompt, version, label = await _resolve(db, data.ref, auth, org_id)
     _check_route_org(prompt, org_slug)
     providers = _providers(auth, db, org_slug, request)
     response = RenderResponse(
@@ -1479,14 +1492,20 @@ def _wire_question(question: models.DecisionQuestion) -> dict[str, typing.Any]:
 
 
 async def _run_target(
-    db: graph.Graph, data: RunRequest, auth: permissions.AuthContext
+    db: graph.Graph,
+    data: RunRequest,
+    auth: permissions.AuthContext,
+    org_id: str,
 ) -> tuple[models.Prompt, models.PromptVersion, int | None]:
-    """The prompt and version a run uses: saved, or the draft."""
+    """The prompt and version a run in ``org_id`` uses: saved, or the
+    draft."""
     if data.ref is not None:
-        prompt, version, _label = await _resolve(db, data.ref, auth)
+        prompt, version, _label = await _resolve(db, data.ref, auth, org_id)
         return prompt, version, version.n
     draft = typing.cast('RunDraft', data.draft)
-    prompt, latest = await _fetch_prompt(db, draft.namespace, draft.slug, auth)
+    prompt, latest = await _fetch_prompt(
+        db, draft.namespace, draft.slug, auth, org_id
+    )
     _check_kind(prompt.kind, draft.version)
     _check_tools(prompt.namespace, draft.version)
     _check_templates(draft.version)
@@ -1713,7 +1732,7 @@ async def run_prompt(
         )
         if row is not None:
             return _repeat(row)
-    prompt, version, n = await _run_target(db, data, auth)
+    prompt, version, n = await _run_target(db, data, auth, org_id)
     _check_route_org(prompt, org_slug)
     await _check_run_permission(db, auth, data, prompt)
     ref = f'{prompt.namespace}/{prompt.slug}' + (

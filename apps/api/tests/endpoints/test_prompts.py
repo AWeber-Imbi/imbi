@@ -139,6 +139,14 @@ class PromptTestBase(provider_tests.AIProviderTestBase):
         self.test_app.dependency_overrides[workflows._inject_store] = (
             lambda: self.workflow_store
         )
+        # The org routes (render, run) read the id of the route's org.
+        member = mock.patch.object(
+            prompts.organizations,
+            'check_member',
+            mock.AsyncMock(return_value='org-1'),
+        )
+        member.start()
+        self.addCleanup(member.stop)
 
     def route(self, *rules: tuple[str, typing.Any]) -> Router:
         router = Router(*rules)

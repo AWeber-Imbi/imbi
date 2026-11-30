@@ -411,6 +411,11 @@ class ExternalMCPManager:
         self._generation = 0
         self._initialized = False
 
+    @property
+    def org_id(self) -> str:
+        """The organization whose servers this manager serves."""
+        return self._org_id
+
     async def initialize(self, db: graph.Graph) -> None:
         """Connect to every enabled MCP server of the organization and
         discover tools.
