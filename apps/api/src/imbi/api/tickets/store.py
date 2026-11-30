@@ -866,6 +866,10 @@ class _Write:
     outbox: bool = False
     #: The writes of the dependents that a close released.
     released: list[_Write] = dataclasses.field(default_factory=list)
+    #: The outcome and reason of the agent of a ticket that goes to its
+    #: owner for review, for the ``trigger_outbox`` row of the change:
+    #: the ticket keeps no outcome until the owner closes it.
+    review: tuple[str, str | None] | None = None
 
     async def event(
         self, event_type: str, payload: Row, actor: Actor, **kwargs: typing.Any
@@ -883,10 +887,12 @@ class _Write:
         A change of the status also writes its ``trigger_outbox`` row
         (:func:`_write_outbox`).
         """
-        old = self.task['status']
+        before = self.task
         self.task = await _update_task(self.conn, self.task['id'], changes)
-        if self.task['status'] != old:
-            self.outbox |= await _write_outbox(self.conn, self.task, old)
+        if self.task['status'] != before['status']:
+            self.outbox |= await _write_outbox(
+                self.conn, self.task, before, self.review
+            )
         return self.task
 
 
@@ -4240,6 +4246,8 @@ async def _hand_off(
     }
     if to.assignee_kind == 'agent':
         await _queue_done_chain(write.conn, task['chain_id'] or task['id'])
+    if review is not None:
+        write.review = (review, to.note)
     await write.update(changes)
 
 
@@ -4475,10 +4483,32 @@ def _dependency_payload(relate: _Relate, row: Row) -> abc.Callable[[Row], Row]:
     }
 
 
-async def _write_outbox(conn: Conn, task: Row, from_state: str | None) -> bool:
-    """Write the ``trigger_outbox`` row of a creation (``from_state`` is
-    ``None``) or a status change of ``task``, in its transaction, so its
-    ``ticket_state_changed`` runs start even when the change hook fails.
+def _holder(row: Row) -> str | None:
+    """The email of the person or the id of the agent that holds a
+    ticket."""
+    held: str | None = (
+        row['assignee']
+        if row['assignee_kind'] == 'person'
+        else row['agent_id']
+    )
+    return held
+
+
+async def _write_outbox(
+    conn: Conn,
+    task: Row,
+    before: Row | None,
+    review: tuple[str, str | None] | None = None,
+) -> bool:
+    """Write the ``trigger_outbox`` row of a creation (``before`` is
+    ``None``) or a status change of ``task`` from the row ``before``, in
+    its transaction, so its ``ticket_state_changed`` runs start even
+    when the change hook fails.
+
+    The row keeps the outcome and reason of a close, or ``review`` of a
+    ticket that goes to ``needs_review``, and who held the ticket
+    before. Its agent is the agent that held the ticket at the change:
+    the agent before a hand-off to a person.
 
     Most changes start no run, so the row is written only when the
     outbox filter says the org can start one. Return whether it was.
@@ -4487,19 +4517,32 @@ async def _write_outbox(conn: Conn, task: Row, from_state: str | None) -> bool:
         conn, task['organization_id']
     ):
         return False
+    outcome: str | None = None
+    reason: str | None = None
+    if task['status'] == 'closed':
+        outcome, reason = task['outcome'], task['outcome_reason']
+    elif task['status'] == 'needs_review' and review is not None:
+        outcome, reason = review
+    agent_id = task['agent_id']
+    if agent_id is None and before is not None:
+        agent_id = before['agent_id']
     # clock_timestamp(), not the NOW() default: a binding that the
     # filter sees can be activated after this transaction started, and
     # the trigger skips a change older than the binding.
     await conn.execute(
         'INSERT INTO tickets.trigger_outbox'
-        ' (ticket_id, from_state, to_state, outcome, agent_id, created_at)'
-        ' VALUES (%s, %s, %s, %s, %s, clock_timestamp())',
+        ' (ticket_id, from_state, to_state, outcome, reason, agent_id,'
+        ' from_assignee_kind, from_assignee, created_at)'
+        ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())',
         (
             task['id'],
-            from_state,
+            None if before is None else before['status'],
             task['status'],
-            task['outcome'] if task['status'] == 'closed' else None,
-            task['agent_id'],
+            outcome,
+            reason,
+            agent_id,
+            None if before is None else before['assignee_kind'],
+            None if before is None else _holder(before),
         ),
     )
     return True

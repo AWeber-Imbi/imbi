@@ -252,8 +252,8 @@ status starts no run.
 | Parameter | What to enter | Default |
 |---|---|---|
 | `agent_id` | Start a run only for the tickets of this agent | None (any agent) |
-| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
-| `outcomes` | Start a run for a close only when the ticket closes with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
+| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
+| `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
@@ -275,10 +275,18 @@ before its runs start.
 | Field | Value |
 |---|---|
 | `task_id` | The short id of the ticket, for example `T-12` |
-| `agent_id` | The id of the agent |
+| `agent_id` | The id of the agent that held the ticket at the change. After a hand-off to a person, the agent that handed it off. `null` on a person ticket |
 | `from_state` | The status before the change. `null` when the ticket was created |
 | `to_state` | The status after the change. On creation, the first status of the ticket |
-| `outcome` | The outcome of the ticket when `to_state` is `closed`, else `null` |
+| `outcome` | The outcome when `to_state` is `closed`, or the outcome of the agent when `to_state` is `needs_review`. Else `null` |
+| `reason` | The reason of `outcome`, for example `pr_opened`, or `null` |
+| `origin_kind` | How the ticket was made: `human` (a person, in the UI, Slack, or the API), `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket after the change |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `from_assignee_kind` | `agent` or `person`: who held the ticket before the change. `null` on creation |
+| `from_assignee` | The email of the person, or the id of the agent, that held the ticket before the change. `null` on creation |
+| `description` | The description of the ticket |
 | `title` | The title of the task |
 | `url` | The link to the task in the UI. `null` when `IMBI_UI_URL` is not set |
 | `project` | The slug of the first project of the task. `null` when the task has no project |

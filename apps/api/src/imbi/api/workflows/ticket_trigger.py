@@ -70,12 +70,48 @@ async def has_bindings(conn: task_store.Conn, organization_id: str) -> bool:
     return bool(row and row[0])
 
 
+#: The states whose change carries an outcome: a close, and the end of
+#: the agent of a ticket that goes to its owner for review.
+OUTCOME_STATES = frozenset({'closed', 'needs_review'})
+
+
 def _outcome(task: store.Row, change: store.Row) -> str | None:
-    """Return the outcome of a close. The outbox row keeps it, as
-    ``task`` can be a snapshot from before the close; a row of the
-    release before ``ticket_state_changed`` has none."""
-    outcome: str | None = change.get('outcome') or task['outcome']
-    return outcome
+    """Return the outcome of a close or a review. The outbox row keeps
+    it, as ``task`` can be a snapshot from before the close; a row of
+    the release before ``ticket_state_changed`` has none. A ticket in
+    review has no outcome of its own until the owner closes it."""
+    if change.get('outcome'):
+        return str(change['outcome'])
+    if change['to_state'] == 'closed':
+        closed: str | None = task['outcome']
+        return closed
+    return None
+
+
+def _reason(task: store.Row, change: store.Row) -> str | None:
+    """Return the reason of the outcome of ``change``, as
+    :func:`_outcome` does."""
+    if change.get('reason'):
+        return str(change['reason'])
+    if change['to_state'] == 'closed':
+        reason: str | None = task['outcome_reason']
+        return reason
+    return None
+
+
+def _people(task: store.Row, change: store.Row) -> dict[str, typing.Any]:
+    """Return the fields of the payload about where the ticket came from
+    and who holds it, now and before the change."""
+    person = task['assignee_kind'] == 'person'
+    return {
+        'origin_kind': task['origin_kind'],
+        'owner': task['owner'],
+        'assignee_kind': task['assignee_kind'],
+        'assignee': task['assignee'] if person else None,
+        'from_assignee_kind': change.get('from_assignee_kind'),
+        'from_assignee': change.get('from_assignee'),
+        'description': task['description'],
+    }
 
 
 def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
@@ -84,7 +120,8 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
     ``states`` names the new state; ``created`` also names a creation.
     A close row of the release before ``ticket_state_changed`` also has
     no ``from_state``, so a creation is a change to a state that is not
-    ``closed``. ``outcomes`` applies only to a close. ``agent_id``
+    ``closed``. ``outcomes`` applies only to a close and to a review
+    (:data:`OUTCOME_STATES`). ``agent_id``
     matches the agent that held the ticket at the change, which a later
     handoff does not change. A workflow
     activated after the change does not match, so the sweep that calls
@@ -106,7 +143,7 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
             or (created and 'created' in states)
         )
         and (
-            to_state != 'closed'
+            to_state not in OUTCOME_STATES
             or not outcomes
             or _outcome(task, change) in outcomes
         )
@@ -214,13 +251,15 @@ class TaskTrigger:
                 self._warn_capped(task, lineage)
                 break
             if payload is None:
-                closed = change['to_state'] == 'closed'
+                ended = change['to_state'] in OUTCOME_STATES
                 payload = {
                     'task_id': task['short_id'],
                     'agent_id': change['agent_id'],
-                    'outcome': _outcome(task, change) if closed else None,
+                    'outcome': _outcome(task, change) if ended else None,
+                    'reason': _reason(task, change) if ended else None,
                     'from_state': change['from_state'],
                     'to_state': change['to_state'],
+                    **_people(task, change),
                     **await tickets.attributes(
                         self._db(), {**task, 'agent_id': change['agent_id']}
                     ),

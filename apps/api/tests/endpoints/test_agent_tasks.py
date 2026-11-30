@@ -1414,9 +1414,12 @@ class ControlTests(AgentTaskTestCase):
                 'status': 'paused',
                 'outcome': None,
                 'agent_id': None,
+                'assignee_kind': 'agent',
+                'assignee': None,
             }
+            before = {**task, 'status': 'queued'}
             self.assertTrue(
-                await tickets.store._write_outbox(conn, task, 'queued')
+                await tickets.store._write_outbox(conn, task, before)
             )
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
