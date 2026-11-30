@@ -581,6 +581,20 @@ class ReviewTests(HandOffTestCase):
             (await self.events())[-1]['payload']['outcome'], 'failed_external'
         )
 
+    async def test_late_agent_outcome_does_not_close_the_review(self) -> None:
+        # The harness read the task before the ticket went to the owner.
+        await self.post('outcome', {'outcome': 'done_acted'})
+        with self.assertRaises(tickets.TaskClosed):
+            await self.store.set_outcome(
+                self.org,
+                'T-1',
+                'failed_external',
+                'down',
+                tickets.Actor('agent', self.agent_id, 'harness'),
+                agent_id=self.agent_id,
+            )
+        self.assertEqual((await self.task_row())['status'], 'needs_review')
+
     async def test_held_ticket_closes_with_its_outcome(self) -> None:
         self.act_as_user()
         await self.create_task()

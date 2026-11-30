@@ -3394,6 +3394,7 @@ class TicketStore:
         structured_output: Row | None = None,
         *,
         attempt: int | None = None,
+        agent_id: str | None = None,
     ) -> Row:
         """Close the task with ``outcome``; see :func:`_close`.
 
@@ -3404,13 +3405,24 @@ class TicketStore:
         check locks the chain row, so an attempt increment waits until
         the close commits.
 
+        With ``agent_id``, the write applies only while the task is
+        assigned to that agent. A task that went to a person (for
+        example as ``needs_review``) after the caller read it does not
+        close.
+
         Raises:
             TaskNotFound: No such task.
-            TaskClosed: The task is closed.
+            TaskClosed: The task is closed, or it is not assigned to
+                ``agent_id``.
             AttemptStale: ``attempt`` is not the current attempt.
 
         """
         async with self._write(organization_id, short_id) as write:
+            if agent_id is not None and (
+                write.task['assignee_kind'] != 'agent'
+                or str(write.task['agent_id']) != str(agent_id)
+            ):
+                raise TaskClosed(short_id)
             if attempt is not None:
                 cursor = await write.conn.execute(
                     'SELECT 1 FROM harness.claims k JOIN harness.chains c'

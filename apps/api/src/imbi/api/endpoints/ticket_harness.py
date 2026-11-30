@@ -1206,6 +1206,7 @@ async def set_agent_task_outcome(
             data.reason,
             _agent_actor(task),
             output,
+            agent_id=task['agent_id'],
         )
     except _STORE_ERRORS as err:
         raise _translate(err, task['short_id']) from err
