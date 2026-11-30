@@ -739,6 +739,18 @@ class NewTask:
     )
 
 
+LinkKind = typing.Literal['pull_request', 'reference']
+
+
+@dataclasses.dataclass(frozen=True)
+class Link:
+    """A link of a ticket: a pull request, or a reference URL."""
+
+    url: str
+    title: str | None = None
+    kind: LinkKind = 'reference'
+
+
 @dataclasses.dataclass(frozen=True)
 class HandOff:
     """The new assignee of a ticket in a handoff (ADR 0028).
@@ -2488,6 +2500,94 @@ class TicketStore:
             if row is not None:
                 await relate.event(
                     'project.dissociated', lambda _: _json_row(row), actor
+                )
+        return row is not None
+
+    async def links(
+        self, organization_id: str, task_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the links of a ticket, oldest first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT * FROM tickets.ticket_links'
+                ' WHERE organization_id = %s AND ticket_id = %s'
+                ' ORDER BY added_at, url',
+                (organization_id, task_id),
+            )
+            return await cursor.fetchall()
+
+    async def add_link(
+        self,
+        organization_id: str,
+        short_id: str,
+        link: Link,
+        actor: Actor,
+    ) -> tuple[Row, bool]:
+        """Add a link to a ticket and write ``link.added``. Return the
+        row and ``True``; when the ticket has the URL, return its row and
+        ``False``, and write no event.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskArchived: The task is archived.
+
+        """
+        async with self._relate(organization_id, [short_id]) as relate:
+            row = await _fetch_one(
+                relate.conn,
+                'INSERT INTO tickets.ticket_links (organization_id,'
+                ' ticket_id, url, title, kind, added_by_kind, added_by)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s)'
+                ' ON CONFLICT DO NOTHING RETURNING *',
+                (
+                    organization_id,
+                    relate.tasks[0]['id'],
+                    link.url,
+                    link.title,
+                    link.kind,
+                    actor.kind,
+                    actor.id,
+                ),
+            )
+            if row is None:
+                existing = await _fetch_one(
+                    relate.conn,
+                    'SELECT * FROM tickets.ticket_links'
+                    ' WHERE organization_id = %s AND ticket_id = %s'
+                    ' AND url = %s',
+                    (organization_id, relate.tasks[0]['id'], link.url),
+                )
+                # The row of the conflict: the ticket lock keeps it.
+                return typing.cast('Row', existing), False
+            await relate.event('link.added', lambda _: _json_row(row), actor)
+        return row, True
+
+    async def remove_link(
+        self, organization_id: str, short_id: str, url: str, actor: Actor
+    ) -> bool:
+        """Remove a link; write ``link.removed`` with the removed row.
+        Return ``False`` and write no event when the ticket has no such
+        link.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskArchived: The task is archived.
+
+        """
+        async with self._relate(organization_id, [short_id]) as relate:
+            row = await _fetch_one(
+                relate.conn,
+                'DELETE FROM tickets.ticket_links'
+                ' WHERE organization_id = %s AND ticket_id = %s'
+                ' AND url = %s RETURNING *',
+                (organization_id, relate.tasks[0]['id'], url),
+            )
+            if row is not None:
+                await relate.event(
+                    'link.removed', lambda _: _json_row(row), actor
                 )
         return row is not None
 

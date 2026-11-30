@@ -25,6 +25,7 @@ import typing
 #: The tools of the in-process ``imbi`` MCP server.
 HARNESS_TOOLS = frozenset(
     {
+        'add_link',
         'attach_project',
         'create_child_task',
         'create_child_tasks',

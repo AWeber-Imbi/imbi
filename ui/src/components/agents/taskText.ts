@@ -35,6 +35,10 @@ export function systemText(e: TicketEvent): string {
       return `Network access pending: ${String(p.slug ?? p.name ?? p.hostname ?? 'a destination')}`
     case 'labels.changed':
       return `Labels: ${listText(p.to as string[] | undefined)}`
+    case 'link.added':
+      return `Link added: ${String(p.title ?? p.url)}`
+    case 'link.removed':
+      return `Link removed: ${String(p.title ?? p.url)}`
     case 'outcome.set':
       return `Closed as ${statusLabel({ outcome: String(p.outcome), status: 'closed' }).toLowerCase()}${p.reason ? `: ${String(p.reason).replace(/_/g, ' ')}` : ''}`
     case 'owner.changed':

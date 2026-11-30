@@ -219,6 +219,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     release_periods_router,
     prefix='/{org_slug}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     release_period_status_router,
