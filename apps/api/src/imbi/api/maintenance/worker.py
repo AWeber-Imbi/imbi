@@ -156,7 +156,8 @@ async def _tick_operation(
     outcome: state.Outcome
     error = ''
     try:
-        outcome = await operation.execute(db, client, project_id, ctx=ctx)
+        with log.capturing(ctx.log):
+            outcome = await operation.execute(db, client, project_id, ctx=ctx)
     except asyncio.CancelledError:
         # Graceful shutdown: hand the project back so nothing is lost.
         await state.requeue(client, operation.slug, project_id, token)
@@ -233,6 +234,7 @@ async def run_worker(
     stop: asyncio.Event,
 ) -> None:
     """Run the maintenance consumer loop until *stop* is set."""
+    log.install_capture()
     LOGGER.info('Maintenance worker loop running')
     while not stop.is_set():
         worked = False

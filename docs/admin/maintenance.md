@@ -150,6 +150,13 @@ each project attempt, with the outcome:
 Use the outcome filter and the operation filter to narrow the list. Open a
 row to see the details that the operation recorded for that attempt.
 
+The details also include the server log lines that the operation wrote
+during the attempt: each `imbi.*` log record at `INFO` or higher. The
+level (`info`, `warning`, `error`) shows in place of the outcome, and
+the logger name shows in place of the action. For an exception, the row
+has the exception type and message, not the traceback. One attempt keeps
+at most 1,000 detail rows.
+
 The log is in the ClickHouse table `maintenance_log`. Imbi deletes rows
 after 90 days. The rows go through Iggy, so a new run can take some
 seconds to show.

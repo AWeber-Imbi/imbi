@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import sys
 import unittest
 from unittest import mock
 
@@ -228,3 +230,62 @@ class WriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (log.TABLE, 'maintenance'), publish.await_args.args[:2]
         )
+
+
+class CaptureTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.handler = log.CaptureHandler(logging.INFO)
+
+    def _emit(self, name: str = 'imbi.api.x', **fields: object) -> None:
+        self.handler.handle(
+            logging.makeLogRecord(
+                {'name': name, 'levelno': logging.INFO, 'levelname': 'INFO'}
+                | fields
+            )
+        )
+
+    async def test_records_only_inside_the_block(self) -> None:
+        item = _item_log()
+        self._emit(msg='before the block')
+        with log.capturing(item):
+            self._emit(msg='synced %d records', args=(3,))
+            try:
+                raise ValueError('bad tag')
+            except ValueError:
+                self._emit(
+                    msg='merge failed',
+                    levelno=logging.ERROR,
+                    levelname='ERROR',
+                    exc_info=sys.exc_info(),
+                )
+        self._emit(msg='after the block')
+        self.assertEqual(
+            [
+                ('info', 'imbi.api.x', 'synced 3 records'),
+                ('error', 'imbi.api.x', 'merge failed\nValueError: bad tag'),
+            ],
+            [(r.disposition, r.action, r.message) for r in item.rows],
+        )
+
+    async def test_ignores_its_own_module(self) -> None:
+        item = _item_log()
+        with log.capturing(item):
+            self._emit(name=log.__name__, msg='row dropped')
+        self.assertEqual(0, item.buffered)
+
+    async def test_tasks_the_operation_creates_are_captured(self) -> None:
+        logger = logging.getLogger('imbi.api.tests.capture')
+        logger.addHandler(self.handler)
+        self.addCleanup(logger.removeHandler, self.handler)
+        # A worker test may have installed the real handler on ``imbi``;
+        # propagating to it would capture the record twice.
+        logger.propagate = False
+        self.addCleanup(setattr, logger, 'propagate', True)
+
+        async def child() -> None:
+            logger.warning('from a child task')
+
+        item = _item_log()
+        with log.capturing(item):
+            await asyncio.create_task(child())
+        self.assertEqual(['from a child task'], [r.message for r in item.rows])

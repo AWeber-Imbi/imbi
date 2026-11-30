@@ -13,7 +13,8 @@ Three kinds of row, told apart by ``event_type``:
 - ``attempt`` -- :meth:`ItemLog.attempt`, once per project per claim,
   written by the worker whatever the outcome;
 - ``activity`` -- :meth:`ItemLog.record`, whatever the operation itself
-  chose to say while working on that attempt.
+  chose to say while working on that attempt, plus the ``imbi.*`` log
+  records emitted during it (:class:`CaptureHandler`).
 
 Every write here is **best-effort**: the log is observability, not the
 product, and a ClickHouse outage must never fail maintenance work or
@@ -30,9 +31,12 @@ of flushes, and one MergeTree part per flush is how a table earns a
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import dataclasses
 import logging
 import typing
+from collections import abc
 
 import orjson
 import pydantic
@@ -67,6 +71,10 @@ WRITE_TIMEOUT_SECONDS = 10.0
 #: requeue -- claimed, paused, handed back -- which is neither a failure
 #: nor work done.
 Disposition = typing.Literal['succeeded', 'skipped', 'failed', 'deferred']
+
+#: The disposition of an activity row copied from a log record: the
+#: record's level name.
+LogLevel = typing.Literal['debug', 'info', 'warning', 'error', 'critical']
 
 #: Outcome of a whole run. ``abandoned`` is derived in Valkey from a
 #: lapsed lock and is never written here: an abandoned run is one that
@@ -182,7 +190,7 @@ class ItemLog:
 
     def record(
         self,
-        disposition: Disposition,
+        disposition: Disposition | LogLevel,
         action: str,
         message: str = '',
         **detail: typing.Any,
@@ -200,6 +208,21 @@ class ItemLog:
         row = self._row('activity', disposition, action, message, detail)
         if row is not None:
             self._rows.append(row)
+
+    def capture(self, record: logging.LogRecord) -> None:
+        """Buffer one log record as an activity row.
+
+        The level is the disposition and the logger name is the action,
+        so the rows read like the server log. Only the exception's type
+        and message go in, not the traceback. Shares the
+        :data:`MAX_ITEM_ROWS` cap with :meth:`record`.
+        """
+        message = record.getMessage()
+        if record.exc_info and record.exc_info[1] is not None:
+            exc = record.exc_info[1]
+            message = f'{message}\n{type(exc).__name__}: {exc}'
+        level = typing.cast('LogLevel', record.levelname.lower())
+        self.record(level, record.name, message)
 
     def attempt(
         self,
@@ -287,9 +310,9 @@ class MaintenanceContext:
     """Execution metadata for one claimed item.
 
     Passed keyword-only into every ``execute_*`` so the dependency is
-    visible in the signature and assertable in tests -- rather than an
-    ambient context variable, which would not survive an operation
-    spawning its own tasks.
+    visible in the signature and assertable in tests. Only log capture
+    uses an ambient context variable (:func:`capturing`), because a log
+    call has no ``ctx`` to pass.
     """
 
     run_id: str
@@ -301,3 +324,49 @@ class MaintenanceContext:
     project_id: str
     project_slug: str
     log: ItemLog
+
+
+#: The attempt whose activity log receives captured log records. Set only
+#: while an operation executes, so a record from any other task on this
+#: instance goes nowhere. Tasks that the operation creates copy it.
+_CURRENT: contextvars.ContextVar[ItemLog | None] = contextvars.ContextVar(
+    'maintenance_item_log', default=None
+)
+
+
+class CaptureHandler(logging.Handler):
+    """Copy log records emitted during an attempt into its activity log.
+
+    Records from this module are ignored: building or writing a row can
+    log a failure, and capturing that would recurse.
+    """
+
+    def emit(self, record: logging.LogRecord) -> None:
+        item = _CURRENT.get()
+        if item is None or record.name == __name__:
+            return
+        try:
+            item.capture(record)
+        except Exception:  # noqa: BLE001
+            self.handleError(record)
+
+
+def install_capture() -> None:
+    """Attach :class:`CaptureHandler` to the ``imbi`` logger once.
+
+    Called by the worker rather than at import, because the logging
+    configuration closes every handler that exists when it runs.
+    """
+    logger = logging.getLogger('imbi')
+    if not any(isinstance(h, CaptureHandler) for h in logger.handlers):
+        logger.addHandler(CaptureHandler(logging.INFO))
+
+
+@contextlib.contextmanager
+def capturing(item: ItemLog) -> abc.Generator[None]:
+    """Send log records emitted in this block to *item*."""
+    token = _CURRENT.set(item)
+    try:
+        yield
+    finally:
+        _CURRENT.reset(token)
