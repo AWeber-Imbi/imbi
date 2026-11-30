@@ -65,6 +65,7 @@ import { TeamManagement } from './admin/TeamManagement'
 import { UserManagement } from './admin/UserManagement'
 import { Webhooks } from './admin/Webhooks'
 import { PromptLibrary } from './prompts/PromptLibrary'
+import { PromptOrgContext } from './prompts/promptOrg'
 
 interface SectionDef {
   component: ComponentType
@@ -264,29 +265,40 @@ const SECTIONS: SectionDef[] = [
   },
   {
     component: PromptLibrary,
-    description: 'Versioned prompts, labels, and model settings',
-    group: 'Prompts',
+    description:
+      'The prompts of the organization: its own, its customized copies, and the defaults',
+    group: 'AI',
     icon: FileCode2,
     id: 'prompts',
-    label: 'All Prompts',
-    scope: 'system',
+    label: 'Prompts',
+    scope: 'org',
   },
   {
     component: AssistantManagement,
-    description: 'Configure the AI assistant prompt and model',
-    group: 'Prompts',
+    description: 'The AI assistant prompt and model of the organization',
+    group: 'AI',
     icon: MessagesSquare,
     id: 'assistant',
     label: 'Assistant',
-    scope: 'system',
+    scope: 'org',
   },
   {
     component: SlackbotManagement,
-    description: 'Configure the Slack bot prompt and model',
-    group: 'Prompts',
+    description: 'The Slack bot prompt and model of the organization',
+    group: 'AI',
     icon: Hash,
     id: 'slackbot',
     label: 'Slackbot',
+    scope: 'org',
+  },
+  {
+    component: PromptLibrary,
+    description:
+      'The default prompts that every organization uses unless it customizes them',
+    group: 'System',
+    icon: FileCode2,
+    id: 'default-prompts',
+    label: 'Default Prompts',
     scope: 'system',
   },
   {
@@ -367,6 +379,10 @@ export function Admin() {
   }, [action, section, slug, search, navigate])
 
   const orgName = selectedOrganization?.name || 'Organization'
+  const promptOrg =
+    currentSectionData.scope === 'org'
+      ? (selectedOrganization?.slug ?? null)
+      : null
   const Content = currentSectionData.component
 
   // fallow-ignore-next-line complexity
@@ -505,14 +521,18 @@ export function Admin() {
 
           {/* Section Content */}
           <div className="p-8">
-            {/* A new key resets the defaults form for each organization. */}
-            <Content
-              key={
-                currentSection === 'default-settings'
-                  ? `${currentSection}:${selectedOrganization?.slug}`
-                  : currentSection
-              }
-            />
+            {/* A new key resets an organization's section for each
+                organization. The prompt components read the organization
+                from the context; a global section shows the defaults. */}
+            <PromptOrgContext.Provider value={promptOrg}>
+              <Content
+                key={
+                  currentSectionData.scope === 'org'
+                    ? `${currentSection}:${selectedOrganization?.slug}`
+                    : currentSection
+                }
+              />
+            </PromptOrgContext.Provider>
           </div>
         </main>
       </div>

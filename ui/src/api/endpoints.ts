@@ -2181,11 +2181,25 @@ export const setDefaultAIModel = (
 
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.
-const promptPath = (namespace: string, slug: string) =>
-  `/prompts/${encodeURIComponent(namespace)}/${encodeURIComponent(slug)}`
+// With an organization, the routes under
+// /organizations/{org}/prompts: a read gets the prompt the organization
+// uses (its override, else the default), and a write changes only the
+// organization's own prompt (ADR 0035). Without, /prompts.
+const promptsBase = (orgSlug?: null | string) =>
+  orgSlug ? `/organizations/${encodeURIComponent(orgSlug)}/prompts` : '/prompts'
 
-export const listPrompts = async (signal?: AbortSignal): Promise<Prompt[]> => {
-  const response = await apiClient.get<Prompt[]>(`/prompts/`, undefined, signal)
+const promptPath = (namespace: string, slug: string, orgSlug?: null | string) =>
+  `${promptsBase(orgSlug)}/${encodeURIComponent(namespace)}/${encodeURIComponent(slug)}`
+
+export const listPrompts = async (
+  signal?: AbortSignal,
+  orgSlug?: null | string,
+): Promise<Prompt[]> => {
+  const response = await apiClient.get<Prompt[]>(
+    `${promptsBase(orgSlug)}/`,
+    undefined,
+    signal,
+  )
   return Array.isArray(response) ? response : []
 }
 
@@ -2193,21 +2207,39 @@ export const getPrompt = (
   namespace: string,
   slug: string,
   signal?: AbortSignal,
-) => apiClient.get<Prompt>(promptPath(namespace, slug), undefined, signal)
+  orgSlug?: null | string,
+) =>
+  apiClient.get<Prompt>(promptPath(namespace, slug, orgSlug), undefined, signal)
 
-export const createPrompt = (prompt: PromptCreate) =>
-  apiClient.post<Prompt>(`/prompts/`, prompt)
+export const createPrompt = (prompt: PromptCreate, orgSlug?: null | string) =>
+  apiClient.post<Prompt>(`${promptsBase(orgSlug)}/`, prompt)
 
-export const deletePrompt = (namespace: string, slug: string) =>
-  apiClient.delete<void>(promptPath(namespace, slug))
+// Copies a version of the default prompt (its default label's version
+// when none is given) into the organization's override of it.
+export const createPromptOverride = (
+  orgSlug: string,
+  namespace: string,
+  slug: string,
+  version?: number,
+) =>
+  apiClient.post<Prompt>(`${promptPath(namespace, slug, orgSlug)}/override`, {
+    version: version ?? null,
+  })
+
+export const deletePrompt = (
+  namespace: string,
+  slug: string,
+  orgSlug?: null | string,
+) => apiClient.delete<void>(promptPath(namespace, slug, orgSlug))
 
 export const listPromptVersions = async (
   namespace: string,
   slug: string,
   signal?: AbortSignal,
+  orgSlug?: null | string,
 ): Promise<PromptVersion[]> => {
   const response = await apiClient.get<PromptVersion[]>(
-    `${promptPath(namespace, slug)}/versions`,
+    `${promptPath(namespace, slug, orgSlug)}/versions`,
     undefined,
     signal,
   )
@@ -2220,9 +2252,10 @@ export const createPromptVersion = (
   namespace: string,
   slug: string,
   version: PromptVersionCreate,
+  orgSlug?: null | string,
 ) =>
   apiClient.post<PromptVersion>(
-    `${promptPath(namespace, slug)}/versions`,
+    `${promptPath(namespace, slug, orgSlug)}/versions`,
     version,
   )
 
@@ -2231,9 +2264,10 @@ export const setPromptLabel = (
   slug: string,
   label: string,
   version: number,
+  orgSlug?: null | string,
 ) =>
   apiClient.put<Prompt>(
-    `${promptPath(namespace, slug)}/labels/${encodeURIComponent(label)}`,
+    `${promptPath(namespace, slug, orgSlug)}/labels/${encodeURIComponent(label)}`,
     { version },
   )
 
@@ -2241,19 +2275,22 @@ export const deletePromptLabel = (
   namespace: string,
   slug: string,
   label: string,
+  orgSlug?: null | string,
 ) =>
   apiClient.delete<Prompt>(
-    `${promptPath(namespace, slug)}/labels/${encodeURIComponent(label)}`,
+    `${promptPath(namespace, slug, orgSlug)}/labels/${encodeURIComponent(label)}`,
   )
 
 export const setPromptDefaultLabel = (
   namespace: string,
   slug: string,
   label: string,
+  orgSlug?: null | string,
 ) =>
-  apiClient.put<Prompt>(`${promptPath(namespace, slug)}/default-label`, {
-    label,
-  })
+  apiClient.put<Prompt>(
+    `${promptPath(namespace, slug, orgSlug)}/default-label`,
+    { label },
+  )
 
 // Resolves `namespace/slug@label` (or `@n`) to one version. Answers
 // 404 when the prompt, the version, or the label does not exist.

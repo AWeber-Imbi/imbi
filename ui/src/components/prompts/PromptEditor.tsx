@@ -3,16 +3,20 @@ import { type ReactNode, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUpCircle,
+  Copy,
   Download,
+  Info,
   Tag,
   Trash2,
   TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import {
+  createPromptOverride,
   deletePrompt,
   deletePromptLabel,
   getPrompt,
@@ -33,6 +37,7 @@ import { cn } from '@/lib/utils'
 import type { Prompt, PromptEvalSummary, PromptVersion } from '@/types'
 
 import { PromoteDialog, type PromoteValues } from './PromoteDialog'
+import { usePromptOrg } from './promptOrg'
 import { VersionWorkspace } from './VersionWorkspace'
 
 const HAIRLINE = { borderWidth: '0.5px' }
@@ -58,9 +63,10 @@ export function PromptEditor({
   onDeleted,
   slug,
 }: PromptEditorProps) {
+  const orgSlug = usePromptOrg()
   const promptQuery = useQuery({
-    queryFn: ({ signal }) => getPrompt(namespace, slug, signal),
-    queryKey: queryKeys.prompt(namespace, slug),
+    queryFn: ({ signal }) => getPrompt(namespace, slug, signal, orgSlug),
+    queryKey: queryKeys.prompt(namespace, slug, orgSlug),
     // A missing prompt is an answer, not a failure: show the empty state
     // at once instead of retrying.
     retry: (failures, error) =>
@@ -104,6 +110,88 @@ function downloadJson(filename: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
+/**
+ * In an organization: the organization uses the default prompt (with
+ * Customize), or its override of it (with the default version it
+ * copied, a notice when the default changed since, and Revert).
+ */
+function OrgPromptBanner({
+  canRevert,
+  onRevert,
+  orgSlug,
+  prompt,
+}: {
+  canRevert: boolean
+  onRevert: () => void
+  orgSlug: string
+  prompt: Prompt
+}) {
+  const queryClient = useQueryClient()
+  const canCustomize = useHasPermission('prompt:create')
+  const isOverride = prompt.scope === 'override'
+  // The default prompt, for its newest version.
+  const defaultQuery = useQuery({
+    enabled: isOverride,
+    queryFn: ({ signal }) => getPrompt(prompt.namespace, prompt.slug, signal),
+    queryKey: queryKeys.prompt(prompt.namespace, prompt.slug),
+  })
+  const customize = useMutation({
+    mutationFn: () =>
+      createPromptOverride(orgSlug, prompt.namespace, prompt.slug),
+    onError: (err) => toast.error(extractApiErrorDetail(err)),
+    onSuccess: async () => {
+      toast.success(`${prompt.ref} is now customized for this organization`)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.prompts() })
+    },
+  })
+  const newest = defaultQuery.data?.latest_version
+  const changed =
+    isOverride &&
+    newest != null &&
+    prompt.based_on_version != null &&
+    newest > prompt.based_on_version
+
+  return (
+    <div
+      className="border-tertiary bg-secondary text-secondary my-3.5 flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
+      style={HAIRLINE}
+    >
+      <Info className="size-3.5 flex-none" />
+      {isOverride ? (
+        <span>
+          This organization uses its own copy of the default prompt (from v
+          {prompt.based_on_version}).
+          {changed && ` The default has changed since: it is at v${newest}.`}
+        </span>
+      ) : (
+        <span>
+          This organization uses the default prompt. Customize it to change it
+          for this organization only.
+        </span>
+      )}
+      <div className="ml-auto flex-none">
+        {isOverride
+          ? canRevert && (
+              <Button onClick={onRevert} size="sm" variant="outline">
+                <Undo2 />
+                Revert to default
+              </Button>
+            )
+          : canCustomize && (
+              <Button
+                disabled={customize.isPending}
+                onClick={() => customize.mutate()}
+                size="sm"
+              >
+                <Copy />
+                Customize
+              </Button>
+            )}
+      </div>
+    </div>
+  )
+}
+
 function PromptView({
   className,
   onDeleted,
@@ -114,17 +202,26 @@ function PromptView({
   prompt: Prompt
 }) {
   const queryClient = useQueryClient()
-  const canUpdate = useHasPermission('prompt:update')
-  const canPromote = useHasPermission('prompt:promote')
-  const canDelete = useHasPermission('prompt:delete')
+  const orgSlug = usePromptOrg()
+  // In an organization, a default prompt that it does not override is
+  // read only: it changes only through an override (ADR 0035).
+  const inherited = orgSlug != null && prompt.scope === 'default'
+  const isOverride = prompt.scope === 'override'
+  const canUpdate = useHasPermission('prompt:update') && !inherited
+  const canPromote = useHasPermission('prompt:promote') && !inherited
+  const canDelete = useHasPermission('prompt:delete') && !inherited
   const [selectedN, setSelectedN] = useState<null | number>(null)
   const [promoting, setPromoting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
-  const versionsKey = queryKeys.promptVersions(prompt.namespace, prompt.slug)
+  const versionsKey = queryKeys.promptVersions(
+    prompt.namespace,
+    prompt.slug,
+    orgSlug,
+  )
   const versionsQuery = useQuery({
     queryFn: ({ signal }) =>
-      listPromptVersions(prompt.namespace, prompt.slug, signal),
+      listPromptVersions(prompt.namespace, prompt.slug, signal, orgSlug),
     queryKey: versionsKey,
   })
   const versions = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data])
@@ -146,9 +243,15 @@ function PromptView({
         prompt.slug,
         values.label,
         values.version,
+        orgSlug,
       )
       if (values.makeDefault) {
-        await setPromptDefaultLabel(prompt.namespace, prompt.slug, values.label)
+        await setPromptDefaultLabel(
+          prompt.namespace,
+          prompt.slug,
+          values.label,
+          orgSlug,
+        )
       }
       return values
     },
@@ -164,21 +267,26 @@ function PromptView({
 
   const removeLabel = useMutation({
     mutationFn: (label: string) =>
-      deletePromptLabel(prompt.namespace, prompt.slug, label),
+      deletePromptLabel(prompt.namespace, prompt.slug, label, orgSlug),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: invalidate,
   })
 
   const remove = useMutation({
-    mutationFn: () => deletePrompt(prompt.namespace, prompt.slug),
+    mutationFn: () => deletePrompt(prompt.namespace, prompt.slug, orgSlug),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: async () => {
       setConfirmDelete(false)
-      toast.success(`Deleted ${prompt.ref}`)
+      toast.success(
+        isOverride
+          ? `${prompt.ref} uses the default prompt again`
+          : `Deleted ${prompt.ref}`,
+      )
       await queryClient.invalidateQueries({
         queryKey: queryKeys.prompts(),
       })
-      onDeleted?.()
+      // An override's prompt still exists: the default.
+      if (!isOverride) onDeleted?.()
     },
   })
 
@@ -204,7 +312,7 @@ function PromptView({
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          {canDelete && (
+          {canDelete && !isOverride && (
             <Button
               aria-label="Delete prompt"
               className="size-9"
@@ -242,6 +350,15 @@ function PromptView({
           )}
         </div>
       </div>
+
+      {orgSlug != null && (inherited || isOverride) && (
+        <OrgPromptBanner
+          canRevert={canDelete}
+          onRevert={() => setConfirmDelete(true)}
+          orgSlug={orgSlug}
+          prompt={prompt}
+        />
+      )}
 
       <div
         className="border-warning bg-warning text-warning my-3.5 flex items-center gap-2 rounded-md border px-3 py-2 text-sm"
@@ -366,11 +483,20 @@ function PromptView({
         />
       )}
       <ConfirmDialog
-        description={`Deletes ${prompt.ref} and all ${prompt.latest_version} versions. Consumers that resolve it will fail.`}
+        confirmLabel={isOverride ? 'Revert' : 'Delete'}
+        description={
+          isOverride
+            ? `Deletes this organization's ${prompt.latest_version} versions of ${prompt.ref}. The organization uses the default prompt again.`
+            : `Deletes ${prompt.ref} and all ${prompt.latest_version} versions. Consumers that resolve it will fail.`
+        }
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => remove.mutate()}
         open={confirmDelete}
-        title={`Delete ${prompt.ref}?`}
+        title={
+          isOverride
+            ? `Revert ${prompt.ref} to the default?`
+            : `Delete ${prompt.ref}?`
+        }
       />
     </div>
   )

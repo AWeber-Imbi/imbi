@@ -49,7 +49,7 @@ describe('Admin', () => {
     const order = ['Overview', 'AI', 'AI Models', 'MCP Servers', 'Catalog']
     const positions = order.map((t) => text.indexOf(t))
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
-    for (const group of ['Connections', 'Access', 'Prompts', 'System']) {
+    for (const group of ['Connections', 'Access', 'System']) {
       expect(nav).toHaveTextContent(group)
     }
     expect(nav).not.toHaveTextContent('Agent Runners')

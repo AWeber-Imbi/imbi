@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { createPrompt } from '@/api/endpoints'
 import { NewPromptDialog } from '@/components/prompts/NewPromptDialog'
 import { PromptEditor } from '@/components/prompts/PromptEditor'
+import { usePromptOrg } from '@/components/prompts/promptOrg'
 import { Button } from '@/components/ui/button'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -33,11 +34,12 @@ export function ServicePromptTab({
 }: ServicePromptTabProps) {
   const noun = label.toLowerCase()
   const queryClient = useQueryClient()
+  const orgSlug = usePromptOrg()
   const canCreate = useHasPermission('prompt:create')
   const [creating, setCreating] = useState(false)
 
   const create = useMutation({
-    mutationFn: (body: PromptCreate) => createPrompt(body),
+    mutationFn: (body: PromptCreate) => createPrompt(body, orgSlug),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: async () => {
       setCreating(false)

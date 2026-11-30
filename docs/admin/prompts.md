@@ -50,10 +50,15 @@ someone without the permission has no labels: its version 1 exists, but no refer
 resolves until a promote holder points a label at a version. Until
 then, a consumer such as the assistant keeps using its packaged prompt.
 
-Open the full library at **Admin > Global Admin > All Prompts**. The
-assistant's prompt is also on the **Prompt** tab of **Admin > Global
-Admin > Assistant**. The Slack bot's prompt is also on **Admin > Global
-Admin > Slackbot**.
+Open the prompts of an organization at **Admin > &lt;Org&gt; Admin >
+Prompts**: its own prompts, its customized copies (marked `custom`),
+and the default prompts that it uses. On a default prompt,
+**Customize** makes the organization's copy. On a copy, **Revert to
+default** deletes it, and a notice shows when the default changed
+after the copy was made. The assistant's prompt is also on **Admin >
+&lt;Org&gt; Admin > Assistant**, and the Slack bot's prompt on **Admin >
+&lt;Org&gt; Admin > Slackbot**. An installation administrator changes
+the default prompts at **Admin > Global Admin > Default Prompts**.
 
 ## Prompts Imbi uses
 
