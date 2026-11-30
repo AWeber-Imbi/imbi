@@ -175,3 +175,22 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
             ['id'],
         )
         self.assertEqual(len(remaining), 3)
+
+    async def test_delete_attached_rolls_back_when_nothing_deleted(
+        self,
+    ) -> None:
+        records = await documents.delete_attached(
+            self.graph,
+            'MATCH (target:Project {{id: {project_id}}})',
+            {'project_id': self.p['proj']},
+            'MATCH (p:Project {{id: {project_id}}}) '
+            'WHERE false RETURN 1 AS ok',
+            ['ok'],
+        )
+        self.assertEqual(records, [])
+        remaining = await self.graph.execute(
+            'MATCH (n) WHERE n.id IN {ids} RETURN n.id AS id',
+            {'ids': [self.p['d_proj'], self.p['thread'], self.p['comment']]},
+            ['id'],
+        )
+        self.assertEqual(len(remaining), 3)

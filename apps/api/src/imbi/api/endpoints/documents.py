@@ -1077,6 +1077,10 @@ _ATTACHED_DOCUMENTS: typing.LiteralString = """
 """
 
 
+class _NothingDeleted(Exception):
+    """``delete_query`` deleted no vertex. Rolls back the sweeps."""
+
+
 async def delete_attached(
     db: graph.Graph,
     target_match: typing.LiteralString,
@@ -1087,8 +1091,9 @@ async def delete_attached(
     """Delete the documents attached to the vertex that
     ``target_match`` binds as ``target``, with their comment threads
     and comments, then run ``delete_query`` to delete the vertex.
-    All the deletes run in one transaction: if one fails, no delete
-    occurs. A document without its attachment is in no list.
+    All the deletes run in one transaction: if one fails, or if
+    ``delete_query`` returns no rows, no delete occurs. A document
+    without its attachment is in no list.
 
     Returns the rows of ``delete_query``."""
 
@@ -1102,15 +1107,17 @@ async def delete_attached(
         documents = await execute(
             target_match + _ATTACHED_DOCUMENTS, params, ['id']
         )
-        return (
-            comments,
-            documents,
-            await execute(delete_query, params, columns),
-        )
+        records = await execute(delete_query, params, columns)
+        if not records:
+            raise _NothingDeleted
+        return comments, documents, records
 
-    comments, documents, records = await db.locked(
-        f'delete-attached:{sorted(params.items())}', work
-    )
+    try:
+        comments, documents, records = await db.locked(
+            f'delete-attached:{sorted(params.items())}', work
+        )
+    except _NothingDeleted:
+        return []
     await asyncio.gather(
         *(
             _search_index.drop(db, model, str(graph.parse_agtype(r['id'])))
