@@ -164,15 +164,14 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
         )
 
     async def without_review(self) -> None:
-        """Make the tickets of the organization close on a ``done_*``
-        outcome. A person made them, so they go to review instead
-        (``needs_review``); a ticket of a schedule does not."""
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                "UPDATE tickets.tickets SET origin_kind = 'schedule'"
-                ' WHERE organization_id = %s',
-                (self.org,),
-            )
+        """Close agent tickets on every outcome for the rest of the test.
+        A person made the test tickets, so they would go to their owner
+        as ``needs_review`` instead."""
+        patcher = mock.patch.object(
+            tickets.store, '_needs_review', return_value=False
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     async def _cleanup(self) -> None:
         await self.client.aclose()
@@ -1534,6 +1533,7 @@ class AcknowledgeTests(AgentTaskTestCase):
 class RetryTests(AgentTaskTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
+        await self.without_review()
         await self.make_agent()
         await self.create_task(project_ids=[self.project_id], priority='high')
 

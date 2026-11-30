@@ -299,7 +299,22 @@ ALTER TABLE tickets.tickets
       AND agent_id IS NULL AND agent_version IS NULL
       AND service_account_id IS NULL
       AND status IN ('held', 'open', 'in_progress', 'needs_review',
-                     'blocked', 'closed')));
+                     'blocked', 'closed'))) NOT VALID;
+'''
+
+# The scan of the new check, with a lock that lets reads and writes go on.
+[[steps]]
+name = "tickets-person-needs-review-validate"
+after_tables = true
+when = """
+SELECT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_person_assignee_check'
+            AND NOT convalidated)
+"""
+sql = '''
+ALTER TABLE tickets.tickets VALIDATE CONSTRAINT tickets_person_assignee_check;
 '''
 
 # Reopen (ADR 0028): the claim query finds a chain root by

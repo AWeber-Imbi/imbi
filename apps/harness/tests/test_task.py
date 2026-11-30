@@ -3627,6 +3627,19 @@ class StoppedTaskTestCase(RoutedTestCase):
                 await asyncio.wait_for(waiting, 1), 'task_stopped'
             )
 
+    async def test_review_ends_a_pause(self) -> None:
+        self.run_task.control = 'pause'
+        with mock.patch.object(task, 'REQUEST_POLL', 3600):
+            waiting = asyncio.create_task(self.run_task.wait_while_paused())
+            await asyncio.sleep(0.01)
+            # A budget close of a ticket that a person made: it goes to
+            # its owner for review, and the agent stops as for a close.
+            self.run_task._state({'status': 'needs_review'})
+            self.assertTrue(self.run_task.closed)
+            self.assertEqual(
+                await asyncio.wait_for(waiting, 1), 'task_stopped'
+            )
+
     async def test_closed_task_ends_a_request_wait(self) -> None:
         with mock.patch.object(task, 'REQUEST_POLL', 3600):
             waiting = asyncio.create_task(self.run_task.wait_request('q1'))

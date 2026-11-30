@@ -201,6 +201,7 @@ class SweepTests(ClickHouseTestCase):
         self.assertFalse(await self.store.archive(task['id'], 6))
 
     async def test_last_agent_turn_reads_the_archive(self) -> None:
+        await self.without_review()
         actor = tickets.Actor('agent', 'triage', 'harness')
         turn = tickets.NewEvent(
             event_id=uuid.uuid4(),

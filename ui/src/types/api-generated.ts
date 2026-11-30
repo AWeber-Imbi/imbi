@@ -6058,11 +6058,10 @@ export interface paths {
          * @description Move a person ticket to a status, or close it (ADR 0028).
          *
          *     ``open`` or ``needs_review`` -> ``in_progress``; ``open`` or
-         *     ``in_progress`` ->
-         *     ``blocked`` (with a ``reason``) and back; ``closed`` with an
-         *     ``outcome`` from every status. A ``held`` ticket opens when its
-         *     gating prerequisites are done. The assignee makes these changes;
-         *     other people need ``ticket:manage``.
+         *     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
+         *     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
+         *     opens when its gating prerequisites are done. The assignee makes
+         *     these changes; other people need ``ticket:manage``.
          *
          *     Raises:
          *         403: The caller is not a person, or is not the assignee and has

@@ -570,9 +570,20 @@ class ReviewTests(HandOffTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['status'], 'queued')
 
-    async def test_other_tickets_close(self) -> None:
+    async def test_failure_goes_to_the_owner_for_review(self) -> None:
         response = await self.post(
             'outcome', {'outcome': 'failed_external', 'reason': 'down'}
+        )
+        self.assertEqual(response.json()['status'], 'needs_review')
+        task = await self.task_row()
+        self.assertEqual(task['assignee'], self.email)
+        self.assertEqual(
+            (await self.events())[-1]['payload']['outcome'], 'failed_external'
+        )
+
+    async def test_other_tickets_close(self) -> None:
+        response = await self.post(
+            'outcome', {'outcome': 'superseded', 'reason': 'newer'}
         )
         self.assertEqual(response.json()['status'], 'closed')
         # The step ticket of a run that a person started closes too.

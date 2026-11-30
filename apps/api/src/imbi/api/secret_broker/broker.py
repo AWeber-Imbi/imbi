@@ -1582,16 +1582,20 @@ class Broker:
 
         When it fails, the sweep releases them.
         """
-        reason = 'task_closed' if task['status'] == 'closed' else 'handed_off'
         async with self._pool.connection() as conn:
+            # The ticket as it is now, not the snapshot of the hook: it
+            # can be back with an agent that resolved again since.
             released = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"
                 ' handle_hash = NULL, released_at = NOW(),'
-                ' release_reason = %s'
-                " WHERE task_id = %s AND state IN ('pending', 'active')"
-                ' RETURNING *',
-                (reason, task['id']),
+                " release_reason = CASE WHEN t.status = 'closed'"
+                " THEN 'task_closed' ELSE 'handed_off' END"
+                ' FROM tickets.tickets AS t'
+                ' WHERE t.id = r.task_id AND r.task_id = %s'
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person')"
+                " AND r.state IN ('pending', 'active') RETURNING r.*",
+                (task['id'],),
             )
             task_events = await _release_events(conn, released)
         await _publish(task_events)
@@ -1975,7 +1979,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
     )
     resolution = await cur.fetchone()
     cur = await conn.execute(
-        'SELECT status FROM tickets.tickets WHERE id = %s FOR SHARE',
+        'SELECT status, assignee_kind FROM tickets.tickets'
+        ' WHERE id = %s FOR SHARE',
         (row['task_id'],),
     )
     task = await cur.fetchone()
@@ -1993,6 +1998,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
         and resolution[0] == 'active'
         and task is not None
         and task[0] != 'closed'
+        # A ticket that went to a person has no agent to use it.
+        and task[1] == 'agent'
         # The projects can change while the provider call runs.
         and await _task_project_ids(
             conn, row['organization_id'], row['task_id']

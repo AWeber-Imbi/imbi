@@ -585,6 +585,10 @@ class ClaimTests(RunnerTestCase):
 
 
 class FailedClaimTests(RunnerTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await self.without_review()
+
     async def runner_row(self, runner: dict[str, typing.Any]) -> typing.Any:
         (row,) = [
             r
@@ -1887,6 +1891,7 @@ class HistoryTests(RunnerTestCase):
         return response.json()
 
     async def test_history_is_oldest_first(self) -> None:
+        await self.without_review()
         # A closed prerequisite that a webhook started.
         self.act_as_user()
         await self.create_task()

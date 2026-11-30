@@ -209,6 +209,11 @@ _RULES = """\
 
 type Body = api.Body
 
+#: The statuses in which the agent no longer works the task: closed, or
+#: given to its owner for review (imbi-api does that when a ticket that a
+#: person made ends, also by a budget or a timeout).
+ENDED = frozenset({'closed', 'needs_review'})
+
 _REQUEST_INPUT_SCHEMA: dict[str, typing.Any] = {
     'type': 'object',
     'properties': {
@@ -1168,7 +1173,7 @@ class TaskRun:
 
         With control ``run``, imbi-api puts the task back to ``queued``.
         """
-        if not self.session_id or self.state.get('status') == 'closed':
+        if not self.session_id or self.state.get('status') in ENDED:
             return
         try:
             await self.api.close_session(self.session_id, reason)
@@ -1232,11 +1237,11 @@ class TaskRun:
             self.state_seq = seq
         self.state = {**self.state, **state}
         control = str(state.get('control') or self.control)
-        if control != self.control or state.get('status') == 'closed':
+        if control != self.control or state.get('status') in ENDED:
             self.changed.set()
         self.control = control
         self.remaining = _decimal(state.get('budget_remaining'))
-        if state.get('status') == 'closed':
+        if state.get('status') in ENDED:
             self.closed = True
         if self.control == 'cancel' or self.closed:
             self.stop()

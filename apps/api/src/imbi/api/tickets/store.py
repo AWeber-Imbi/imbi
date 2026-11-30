@@ -137,8 +137,8 @@ async def after_commit(
 #: ``held`` is the status of a ticket that an open gating prerequisite
 #: holds (ADR 0028). ``open`` and ``in_progress`` are the statuses of a
 #: person ticket that is not held, blocked, or closed. ``needs_review``
-#: is the status of a person ticket that an agent finished and gave back
-#: to its owner (see :func:`_needs_review`).
+#: is the status of a person ticket that an agent finished or failed, and
+#: that went back to its owner (see :func:`_needs_review`).
 Status = typing.Literal[
     'held',
     'queued',
@@ -3395,9 +3395,7 @@ class TicketStore:
         *,
         attempt: int | None = None,
     ) -> Row:
-        """Close the task with ``outcome``; see :func:`_close`. An
-        agent ticket that a person made and that ends ``done_*`` goes to
-        its owner as ``needs_review`` instead (:func:`_needs_review`).
+        """Close the task with ``outcome``; see :func:`_close`.
 
         Keep the ``structured_output`` that the agent returned, if any.
         With ``attempt``, the write applies only while the claim of
@@ -3424,16 +3422,7 @@ class TicketStore:
                 )
                 if await cursor.fetchone() is None:
                     raise AttemptStale(short_id)
-            if _needs_review(write.task, outcome):
-                await _close_sessions(write, 'handed_off', actor)
-                await _hand_off(
-                    write,
-                    HandOff('person', write.task['owner'], note=reason),
-                    actor,
-                    review=outcome,
-                )
-            else:
-                await _close(write, outcome, reason, actor)
+            await _close(write, outcome, reason, actor)
             if structured_output is not None:
                 await write.update(
                     {'structured_output': _jsonb(structured_output)}
@@ -3922,7 +3911,20 @@ async def _close(
     request (``request.withdrawn``), then write ``state.changed`` and
     ``outcome.set``. A ``done_*`` outcome
     releases the dependents that the task gates, in this transaction.
+
+    An agent ticket that a person made does not close: it goes to its
+    owner as ``needs_review``, with the outcome in ``state.changed``
+    (:func:`_needs_review`).
     """
+    if _needs_review(write.task, outcome):
+        await _close_sessions(write, 'handed_off', actor)
+        await _hand_off(
+            write,
+            HandOff('person', write.task['owner'], note=reason),
+            actor,
+            review=outcome,
+        )
+        return
     await _close_sessions(write, 'task_closed', actor)
     await _withdraw_requests(write, actor)
     await write.event(
@@ -4051,6 +4053,19 @@ def workflow_step_origin(
     return str(run_id), str(origin.get('node_key') or '')
 
 
+#: The outcomes that close an agent ticket that a person made: a
+#: person, an operator, or another ticket ended it. Every other outcome,
+#: done or failed, goes to the owner for review.
+_NO_REVIEW_OUTCOMES: frozenset[Outcome] = frozenset(
+    {
+        'cancelled_by_human',
+        'interrupted_by_operator',
+        'superseded',
+        'suppressed_duplicate',
+    }
+)
+
+
 def _needs_review(task: Row, outcome: Outcome) -> bool:
     """Return whether an agent ticket that a person made goes back to
     its owner for review when it ends with ``outcome``. The step ticket
@@ -4062,7 +4077,7 @@ def _needs_review(task: Row, outcome: Outcome) -> bool:
         and task['origin_kind'] == 'human'
         and workflow_step_origin(task) is None
         and task['control'] != 'cancel'
-        and outcome in DONE_OUTCOMES
+        and outcome not in _NO_REVIEW_OUTCOMES
     )
 
 

@@ -57,7 +57,7 @@ when it has the permission.
 | `paused` | Paused | A person paused the ticket |
 | `open` | Open | A person ticket that its assignee has not started |
 | `in_progress` | In progress | The assignee of a person ticket started work |
-| `needs_review` | Needs review | An agent finished a ticket that a person made. The owner reviews it |
+| `needs_review` | Needs review | An agent finished or failed a ticket that a person made. The owner reviews it |
 | `closed` | Closed | The ticket is done. It has an outcome |
 
 An agent ticket is never `open`, `in_progress`, or `needs_review`; a person ticket is
@@ -130,13 +130,18 @@ instead. See [Agent task](workflows.md#agent-task).
 ## Review a finished ticket
 
 When a person makes a ticket and gives it to an agent, the agent does not
-close it. When the agent ends with `done_acted` or
-`done_nothing_to_act_on`, Imbi gives the ticket to its **owner** with the
-status **Needs review**. The `state.changed` event has the reason
-`review_requested` and the agent's `outcome`. Other outcomes (failures,
-budget limits, cancels) close the ticket as before. Tickets that a
-workflow, a schedule, a webhook, or another ticket made also close as
-before.
+close it. When the agent's work ends, done or failed, Imbi gives the
+ticket to its **owner** with the status **Needs review**. This includes
+failures that Imbi detects: a budget or spend cap, a timeout, or a model
+that cannot be used. The `state.changed` event has the reason
+`review_requested` and the agent's `outcome`.
+
+These close the ticket as before:
+
+- A person cancels the ticket (`cancelled_by_human`).
+- The outcome is `interrupted_by_operator`, `superseded`, or
+  `suppressed_duplicate`.
+- A workflow, a schedule, a webhook, or another ticket made the ticket.
 
 The owner then does one of these:
 
