@@ -450,23 +450,20 @@ async def delete_project_type(
         404: Project type not found
 
     """
-    await documents.delete_attached(
+    records = await documents.delete_attached(
         db,
         """
     MATCH (target:ProjectType {{slug: {slug}}})
           -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     """,
         {'slug': slug, 'org_slug': org_slug},
-    )
-    query = """
+        """
     MATCH (pt:ProjectType {{slug: {slug}}})
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     DETACH DELETE pt
     RETURN pt
-    """
-    records = await db.execute(
-        query,
-        {'slug': slug, 'org_slug': org_slug},
+    """,
+        ['pt'],
     )
 
     if not records:

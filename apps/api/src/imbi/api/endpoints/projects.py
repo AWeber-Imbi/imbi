@@ -4562,7 +4562,7 @@ async def delete_project(
             resolved_lifecycle = None
 
     params = {'project_id': project_id, 'org_slug': org_slug}
-    await documents.delete_attached(
+    records = await documents.delete_attached(
         db,
         """
     MATCH (target:Project {{id: {project_id}}})
@@ -4570,15 +4570,15 @@ async def delete_project(
           -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
     """,
         params,
-    )
-    query: typing.LiteralString = """
+        """
     MATCH (p:Project {{id: {project_id}}})
           -[:OWNED_BY]->(:Team)
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     DETACH DELETE p
     RETURN o.id AS org_id
-    """
-    records = await db.execute(query, params, ['org_id'])
+    """,
+        ['org_id'],
+    )
 
     if not records:
         raise fastapi.HTTPException(

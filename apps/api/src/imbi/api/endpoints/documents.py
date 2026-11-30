@@ -1081,28 +1081,47 @@ async def delete_attached(
     db: graph.Graph,
     target_match: typing.LiteralString,
     params: dict[str, typing.Any],
-) -> None:
+    delete_query: typing.LiteralString,
+    columns: list[str],
+) -> list[dict[str, typing.Any]]:
     """Delete the documents attached to the vertex that
     ``target_match`` binds as ``target``, with their comment threads
-    and comments. Call it before the vertex is deleted: a document
-    without its attachment is in no list."""
-    comments = await db.execute(
-        target_match + _ATTACHED_COMMENTS, params, ['id']
-    )
-    await db.execute(target_match + _ATTACHED_THREADS, params, ['id'])
-    documents = await db.execute(
-        target_match + _ATTACHED_DOCUMENTS, params, ['id']
+    and comments, then run ``delete_query`` to delete the vertex.
+    All the deletes run in one transaction: if one fails, no delete
+    occurs. A document without its attachment is in no list.
+
+    Returns the rows of ``delete_query``."""
+
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> tuple[list[dict[str, typing.Any]], ...]:
+        comments = await execute(
+            target_match + _ATTACHED_COMMENTS, params, ['id']
+        )
+        await execute(target_match + _ATTACHED_THREADS, params, ['id'])
+        documents = await execute(
+            target_match + _ATTACHED_DOCUMENTS, params, ['id']
+        )
+        return (
+            comments,
+            documents,
+            await execute(delete_query, params, columns),
+        )
+
+    comments, documents, records = await db.locked(
+        f'delete-attached:{sorted(params.items())}', work
     )
     await asyncio.gather(
         *(
             _search_index.drop(db, model, str(graph.parse_agtype(r['id'])))
-            for model, records in (
+            for model, rows in (
                 (models.Comment, comments),
                 (models.Document, documents),
             )
-            for r in records
+            for r in rows
         )
     )
+    return records
 
 
 @documents_router.delete('/{document_id}', status_code=204)

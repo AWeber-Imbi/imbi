@@ -18,9 +18,14 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
         """Set up test app with admin authentication."""
         from imbi.api.auth import permissions
 
-        # The delete of attached documents has its own graph test.
+        # The delete of attached documents has its own graph test. The
+        # mock runs only the delete of the project type on the mock graph.
+        async def delete_attached(db, _target, params, query, columns):
+            return await db.execute(query, params, columns)
+
         patcher = mock.patch(
-            'imbi.api.endpoints.documents.delete_attached', mock.AsyncMock()
+            'imbi.api.endpoints.documents.delete_attached',
+            mock.AsyncMock(side_effect=delete_attached),
         )
         self.delete_attached = patcher.start()
         self.addCleanup(patcher.stop)

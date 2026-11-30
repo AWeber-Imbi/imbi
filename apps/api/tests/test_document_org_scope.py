@@ -4,6 +4,8 @@ import unittest
 import uuid
 from unittest import mock
 
+import psycopg
+
 from imbi.api.endpoints import _document_scope, documents, search
 from imbi.common import graph
 
@@ -127,11 +129,15 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(
             documents._search_index, 'drop', mock.AsyncMock()
         ) as drop:
-            await documents.delete_attached(
+            records = await documents.delete_attached(
                 self.graph,
                 'MATCH (target:Project {{id: {project_id}}})',
                 {'project_id': self.p['proj']},
+                'MATCH (p:Project {{id: {project_id}}}) '
+                'DETACH DELETE p RETURN 1 AS ok',
+                ['ok'],
             )
+        self.assertEqual(len(records), 1)
         remaining = await self.graph.execute(
             'MATCH (n) WHERE n.id IN {ids} RETURN n.id AS id',
             {
@@ -150,3 +156,22 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
         )
         dropped = {c.args[2] for c in drop.await_args_list}
         self.assertEqual(dropped, {self.p['d_proj'], self.p['comment']})
+
+    async def test_delete_attached_rolls_back_when_delete_fails(
+        self,
+    ) -> None:
+        with self.assertRaises(psycopg.Error):
+            await documents.delete_attached(
+                self.graph,
+                'MATCH (target:Project {{id: {project_id}}})',
+                {'project_id': self.p['proj']},
+                'MATCH (p:Project {{id: {project_id}}}) '
+                'RETURN no_such_function(p) AS ok',
+                ['ok'],
+            )
+        remaining = await self.graph.execute(
+            'MATCH (n) WHERE n.id IN {ids} RETURN n.id AS id',
+            {'ids': [self.p['d_proj'], self.p['thread'], self.p['comment']]},
+            ['id'],
+        )
+        self.assertEqual(len(remaining), 3)
