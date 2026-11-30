@@ -139,7 +139,11 @@ export function EnvironmentManagement() {
         environment={selectedEnvironment}
         error={createMutation.error || updateMutation.error}
         isLoading={createMutation.isPending || updateMutation.isPending}
-        key={selectedEnvSlug ? `${orgSlug ?? ''}/${selectedEnvSlug}` : 'create'}
+        key={
+          selectedEnvSlug
+            ? `${orgSlug ?? ''}/${selectedEnvSlug}`
+            : `create:${orgSlug ?? ''}`
+        }
         onCancel={handleCancel}
         onSave={handleSave}
       />
