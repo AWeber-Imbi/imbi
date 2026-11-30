@@ -78,6 +78,7 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
             lambda: 'org-1'
         )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )
@@ -1687,6 +1688,7 @@ class ProjectServicesEndpointsTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
             lambda: 'org-1'
         )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )

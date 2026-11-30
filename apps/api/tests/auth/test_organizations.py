@@ -12,6 +12,7 @@ from fastapi.dependencies import utils as dependencies_utils
 from apps.api.tests import support
 from imbi.api import scoring
 from imbi.api.auth import organizations, permissions
+from imbi.api.harness import auth as harness_auth
 from imbi.common import graph, models
 
 
@@ -375,5 +376,25 @@ class ProjectRoutesUseProjectMemberTestCase(unittest.TestCase):
                 else organizations.member_org_id
             )
             if needs not in calls(route):
+                missing.append(f'{sorted(route.methods)} {route.path}')
+        self.assertEqual(missing, [])
+
+    def test_every_org_route_checks_membership(self) -> None:
+        """No route under ``/organizations/{org_slug}`` serves a caller
+        who is not a member of that organization (org-scope audit
+        2026-11-30, item 7). The harness ticket routes use their own
+        check, for runner tokens."""
+        checks = {
+            organizations.member_org_id,
+            harness_auth.harness_member_org_id,
+        }
+        missing = []
+        for route in support.shared_app().routes:
+            if not isinstance(route, fastapi.routing.APIRoute):
+                continue
+            if not route.path.startswith('/organizations/{org_slug}'):
+                continue
+            flat = dependencies_utils.get_flat_dependant(route.dependant)
+            if not checks & {d.call for d in flat.dependencies}:
                 missing.append(f'{sorted(route.methods)} {route.path}')
         self.assertEqual(missing, [])

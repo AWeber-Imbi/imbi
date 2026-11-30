@@ -124,6 +124,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         async def mock_get_current_user() -> permissions.AuthContext:
             return self.auth_context
 
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )

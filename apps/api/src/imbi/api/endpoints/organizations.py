@@ -119,6 +119,7 @@ organizations_router = fastapi.APIRouter(
 organizations_router.include_router(
     teams_router,
     prefix='/{org_slug}/teams',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     ai_providers_router,
@@ -141,18 +142,22 @@ organizations_router.include_router(
 organizations_router.include_router(
     prompt_render_router,
     prefix='/{org_slug}/prompts',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     environments_router,
     prefix='/{org_slug}/environments',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     link_definitions_router,
     prefix='/{org_slug}/link-definitions',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     project_types_router,
     prefix='/{org_slug}/project-types',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     projects_router,
@@ -167,6 +172,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     integrations_router,
     prefix='/{org_slug}/integrations',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     integration_workflow_steps_router,
@@ -175,6 +181,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     webhooks_router,
     prefix='/{org_slug}/webhooks',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     events_project_router,
@@ -203,10 +210,12 @@ organizations_router.include_router(
 organizations_router.include_router(
     tags_router,
     prefix='/{org_slug}/tags',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     documents_router,
     prefix='/{org_slug}/documents',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 # A sibling of ``/documents`` rather than a path under it: nested, its
 # literal ``/analytics`` segment competes with ``GET /documents/{document_id}``
@@ -214,22 +223,27 @@ organizations_router.include_router(
 organizations_router.include_router(
     document_analytics_org_router,
     prefix='/{org_slug}/document-analytics',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     document_versions_router,
     prefix='/{org_slug}/documents/{document_id}/versions',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     document_presence_router,
     prefix='/{org_slug}/documents/{document_id}/editing',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     document_likes_router,
     prefix='/{org_slug}/documents/{document_id}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     document_analytics_router,
     prefix='/{org_slug}/documents/{document_id}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     documents_project_router,
@@ -239,10 +253,12 @@ organizations_router.include_router(
 organizations_router.include_router(
     documents_project_type_router,
     prefix='/{org_slug}/project-types/{type_slug}/documents',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     documents_user_router,
     prefix='/{org_slug}/users/{email}/documents',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     comments_router,
@@ -256,6 +272,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     comments_router,
     prefix='/{org_slug}/documents/{document_id}/comments',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     attention_router,
@@ -265,6 +282,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     document_templates_router,
     prefix='/{org_slug}/document-templates',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     agents_router,
@@ -389,6 +407,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     pull_requests_router,
     prefix='/{org_slug}/pull-requests',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 organizations_router.include_router(
     components_router,
@@ -405,6 +424,7 @@ organizations_router.include_router(
 organizations_router.include_router(
     search_router,
     prefix='/{org_slug}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 
 

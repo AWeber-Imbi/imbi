@@ -1602,6 +1602,7 @@ async def run_prompt(
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
+    org_id: organizations.MemberOrgId,
     idempotency_key: typing.Annotated[
         str | None,
         fastapi.Header(alias='Idempotency-Key', min_length=1, max_length=200),
@@ -1641,9 +1642,9 @@ async def run_prompt(
         503: The provider is unavailable or rate limited; try again.
 
     """
-    # First, so that every check below uses only the permissions of the
-    # caller in this organization, not those of their other orgs.
-    org_id = await organizations.check_member(org_slug, db, auth)
+    # ``org_id`` comes from the membership check of the router, so every
+    # check below uses only the permissions of the caller in this
+    # organization, not those of their other orgs.
     # A repeated key returns the first outcome before the live prompt
     # and model are resolved, so a deleted prompt or a disabled model
     # does not lose the answer. Only the organization member and
