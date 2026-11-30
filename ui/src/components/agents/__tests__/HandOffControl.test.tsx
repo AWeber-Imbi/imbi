@@ -12,6 +12,7 @@ import { task } from './taskFixtures'
 vi.mock('@/api/endpoints', () => ({
   handOffTicket: vi.fn(),
   listAgents: vi.fn(),
+  listOrganizationMembers: vi.fn(),
 }))
 
 const auth = vi.hoisted(() => ({ email: 'dev@example.com' }))
@@ -42,6 +43,11 @@ describe('HandOffControl', () => {
     vi.clearAllMocks()
     auth.email = 'dev@example.com'
     vi.mocked(endpoints.handOffTicket).mockResolvedValue(person)
+    vi.mocked(endpoints.listOrganizationMembers).mockResolvedValue([
+      { display_name: 'Ops Person', email: 'ops@example.com', is_active: true },
+    ] as unknown as Awaited<
+      ReturnType<typeof endpoints.listOrganizationMembers>
+    >)
   })
 
   it('hands an agent ticket to a person', async () => {
@@ -49,9 +55,8 @@ describe('HandOffControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hand off ticket' }))
     // An agent ticket goes to a person only.
     expect(screen.queryByRole('radiogroup')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Assignee email'), {
-      target: { value: ' ops@example.com ' },
-    })
+    fireEvent.click(screen.getByRole('button', { name: 'Assignee' }))
+    fireEvent.click(await screen.findByRole('option', { name: /Ops Person/ }))
     fireEvent.change(screen.getByLabelText('Note'), {
       target: { value: 'Merge it' },
     })

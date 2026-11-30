@@ -4,7 +4,6 @@ import { ArrowRightLeft } from 'lucide-react'
 
 import { handOffTicket } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
@@ -15,7 +14,6 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Textarea } from '@/components/ui/textarea'
-import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import type { Ticket, TicketHandOff } from '@/types'
 
 import { useAgentList } from './agentQueries'
@@ -24,6 +22,7 @@ import {
   useCanChangeTicket,
   useTicketMutation,
 } from './taskQueries'
+import { PersonPicker, usePeople } from './ticketAttributes'
 
 /**
  * Hand a ticket to a person or an agent (ADR 0028). An agent ticket
@@ -44,7 +43,7 @@ export function HandOffControl({
   const [assignee, setAssignee] = useState('')
   const [agentSlug, setAgentSlug] = useState('')
   const [note, setNote] = useState('')
-  const { users } = useUserDisplayNames()
+  const { isError: peopleError, people } = usePeople(orgSlug)
   const isPerson = task.assignee_kind === 'person'
   const { data: agentList = [] } = useAgentList(
     open && isPerson ? orgSlug : undefined,
@@ -85,7 +84,7 @@ export function HandOffControl({
               {
                 ...(toAgent
                   ? { agent_slug: agentSlug, assignee_kind: 'agent' }
-                  : { assignee: assignee.trim(), assignee_kind: 'person' }),
+                  : { assignee, assignee_kind: 'person' }),
                 note: note.trim() || null,
               },
               {
@@ -113,7 +112,6 @@ export function HandOffControl({
               aria-label="Agent"
               className="border-secondary bg-primary h-8 rounded-md border px-2 text-sm"
               onChange={(e) => setAgentSlug(e.target.value)}
-              required
               value={agentSlug}
             >
               <option value="">Select an agent</option>
@@ -124,25 +122,13 @@ export function HandOffControl({
               ))}
             </select>
           ) : (
-            <>
-              <Input
-                aria-label="Assignee email"
-                className="h-8 text-sm"
-                list="hand-off-assignees"
-                onChange={(e) => setAssignee(e.target.value)}
-                placeholder="person@example.com"
-                required
-                type="email"
-                value={assignee}
-              />
-              <datalist id="hand-off-assignees">
-                {users.map((u) => (
-                  <option key={u.email} value={u.email}>
-                    {u.display_name}
-                  </option>
-                ))}
-              </datalist>
-            </>
+            <PersonPicker
+              ariaLabel="Assignee"
+              loadError={peopleError}
+              onChange={setAssignee}
+              people={people}
+              value={assignee}
+            />
           )}
           <Textarea
             aria-label="Note"
@@ -154,7 +140,11 @@ export function HandOffControl({
           <p className="text-tertiary text-xs">
             Open questions to people close as withdrawn.
           </p>
-          <Button disabled={handOff.isPending} size="sm" type="submit">
+          <Button
+            disabled={handOff.isPending || !(toAgent ? agentSlug : assignee)}
+            size="sm"
+            type="submit"
+          >
             Hand off
           </Button>
           {handOff.error && (
