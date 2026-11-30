@@ -132,6 +132,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    scoring policies (`environment_slug`) name environments by slug.
    For each blueprint or policy that names the old slug, add the new
    slug where it must also apply to the renamed environment.
+   Scripts and integrations that use the old slug also continue to
+   address the environment that you kept, not the renamed one. Examine
+   them and change the slug where they must address the renamed
+   environment.
 
    Deploy, then make sure that the imbi-api Deployment has its usual
    count of replicas again. After the upgrade, you can delete an
