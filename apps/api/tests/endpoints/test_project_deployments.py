@@ -4643,6 +4643,13 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             to_environment='production',
         )
 
+    def _assert_shipped_the_tag(self) -> None:
+        """The tag deploys, not the commit the gate approved."""
+        self.trigger.assert_awaited_once()
+        self.assertEqual(
+            '2.45.3', self.trigger.await_args.kwargs['ref_or_sha']
+        )
+
     def _approve(self) -> None:
         self._start_period()
         self.approved.append(
@@ -4663,7 +4670,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         """The build tags a bump commit; the approval names the request."""
         self._approve()
         await self._promote_to_production(_APPROVED_SHA)
-        self.trigger.assert_awaited_once()
+        self._assert_shipped_the_tag()
         # The approved full sha is gated, not the bump commit 27f2f81.
         self.resolve_sha.assert_awaited_once_with('p1', _APPROVED_SHA)
 
@@ -4673,7 +4680,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         """A job queued before ``approved_sha`` existed still ships."""
         self._approve()
         await self._promote_to_production()
-        self.trigger.assert_awaited_once()
+        self._assert_shipped_the_tag()
         self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')
 
     async def test_an_unresolved_tag_is_refused_during_a_period(
@@ -4692,7 +4699,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         handler = project_deployments._handler.return_value
         handler.resolve_committish.return_value = None
         await self._promote_to_production(_APPROVED_SHA)
-        self.trigger.assert_awaited_once()
+        self._assert_shipped_the_tag()
 
 
 class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
