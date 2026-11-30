@@ -98,6 +98,10 @@ export const queryKeys = {
   // different consumers. Mutations on the admin list must invalidate both so
   // the LoginPage picker stays in sync.
   publicAuthProviders: () => ['authProviders'] as const,
+  /** Admin page data and every project's hold status: one prefix. */
+  releasePeriods: (orgSlug: string) => ['releasePeriods', orgSlug] as const,
+  releasePeriodStatus: (orgSlug: string, projectId: string) =>
+    ['releasePeriods', orgSlug, 'status', projectId] as const,
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.

@@ -8,6 +8,7 @@ import re
 import typing
 import urllib.parse
 import warnings
+import zoneinfo
 
 import nanoid
 import pydantic
@@ -80,10 +81,12 @@ __all__ = [
     'RelationshipEdge',
     'RelationshipLink',
     'Release',
+    'ReleaseApproval',
     'ReleaseComponentBatch',
     'ReleaseComponentEdge',
     'ReleaseComponentRecord',
     'ReleaseLink',
+    'ReleasePeriod',
     'Schema',
     'ScoreQuestion',
     'ServiceAccount',
@@ -574,6 +577,18 @@ class Organization(Node):
     slack_team_id: str | None = pydantic.Field(
         default=None, pattern=r'^[A-Z0-9]+$'
     )
+    #: The IANA time zone that gives the dates of the organization
+    #: (for example the days of a release period) one meaning.
+    timezone: str = 'UTC'
+
+    @pydantic.field_validator('timezone')
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            zoneinfo.ZoneInfo(value)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError) as err:
+            raise ValueError(f'Unknown time zone: {value!r}') from err
+        return value
 
 
 BelongsToOrganization = typing.Annotated[
@@ -2450,6 +2465,56 @@ class Blocker(GraphModel):
     resolved_at: datetime.datetime | None = None
     resolved_by: str | None = None
     resolution_note: str | None = None
+
+
+class ReleasePeriod(Node):
+    """A window in which deploys into some environments need approval.
+
+    ``start_date`` and ``end_date`` are inclusive dates in the time zone
+    of the organization. ``environments`` holds environment slugs of the
+    organization. Periods can overlap: an environment is blocked when
+    any active period lists it. ``org_id`` is a copy of the organization
+    id, so ``(org_id, slug)`` can carry a unique index.
+    """
+
+    organization: BelongsToOrganization
+    org_id: str | None = None
+    start_date: datetime.date
+    end_date: datetime.date
+    environments: list[str] = pydantic.Field(min_length=1)
+    created_by: str
+    updated_by: str | None = None
+
+    @pydantic.model_validator(mode='after')
+    def _end_not_before_start(self) -> typing.Self:
+        if self.end_date < self.start_date:
+            raise ValueError('end_date must not be before start_date')
+        # Approvals expire at the start of the day after end_date, which
+        # must stay a valid date after conversion to UTC.
+        if self.end_date >= datetime.date.max - datetime.timedelta(days=1):
+            raise ValueError('end_date is too far in the future')
+        return self
+
+
+class ReleaseApproval(GraphModel):
+    """An admin permit for one change into one blocked environment.
+
+    The approval binds to the exact change: the project, the environment
+    slug, and the full commit sha. A new commit needs a new approval.
+    Revoking keeps the record.
+    """
+
+    org_id: str
+    project_id: str
+    environment: str
+    committish: str = pydantic.Field(pattern=r'^[0-9a-f]{40}$')
+    tag: str | None = None
+    reason: str = pydantic.Field(min_length=1)
+    period_ids: list[str] = []
+    approved_by: str
+    expires_at: datetime.datetime
+    revoked_by: str | None = None
+    revoked_at: datetime.datetime | None = None
 
 
 class ProjectEnvironmentEdge(RelationshipEdge):

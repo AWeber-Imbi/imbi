@@ -7,6 +7,7 @@ import typing
 import fastapi
 import pydantic
 
+from imbi.api import release_periods
 from imbi.api.auth import permissions
 from imbi.api.endpoints import plugin_edges as _plugin_edges
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -370,7 +371,8 @@ async def patch_environment(
     Raises:
         400: Invalid patch, read-only path, or validation error.
         404: Environment not found.
-        409: Slug conflict.
+        409: Slug conflict, or a rename of an environment that an
+            active or upcoming release period names.
         422: Patch test operation failed.
 
     """
@@ -412,6 +414,22 @@ async def patch_environment(
     patched.pop('organization', None)
     if 'slug' not in patched:
         patched['slug'] = slug
+    if patched['slug'] != slug:
+        # A release period names its environments by slug.
+        org = await release_periods.load(db, org_slug)
+        held = [
+            p.name
+            for p in org.periods
+            if slug in p.environments and org.state(p) != 'past'
+        ]
+        if held:
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=(
+                    f'Release periods {", ".join(held)} name environment '
+                    f'{slug!r}; change their environments first'
+                ),
+            )
 
     return await _persist_environment(
         slug,

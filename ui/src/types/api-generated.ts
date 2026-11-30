@@ -3102,7 +3102,8 @@ export interface paths {
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
          *         404: Environment not found.
-         *         409: Slug conflict.
+         *         409: Slug conflict, or a rename of an environment that an
+         *             active or upcoming release period names.
          *         422: Patch test operation failed.
          */
         patch: operations["patch_environment_api_organizations__org_slug__environments__slug__patch"];
@@ -4459,6 +4460,170 @@ export interface paths {
          *     target tag does not get a second edge.
          */
         post: operations["merge_tag_api_organizations__org_slug__tags__tag_slug__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Release Periods
+         * @description List the release periods of an organization.
+         */
+        get: operations["list_release_periods_api_organizations__org_slug__release_periods_get"];
+        put?: never;
+        /**
+         * Create Release Period
+         * @description Create a release period.
+         */
+        post: operations["create_release_period_api_organizations__org_slug__release_periods_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-periods/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Release Period
+         * @description Read one release period.
+         */
+        get: operations["get_release_period_api_organizations__org_slug__release_periods__slug__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Release Period
+         * @description Delete a period that has not started.
+         *
+         *     A period that has started keeps its record; end it early by setting
+         *     ``end_date`` instead.
+         */
+        delete: operations["delete_release_period_api_organizations__org_slug__release_periods__slug__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Release Period
+         * @description Update a release period via JSON Patch.
+         *
+         *     A period that has ended keeps its dates and environments, so the
+         *     record stays truthful: only the name, slug and description change.
+         */
+        patch: operations["patch_release_period_api_organizations__org_slug__release_periods__slug__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-approvals/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pending Approvals
+         * @description The changes that wait for approval into blocked environments.
+         */
+        get: operations["list_pending_approvals_api_organizations__org_slug__release_approvals_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Approvals
+         * @description Granted approvals, newest first; revoked and expired on request.
+         */
+        get: operations["list_approvals_api_organizations__org_slug__release_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-approvals/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk Create Approvals
+         * @description Approve changes with one reason; each row succeeds alone.
+         *
+         *     Repeating an approval returns the first one.
+         */
+        post: operations["bulk_create_approvals_api_organizations__org_slug__release_approvals_bulk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/release-approvals/{approval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Approval
+         * @description Revoke an approval. The record stays, marked revoked.
+         */
+        delete: operations["revoke_approval_api_organizations__org_slug__release_approvals__approval_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/release-period-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Release Period Status
+         * @description The blocked environments of the org and this project's approvals.
+         *
+         *     One entry per environment in an active period. A change into one of
+         *     them passes the deploy gate only when its commit matches one of
+         *     the entry's ``approvals``.
+         */
+        get: operations["project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9772,7 +9937,8 @@ export interface paths {
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
          *         403: The caller is not an install admin and the patch changes
-         *             ``slack_team_id``.
+         *             ``slack_team_id``, or the caller lacks
+         *             ``release_period:write`` and the patch changes ``timezone``.
          *         404: Organization not found.
          *         409: Slug rename conflicts with existing organization.
          *         422: Patch test operation failed.
@@ -13462,6 +13628,15 @@ export interface components {
             written: components["schemas"]["AgentTaskEventResponse"][];
             /** Duplicates */
             duplicates: string[];
+        };
+        /** ApprovalEnvironmentRef */
+        ApprovalEnvironmentRef: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Label Color */
+            label_color?: string | null;
         };
         /**
          * AssociatedProject
@@ -18767,6 +18942,11 @@ export interface components {
             document_analytics_identities: "enabled" | "authors_only" | "disabled";
             /** Slack Team Id */
             slack_team_id?: string | null;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
         };
         /** OrganizationMember */
         OrganizationMember: {
@@ -19002,6 +19182,29 @@ export interface components {
              * @default false
              */
             github_identity_missing: boolean;
+        };
+        /**
+         * PendingReleaseApproval
+         * @description One change that waits for approval into a blocked environment.
+         *
+         *     ``from`` is the release the preceding environment runs (the change
+         *     to ship); ``current`` is what the blocked environment runs now.
+         *     ``ahead`` and ``unanswered_commits`` are ``None`` when the range
+         *     cannot be counted.
+         */
+        PendingReleaseApproval: {
+            project: components["schemas"]["ReleaseProjectRef"];
+            team?: components["schemas"]["ReleaseTeamRef"] | null;
+            environment: components["schemas"]["ApprovalEnvironmentRef"];
+            from_environment: components["schemas"]["ApprovalEnvironmentRef"];
+            from: components["schemas"]["ReleaseVersionRef"];
+            current: components["schemas"]["ReleaseVersionRef"];
+            /** Ahead */
+            ahead?: number | null;
+            /** Unanswered Commits */
+            unanswered_commits?: number | null;
+            /** Periods */
+            periods: components["schemas"]["ReleasePeriodRef"][];
         };
         /**
          * Permission
@@ -20898,6 +21101,63 @@ export interface components {
             quantifier: "any" | "all" | "none";
             where: components["schemas"]["Condition-Output"];
         };
+        /** ReleaseApprovalBulkCreate */
+        ReleaseApprovalBulkCreate: {
+            /** Items */
+            items: components["schemas"]["ReleaseApprovalItem"][];
+            /** Reason */
+            reason: string;
+        };
+        /** ReleaseApprovalBulkResult */
+        ReleaseApprovalBulkResult: {
+            item: components["schemas"]["ReleaseApprovalItem"];
+            approval?: components["schemas"]["ReleaseApprovalResponse"] | null;
+            /** Error */
+            error?: string | null;
+        };
+        /** ReleaseApprovalItem */
+        ReleaseApprovalItem: {
+            /** Project Id */
+            project_id: string;
+            /** Environment */
+            environment: string;
+            /** Committish */
+            committish: string;
+            /** Tag */
+            tag?: string | null;
+        };
+        /** ReleaseApprovalResponse */
+        ReleaseApprovalResponse: {
+            /** Id */
+            id: string;
+            project?: components["schemas"]["ReleaseProjectRef"] | null;
+            /** Environment */
+            environment: string;
+            /** Committish */
+            committish: string;
+            /** Tag */
+            tag?: string | null;
+            /** Reason */
+            reason: string;
+            /** Period Ids */
+            period_ids: string[];
+            /** Approved By */
+            approved_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Revoked By */
+            revoked_by?: string | null;
+            /** Revoked At */
+            revoked_at?: string | null;
+        };
         /**
          * ReleaseBlockRequest
          * @description Body for ``POST /deployments/releases/{tag}/block``.
@@ -21272,6 +21532,102 @@ export interface components {
             /** Label */
             label?: string | null;
         };
+        /** ReleasePeriodCreate */
+        ReleasePeriodCreate: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Environments */
+            environments: string[];
+        };
+        /**
+         * ReleasePeriodEnvironmentStatus
+         * @description The periods that block one environment of a project, now.
+         *
+         *     ``approvals`` are the project's active approvals into it; a change
+         *     passes the gate when its commit matches one of them.
+         */
+        ReleasePeriodEnvironmentStatus: {
+            /** Environment */
+            environment: string;
+            /** Periods */
+            periods: components["schemas"]["ReleasePeriodRef"][];
+            /** Approvals */
+            approvals: components["schemas"]["ReleaseApprovalResponse"][];
+        };
+        /** ReleasePeriodRef */
+        ReleasePeriodRef: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /**
+             * Ends
+             * Format: date
+             */
+            ends: string;
+        };
+        /** ReleasePeriodResponse */
+        ReleasePeriodResponse: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Environments */
+            environments: string[];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "upcoming" | "past";
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Updated By */
+            updated_by?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** ReleaseProjectRef */
+        ReleaseProjectRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
         /**
          * ReleasePublishRequest
          * @description Body for ``POST /deployments/releases/{tag}/publish``.
@@ -21384,6 +21740,20 @@ export interface components {
             drift_answered: number;
             /** Oldest Actionable At */
             oldest_actionable_at?: string | null;
+        };
+        /** ReleaseTeamRef */
+        ReleaseTeamRef: {
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** ReleaseVersionRef */
+        ReleaseVersionRef: {
+            /** Committish */
+            committish?: string | null;
+            /** Tag */
+            tag?: string | null;
         };
         /**
          * RelocationTarget
@@ -25372,6 +25742,11 @@ export interface components {
              * @default null
              */
             slack_team_id: string | null;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
         };
         /** OrganizationResponse */
         OrganizationBlueprintResponse: {
@@ -25417,6 +25792,11 @@ export interface components {
              * @default null
              */
             slack_team_id: string | null;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
             /**
              * Relationships
              * @default null
@@ -32562,6 +32942,335 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TagResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_release_periods_api_organizations__org_slug__release_periods_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_release_period_api_organizations__org_slug__release_periods_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleasePeriodCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_release_period_api_organizations__org_slug__release_periods__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_release_period_api_organizations__org_slug__release_periods__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_release_period_api_organizations__org_slug__release_periods__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pending_approvals_api_organizations__org_slug__release_approvals_pending_get: {
+        parameters: {
+            query?: {
+                include_upcoming?: boolean;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingReleaseApproval"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_approvals_api_organizations__org_slug__release_approvals_get: {
+        parameters: {
+            query?: {
+                include_inactive?: boolean;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseApprovalResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bulk_create_approvals_api_organizations__org_slug__release_approvals_bulk_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseApprovalBulkCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseApprovalBulkResult"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_approval_api_organizations__org_slug__release_approvals__approval_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                approval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseApprovalResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodEnvironmentStatus"][];
                 };
             };
             /** @description Validation Error */

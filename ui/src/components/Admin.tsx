@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutDashboard,
   Link2,
+  Lock,
   MessagesSquare,
   Network,
   Puzzle,
@@ -53,6 +54,7 @@ import { McpServerManagement } from './admin/McpServerManagement'
 import { OrganizationManagement } from './admin/OrganizationManagement'
 import { PluginsManagement } from './admin/PluginsManagement'
 import { ProjectTypeManagement } from './admin/ProjectTypeManagement'
+import { ReleasePeriodManagement } from './admin/ReleasePeriodManagement'
 import { RoleManagement } from './admin/RoleManagement'
 import { ScheduledJobsManagement } from './admin/ScheduledJobsManagement'
 import { ScoringPolicyManagement } from './admin/ScoringPolicyManagement'
@@ -103,6 +105,15 @@ const SECTIONS: SectionDef[] = [
     icon: Layers,
     id: 'environments',
     label: 'Environments',
+    scope: 'org',
+  },
+  {
+    component: ReleasePeriodManagement,
+    description: 'Hold deploys into environments during sensitive periods',
+    group: 'Catalog',
+    icon: Lock,
+    id: 'release-periods',
+    label: 'Release Periods',
     scope: 'org',
   },
   {

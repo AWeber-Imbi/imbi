@@ -25,7 +25,7 @@ import httpx
 import nanoid
 import pydantic
 
-from imbi.api import blueprint_values, component_facts
+from imbi.api import blueprint_values, component_facts, release_periods
 from imbi.api.auth import autonomous, permissions, principals
 from imbi.api.commit_sync import queue as commit_sync_queue
 from imbi.api.commit_sync import service as commit_sync_service
@@ -3525,6 +3525,14 @@ async def _handle_deploy(
         tag=body.ref_label,
         committish=body.committish[:7].lower(),
     )
+    # The dispatch ships ``ref_label`` when it is set, so it is gated too.
+    await release_periods.assert_not_in_release_period(
+        db,
+        org_slug,
+        project_id,
+        body.environment,
+        [body.committish, body.ref_label or ''],
+    )
     resolved, ctx, credentials = await _resolve_and_context(
         db,
         org_slug,
@@ -4557,6 +4565,17 @@ async def _handle_promote(
         project_id,
         tag=body.tag,
         committish=body.from_committish[:7].lower(),
+    )
+    # Before the tag cut: a refused promote creates no tag or release.
+    # An existing ``tag`` is what ships, so it must name the commit; a
+    # tag not cut yet is cut at ``from_committish``.
+    await release_periods.assert_not_in_release_period(
+        db,
+        org_slug,
+        project_id,
+        body.to_environment,
+        [body.from_committish],
+        new_tag=body.tag,
     )
 
     # A promote cuts a tag too, so the same duplicate-dispatch window is

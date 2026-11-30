@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react'
 
+import type { ReleasePeriodStatus } from '@/api/releasePeriods'
 import type { ChipColors } from '@/lib/chip-colors'
 import type { RecentCommit } from '@/types'
 
@@ -8,12 +9,15 @@ import { CurrentlyRunningCard } from './CurrentlyRunningCard'
 import { PendingPromoteCard } from './PendingPromoteCard'
 import { PendingReleasesCard } from './PendingReleasesCard'
 import type { PipelineStage } from './pipeline'
+import { ReleasePeriodNotice } from './ReleasePeriodNotice'
 import type { DeploymentActions } from './useDeploymentActions'
 
 interface EnvironmentDetailProps {
   accent: ChipColors | null
   actions: DeploymentActions
   canTrigger: boolean
+  /** The sensitive release period that holds this environment, if any. */
+  hold?: ReleasePeriodStatus
   orgSlug: string
   projectId: string
   /** Synced default-branch commit history, newest first. */
@@ -37,11 +41,20 @@ export function EnvironmentDetail({
   accent,
   actions,
   canTrigger,
+  hold,
   orgSlug,
   projectId,
   recentCommits,
   stage,
 }: EnvironmentDetailProps) {
+  const notice = hold ? (
+    <ReleasePeriodNotice
+      envName={stage.env.name}
+      orgSlug={orgSlug}
+      projectId={projectId}
+      status={hold}
+    />
+  ) : null
   // The API refuses a deploy into an env with `can_deploy` false and a
   // promote into one without `can_promote`. Unset flags take the API
   // defaults: deployable, not promotable.
@@ -51,6 +64,7 @@ export function EnvironmentDetail({
   if (stage.kind === 'commit') {
     return (
       <div className="flex min-w-0 flex-col gap-4">
+        {notice}
         {canDeploy ? null : <DisabledNotice action="deploy" env={envName} />}
         <CommitDeployCard
           accent={accent}
@@ -73,6 +87,7 @@ export function EnvironmentDetail({
     (stage.pendingReleases.length === 0 || stage.promotableCommits.length > 0)
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {notice}
       {showPromote && !canPromote ? (
         <DisabledNotice action="promote" env={envName} />
       ) : null}
