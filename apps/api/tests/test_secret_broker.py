@@ -1047,6 +1047,52 @@ class MaterializeTestCase(secret_support.SecretCase):
             (row['state'], row['release_reason']), ('released', 'handed_off')
         )
 
+    async def _new_period(self) -> None:
+        """As a handoff to a person and back to the same agent."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = NOW()'
+                ' WHERE id = %s',
+                (self.task_id,),
+            )
+
+    async def test_release_after_a_hand_back_to_the_same_agent(
+        self,
+    ) -> None:
+        created = await self._create()
+        await self._new_period()
+        await self.broker.ticket_changed({'id': self.task_id}, False)
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['release_reason']), ('released', 'handed_off')
+        )
+
+    async def test_sweep_releases_after_a_hand_back(self) -> None:
+        created = await self._create()
+        await self._new_period()
+        await self.broker.sweep()
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['release_reason']), ('released', 'handed_off')
+        )
+
+    async def test_sweep_keeps_a_resolution_without_a_period(self) -> None:
+        # A row made before the column: no period to compare.
+        created = await self._create()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET period_started_at = NULL'
+                ' WHERE id = %s',
+                (created.resolution_id,),
+            )
+        await self._new_period()
+        await self.broker.sweep()
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertIn(row['state'], ('pending', 'active'))
+
     async def test_sweep_keeps_resolutions_of_the_ticket_agent(
         self,
     ) -> None:
@@ -1541,6 +1587,13 @@ class LeaseTestCase(secret_support.SecretCase):
     ) -> None:
         await self._change_during_provider_call(
             "UPDATE tickets.tickets SET agent_id = 'other-agent' WHERE id = %s"
+        )
+
+    async def test_task_handed_back_during_a_provider_call(self) -> None:
+        # Away and back to the same agent: a new period.
+        await self._change_during_provider_call(
+            'UPDATE tickets.tickets SET period_started_at = NOW()'
+            ' WHERE id = %s'
         )
 
     async def test_project_added_during_a_provider_call(self) -> None:

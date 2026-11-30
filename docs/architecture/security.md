@@ -289,8 +289,9 @@ The broker has these rules:
   mode, and a result code. It goes to the `secret_audit_events` table in
   ClickHouse, which has no TTL.
 - **Release.** Imbi releases the resolutions of a task when the task
-  closes, and of a runner when its lease expires. A GitHub App token is
-  revoked at GitHub.
+  closes or is handed off (also when it comes back to the same agent),
+  and of a runner when its lease expires. A GitHub App token is revoked
+  at GitHub.
 
 ## Surfaces with no authentication
 

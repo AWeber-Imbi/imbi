@@ -436,6 +436,11 @@ _GRANT_MATCH = (
 )
 
 
+#: The ``period_started_at`` of a resolution made for a task that had
+#: none: no handoff or reopen yet.
+_NO_PERIOD = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+
+
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
     """A binding's target list limits every mode but file_descriptor."""
     targets: list[str] = binding['allowed_delivery_targets']
@@ -664,8 +669,8 @@ async def _check_task(conn: Conn, context: ResolutionContext) -> Row:
     """
     task = await _fetch_one(
         conn,
-        'SELECT organization_id, agent_id, status, ai_provider_id'
-        ' FROM tickets.tickets WHERE id = %s FOR UPDATE',
+        'SELECT organization_id, agent_id, status, ai_provider_id,'
+        ' period_started_at FROM tickets.tickets WHERE id = %s FOR UPDATE',
         (context.task_id,),
     )
     if task is None or (
@@ -996,10 +1001,11 @@ class Broker:
                 'INSERT INTO secrets.resolutions (id, organization_id,'
                 ' binding_id, grant_id, provider_id, ai_provider_id,'
                 ' reference, field, agent_id, project_ids, task_id,'
-                ' runner_id, purpose, delivery_mode, delivery_target,'
-                ' ttl_seconds, handle_hash, idempotency_key, repository,'
-                ' expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,'
-                ' %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+                ' period_started_at, runner_id, purpose, delivery_mode,'
+                ' delivery_target, ttl_seconds, handle_hash,'
+                ' idempotency_key, repository, expires_at)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+                ' %s, %s, %s, %s, %s, %s, %s, %s, %s,'
                 ' NOW() + make_interval(secs => %s)) RETURNING *',
                 (
                     uuid.uuid4(),
@@ -1013,6 +1019,7 @@ class Broker:
                     context.agent_id,
                     list(context.project_ids),
                     context.task_id,
+                    task['period_started_at'] or _NO_PERIOD,
                     context.runner_id,
                     request.purpose,
                     request.delivery_mode,
@@ -1587,7 +1594,7 @@ class Broker:
         async with self._pool.connection() as conn:
             # The ticket as it is now, not the snapshot of the hook: it
             # can be back with an agent since. The resolutions of that
-            # agent stay; the resolutions of the agent before it go.
+            # agent from its current period stay; all others go.
             released = await _fetch(
                 conn,
                 "UPDATE secrets.resolutions AS r SET state = 'released',"
@@ -1597,7 +1604,11 @@ class Broker:
                 ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id AND r.task_id = %s'
                 " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id'
+                # A new period: the ticket went away and came back. A
+                # row made before the column (NULL) is not checked.
+                ' OR r.period_started_at <>'
+                " COALESCE(t.period_started_at, 'epoch'))"
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (task['id'],),
             )
@@ -1640,7 +1651,11 @@ class Broker:
                 ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id'
                 " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id'
+                # A new period: the ticket went away and came back. A
+                # row made before the column (NULL) is not checked.
+                ' OR r.period_started_at <>'
+                " COALESCE(t.period_started_at, 'epoch'))"
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (),
             )
@@ -1985,8 +2000,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
     )
     resolution = await cur.fetchone()
     cur = await conn.execute(
-        'SELECT status, assignee_kind, agent_id FROM tickets.tickets'
-        ' WHERE id = %s FOR SHARE',
+        'SELECT status, assignee_kind, agent_id, period_started_at'
+        ' FROM tickets.tickets WHERE id = %s FOR SHARE',
         (row['task_id'],),
     )
     task = await cur.fetchone()
@@ -2008,6 +2023,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
         # use for this resolution.
         and task[1] == 'agent'
         and task[2] == row['agent_id']
+        # A handoff away and back to the agent started a new period.
+        and row['period_started_at'] in (None, task[3] or _NO_PERIOD)
         # The projects can change while the provider call runs.
         and await _task_project_ids(
             conn, row['organization_id'], row['task_id']
