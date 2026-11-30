@@ -40,6 +40,7 @@ async def _anthropic_lifespan() -> abc.AsyncIterator[None]:
 @contextlib.asynccontextmanager
 async def _mcp_lifespan() -> abc.AsyncIterator[None]:
     service = settings.get_assistant_settings()
+    external_mcp.set_client_info('imbi-assistant', imbi.assistant.version)
     external_mcp.install_credential_resolver(
         service.api_base_url, service.api_token
     )
