@@ -14,7 +14,7 @@ import { EVENT_POLL_MS } from '../taskQueries'
 import { TasksPage } from '../TasksPage'
 import { agent, catalog, promptVersion } from './fixtures'
 import { event, task, unitItem, unitRow } from './taskFixtures'
-import { layout, scrollPane } from './virtualLayout'
+import { fireScroll, layout, scrollPane } from './virtualLayout'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
@@ -455,7 +455,7 @@ describe('Tasks', () => {
       '.overflow-y-auto',
     )!
     expect(document.querySelector('[data-sticky]')).toBeNull()
-    fireEvent.scroll(scroller, { target: { scrollTop: 200 } })
+    fireScroll(scroller, { target: { scrollTop: 200 } })
     await waitFor(() =>
       expect(document.querySelector('[data-sticky]')).toBeInTheDocument(),
     )
@@ -464,7 +464,7 @@ describe('Tasks', () => {
     ).getByRole('button', { hidden: true })
     expect(pinned).toHaveAttribute('aria-expanded', 'true')
     expect(pinned).toHaveAttribute('tabindex', '-1')
-    fireEvent.scroll(scroller, { target: { scrollTop: 0 } })
+    fireScroll(scroller, { target: { scrollTop: 0 } })
     await waitFor(() =>
       expect(document.querySelector('[data-sticky]')).toBeNull(),
     )
