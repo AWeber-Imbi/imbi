@@ -364,7 +364,7 @@ class WorkflowStore:
         """Return the enabled bindings of the trigger types of the active
         workflows of an org, with the settings of the active version."""
         return await self._all(
-            'SELECT b.node_id, b.params, w.id AS workflow_id,'
+            'SELECT b.node_id, b.type, b.params, w.id AS workflow_id,'
             ' w.active_version, w.activated_by, w.activated_at, v.settings'
             ' FROM workflows.trigger_bindings AS b'
             ' JOIN workflows.workflows AS w ON w.id = b.workflow_id'

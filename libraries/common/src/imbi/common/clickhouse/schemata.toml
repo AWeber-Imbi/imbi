@@ -356,7 +356,8 @@ CREATE TABLE IF NOT EXISTS imbi.document_read_events {on_cluster}(
   engaged_ms         UInt32 DEFAULT 0,
   max_scroll_pct     UInt8  DEFAULT 0,
   clamped            UInt8  DEFAULT 0,
-  is_final           UInt8  DEFAULT 0
+  is_final           UInt8  DEFAULT 0,
+  org_id             LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYYYYMM(session_started_at)
 ORDER BY (org_slug, document_id, session_id, seq)
@@ -370,6 +371,17 @@ ORDER BY (org_slug, document_id, session_id, seq)
 -- its later ones survive, leaving a truncated session whose engaged total is
 -- silently short. Sessions expire whole instead.
 TTL toDateTime(session_started_at) + INTERVAL 90 DAY;
+"""
+enabled = true
+
+# Adds `org_id` to a `document_read_events` made before the column.
+# Rows key on `org_slug`, which an organization rename changes; readers
+# filter on `org_id`. The `document-clickhouse-org-backfill` maintenance
+# operation fills it in on the rows written before.
+[document_read_events_org_id]
+query = """
+ALTER TABLE imbi.document_read_events {on_cluster}
+ADD COLUMN IF NOT EXISTS org_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -389,7 +401,8 @@ CREATE TABLE IF NOT EXISTS imbi.document_read_sessions {on_cluster}(
   max_scroll_pct    UInt8  DEFAULT 0,
   is_view           UInt8  DEFAULT 0,
   is_read           UInt8  DEFAULT 0,
-  finalized_at      DateTime64(3, 'UTC')
+  finalized_at      DateTime64(3, 'UTC'),
+  org_id            LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(finalized_at)
 PARTITION BY toYYYYMM(started_at)
 ORDER BY (org_slug, document_id, session_id)
@@ -400,6 +413,15 @@ ORDER BY (org_slug, document_id, session_id)
 -- `session_id` alone within a document so a reaper finalizing a session the
 -- client also finalized dedups to one row rather than double-counting it.
 TTL toDateTime(started_at) + INTERVAL 2 YEAR;
+"""
+enabled = true
+
+# Adds `org_id` to a `document_read_sessions` made before the column,
+# for the same reason as `document_read_events_org_id`.
+[document_read_sessions_org_id]
+query = """
+ALTER TABLE imbi.document_read_sessions {on_cluster}
+ADD COLUMN IF NOT EXISTS org_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 

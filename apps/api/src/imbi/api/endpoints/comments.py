@@ -24,7 +24,7 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import permissions
-from imbi.api.endpoints import _search_index
+from imbi.api.endpoints import _document_scope, _search_index
 from imbi.common import graph, iggy, models
 from imbi.common import patch as json_patch
 
@@ -256,28 +256,15 @@ _COMMENTS_TAIL: typing.LiteralString = """
     RETURN t, d, comments
 """
 
-# Document-ownership join used by every query to scope the document to
-# the organization through whichever vertex it is attached to (project,
-# project type, or user). When ``{project_id}`` is non-null the document
-# must additionally be attached to that project — this keeps the
-# project-scoped comment routes from resolving another project's
-# document.
-_DOC_JOIN: typing.LiteralString = """
-    MATCH (d:Document {{id: {document_id}}})
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)
-          -[:OWNED_BY]->(:Team)
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(pt:ProjectType)
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(u:User)
-          -[:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
-          <-[:BELONGS_TO]-(d)
-    WITH d, p, pt, u
-    WHERE ({project_id} IS NULL
-           AND (p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL))
-       OR (p IS NOT NULL AND p.id = {project_id})
-    WITH DISTINCT d
-"""
+# The shared document scope join used by every query. When
+# ``{project_id}`` is non-null the document must additionally be
+# attached to that project — this keeps the project-scoped comment
+# routes from resolving another project's document.
+_DOC_JOIN: typing.LiteralString = (
+    _document_scope.BY_ID
+    + '      AND ({project_id} IS NULL OR p.id = {project_id})\n'
+    + _document_scope.DISTINCT_DOCUMENT
+)
 
 
 async def _verify_document(
@@ -863,15 +850,9 @@ class AttentionCommentListResponse(pydantic.BaseModel):
 # after it only when its id is higher (the same tie-break).
 _ATTENTION_QUERY: typing.LiteralString = """
     MATCH (o:Organization {{slug: {org_slug}}})
-    MATCH (t:CommentThread)-[:ON_DOCUMENT]->(d:Document)
+    MATCH (t:CommentThread)-[:ON_DOCUMENT]->(d:Document)-[:BELONGS_TO]->(o)
     WHERE coalesce(t.resolved, false) = false
     OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)
-          -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(pt:ProjectType)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(u:User)-[:MEMBER_OF]->(o)
-          <-[:BELONGS_TO]-(d)
-    WITH t, d, p, pt, u
-    WHERE p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL
     WITH DISTINCT t, d, p
     MATCH (c:Comment)-[:IN_THREAD]->(t)
     WITH t, d, p,

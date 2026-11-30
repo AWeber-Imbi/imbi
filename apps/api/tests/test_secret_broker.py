@@ -14,6 +14,7 @@ import re
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import orjson
@@ -1047,6 +1048,52 @@ class MaterializeTestCase(secret_support.SecretCase):
             (row['state'], row['release_reason']), ('released', 'handed_off')
         )
 
+    async def _new_period(self) -> None:
+        """As a handoff to a person and back to the same agent."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET period_started_at = NOW()'
+                ' WHERE id = %s',
+                (self.task_id,),
+            )
+
+    async def test_release_after_a_hand_back_to_the_same_agent(
+        self,
+    ) -> None:
+        created = await self._create()
+        await self._new_period()
+        await self.broker.ticket_changed({'id': self.task_id}, False)
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['release_reason']), ('released', 'handed_off')
+        )
+
+    async def test_sweep_releases_after_a_hand_back(self) -> None:
+        created = await self._create()
+        await self._new_period()
+        await self.broker.sweep()
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['release_reason']), ('released', 'handed_off')
+        )
+
+    async def test_sweep_keeps_a_resolution_without_a_period(self) -> None:
+        # A row made before the column: no period to compare.
+        created = await self._create()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET period_started_at = NULL'
+                ' WHERE id = %s',
+                (created.resolution_id,),
+            )
+        await self._new_period()
+        await self.broker.sweep()
+        row = await self.broker.get(created.resolution_id)
+        assert row is not None
+        self.assertIn(row['state'], ('pending', 'active'))
+
     async def test_sweep_keeps_resolutions_of_the_ticket_agent(
         self,
     ) -> None:
@@ -1438,6 +1485,16 @@ class LeaseTestCase(secret_support.SecretCase):
             self.assertEqual(row['state'], 'released')
             self.assertEqual(row['release_reason'], 'runner_fenced')
         self.fake.fail_revoke = False
+        # The failed attempt is recent: no retry until it is older.
+        self.assertFalse(
+            await self.broker.release_runner_resolutions(self.runner)
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET revocation_attempted_at ='
+                " NOW() - INTERVAL '5 minutes' WHERE id = %s",
+                (resolution_id,),
+            )
         self.assertTrue(
             await self.broker.release_runner_resolutions(self.runner)
         )
@@ -1474,22 +1531,27 @@ class LeaseTestCase(secret_support.SecretCase):
             with self.assertRaises(providers.BrokerError) as ctx:
                 await call
         self.assertEqual(ctx.exception.reason, 'resolution_released')
-        # The lease issued after the release is revoked, and no row
-        # keeps it.
+        # The lease issued after the release is kept on the row and
+        # revoked.
         self.assertEqual(len(self.fake.revoked), 1)
         self.assertEqual(self.fake.leases, set())
         row = await self.broker.get(created.resolution_id)
         assert row is not None
-        self.assertEqual(row['state'], 'released')
-        self.assertIsNone(row['lease_id'])
+        self.assertEqual(
+            (row['state'], row['revocation_state']), ('released', 'succeeded')
+        )
+        self.assertIsNotNone(row['lease_id'])
         self.assertIsNone(row['materializing_since'])
         self.assertTrue(
             await self.broker.release_runner_resolutions(self.runner)
         )
 
-    async def _change_during_provider_call(self, statement: str) -> None:
+    async def _rejected_during_provider_call(
+        self, statement: str
+    ) -> uuid.UUID:
         """Run ``statement`` (one ``%s``: the id) while the provider
-        issues a lease; the resolution itself stays ``active``."""
+        issues a lease; the resolution itself stays ``active``. Return
+        the resolution id."""
         created = await self.broker.create_resolution(
             self.context(), self.request()
         )
@@ -1511,13 +1573,138 @@ class LeaseTestCase(secret_support.SecretCase):
                 self.executor(), self.materialize_request(created.handle)
             )
         self.assertEqual(ctx.exception.reason, 'resolution_released')
-        # No material, and the lease issued in the call is revoked.
-        self.assertEqual(len(self.fake.revoked), 1)
-        self.assertEqual(self.fake.leases, set())
+        # No material. The lease issued in the call is kept on the row,
+        # so the sweep can retry a failed revocation.
         row = await self.broker.get(created.resolution_id)
         assert row is not None
-        self.assertIsNone(row['lease_id'])
+        self.assertIsNotNone(row['lease_id'])
         self.assertIsNone(row['handle_hash'])
+        return created.resolution_id
+
+    async def _change_during_provider_call(self, statement: str) -> None:
+        """As :meth:`_rejected_during_provider_call`; the lease is
+        revoked at once."""
+        resolution_id = await self._rejected_during_provider_call(statement)
+        self.assertEqual(len(self.fake.revoked), 1)
+        self.assertEqual(self.fake.leases, set())
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'succeeded')
+
+    async def test_sweep_retries_a_rejected_lease(self) -> None:
+        self.fake.fail_revoke = True
+        resolution_id = await self._rejected_during_provider_call(
+            "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+        )
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'failed')
+        self.assertEqual(len(self.fake.leases), 1)
+        self.fake.fail_revoke = False
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET revocation_attempted_at ='
+                " NOW() - INTERVAL '5 minutes' WHERE id = %s",
+                (resolution_id,),
+            )
+        await self.broker.sweep()
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(row['revocation_state'], 'succeeded')
+        self.assertEqual(self.fake.leases, set())
+
+    async def _race_finish(
+        self,
+        release: abc.Callable[[typing.Any], abc.Awaitable[object]],
+        state: str,
+    ) -> None:
+        """Run ``release`` (it gets the rejected row) between the commit
+        of _finish and its revocation: only _finish revokes the lease."""
+        revoke = self.broker._revoke
+
+        async def racing(row: typing.Any, actor: str = 'system') -> bool:
+            if row['state'] == 'active':
+                await release(row)
+            return await revoke(row, actor)
+
+        with mock.patch.object(self.broker, '_revoke', racing):
+            resolution_id = await self._rejected_during_provider_call(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+            )
+        self.assertEqual(len(self.fake.revoked), 1)
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['revocation_state']), (state, 'succeeded')
+        )
+
+    async def test_close_hook_skips_a_lease_finish_revokes(self) -> None:
+        task = {'id': self.task_id}
+        await self._race_finish(
+            lambda _row: self.broker.release_task_resolutions(task),
+            'released',
+        )
+
+    async def test_release_skips_a_lease_finish_revokes(self) -> None:
+        await self._race_finish(
+            lambda row: self.broker.release(
+                row['id'], reason='child_exited', actor='runner:x'
+            ),
+            'released',
+        )
+
+    async def test_fencer_skips_a_lease_finish_revokes(self) -> None:
+        fenced: list[bool] = []
+
+        async def fence(_row: typing.Any) -> None:
+            fenced.append(
+                await self.broker.release_runner_resolutions(self.runner)
+            )
+
+        await self._race_finish(fence, 'released')
+        # _finish owns the revocation: the fencer is not complete yet.
+        self.assertEqual(fenced, [False])
+
+    async def test_sweep_skips_a_lease_finish_revokes(self) -> None:
+        await self._race_finish(lambda _row: self.broker.sweep(), 'released')
+
+    async def test_expiry_skips_a_lease_finish_revokes(self) -> None:
+        async def expire_and_sweep(_row: typing.Any) -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE secrets.resolutions'
+                    " SET expires_at = NOW() - INTERVAL '5 minutes'"
+                    ' WHERE task_id = %s',
+                    (self.task_id,),
+                )
+            await self.broker.sweep()
+
+        await self._race_finish(expire_and_sweep, 'expired')
+
+    async def test_sweep_revokes_a_stale_rejected_lease_once(self) -> None:
+        # The process stopped after _finish saved the rejected lease: the
+        # row is still active and pending, with an old attempt time.
+        async def stopped(row: typing.Any, actor: str = 'system') -> bool:
+            return False
+
+        with mock.patch.object(self.broker, '_revoke', stopped):
+            resolution_id = await self._rejected_during_provider_call(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+            )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE secrets.resolutions SET state = 'active',"
+                " revocation_attempted_at = NOW() - INTERVAL '5 minutes'"
+                ' WHERE id = %s',
+                (resolution_id,),
+            )
+        await self.broker.sweep()
+        self.assertEqual(len(self.fake.revoked), 1)
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['revocation_state']), ('released', 'succeeded')
+        )
 
     async def test_task_closed_during_a_provider_call(self) -> None:
         # As if the close hook failed: the resolution is still active.
@@ -1541,6 +1728,13 @@ class LeaseTestCase(secret_support.SecretCase):
     ) -> None:
         await self._change_during_provider_call(
             "UPDATE tickets.tickets SET agent_id = 'other-agent' WHERE id = %s"
+        )
+
+    async def test_task_handed_back_during_a_provider_call(self) -> None:
+        # Away and back to the same agent: a new period.
+        await self._change_during_provider_call(
+            'UPDATE tickets.tickets SET period_started_at = NOW()'
+            ' WHERE id = %s'
         )
 
     async def test_project_added_during_a_provider_call(self) -> None:

@@ -109,7 +109,8 @@ class FinalizeScopeTestCase(unittest.IsolatedAsyncioTestCase):
         query = mock.AsyncMock(return_value=[])
         with mock.patch.object(_document_reads.clickhouse, 'query', query):
             await _document_reads.finalize_sessions(
-                ['s-1'], _document_reads.SessionScope('org', 'doc', 'me')
+                ['s-1'],
+                _document_reads.SessionScope('org', 'org-1', 'doc', 'me'),
             )
             await _document_reads.finalize_sessions(['s-1'])
         scoped, unscoped = query.await_args_list
@@ -119,6 +120,7 @@ class FinalizeScopeTestCase(unittest.IsolatedAsyncioTestCase):
             {
                 'session_ids': ['s-1'],
                 'org_slug': 'org',
+                'org_id': 'org-1',
                 'document_id': 'doc',
                 'principal': 'me',
             },
@@ -131,7 +133,7 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
     """The heartbeat sink."""
 
     def setUp(self) -> None:
-        from imbi.api.auth import permissions
+        from imbi.api.auth import organizations, permissions
         from imbi.common import graph, valkey
 
         self.user = models.User(
@@ -156,6 +158,9 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
         support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
+        )
+        self.test_app.dependency_overrides[organizations.member_org_id] = (
+            lambda: 'org-1'
         )
         self.mock_db = mock.AsyncMock()
         self.test_app.dependency_overrides[graph._inject_graph] = (
@@ -222,6 +227,14 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
         self.assertEqual(rows[0].document_version, 3)
         self.assertEqual(rows[0].estimated_read_ms, 60_000)
         self.assertEqual(rows[0].clamped, 0)
+        self.assertEqual(rows[0].org_slug, 'engineering')
+        self.assertEqual(rows[0].org_id, 'org-1')
+
+    def test_read_meta_is_cached_by_org_id(self) -> None:
+        self._post(self._event())
+        key = 'imbi:document:readmeta:org-1:document-1'
+        self.mock_valkey.get.assert_awaited_once_with(key)
+        self.assertEqual(self.mock_valkey.set.await_args.args[0], key)
 
     def test_clamps_an_inflated_delta(self) -> None:
         self._post(self._event(engaged_ms=8 * 60 * 60 * 1000))
@@ -236,7 +249,7 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
         self.finalize.assert_awaited_once_with(
             ['session-1'],
             _document_reads.SessionScope(
-                'engineering', 'document-1', 'reader@example.com'
+                'engineering', 'org-1', 'document-1', 'reader@example.com'
             ),
         )
 

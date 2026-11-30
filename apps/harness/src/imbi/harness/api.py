@@ -26,6 +26,13 @@ def _pod(pod: str | None) -> dict[str, str]:
     return {'pod': pod} if pod else {}
 
 
+def _validation_error(error: Body) -> str:
+    """One FastAPI validation error: ``field.path: why``."""
+    path = '.'.join(str(part) for part in items(error, 'loc'))
+    why = str(error.get('msg') or '')
+    return f'{path}: {why}' if path else why
+
+
 class Refused(Exception):
     """imbi-api refused a request. ``code`` is its error code."""
 
@@ -39,6 +46,9 @@ class Refused(Exception):
         self.hint = hint
         #: The broker reason code (``detail.reason``), if any.
         self.reason = reason
+        #: What went wrong, for a person: ``detail.message``, or the
+        #: ``detail`` text. Empty when there is none.
+        self.message = ''
 
     @property
     def detail(self) -> str:
@@ -77,11 +87,23 @@ class Api:
                 else None
             )
             hint = reason = ''
+            message = detail if isinstance(detail, str) else ''
+            if isinstance(detail, list):
+                # A validation error (422): say which field and why.
+                message = '; '.join(
+                    _validation_error(typing.cast('Body', item))
+                    for item in typing.cast('list[object]', detail)
+                    if isinstance(item, dict)
+                )
             if isinstance(detail, dict):
-                code = str(typing.cast('Body', detail).get('error', code))
-                hint = str(typing.cast('Body', detail).get('hint') or '')
-                reason = str(typing.cast('Body', detail).get('reason') or '')
-            raise Refused(response.status_code, code, hint, reason)
+                fields = typing.cast('Body', detail)
+                code = str(fields.get('error', code))
+                hint = str(fields.get('hint') or '')
+                reason = str(fields.get('reason') or '')
+                message = str(fields.get('message') or '')
+            refused = Refused(response.status_code, code, hint, reason)
+            refused.message = message
+            raise refused
         return response
 
     async def pool_token(self, client_id: str, client_secret: str) -> str:

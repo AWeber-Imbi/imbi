@@ -17,7 +17,7 @@ from fastapi import testclient
 from apps.api.tests import support
 from apps.api.tests.endpoints import test_prompts
 from imbi.api import harness, models, secret_broker, workflows
-from imbi.api.auth import organizations, permissions
+from imbi.api.auth import permissions
 from imbi.api.endpoints import agents
 from imbi.api.llm import prompted
 from imbi.common import graph
@@ -75,9 +75,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         # cannot answer the membership query, because each test gives
         # it only the queries of the route. AgentMembershipTests tests
         # the membership check with a real graph.
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'engineering'
-        )
+        support.as_org_member(self.test_app, 'engineering')
 
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
         self.test_app.dependency_overrides[graph._inject_graph] = (

@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from apps.api.tests import support
 from imbi.api import models, secret_broker
-from imbi.api.auth import organizations as org_auth
 from imbi.common import graph, iggy
 
 PROJECT_ID = 'abc123nanoid'
@@ -24,6 +23,18 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
         """Set up test app with admin authentication."""
         from imbi.api.auth import permissions
+
+        # The delete of attached documents has its own graph test. The
+        # mock runs only the delete of the project on the mock graph.
+        async def delete_attached(db, _target, params, query, columns):
+            return await db.execute(query, params, columns)
+
+        patcher = mock.patch(
+            'imbi.api.endpoints.documents.delete_attached',
+            mock.AsyncMock(side_effect=delete_attached),
+        )
+        self.delete_attached = patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.admin_user = models.User(
             email='admin@example.com',
@@ -50,12 +61,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
-        self.test_app.dependency_overrides[org_auth.member_org_id] = (
-            lambda: 'org-1'
-        )
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )
@@ -1797,6 +1803,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.secret_store.remove_project.assert_awaited_once_with(
             'org-1', PROJECT_ID, 'admin@example.com'
         )
+        self.delete_attached.assert_awaited_once()
 
     def test_delete_succeeds_when_grant_cleanup_raises(self) -> None:
         """A grant cleanup failure must not turn the delete into a 500."""
@@ -3037,12 +3044,7 @@ class _RelationshipsTestBase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
-        self.test_app.dependency_overrides[org_auth.member_org_id] = (
-            lambda: 'org-1'
-        )
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )

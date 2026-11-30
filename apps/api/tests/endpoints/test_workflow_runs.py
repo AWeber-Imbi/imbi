@@ -2091,6 +2091,60 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             ],
         )
 
+    async def test_ticket_state_changed_run_hides_people_and_description(
+        self,
+    ) -> None:
+        payload = {
+            'task_id': 'T-1',
+            'agent_id': self.agent,
+            'outcome': 'done_acted',
+            'reason': 'secret_reason',
+            'from_state': 'running',
+            'to_state': 'needs_review',
+            'origin_kind': 'human',
+            'owner': 'owner@example.com',
+            'assignee_kind': 'person',
+            'assignee': 'assignee@example.com',
+            'from_assignee_kind': 'agent',
+            'from_assignee': 'secret-agent',
+            'description': 'Secret description.',
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET payload = %s,'
+                " origin_kind = 'ticket_state_changed' WHERE id = %s",
+                (workflows.runs.pg_json.Jsonb(payload), self.run_id),
+            )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.user_auth
+        url = f'{self.url}/runs/{self.run_id}'
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['payload'],
+            {
+                'task_id': 'T-1',
+                'agent_id': self.agent,
+                'outcome': 'done_acted',
+                'from_state': 'running',
+                'to_state': 'needs_review',
+            },
+        )
+        user = await self.user_auth()
+
+        async def reader() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=user.user,
+                session_id='test-session',
+                auth_method='jwt',
+                permissions={*user.permissions, 'ticket:read'},
+            )
+
+        overrides[permissions.get_current_user] = reader
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['payload'], payload)
+
     async def test_open_run_keeps_the_agent_in_use(self) -> None:
         # The run is open on version 1. Version 2 has no agent step.
         slug = self.url.rsplit('/', 1)[1]
@@ -2567,9 +2621,7 @@ class SideEffectRecoveryTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 404)
 
     async def test_other_org_cannot_see_the_key(self) -> None:
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'another-org'
-        )
+        support.as_org_member(self.test_app, 'another-org')
         response = await self.client.get(self.recover)
         self.assertEqual(response.json(), [])
         response = await self._resolve(resolution='clear')
@@ -2881,6 +2933,32 @@ class RunForTestCase(unittest.TestCase):
         self.assertIsNone(found['concurrency_key'])
         self.assertEqual(found['payload'], {})
         self.assertNotIn('steps', found)
+
+    def test_ticket_commented_run_hides_the_comment(self) -> None:
+        """Only what changed stays: the comment, the people, and the
+        ticket's text go, also fields that a later release adds."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        payload = {
+            'task_id': 'T-1',
+            'status': 'needs_review',
+            'comment': 'Secret comment',
+            'author': 'person@example.com',
+            'owner': 'owner@example.com',
+            'description': 'Secret description',
+            'title': 'Secret title',
+            'a_later_field': 'Secret',
+        }
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_commented',
+                'payload': payload,
+            },
+        )
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'needs_review'}
+        )
 
     def test_run_without_agent_content_is_unchanged(self) -> None:
         auth = mock.Mock(is_admin=False, permissions=set())

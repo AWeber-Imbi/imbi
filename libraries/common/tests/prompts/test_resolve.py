@@ -101,10 +101,11 @@ class OrgSelectionTestCase(unittest.IsolatedAsyncioTestCase):
                 'system',
             )
             self.assertEqual(prompt.id, 'default')
-            prompt, _ = await resolve.fetch_by_name(
-                self._db(self.ROWS[1]), 'imbi-assistant', 'system'
-            )
-            self.assertEqual(prompt.id, 'acme')
+            # An organization's prompt is never read by name.
+            with self.assertRaises(resolve.PromptNotFound):
+                await resolve.fetch_by_name(
+                    self._db(self.ROWS[1]), 'imbi-assistant', 'system'
+                )
             with self.assertRaises(resolve.PromptNotFound):
                 await resolve.fetch_by_name(
                     self._db(*self.ROWS[1:3]), 'imbi-assistant', 'system'

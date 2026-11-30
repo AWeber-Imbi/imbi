@@ -31,7 +31,10 @@ keep the default.
 - The prompt routes under `/organizations/{org_slug}/prompts` read the
   prompt that the organization uses, and change only the
   organization's own prompt. They use the caller's role in that
-  organization.
+  organization. The agent and workflow prompts of the organization
+  are on these routes too.
+- The `/prompts` routes serve only the default prompts. They answer
+  404 for a prompt of an organization.
 - `DELETE /organizations/{org_slug}/prompts/{namespace}/{slug}` deletes
   the override, and the organization uses the default again.
 - The organization list gives each prompt a `scope` (`default`,
@@ -50,10 +53,15 @@ someone without the permission has no labels: its version 1 exists, but no refer
 resolves until a promote holder points a label at a version. Until
 then, a consumer such as the assistant keeps using its packaged prompt.
 
-Open the full library at **Admin > Global Admin > Prompts**. The
-assistant's prompt is also on the **Prompt** tab of **Admin > Global
-Admin > Assistant**. The Slack bot's prompt is also on **Admin > Global
-Admin > Slackbot**.
+Open the prompts of an organization at **Admin > &lt;Org&gt; Admin >
+Prompts**: its own prompts, its customized copies (marked `custom`),
+and the default prompts that it uses. On a default prompt,
+**Customize** makes the organization's copy. On a copy, **Revert to
+default** deletes it, and a notice shows when the default changed
+after the copy was made. The assistant's prompt is also on **Admin >
+&lt;Org&gt; Admin > Assistant**, and the Slack bot's prompt on **Admin >
+&lt;Org&gt; Admin > Slackbot**. An installation administrator changes
+the default prompts at **Admin > Global Admin > Default Prompts**.
 
 ## Prompts Imbi uses
 

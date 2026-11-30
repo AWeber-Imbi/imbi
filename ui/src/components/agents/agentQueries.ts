@@ -97,18 +97,21 @@ export function useOrgEnvironments(orgSlug: string) {
  * The prompt version that `ref` resolves to. The data is null when the
  * prompt or its label does not exist (a 404); other errors stay errors.
  */
-export function usePromptResolution(ref: null | string | undefined) {
+export function usePromptResolution(
+  ref: null | string | undefined,
+  orgSlug: string,
+) {
   return useQuery<null | PromptVersion>({
     enabled: !!ref,
     queryFn: async ({ signal }) => {
       try {
-        const resolution = await resolvePrompt(ref!, signal)
+        const resolution = await resolvePrompt(orgSlug, ref!, signal)
         return resolution.version
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) return null
         throw error
       }
     },
-    queryKey: queryKeys.promptResolution(ref ?? ''),
+    queryKey: queryKeys.promptResolution(ref ?? '', orgSlug),
   })
 }

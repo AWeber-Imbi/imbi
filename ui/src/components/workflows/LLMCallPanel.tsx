@@ -62,7 +62,7 @@ export function LLMCallPanel({
   workflowSlug: string | undefined
 }) {
   const ref = pinnedRef(node)
-  const loaded = usePromptResolution(prompt ? null : ref)
+  const loaded = usePromptResolution(prompt ? null : ref, orgSlug)
   const models = useAIModels(orgSlug)
   if (!prompt && ref && loaded.isLoading) {
     return <p className="text-tertiary text-sm">Loading the prompt…</p>
@@ -236,7 +236,7 @@ function LLMCallPreview({
   const run = useMutation({
     mutationFn: async (body: PromptRunRequest) => {
       // A draft runs as a version of an existing prompt.
-      if (!exists) await ensurePrompt(slug, name, version)
+      if (!exists) await ensurePrompt(orgSlug, slug, name, version)
       return runPrompt(orgSlug, body)
     },
   })

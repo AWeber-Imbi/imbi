@@ -23,7 +23,12 @@ from imbi.api import blueprint_attributes, blueprint_sections, secret_broker
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
 from imbi.api.domain.models import ExistsInResponse
-from imbi.api.endpoints import _search_index, project_stars, pull_requests
+from imbi.api.endpoints import (
+    _search_index,
+    documents,
+    project_stars,
+    pull_requests,
+)
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.endpoints._json_fields import (
     JSONFields,
@@ -4556,19 +4561,22 @@ async def delete_project(
             bundle = None
             resolved_lifecycle = None
 
-    query: typing.LiteralString = """
+    params = {'project_id': project_id, 'org_slug': org_slug}
+    records = await documents.delete_attached(
+        db,
+        """
+    MATCH (target:Project {{id: {project_id}}})
+          -[:OWNED_BY]->(:Team)
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    """,
+        params,
+        """
     MATCH (p:Project {{id: {project_id}}})
           -[:OWNED_BY]->(:Team)
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     DETACH DELETE p
     RETURN o.id AS org_id
-    """
-    records = await db.execute(
-        query,
-        {
-            'project_id': project_id,
-            'org_slug': org_slug,
-        },
+    """,
         ['org_id'],
     )
 

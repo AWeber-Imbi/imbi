@@ -436,6 +436,49 @@ _GRANT_MATCH = (
 )
 
 
+#: The ``period_started_at`` of a resolution made for a task that had
+#: none: no handoff or reopen yet.
+_NO_PERIOD = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+
+#: The task ``t`` no longer has a use for the resolution ``r``: it is
+#: closed, or it went to a person or to another agent, or it went away
+#: and came back (a new period). A row made before the period column
+#: (NULL) is not checked. Pass ``_NO_PERIOD`` as ``%(no_period)s``.
+_REASSIGNED = (
+    "(t.status = 'closed' OR t.assignee_kind = 'person'"
+    ' OR t.agent_id IS DISTINCT FROM r.agent_id'
+    ' OR r.period_started_at <>'
+    ' COALESCE(t.period_started_at, %(no_period)s))'
+)
+
+#: A revocation attempt this recent is still running (or the sweep
+#: retries it later): the sweep retry claim and the release paths skip
+#: the row, so only one revocation runs.
+_ATTEMPT_WINDOW = "INTERVAL '60 seconds'"
+
+#: ``SET`` item of an expire or release ``UPDATE`` on ``r``: claim a
+#: pending or failed revocation that has no attempt in progress. The new
+#: attempt time keeps the sweep retry and the other release paths off
+#: the row. A lease that :meth:`Broker._finish` revokes is not claimed.
+_CLAIM_REVOCATION = (
+    'revocation_attempted_at = CASE WHEN'
+    " r.revocation_state IN ('pending', 'failed')"
+    ' AND (r.revocation_attempted_at IS NULL'
+    ' OR r.revocation_attempted_at < NOW() - ' + _ATTEMPT_WINDOW + ')'
+    ' THEN NOW() ELSE r.revocation_attempted_at END'
+)
+
+#: Return column of an ``UPDATE`` that sets :data:`_CLAIM_REVOCATION`:
+#: this statement claimed the revocation, so revoke the lease now.
+#: NOW() is the same for a full transaction, but the sweep claiming
+#: UPDATEs need state pending or active and set another state, and the
+#: other paths claim once per transaction, so no row is claimed twice.
+_REVOKE_NOW = (
+    "r.revocation_state IN ('pending', 'failed')"
+    ' AND r.revocation_attempted_at = NOW() AS revoke_now'
+)
+
+
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
     """A binding's target list limits every mode but file_descriptor."""
     targets: list[str] = binding['allowed_delivery_targets']
@@ -664,8 +707,8 @@ async def _check_task(conn: Conn, context: ResolutionContext) -> Row:
     """
     task = await _fetch_one(
         conn,
-        'SELECT organization_id, agent_id, status, ai_provider_id'
-        ' FROM tickets.tickets WHERE id = %s FOR UPDATE',
+        'SELECT organization_id, agent_id, status, ai_provider_id,'
+        ' period_started_at FROM tickets.tickets WHERE id = %s FOR UPDATE',
         (context.task_id,),
     )
     if task is None or (
@@ -996,10 +1039,11 @@ class Broker:
                 'INSERT INTO secrets.resolutions (id, organization_id,'
                 ' binding_id, grant_id, provider_id, ai_provider_id,'
                 ' reference, field, agent_id, project_ids, task_id,'
-                ' runner_id, purpose, delivery_mode, delivery_target,'
-                ' ttl_seconds, handle_hash, idempotency_key, repository,'
-                ' expires_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,'
-                ' %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+                ' period_started_at, runner_id, purpose, delivery_mode,'
+                ' delivery_target, ttl_seconds, handle_hash,'
+                ' idempotency_key, repository, expires_at)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+                ' %s, %s, %s, %s, %s, %s, %s, %s, %s,'
                 ' NOW() + make_interval(secs => %s)) RETURNING *',
                 (
                     uuid.uuid4(),
@@ -1013,6 +1057,7 @@ class Broker:
                     context.agent_id,
                     list(context.project_ids),
                     context.task_id,
+                    task['period_started_at'] or _NO_PERIOD,
                     context.runner_id,
                     request.purpose,
                     request.delivery_mode,
@@ -1301,13 +1346,16 @@ class Broker:
         of the resolution, or has other projects
         than at create, or its runner is not
         live (``idle`` or ``busy``, as for the executor credential), the
-        new lease is revoked at once and the material is not returned.
-        When the lease cannot be saved, it is revoked at once too. The
+        material is not returned. A revocable lease is saved on the row
+        as ``pending`` and revoked at once; when that revocation fails,
+        it stays ``failed`` and the sweep tries it again. When the lease
+        cannot be saved, it is revoked at once with no retry. The
         audit event of a materialization that succeeds (``active`` and
         not ``expired``) commits with the lease.
         """
         lease_id = material.lease_id
         task_events: list[TaskEvent] = []
+        rejected: Row | None = None
         try:
             async with self._pool.connection() as conn, conn.transaction():
                 active = await _still_usable(conn, row)
@@ -1316,20 +1364,30 @@ class Broker:
                     ' SET materializing_since = NULL WHERE id = %s',
                     (row['id'],),
                 )
-                if active and lease_id is not None:
-                    await conn.execute(
+                if lease_id is not None:
+                    # A rejected lease is kept too, so the sweep can
+                    # retry its revocation. The attempt time keeps the
+                    # sweep retry and the release paths off the row
+                    # while the revocation below runs.
+                    saved = await _fetch_one(
+                        conn,
                         'UPDATE secrets.resolutions SET lease_id = %s,'
-                        ' revocation_state = %s, credential_expires_at = %s'
-                        ' WHERE id = %s',
+                        ' revocation_state = %s, credential_expires_at = %s,'
+                        ' revocation_attempted_at = CASE WHEN %s THEN NOW()'
+                        ' ELSE revocation_attempted_at END'
+                        ' WHERE id = %s RETURNING *',
                         (
                             encryption.encrypt_token(lease_id),
                             'pending'
                             if material.revocable
                             else 'not_applicable',
                             material.credential_expires_at,
+                            not active,
                             row['id'],
                         ),
                     )
+                    if not active and material.revocable:
+                        rejected = saved
                 if active and not expired:
                     task_events = await _write(
                         conn, 'secret_materialized', row
@@ -1347,7 +1405,8 @@ class Broker:
             ) from None
         await _publish(task_events)
         if not active:
-            await self._revoke_unsaved(row, plugin, config, material)
+            if rejected is not None:
+                await self._revoke(rejected)
             raise providers.BrokerError(
                 'secret_materialization_failed', 'resolution_released'
             )
@@ -1445,9 +1504,17 @@ class Broker:
                     typing.cast(Row, row),
                     actor=actor,
                 )
+            row = await _fetch_one(
+                conn,
+                'UPDATE secrets.resolutions AS r SET '  # noqa: S608
+                + _CLAIM_REVOCATION
+                + ' WHERE r.id = %s RETURNING r.*, '
+                + _REVOKE_NOW,
+                (resolution_id,),
+            )
         await _publish(task_events)
         row = typing.cast(Row, row)
-        if row['revocation_state'] in ('pending', 'failed'):
+        if row['revoke_now']:
             await self._revoke(row, actor)
         return typing.cast(Row, await self.get(row['id']))
 
@@ -1549,8 +1616,11 @@ class Broker:
             )
             pending = await _fetch(
                 conn,
-                'SELECT * FROM secrets.resolutions WHERE runner_id = %s'
-                " AND revocation_state IN ('pending', 'failed')",
+                'UPDATE secrets.resolutions AS r SET '  # noqa: S608
+                + _CLAIM_REVOCATION
+                + ' WHERE r.runner_id = %s'
+                " AND r.revocation_state IN ('pending', 'failed')"
+                ' RETURNING r.*, ' + _REVOKE_NOW,
                 (runner_id,),
             )
             in_flight = await _fetch(
@@ -1564,7 +1634,8 @@ class Broker:
         await _publish(task_events)
         ok = not in_flight
         for row in pending:
-            ok = await self._revoke(row) and ok
+            # Not claimed: another attempt owns the lease, so not done.
+            ok = row['revoke_now'] and await self._revoke(row) and ok
         return ok
 
     async def ticket_changed(self, task: Row, _outbox: bool) -> None:
@@ -1587,24 +1658,26 @@ class Broker:
         async with self._pool.connection() as conn:
             # The ticket as it is now, not the snapshot of the hook: it
             # can be back with an agent since. The resolutions of that
-            # agent stay; the resolutions of the agent before it go.
+            # agent from its current period stay; all others go.
             released = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions AS r SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
-                " THEN 'task_closed' ELSE 'handed_off' END"
-                ' FROM tickets.tickets AS t'
-                ' WHERE t.id = r.task_id AND r.task_id = %s'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
-                " AND r.state IN ('pending', 'active') RETURNING r.*",
-                (task['id'],),
+                " THEN 'task_closed' ELSE 'handed_off' END, "
+                + _CLAIM_REVOCATION
+                + ' FROM tickets.tickets AS t'
+                ' WHERE t.id = r.task_id AND r.task_id = %(task)s'
+                ' AND '
+                + _REASSIGNED
+                + " AND r.state IN ('pending', 'active') RETURNING r.*, "
+                + _REVOKE_NOW,
+                {'task': task['id'], 'no_period': _NO_PERIOD},
             )
             task_events = await _release_events(conn, released)
         await _publish(task_events)
         for row in released:
-            if row['revocation_state'] == 'pending':
+            if row['revoke_now']:
                 await self._revoke(row)
 
     async def sweep(self) -> int:
@@ -1617,14 +1690,11 @@ class Broker:
         async with self._pool.connection() as conn:
             expired = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions SET state = 'expired',"
-                ' handle_hash = NULL,'
-                # Claims a pending revocation for this sweep, so the
-                # retry below and other replicas leave it alone.
-                ' revocation_attempted_at = CASE WHEN revocation_state ='
-                " 'pending' THEN NOW() ELSE revocation_attempted_at END"
-                " WHERE state IN ('pending', 'active')"
-                ' AND expires_at <= NOW() RETURNING *',
+                "UPDATE secrets.resolutions AS r SET state = 'expired',"  # noqa: S608
+                ' handle_hash = NULL, '
+                + _CLAIM_REVOCATION
+                + " WHERE r.state IN ('pending', 'active')"
+                ' AND r.expires_at <= NOW() RETURNING r.*, ' + _REVOKE_NOW,
                 (),
             )
             # The change hook (release_task_resolutions) releases these at
@@ -1633,16 +1703,18 @@ class Broker:
             # already.
             closed = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions AS r SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
-                " THEN 'task_closed' ELSE 'handed_off' END"
-                ' FROM tickets.tickets AS t'
+                " THEN 'task_closed' ELSE 'handed_off' END, "
+                + _CLAIM_REVOCATION
+                + ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id'
-                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
-                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
-                " AND r.state IN ('pending', 'active') RETURNING r.*",
-                (),
+                ' AND '
+                + _REASSIGNED
+                + " AND r.state IN ('pending', 'active') RETURNING r.*, "
+                + _REVOKE_NOW,
+                {'no_period': _NO_PERIOD},
             )
             # Claim the retries: SKIP LOCKED keeps two replicas off one
             # row, and the new revocation_attempted_at keeps the row out
@@ -1650,14 +1722,14 @@ class Broker:
             # sweep expired or released are recent, so they are not here.
             retry = await _fetch(
                 conn,
-                'UPDATE secrets.resolutions'
+                'UPDATE secrets.resolutions'  # noqa: S608
                 ' SET revocation_attempted_at = NOW()'
                 ' WHERE id IN (SELECT id FROM secrets.resolutions'
                 " WHERE revocation_state IN ('pending', 'failed')"
                 " AND state IN ('released', 'expired', 'failed')"
                 ' AND COALESCE(revocation_attempted_at, released_at,'
-                " expires_at) < NOW() - INTERVAL '60 seconds'"
-                ' ORDER BY created_at LIMIT 100'
+                ' expires_at) < NOW() - ' + _ATTEMPT_WINDOW + ' ORDER BY'
+                ' created_at LIMIT 100'
                 ' FOR UPDATE SKIP LOCKED) RETURNING *',
                 (),
             )
@@ -1667,8 +1739,11 @@ class Broker:
                 )
             task_events = await _release_events(conn, closed)
         await _publish(task_events)
-        for row in expired + closed:
-            if row['revocation_state'] == 'pending':
+        for row in expired:
+            if row['revoke_now']:
+                await self._revoke(row)
+        for row in closed:
+            if row['revoke_now']:
                 await self._revoke(row)
         for row in retry:
             await self._revoke(row)
@@ -1985,8 +2060,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
     )
     resolution = await cur.fetchone()
     cur = await conn.execute(
-        'SELECT status, assignee_kind, agent_id FROM tickets.tickets'
-        ' WHERE id = %s FOR SHARE',
+        'SELECT status, assignee_kind, agent_id, period_started_at'
+        ' FROM tickets.tickets WHERE id = %s FOR SHARE',
         (row['task_id'],),
     )
     task = await cur.fetchone()
@@ -2008,6 +2083,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
         # use for this resolution.
         and task[1] == 'agent'
         and task[2] == row['agent_id']
+        # A handoff away and back to the agent started a new period.
+        and row['period_started_at'] in (None, task[3] or _NO_PERIOD)
         # The projects can change while the provider call runs.
         and await _task_project_ids(
             conn, row['organization_id'], row['task_id']

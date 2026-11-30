@@ -25,6 +25,7 @@ import type { Prompt, PromptCreate } from '@/types'
 
 import { NewPromptDialog } from './NewPromptDialog'
 import { PromptEditor } from './PromptEditor'
+import { usePromptOrg } from './promptOrg'
 
 interface PromptTreeProps {
   canCreate: boolean
@@ -42,12 +43,13 @@ interface PromptTreeProps {
 export function PromptLibrary({ namespace }: { namespace?: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
+  const orgSlug = usePromptOrg()
   const canCreate = useHasPermission('prompt:create')
   const [creating, setCreating] = useState(false)
 
   const promptsQuery = useQuery({
-    queryFn: ({ signal }) => listPrompts(signal),
-    queryKey: queryKeys.prompts(),
+    queryFn: ({ signal }) => listPrompts(signal, orgSlug),
+    queryKey: queryKeys.prompts(orgSlug),
   })
   const prompts = useMemo(
     () =>
@@ -71,7 +73,7 @@ export function PromptLibrary({ namespace }: { namespace?: string }) {
     )
 
   const create = useMutation({
-    mutationFn: (body: PromptCreate) => createPrompt(body),
+    mutationFn: (body: PromptCreate) => createPrompt(body, orgSlug),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: async (created) => {
       setCreating(false)
@@ -282,6 +284,11 @@ function PromptTree({
                       {p.kind === 'decision' && (
                         <span className="text-tertiary font-mono text-[10px] uppercase">
                           decision
+                        </span>
+                      )}
+                      {p.scope === 'override' && (
+                        <span className="bg-amber-bg text-amber-text rounded px-1 font-mono text-[10px] uppercase">
+                          custom
                         </span>
                       )}
                       <span className="text-tertiary ml-auto font-mono text-xs">

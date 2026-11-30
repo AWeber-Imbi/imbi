@@ -331,6 +331,7 @@ describe('AgentsArea', () => {
       'acme.mender',
       'stable',
       3,
+      'acme',
     ])
   })
 

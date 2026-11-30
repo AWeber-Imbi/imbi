@@ -227,22 +227,19 @@ async def fetch_prompt(
 async def fetch_by_name(
     db: graph.Graph, namespace: str, slug: str
 ) -> tuple[models.Prompt, int]:
-    """Read the default prompt ``namespace/slug``, else the only prompt
-    with that name, and its newest version number.
+    """Read the default prompt ``namespace/slug`` and its newest
+    version number.
 
-    For the routes that name a prompt with no organization. An agent
-    or workflow prompt (``<org>.<rest>``) has a name of its own, so
-    it is found here too.
+    For the ``/prompts`` routes, which serve only default prompts. An
+    organization's prompt is read with :func:`fetch_prompt`.
 
     Raises:
-        PromptNotFound: No such prompt, or only organization prompts
-            of more than one organization.
+        PromptNotFound: No default prompt has that name.
 
     """
-    named = await _fetch_named(db, namespace, slug)
-    default = [row for row in named if row[0].org_id is None]
-    if default or len(named) == 1:
-        return (default or named)[0]
+    for row in await _fetch_named(db, namespace, slug):
+        if row[0].org_id is None:
+            return row
     raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
 
 

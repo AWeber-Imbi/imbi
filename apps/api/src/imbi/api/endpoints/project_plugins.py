@@ -33,7 +33,6 @@ from imbi.common.plugins.errors import PluginNotFoundError
 from imbi.common.plugins.registry import get_plugin, list_plugins
 
 project_plugins_router = fastapi.APIRouter(
-    prefix='/organizations/{org_slug}/projects/{project_id}/plugins',
     tags=['Project Plugins'],
     dependencies=organizations.PROJECT_MEMBER,
 )

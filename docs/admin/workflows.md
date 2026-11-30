@@ -142,6 +142,7 @@ with one output port has no port name.
 | `schedule` | Schedule | Triggers | One |
 | `webhook` | Webhook | Triggers | One |
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
+| `ticket_commented` | Ticket commented | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False` |
@@ -252,8 +253,8 @@ status starts no run.
 | Parameter | What to enter | Default |
 |---|---|---|
 | `agent_id` | Start a run only for the tickets of this agent | None (any agent) |
-| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
-| `outcomes` | Start a run for a close only when the ticket closes with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
+| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
+| `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
@@ -275,10 +276,18 @@ before its runs start.
 | Field | Value |
 |---|---|
 | `task_id` | The short id of the ticket, for example `T-12` |
-| `agent_id` | The id of the agent |
+| `agent_id` | The id of the agent that held the ticket at the change. After a hand-off to a person, the agent that handed it off. `null` on a person ticket |
 | `from_state` | The status before the change. `null` when the ticket was created |
 | `to_state` | The status after the change. On creation, the first status of the ticket |
-| `outcome` | The outcome of the ticket when `to_state` is `closed`, else `null` |
+| `outcome` | The outcome when `to_state` is `closed`, or the outcome of the agent when `to_state` is `needs_review`. Else `null` |
+| `reason` | The reason of `outcome`, for example `pr_opened`, or `null` |
+| `origin_kind` | How the ticket was made: `human` (a person, in the UI, Slack, or the API), `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who held the ticket right after the change. `null` on a change recorded before 2.67.0 |
+| `assignee` | The email of the person who held the ticket right after the change, or `null` when an agent held it |
+| `from_assignee_kind` | `agent` or `person`: who held the ticket before the change. `null` on creation |
+| `from_assignee` | The email of the person, or the id of the agent, that held the ticket before the change. `null` on creation |
+| `description` | The description of the ticket |
 | `title` | The title of the task |
 | `url` | The link to the task in the UI. `null` when `IMBI_UI_URL` is not set |
 | `project` | The slug of the first project of the task. `null` when the task has no project |
@@ -291,6 +300,46 @@ before its runs start.
 | `roles` | The people in named roles, as `{role: email}`. Use `{{ trigger.roles.reviewer }}` |
 | `team` | The slug of the team of the ticket, or `null` |
 | `custom_fields` | The values of the custom fields of the ticket, as `{field: value}`. Use `{{ trigger.custom_fields.severity }}`. See [Custom fields](tickets.md#custom-fields) |
+
+### Ticket commented
+
+Starts a run when a person comments on a ticket: a reply in the ticket
+page, in Slack, or through the API. Comments of agents, workflows, and
+the system start no run. The trigger has no agent filter; use the
+`agent` field of the output in a later step.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `states` | Start a run only for a comment on a ticket in one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`. Leave out `running` when the agent of a running ticket should read the comment itself | None (any status) |
+
+Runs that comments start count in the same chain limits as `Ticket
+state changed` runs: five levels, and 25 runs for the tickets of one
+first ticket.
+
+**Output:** the comment and the attributes of the ticket. Use
+`{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket, for example `T-12` |
+| `comment` | The text of the comment |
+| `author` | The email of the person who wrote it |
+| `channel` | `web`, `slack`, `mcp`, or `api` |
+| `seq` | The number of the comment in the ticket's activity |
+| `status` | The status of the ticket when the comment was written |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `description` | The description of the ticket |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
+`cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
+and `custom_fields`.
+
+A person who cannot read tickets sees only `task_id` and `status` of a
+run that a comment started.
 
 ### Wait
 

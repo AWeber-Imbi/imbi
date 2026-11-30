@@ -59,6 +59,7 @@ describe('ServicePromptTab', () => {
       'imbi-assistant',
       'system',
       expect.anything(),
+      null,
     )
   })
 
@@ -88,6 +89,7 @@ describe('ServicePromptTab', () => {
       'imbi-api',
       'workflow-description',
       expect.anything(),
+      null,
     )
   })
 
@@ -121,6 +123,7 @@ describe('ServicePromptTab', () => {
           slug: 'system',
           type: 'core_system',
         }),
+        null,
       ),
     )
   })
@@ -137,6 +140,7 @@ describe('ServicePromptTab', () => {
       'imbi-slackbot',
       'system',
       expect.anything(),
+      null,
     )
   })
 })

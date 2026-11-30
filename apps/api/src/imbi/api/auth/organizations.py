@@ -1,12 +1,16 @@
 """Membership of the organization in the request path.
 
-Most permissions are not scoped to an organization. A router mounted at
-``/organizations/{org_slug}/...`` that holds data for one organization
-uses :func:`member_org_id` as a router dependency, so that a caller
-can only use the routes of an organization that they are a member of
-(``MEMBER_OF``). A caller that is not a member gets
-``403 organization_forbidden``, as in :mod:`imbi.api.auth.autonomous`.
-There is no admin bypass.
+Most permissions are not scoped to an organization. Most routers
+mounted at ``/organizations/{org_slug}/...`` are in ``org_router``
+(:mod:`imbi.api.endpoints.organizations`), which has
+:func:`member_org_id` as a router dependency, so that a caller can
+only use the routes of an organization that they are a member of
+(``MEMBER_OF``). Three mounts are outside it and add their own check:
+the document presence and document analytics routers use
+:func:`member_org_id` on a direct mount, and the ticket harness router
+uses ``harness_member_org_id`` on a direct mount. A
+caller that is not a member gets ``403 organization_forbidden``, as in
+:mod:`imbi.api.auth.autonomous`. There is no admin bypass.
 
 A member's permissions on these routes are those of their role in that
 organization only (issue #455): :func:`check_member` narrows
@@ -16,13 +20,16 @@ the route's own, so each ``require_permission`` check sees the narrowed
 set.
 """
 
+import hashlib
 import logging
+import time
 import typing
 
 import fastapi
+import pydantic
 
 from imbi.api.auth import autonomous, permissions
-from imbi.common import graph
+from imbi.common import graph, valkey
 from imbi.common.auth import permissions as common_permissions
 
 LOGGER = logging.getLogger(__name__)
@@ -33,6 +40,21 @@ MATCH (o:Organization {{slug: {org_slug}}})
 OPTIONAL MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(o)
 RETURN o.id AS id, u IS NOT NULL AS member
 """
+
+#: How long :func:`cached_member_org_id` keeps a positive result.
+#: A user who is removed from an organization, or whose role changes,
+#: can keep the old access on these routes for this long.
+MEMBER_CACHE_TTL_SECONDS = 30
+
+
+class _CachedMembership(pydantic.BaseModel):
+    """A :func:`cached_member_org_id` entry in Valkey."""
+
+    org_id: typing.Annotated[str, pydantic.Field(min_length=1)]
+    permissions: list[str]
+    #: Wall-clock (``time.time()``) end of the entry. The Valkey expiry
+    #: starts when the write arrives, so a slow write can outlive it.
+    expires_at: float
 
 
 def organization_id(value: object, slug: str) -> str:
@@ -101,6 +123,109 @@ async def member_org_id(
 
     """
     return await check_member(org_slug, db, auth)
+
+
+async def cached_member_org_id(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> str:
+    """:func:`member_org_id` that keeps a positive result for a user in
+    Valkey for :data:`MEMBER_CACHE_TTL_SECONDS`. A refusal is not kept.
+
+    Only for the document heartbeat routes, which a client calls every
+    few seconds (issue #1112). A removed or changed member keeps the old
+    access for the TTL, so use it only on routes that read data or
+    record the caller's own activity.
+
+    Raises:
+        403: The caller is not a member of the organization.
+        404: No such organization.
+
+    """
+    key = _member_cache_key(org_slug, auth)
+    client = None
+    if key is not None:
+        try:
+            client = valkey.get_client()
+            cached = await client.get(key)
+        except Exception:  # noqa: BLE001
+            LOGGER.debug('membership cache read failed', exc_info=True)
+            client = cached = None
+        if cached is not None:
+            try:
+                entry = _CachedMembership.model_validate_json(cached)
+            except pydantic.ValidationError:
+                LOGGER.debug('discarding malformed membership cache entry')
+            else:
+                if time.time() < entry.expires_at:
+                    auth.permissions = set(entry.permissions)
+                    return entry.org_id
+    # The TTL counts from the graph read, so a slow read or write does
+    # not make the entry live longer than the TTL after it.
+    expires_at = time.time() + MEMBER_CACHE_TTL_SECONDS
+    org_id = await check_member(org_slug, db, auth)
+    ttl_ms = int((expires_at - time.time()) * 1000)
+    if client is not None and key is not None and ttl_ms > 0:
+        try:
+            await client.set(
+                key,
+                _CachedMembership(
+                    org_id=org_id,
+                    permissions=sorted(auth.permissions),
+                    expires_at=expires_at,
+                ).model_dump_json(),
+                px=ttl_ms,
+            )
+        except Exception:  # noqa: BLE001
+            LOGGER.debug('membership cache write failed', exc_info=True)
+    return org_id
+
+
+def _member_cache_key(
+    org_slug: str, auth: permissions.AuthContext
+) -> str | None:
+    """The cache key of a membership result, or ``None`` when the
+    result is not cached.
+
+    The key has the permissions before :func:`check_member` narrows
+    them, because an API key with fewer scopes gets fewer permissions.
+    Only users are cached: a service account, or a request on behalf of
+    another principal, has more checks than the key holds.
+    """
+    if auth.user is None or auth.on_behalf_of is not None:
+        return None
+    scopes = hashlib.sha256(
+        '\n'.join(sorted(auth.permissions)).encode()
+    ).hexdigest()[:16]
+    return f'imbi:org-member:{org_slug}:{auth.user.email}:{scopes}'
+
+
+async def forget_member_cache(org_slug: str) -> None:
+    """Remove the cached membership results of ``org_slug``.
+
+    Call this when an organization is deleted or its slug changes, so
+    that a new organization with the slug does not accept a member of
+    the old one. ponytail: a check that read the graph before the
+    change can still write an entry after this; it expires after
+    :data:`MEMBER_CACHE_TTL_SECONDS`.
+    """
+    try:
+        client = valkey.get_client()
+        keys: list[bytes | str] = [
+            key  # pyright: ignore[reportUnknownVariableType]
+            async for key in client.scan_iter(  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+                match=f'imbi:org-member:{org_slug}:*'
+            )
+        ]
+        if keys:
+            await client.delete(*keys)
+    except Exception:  # noqa: BLE001
+        LOGGER.warning(
+            'membership cache purge for %r failed', org_slug, exc_info=True
+        )
 
 
 async def check_member(

@@ -82,7 +82,7 @@ interface AgentEditorProps {
 export function AgentEditor({ agent, orgSlug, source }: AgentEditorProps) {
   const navigate = useNavigate()
   const ref = agent?.prompt_ref ?? source?.prompt_ref
-  const prompt = usePromptResolution(ref)
+  const prompt = usePromptResolution(ref, orgSlug)
 
   if (ref && prompt.isLoading) {
     return (
@@ -153,7 +153,7 @@ function AgentEditorForm({
       })
       if (saved.prompt_ref)
         void queryClient.invalidateQueries({
-          queryKey: queryKeys.promptResolution(saved.prompt_ref),
+          queryKey: queryKeys.promptResolution(saved.prompt_ref, orgSlug),
         })
       toast.success(agent ? `Saved ${saved.name}` : `Created ${saved.name}`)
       navigate(agentsPath('manage', saved.slug))

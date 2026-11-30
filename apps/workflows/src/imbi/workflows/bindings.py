@@ -15,8 +15,9 @@ leaves nothing half made: the next pass tries again.
   the Webhook that the trigger names. A pause keeps it, because the run
   endpoint refuses a paused workflow with ``409`` and the gateway records
   that delivery as no effect.
-- A ``ticket_state_changed`` binding has nothing to write: imbi-api
-  reads the binding itself when a ticket changes. It is marked
+- A ``ticket_state_changed`` or ``ticket_commented`` binding has
+  nothing to write: imbi-api reads the binding itself when a ticket
+  changes or a person comments on it. It is marked
   ``synced``.
 
 A pass that leaves a binding ``failed`` schedules the next one early,
@@ -36,7 +37,10 @@ from psycopg import rows
 from imbi.common import graph
 from imbi.common.auth import permissions
 from imbi.common.graph import cypher
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_commented,
+    ticket_state_changed,
+)
 from imbi.workflows import executors, settings, store
 
 LOGGER = logging.getLogger(__name__)
@@ -179,7 +183,10 @@ class Reconciler:
             try:
                 if binding['type'] == 'schedule':
                     target_id = await self._schedule(binding)
-                elif binding['type'] == ticket_state_changed.TYPE:
+                elif binding['type'] in (
+                    ticket_state_changed.TYPE,
+                    ticket_commented.TYPE,
+                ):
                     target_id = None
                 else:
                     target_id = await self._webhook(binding)

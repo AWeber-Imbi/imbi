@@ -51,7 +51,11 @@ from imbi.common.workflows import (
 )
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import llm_call as llm_call_step
-from imbi.common.workflows.registry import model_decision, ticket_state_changed
+from imbi.common.workflows.registry import (
+    model_decision,
+    ticket_commented,
+    ticket_state_changed,
+)
 from imbi.common.workflows.registry import script as script_step
 
 LOGGER = logging.getLogger(__name__)
@@ -61,9 +65,14 @@ OrgId = organizations.MemberOrgId
 Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
-#: or (``ticket_state_changed``) only the binding, which the change hook
-#: reads.
-BOUND_TRIGGERS = ('schedule', 'webhook', ticket_state_changed.TYPE)
+#: or (``ticket_state_changed``, ``ticket_commented``) only the binding,
+#: which the change hook reads.
+BOUND_TRIGGERS = (
+    'schedule',
+    'webhook',
+    ticket_state_changed.TYPE,
+    ticket_commented.TYPE,
+)
 
 
 # --- Schemas -----------------------------------------------------------
@@ -886,12 +895,10 @@ async def _describe(
 
 workflows_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 step_types_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

@@ -45,6 +45,7 @@ MaintenanceSlug = typing.Literal[
     'prompt-org-backfill',
     'conversation-org-backfill',
     'document-org-backfill',
+    'document-clickhouse-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -442,6 +443,27 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_document_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='document-clickhouse-org-backfill',
+            label='Backfill Organization IDs to Document Analytics',
+            description=(
+                'Fill the organization ID in on the document read rows '
+                'in ClickHouse written before rows recorded it, from '
+                'their organization slug, so a rename of the '
+                'organization does not hide them. Run it before any '
+                'organization is renamed: rows of a slug that no '
+                'organization has now are not changed. Read events '
+                'queued before the upgrade can arrive after the first '
+                'run, so before the first rename, make sure the '
+                'consumers of the document_read_events and '
+                'document_read_sessions topics have no lag, then run '
+                'it again. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_document_clickhouse_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

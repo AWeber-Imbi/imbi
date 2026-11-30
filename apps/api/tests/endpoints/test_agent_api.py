@@ -457,6 +457,21 @@ class OrganizationTokenTests(AgentApiTestCase):
             )
         )
 
+    async def test_org_prompt_routes(self) -> None:
+        # These share their handlers with /prompts/...: each route
+        # must have its own key.
+        path = f'/organizations/{self.org}/prompts/agents/{self.org}.agent'
+        for suffix in ('', '/versions'):
+            with self.subTest(suffix=suffix):
+                response = await self.call('GET', path + suffix)
+                self.assertNotIn(self.refused_error, response.text)
+        self.assert_refused(
+            await self.call(
+                'GET', f'/organizations/{self.other_org}/prompts/a/b'
+            )
+        )
+        self.assert_refused(await self.call('GET', '/prompts/a/b'))
+
     async def test_routes_without_an_organization(self) -> None:
         for path in ('/users/', '/organizations/', '/events/e1'):
             with self.subTest(path=path):
@@ -539,12 +554,12 @@ class OtherOrganizationMemberTests(test_harness.RunnerTestCase):
 
 class ClassificationTests(test_harness.RunnerTestCase):
     def test_every_route_is_classified(self) -> None:
-        keys: dict[tuple[typing.Any, str], str] = (
+        keys: dict[tuple[typing.Any, str, str], str] = (
             self.test_app.state.agent_api_routes
         )
         unclassified = sorted(
             key
-            for (endpoint, method), key in keys.items()
+            for (endpoint, _path, method), key in keys.items()
             if not agent_api.refused(endpoint.__module__, method, key)
             and key not in agent_api.ALLOWED_ROUTES
         )
@@ -590,6 +605,7 @@ class ClassificationTests(test_harness.RunnerTestCase):
         )
         for (
             endpoint,
+            _path,
             method,
         ), key in self.test_app.state.agent_api_routes.items():
             if agent_api.refused(endpoint.__module__, method):
@@ -599,7 +615,7 @@ class ClassificationTests(test_harness.RunnerTestCase):
         """A renamed module would drop out of the refusal silently."""
         modules = {
             endpoint.__module__
-            for endpoint, _method in self.test_app.state.agent_api_routes
+            for endpoint, *_ in self.test_app.state.agent_api_routes
         }
         listed = agent_api.REFUSED_MODULES | agent_api.READ_ONLY_MODULES
         self.assertEqual(listed - modules, set())

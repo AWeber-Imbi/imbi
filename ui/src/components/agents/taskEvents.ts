@@ -1,6 +1,7 @@
 import {
   CircleCheck,
   CornerDownRight,
+  MessageSquare,
   Play,
   Timer,
   Webhook,
@@ -97,6 +98,7 @@ export const TRIGGERS = {
   task: { icon: CornerDownRight, label: 'Delegation' },
   // The ADR 0028 name of `task`.
   ticket: { icon: CornerDownRight, label: 'Delegation' },
+  ticket_commented: { icon: MessageSquare, label: 'Ticket commented' },
   ticket_state_changed: { icon: CircleCheck, label: 'Ticket state changed' },
   webhook: { icon: Webhook, label: 'Webhook' },
 } as const

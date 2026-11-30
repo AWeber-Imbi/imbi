@@ -16,7 +16,6 @@ from imbi.common import graph
 #: Mounted under ``/organizations/{org_slug}``.
 ai_model_defaults_router = fastapi.APIRouter(
     tags=['AI Models'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 OrgId = organizations.MemberOrgId

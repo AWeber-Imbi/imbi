@@ -416,7 +416,6 @@ class DecisionRunTestCase(base.PromptTestBase):
         # An organization's prompt: only an installation admin runs a
         # draft or a decision of a default prompt.
         self.as_principal('prompt:update')
-        self.in_orgs(ORG)
         slug = f'{ORG}.triage'
         router = self.route(
             (RUN_MODEL, run_model_row(access_scope='restricted')),

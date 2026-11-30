@@ -60,7 +60,10 @@ from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import slack as slack_step
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_commented,
+    ticket_state_changed,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -918,12 +921,17 @@ def _can_read_tasks(auth: permissions.AuthContext) -> bool:
     )
 
 
+#: The payload keys of a ticket-started run that a caller without
+#: ``ticket:read`` can see: what changed, not what the ticket says or
+#: who works on it. An allowlist, so a field added to the trigger
+#: output stays hidden until it is listed here.
+_TICKET_PAYLOAD_PUBLIC = frozenset(
+    {'task_id', 'agent_id', 'outcome', 'from_state', 'to_state', 'status'}
+)
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    return {
-        k: v
-        for k, v in output.items()
-        if k not in agent_step.TicketAttributes.model_fields
-    }
+    return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
 
 _ERROR_CODE = re.compile(r'[a-z][a-z0-9_]*')
@@ -949,15 +957,19 @@ def _run_for(
     hold task content in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
-    the code of the run and step errors. Remove the ticket attributes
-    from the payload of a run that a task started. The keys come only
+    the code of the run and step errors. Keep only the keys in
+    :data:`_TICKET_PAYLOAD_PUBLIC` in the payload of a run that a task
+    started. The keys come only
     from the payload (:func:`validation.dedupe_key`), so a list
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list
     keeps only the code of the run error of each run.
     """
     found = list(steps or [])
-    from_task = run['origin_kind'] == ticket_state_changed.TYPE
+    from_task = run['origin_kind'] in (
+        ticket_state_changed.TYPE,
+        ticket_commented.TYPE,
+    )
     task_content = from_task or any(s['node_type'] == 'agent' for s in found)
     if _can_read_tasks(auth) or (steps is not None and not task_content):
         return run if steps is None else {**run, 'steps': found}
@@ -997,7 +1009,6 @@ def _step_agent_task(
 
 workflow_runs_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 ReadAuth = typing.Annotated[
@@ -1292,7 +1303,6 @@ async def cancel_run(
 
 workflow_attention_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

@@ -2,13 +2,17 @@ import { Route, Routes } from 'react-router-dom'
 
 import { describe, expect, it, vi } from 'vitest'
 
-import { render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { Admin } from '../Admin'
 
 // fallow-ignore-next-line unresolved-import
+const org = vi.hoisted(() => ({
+  selected: { name: 'Acme' } as null | { name: string },
+}))
+
 vi.mock('@/contexts/OrganizationContext', () => ({
-  useOrganization: () => ({ selectedOrganization: { name: 'Acme' } }),
+  useOrganization: () => ({ selectedOrganization: org.selected }),
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -45,9 +49,34 @@ describe('Admin', () => {
   it('shows the sections under their groups', () => {
     renderAt('/admin/overview')
     const nav = screen.getByRole('navigation')
-    for (const text of ['Catalog', 'Connections', 'Access', 'AI', 'System']) {
-      expect(nav).toHaveTextContent(text)
+    const text = nav.textContent ?? ''
+    const order = ['Overview', 'AI', 'AI Models', 'MCP Servers', 'Catalog']
+    const positions = order.map((t) => text.indexOf(t))
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+    for (const group of ['Connections', 'Access', 'System']) {
+      expect(nav).toHaveTextContent(group)
     }
     expect(nav).not.toHaveTextContent('Agent Runners')
+  })
+
+  it('scrolls to the top when a section is clicked', () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    renderAt('/admin/overview')
+    fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
+    expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 0 })
+    scrollTo.mockRestore()
+  })
+
+  it('does not show an organization section without an organization', () => {
+    org.selected = null
+    try {
+      renderAt('/admin/overview')
+      expect(screen.queryByText('overview')).not.toBeInTheDocument()
+      expect(
+        screen.getByText('Select an organization to manage overview.'),
+      ).toBeInTheDocument()
+    } finally {
+      org.selected = { name: 'Acme' }
+    }
   })
 })
