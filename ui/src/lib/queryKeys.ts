@@ -89,7 +89,7 @@ export const queryKeys = {
   prompt: (namespace: string, slug: string, orgSlug?: null | string) =>
     orgSlug
       ? (['prompts', 'org', orgSlug, namespace, slug] as const)
-      : (['prompts', namespace, slug] as const),
+      : (['prompts', 'default', namespace, slug] as const),
   // Nested under `prompts` so a prompt write refreshes it too.
   promptResolution: (ref: string) => ['prompts', 'resolve', ref] as const,
   // Without an organization, also the prefix of every prompt key.

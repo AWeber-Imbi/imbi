@@ -7,8 +7,12 @@ import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import { Admin } from '../Admin'
 
 // fallow-ignore-next-line unresolved-import
+const org = vi.hoisted(() => ({
+  selected: { name: 'Acme' } as null | { name: string },
+}))
+
 vi.mock('@/contexts/OrganizationContext', () => ({
-  useOrganization: () => ({ selectedOrganization: { name: 'Acme' } }),
+  useOrganization: () => ({ selectedOrganization: org.selected }),
 }))
 
 // fallow-ignore-next-line unresolved-import
@@ -61,5 +65,18 @@ describe('Admin', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Overview' }))
     expect(scrollTo).toHaveBeenCalledWith({ behavior: 'instant', top: 0 })
     scrollTo.mockRestore()
+  })
+
+  it('does not show an organization section without an organization', () => {
+    org.selected = null
+    try {
+      renderAt('/admin/overview')
+      expect(screen.queryByText('overview')).not.toBeInTheDocument()
+      expect(
+        screen.getByText('Select an organization to manage overview.'),
+      ).toBeInTheDocument()
+    } finally {
+      org.selected = { name: 'Acme' }
+    }
   })
 })

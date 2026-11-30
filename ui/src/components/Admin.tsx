@@ -524,13 +524,24 @@ export function Admin() {
             {/* A new key resets an organization's section for each
                 organization. The prompt components read the organization
                 from the context; a global section shows the defaults. */}
-            <PromptOrgContext.Provider value={promptOrg}>
-              <Content
-                key={
-                  promptOrg ? `${currentSection}:${promptOrg}` : currentSection
-                }
-              />
-            </PromptOrgContext.Provider>
+            {currentSectionData.scope === 'org' && !selectedOrganization ? (
+              // A null context means the defaults, so an organization's
+              // section must not render without an organization.
+              <div className="text-tertiary py-12 text-center">
+                Select an organization to manage{' '}
+                {currentSectionData.label.toLowerCase()}.
+              </div>
+            ) : (
+              <PromptOrgContext.Provider value={promptOrg}>
+                <Content
+                  key={
+                    promptOrg
+                      ? `${currentSection}:${promptOrg}`
+                      : currentSection
+                  }
+                />
+              </PromptOrgContext.Provider>
+            )}
           </div>
         </main>
       </div>
