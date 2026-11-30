@@ -50,7 +50,7 @@ someone without the permission has no labels: its version 1 exists, but no refer
 resolves until a promote holder points a label at a version. Until
 then, a consumer such as the assistant keeps using its packaged prompt.
 
-Open the full library at **Admin > Global Admin > Prompts**. The
+Open the full library at **Admin > Global Admin > All Prompts**. The
 assistant's prompt is also on the **Prompt** tab of **Admin > Global
 Admin > Assistant**. The Slack bot's prompt is also on **Admin > Global
 Admin > Slackbot**.

@@ -77,8 +77,9 @@ interface SectionDef {
   scope: 'org' | 'system'
 }
 
-// The sidebar shows the sections in this order. Each group shows where
-// its first section occurs.
+// The sidebar sorts the groups and the sections in each group by name.
+// The group with no heading ('') is first. The first entry here is the
+// default section.
 const SECTIONS: SectionDef[] = [
   {
     component: AdminOverview,
@@ -201,7 +202,7 @@ const SECTIONS: SectionDef[] = [
   {
     component: McpServerManagement,
     description: 'MCP servers whose tools the assistant and Slack bot use',
-    group: 'Connections',
+    group: 'AI',
     icon: Server,
     id: 'mcp-servers',
     label: 'MCP Servers',
@@ -264,16 +265,16 @@ const SECTIONS: SectionDef[] = [
   {
     component: PromptLibrary,
     description: 'Versioned prompts, labels, and model settings',
-    group: 'AI',
+    group: 'Prompts',
     icon: FileCode2,
     id: 'prompts',
-    label: 'Prompts',
+    label: 'All Prompts',
     scope: 'system',
   },
   {
     component: AssistantManagement,
     description: 'Configure the AI assistant prompt and model',
-    group: 'AI',
+    group: 'Prompts',
     icon: MessagesSquare,
     id: 'assistant',
     label: 'Assistant',
@@ -282,7 +283,7 @@ const SECTIONS: SectionDef[] = [
   {
     component: SlackbotManagement,
     description: 'Configure the Slack bot prompt and model',
-    group: 'AI',
+    group: 'Prompts',
     icon: Hash,
     id: 'slackbot',
     label: 'Slackbot',
@@ -312,7 +313,7 @@ const SECTIONS: SectionDef[] = [
     group: 'System',
     icon: CalendarClock,
     id: 'scheduled-jobs',
-    label: 'Scheduled jobs',
+    label: 'Scheduled Jobs',
     scope: 'system',
   },
   {
@@ -386,7 +387,10 @@ export function Admin() {
         title={isCollapsed ? sectionDef.label : sectionDef.description}
         variant="ghost"
       >
-        <Link to={`/admin/${sectionDef.id}`}>
+        <Link
+          onClick={() => window.scrollTo({ behavior: 'instant', top: 0 })}
+          to={`/admin/${sectionDef.id}`}
+        >
           <Icon className="mt-0.5 size-5 shrink-0" />
           {!isCollapsed && (
             <>
@@ -408,8 +412,12 @@ export function Admin() {
     title: string,
     ScopeIcon: typeof Users,
   ) => {
-    const sections = SECTIONS.filter((s) => s.scope === scope)
-    const groups = [...new Set(sections.map((s) => s.group))]
+    const sections = SECTIONS.filter((s) => s.scope === scope).sort((a, b) =>
+      a.label.localeCompare(b.label),
+    )
+    const groups = [...new Set(sections.map((s) => s.group))].sort((a, b) =>
+      a.localeCompare(b),
+    )
     return (
       <div className="pb-6">
         {!isCollapsed && (
