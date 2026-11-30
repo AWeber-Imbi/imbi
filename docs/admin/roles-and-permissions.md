@@ -170,7 +170,7 @@ it.
 | `team:update` | Update teams | yes | yes |  |  |  |  |  |  |  |
 | `team:delete` | Delete teams | yes |  |  |  |  |  |  |  |  |
 | `blueprint:read` | View blueprints | yes | yes | yes | yes | yes |  |  |  |  |
-| `blueprint:write` | Create/update blueprints | yes | yes |  |  |  |  |  |  |  |
+| `blueprint:write` | Create/update blueprints | yes |  |  |  |  |  |  |  |  |
 | `blueprint:delete` | Delete blueprints | yes |  |  |  |  |  |  |  |  |
 | `project:create` | Create projects | yes | yes |  |  |  |  |  |  |  |
 | `project:read` | View projects | yes | yes | yes | yes | yes | yes | yes |  |  |
