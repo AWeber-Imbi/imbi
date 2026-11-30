@@ -434,10 +434,12 @@ class DocumentRoutesTestCase(unittest.IsolatedAsyncioTestCase):
         overrides = self.test_app.dependency_overrides
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
+        self.addCleanup(overrides.clear)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),
             base_url='http://test',
         )
+        self.addAsyncCleanup(self.client.aclose)
         # Past the authorization dependencies, the route stops here.
         patcher = mock.patch(
             'imbi.api.endpoints.documents.patch_document_impl',
@@ -447,8 +449,8 @@ class DocumentRoutesTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
 
     async def _cleanup(self) -> None:
-        await self.client.aclose()
-        self.test_app.dependency_overrides.clear()
+        # Registered right after the graph opens, so it runs even when
+        # setup fails before the client exists.
         await self.graph.execute(
             'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
             {'ids': self.ids},
