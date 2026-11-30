@@ -89,6 +89,19 @@ describe('IconPicker', () => {
     expect(onChange).toHaveBeenCalledWith(expect.stringMatching(/^lucide-bot-/))
   })
 
+  it('leaves Home and End to the search text while typing', async () => {
+    open()
+    const input = search('bot')
+    await waitFor(() => expect(selected()).toBeDefined())
+    fireEvent.keyDown(input, { key: 'ArrowRight' })
+    await waitFor(() =>
+      expect(selected()).toHaveAttribute('data-icon-index', '1'),
+    )
+    fireEvent.keyDown(input, { key: 'End' })
+    fireEvent.keyDown(input, { key: 'Home' })
+    expect(selected()).toHaveAttribute('data-icon-index', '1')
+  })
+
   it('takes an avatar upload straight from the tile, with no icon list', async () => {
     const onChange = vi.fn()
     render(<AvatarPicker fallback="GI" onChange={onChange} />)

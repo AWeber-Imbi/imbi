@@ -376,9 +376,9 @@ function IconBrowser() {
     [metas, version],
   )
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
-  const loading = metas.some(
-    (meta) => !iconRegistry.isLoaded(meta.id) && !failed.has(meta.id),
-  )
+  const unloaded = metas.filter((meta) => !iconRegistry.isLoaded(meta.id))
+  const loading = unloaded.some((meta) => !failed.has(meta.id))
+  const failures = unloaded.filter((meta) => failed.has(meta.id)).length
 
   useEffect(() => {
     for (const meta of metas) {
@@ -469,9 +469,8 @@ function IconBrowser() {
 
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!matches.length) return
-    const editing = query !== '' && e.target instanceof HTMLInputElement
-    if (e.key === 'Home' && !editing) moveTo(0)
-    else if (e.key === 'End' && !editing) moveTo(matches.length - 1)
+    if (e.key === 'Home') moveTo(0)
+    else if (e.key === 'End') moveTo(matches.length - 1)
     else if (e.key === 'ArrowLeft') moveTo(cursor - 1)
     else if (e.key === 'ArrowRight') moveTo(cursor + 1)
     else if (e.key === 'ArrowDown') moveRows(1)
@@ -505,6 +504,11 @@ function IconBrowser() {
     >
       <div className="flex h-11 items-center gap-1 border-b pr-1.5 [&_[cmdk-input-wrapper]]:min-w-0 [&_[cmdk-input-wrapper]]:flex-1 [&_[cmdk-input-wrapper]]:border-0 [&_[cmdk-input]]:h-11">
         <CommandInput
+          onKeyDown={(e) => {
+            if (query && (e.key === 'Home' || e.key === 'End')) {
+              e.stopPropagation()
+            }
+          }}
           onValueChange={(next) => {
             setQuery(next)
             setCursor(0)
@@ -603,8 +607,8 @@ function IconBrowser() {
         <span className="shrink-0 font-mono tabular-nums">
           {matches.length.toLocaleString()} icons
           {loading && sets.length > 0 ? ', loading more' : ''}
-          {failed.size > 0
-            ? `, ${failed.size} ${failed.size === 1 ? 'set' : 'sets'} did not load`
+          {failures > 0
+            ? `, ${failures} ${failures === 1 ? 'set' : 'sets'} did not load`
             : ''}
         </span>
       </div>
