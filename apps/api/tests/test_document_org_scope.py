@@ -10,8 +10,9 @@ from imbi.common import graph
 
 class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
     """Org A has a project (with a document, a thread and a comment), an
-    archived project (with a document), and a user document of a user
-    who left A. Org B has one document."""
+    archived project (with a document), a user document of a user who
+    left A, and a user document of a deleted user (no attachment). Org B
+    has one document."""
 
     async def asyncSetUp(self) -> None:
         s = uuid.uuid4().hex[:10]
@@ -26,6 +27,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
             'd_proj': f'sd-proj-{s}',
             'd_old': f'sd-old-{s}',
             'd_gone': f'sd-gone-{s}',
+            'd_deleted': f'sd-deleted-{s}',
             'd_b': f'sd-b-{s}',
             'thread': f'sth-{s}',
             'comment': f'scm-{s}',
@@ -58,6 +60,8 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
             CREATE (dg:Document {{id: {d_gone}, title: 'g'}})
             CREATE (dg)-[:ATTACHED_TO]->(gone)
             CREATE (dg)-[:BELONGS_TO]->(a)
+            CREATE (dd:Document {{id: {d_deleted}, title: 'd'}})
+            CREATE (dd)-[:BELONGS_TO]->(a)
             CREATE (db:Document {{id: {d_b}, title: 'b'}})
             CREATE (db)-[:ATTACHED_TO]->(pt)
             CREATE (db)-[:BELONGS_TO]->(b)
@@ -84,7 +88,12 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_all_in_org_follows_the_edge(self) -> None:
         query = _document_scope.ALL_IN_ORG + '    RETURN DISTINCT d.id AS id'
-        mine = {self.p['d_proj'], self.p['d_old'], self.p['d_gone']}
+        mine = {
+            self.p['d_proj'],
+            self.p['d_old'],
+            self.p['d_gone'],
+            self.p['d_deleted'],
+        }
         self.assertEqual(await self.ids(query, self.p['a']) & self.all, mine)
         self.assertEqual(
             await self.ids(query, self.p['b']) & self.all, {self.p['d_b']}
@@ -96,6 +105,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
             self.p['d_proj'],
             self.p['d_old'],
             self.p['d_gone'],
+            self.p['d_deleted'],
             self.p['d_b'],
         }
 
@@ -106,6 +116,7 @@ class DocumentOrgScopeTestCase(unittest.IsolatedAsyncioTestCase):
         assert node_ids is not None
         self.assertIn(self.p['d_proj'], node_ids)
         self.assertIn(self.p['d_gone'], node_ids)
+        self.assertIn(self.p['d_deleted'], node_ids)
         self.assertIn(self.p['comment'], node_ids)
         self.assertNotIn(self.p['d_old'], node_ids)
         self.assertNotIn(self.p['d_b'], node_ids)

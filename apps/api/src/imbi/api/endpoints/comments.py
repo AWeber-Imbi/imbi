@@ -853,10 +853,6 @@ _ATTENTION_QUERY: typing.LiteralString = """
     MATCH (t:CommentThread)-[:ON_DOCUMENT]->(d:Document)-[:BELONGS_TO]->(o)
     WHERE coalesce(t.resolved, false) = false
     OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(pt:ProjectType)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(u:User)
-    WITH t, d, p, pt, u
-    WHERE p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL
     WITH DISTINCT t, d, p
     MATCH (c:Comment)-[:IN_THREAD]->(t)
     WITH t, d, p,

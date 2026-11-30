@@ -172,9 +172,10 @@ def _parse_document_row(
 
 
 # Scopes the document to the org by its ``BELONGS_TO`` edge and
-# resolves its attachment target. Requires ``o`` (the org) and ``n``
-# (the document) in scope; emits ``n, o, p, team, pt, u``. Filter
-# fragments are appended to the WHERE clause by callers.
+# resolves its attachment target (none for the document of a deleted
+# user). Requires ``o`` (the org) and ``n`` (the document) in scope;
+# emits ``n, o, p, team, pt, u``. Filter fragments are appended to the
+# WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
     MATCH (n)-[:BELONGS_TO]->(o)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)
@@ -182,7 +183,7 @@ _ATTACHMENT_MATCH: typing.LiteralString = """
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
     WITH n, o, p, team, pt, u
-    WHERE (p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL)
+    WHERE n IS NOT NULL
 """
 
 # Enrichment tail used by every query that returns a document. Runs
