@@ -1782,6 +1782,25 @@ async def oauth_callback(
         )
 
 
+def _refresh_avatar(user: models.User, avatar_url: str | None) -> None:
+    """Copy the login provider's avatar onto an existing user.
+
+    A provider that sends no picture leaves the stored avatar alone, and
+    a malformed URL is logged and skipped so it never fails the login.
+    """
+    if not avatar_url:
+        return
+    try:
+        url = pydantic.HttpUrl(avatar_url)
+    except pydantic.ValidationError:
+        LOGGER.warning(
+            'Ignoring invalid avatar URL from login provider for %s',
+            _redact_email(user.email),
+        )
+        return
+    user.avatar_url = url
+
+
 async def _login_callback(
     db: graph.Graph,
     provider: str,
@@ -1830,6 +1849,7 @@ async def _login_callback(
                 'email_verified=true.'
             )
         user = existing
+        _refresh_avatar(user, profile.avatar_url)
         LOGGER.info(
             'Linked login provider %s to existing user %s',
             provider,
