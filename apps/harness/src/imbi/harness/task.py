@@ -1262,7 +1262,8 @@ class TaskRun:
                         output, ensure_ascii=False, allow_nan=False
                     ).encode()
                 except ValueError:
-                    output = None
+                    # The parent reads summary(): no output it can act on.
+                    output = self.structured_output = None
                     kind, reason = 'failed_external', _OUTPUT_REFUSED
                 try:
                     state = await self.api.set_outcome(kind, reason, output)
@@ -1271,6 +1272,7 @@ class TaskRun:
                         raise
                     # Close the task without the output: an open task
                     # goes back to the queue and runs again.
+                    self.structured_output = None
                     kind, reason = 'failed_external', _OUTPUT_REFUSED
                     state = await self.api.set_outcome(kind, reason)
             self.state = state

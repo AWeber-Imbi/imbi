@@ -2375,7 +2375,8 @@ class RunTestCase(TaskTestCase):
             return await post(path, *args, **kw)
 
         self.client.post.side_effect = refuse_once
-        await self.run_task.run()
+        summary = await self.run_task.run()
+        self.assertNotIn('output', summary)
         self.assertEqual(
             self.posted('/outcome'),
             [
@@ -2398,7 +2399,8 @@ class RunTestCase(TaskTestCase):
         self.assertIsInstance(result, sdk.ResultMessage)
         result = typing.cast(sdk.ResultMessage, result)
         result.structured_output = {'subjects': ['\ud800']}
-        await self.run_task.run()
+        summary = await self.run_task.run()
+        self.assertNotIn('output', summary)
         self.assertEqual(
             self.posted('/outcome'),
             [
