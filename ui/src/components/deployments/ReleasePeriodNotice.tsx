@@ -19,6 +19,8 @@ export function useReleasePeriodStatus(orgSlug: string, projectId: string) {
     enabled: !!orgSlug && !!projectId,
     queryFn: ({ signal }) => getReleasePeriodStatus(orgSlug, projectId, signal),
     queryKey: queryKeys.releasePeriodStatus(orgSlug, projectId),
+    // Refresh so the banner and lock follow a hold that starts or ends.
+    refetchInterval: 60_000,
     staleTime: 60_000,
   }).data
 }

@@ -29,6 +29,11 @@ async def _candidates(_project_id: str, ref: str) -> set[str]:
     return {_TAGS[ref]} if ref in _TAGS else set()
 
 
+async def _tagged(_project_id: str, name: str) -> set[str]:
+    """A stand-in for the ClickHouse lookup of synced tags."""
+    return {_TAGS[name]} if name in _TAGS else set()
+
+
 def _today() -> datetime.date:
     return datetime.datetime.now(zoneinfo.ZoneInfo(ZONE)).date()
 
@@ -51,6 +56,9 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         resolver = mock.patch.object(core, '_candidates', new=_candidates)
         resolver.start()
         self.addCleanup(resolver.stop)
+        tags = mock.patch.object(core, '_tagged', new=_tagged)
+        tags.start()
+        self.addCleanup(tags.stop)
         await self.graph.execute(
             """
             CREATE (o:Organization {{id: {org}, slug: {org}, name: {org},
@@ -208,10 +216,26 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(fastapi.HTTPException):
             await promote('v9.9.9')  # exists, names another commit
         with mock.patch.object(
-            core, '_candidates', new=mock.AsyncMock(return_value={FULL, OTHER})
+            core, '_tagged', new=mock.AsyncMock(return_value={FULL, OTHER})
         ):
             with self.assertRaises(fastapi.HTTPException):
                 await promote('v2.36.0')  # ambiguous
+
+    async def test_started_period_cannot_become_upcoming(self) -> None:
+        await self.create_period('Freeze', -1, 5, ['production'])
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await endpoints.patch_release_period(
+                self.org,
+                'freeze',
+                [
+                    json_patch.PatchOperation(
+                        op='replace', path='/start_date', value=_days(1)
+                    )
+                ],
+                self.graph,
+                self.auth,  # type: ignore[arg-type]
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
 
     async def test_upcoming_period_does_not_block(self) -> None:
         await self.create_period('Later', 3, 4, ['production'])
@@ -223,10 +247,10 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.status_code, 400)
 
     async def test_approval_expires_at_end_of_period(self) -> None:
-        await self.create_period('Freeze', 0, 2, ['production'])
+        period = await self.create_period('Freeze', 0, 2, ['production'])
         approval = await self.approve('abcdef0')
         expected = datetime.datetime.combine(
-            _today() + datetime.timedelta(days=3),
+            period.end_date + datetime.timedelta(days=1),
             datetime.time(),
             tzinfo=zoneinfo.ZoneInfo(ZONE),
         )

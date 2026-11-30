@@ -17,6 +17,7 @@ import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import {
   SegmentedControl,
@@ -59,8 +60,10 @@ export function ApprovalsTab({
   approved,
   canWrite,
   counts,
+  error,
   includeUpcoming,
   invalidate,
+  loading,
   onIncludeUpcoming,
   orgSlug,
   pending,
@@ -71,8 +74,10 @@ export function ApprovalsTab({
   approved: ReleaseApproval[]
   canWrite: boolean
   counts: (period: ReleasePeriod) => { approved: number; pending: number }
+  error: Error | null
   includeUpcoming: boolean
   invalidate: () => void
+  loading: boolean
   onIncludeUpcoming: (value: boolean) => void
   orgSlug: string
   pending: PendingReleaseApproval[]
@@ -92,7 +97,15 @@ export function ApprovalsTab({
     (r) => (!projectId || r.project.id === projectId) && matches(r, filters),
   )
 
-  if (!active.length && !includeUpcoming && !pending.length) {
+  const upcoming = periods.some((p) => p.state === 'upcoming')
+
+  if (error) {
+    return <ErrorBanner error={error} title="Failed to load approvals" />
+  }
+  if (loading) {
+    return <p className="text-tertiary py-8 text-center">Loading...</p>
+  }
+  if (!active.length && !upcoming && !includeUpcoming && !pending.length) {
     return (
       <Alert title="No active release periods" variant="info">
         Deploys are not held. Create a period on the{' '}
@@ -375,6 +388,8 @@ function PendingTable({
       invalidate()
     },
   })
+  // Only the visible rows: a filter can hide a selected one.
+  const selectedRows = rows.filter((r) => selected.has(rowKey(r)))
   const toggle = (key: string, on: boolean) =>
     setSelected((s) => {
       const next = new Set(s)
@@ -390,14 +405,9 @@ function PendingTable({
   }
   return (
     <div className="space-y-2">
-      {canWrite && selected.size > 0 && (
-        <Button
-          onClick={() =>
-            setApproving(rows.filter((r) => selected.has(rowKey(r))))
-          }
-          size="sm"
-        >
-          Approve selected ({selected.size})
+      {canWrite && selectedRows.length > 0 && (
+        <Button onClick={() => setApproving(selectedRows)} size="sm">
+          Approve selected ({selectedRows.length})
         </Button>
       )}
       <div className="border-secondary overflow-x-auto rounded-lg border">

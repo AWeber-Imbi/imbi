@@ -644,6 +644,7 @@ async def _persist_organization(
     db: graph.Pool,
     *,
     keep_team_id: bool,
+    keep_timezone: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -657,6 +658,9 @@ async def _persist_organization(
         keep_team_id: Keep the stored ``slack_team_id``. Set for a
             caller who cannot change it, so a write from an older read
             cannot restore a value that an install admin changed.
+        keep_timezone: Keep the stored ``timezone``. Set when the patch
+            does not change it, so a write from an older read cannot
+            restore a time zone that another request changed.
 
     Returns:
         Organization dict with relationship counts.
@@ -686,7 +690,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.timezone = {timezone},'
+            ' n.timezone = CASE WHEN {keep_timezone}'
+            ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at},'
@@ -701,7 +706,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.timezone = {timezone},'
+            ' n.timezone = CASE WHEN {keep_timezone}'
+            ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at}'
@@ -717,6 +723,7 @@ async def _persist_organization(
         'tag_formats': props.get('tag_formats', []),
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
+        'keep_timezone': keep_timezone,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -779,12 +786,15 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
-    if keep_team_id:
-        # The stored value, which can differ from the caller's read.
+    if keep_team_id or keep_timezone:
+        # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])
         if isinstance(stored, dict):
             node = typing.cast('dict[str, typing.Any]', stored)
-            org_dict['slack_team_id'] = node.get('slack_team_id')
+            if keep_team_id:
+                org_dict['slack_team_id'] = node.get('slack_team_id')
+            if keep_timezone:
+                org_dict['timezone'] = node.get('timezone') or 'UTC'
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -830,7 +840,8 @@ async def patch_organization(
     Raises:
         400: Invalid patch, read-only path, or validation error.
         403: The caller is not an install admin and the patch changes
-            ``slack_team_id``.
+            ``slack_team_id``, or the caller lacks
+            ``release_period:write`` and the patch changes ``timezone``.
         404: Organization not found.
         409: Slug rename conflicts with existing organization.
         422: Patch test operation failed.
@@ -858,10 +869,26 @@ async def patch_organization(
         ) from e
 
     _check_slack_team_id(auth, existing.slack_team_id, org.slack_team_id)
+    keep_timezone = org.timezone == existing.timezone
+    if not keep_timezone and not (
+        auth.is_admin
+        or permissions.holds('release_period:write', auth.permissions)
+    ):
+        # The time zone moves the dates of every release period.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the time zone requires release_period:write',
+        )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
     return await _persist_organization(
-        slug, existing.id, org, request, db, keep_team_id=not auth.is_admin
+        slug,
+        existing.id,
+        org,
+        request,
+        db,
+        keep_team_id=not auth.is_admin,
+        keep_timezone=keep_timezone,
     )
 
 

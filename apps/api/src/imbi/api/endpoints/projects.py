@@ -874,6 +874,8 @@ def _shadow_state_read(
 async def _fetch_current_releases(
     db: graph.Graph,
     project_ids: list[str],
+    *,
+    strict: bool = False,
 ) -> CurrentReleaseState:
     """Return the current release and latest attempt per environment.
 
@@ -892,7 +894,8 @@ async def _fetch_current_releases(
     version)`` -- where ``version`` is ``tag if tag else committish``,
     matching the audit writer.
 
-    Errors are swallowed -- release data is best-effort.
+    Errors are swallowed -- release data is best-effort -- unless
+    ``strict`` is set: then a failed read of the deployment state raises.
     """
     if not project_ids:
         return CurrentReleaseState({}, {})
@@ -900,7 +903,9 @@ async def _fetch_current_releases(
         states = await deployment_nodes.current_and_latest_by_project(
             db, project_ids
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
+        if strict:
+            raise
         LOGGER.warning(
             'Failed to fetch deployment nodes for projects', exc_info=True
         )
@@ -2539,7 +2544,16 @@ async def promotion_drift(
         if _delivery_of(data).deployable:
             projects.append(data)
     ids = [str(p['id']) for p in projects]
-    releases = await _fetch_current_releases(db, ids)
+    try:
+        # Strict: an empty queue must mean no pending change, not a
+        # failed read.
+        releases = await _fetch_current_releases(db, ids, strict=True)
+    except Exception as err:
+        LOGGER.warning('Failed to read the deployment state', exc_info=True)
+        raise fastapi.HTTPException(
+            status_code=503,
+            detail='The deployment state cannot be read; try again',
+        ) from err
     for data in projects:
         data['current_releases'] = releases.current.get(str(data['id']), {})
     drift = await _evaluate_environment_drift(projects)
@@ -2565,7 +2579,7 @@ async def range_commit_counts(
     )
     bounds = [
         (pid, lo, hi, base, head)
-        for pid, base, head in ranges
+        for pid, base, head in dict.fromkeys(ranges)
         if (lo := times.get((pid, base))) is not None
         and (hi := times.get((pid, head))) is not None
         and lo < hi
@@ -2583,8 +2597,9 @@ async def range_commit_counts(
             ' WHERE project_id IN (SELECT project_id FROM project_ids)) AS d'
             ' ON d.project_id = c.project_id AND d.sha = c.sha'
             ' WHERE c.project_id IN (SELECT project_id FROM project_ids)'
-            ' AND COALESCE(c.committed_at, c.authored_at) > w.lo'
+            ' AND COALESCE(c.committed_at, c.authored_at) >= w.lo'
             ' AND COALESCE(c.committed_at, c.authored_at) <= w.hi'
+            ' AND c.short_sha != w.base'
             ' GROUP BY w.project_id, w.base, w.head',
             project_ids=[
                 (pid, clickhouse.ch_time(lo), clickhouse.ch_time(hi), b, h)

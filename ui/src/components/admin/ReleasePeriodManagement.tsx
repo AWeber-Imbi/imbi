@@ -2,7 +2,11 @@ import { useState } from 'react'
 
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 
 import {
   listPendingApprovals,
@@ -10,7 +14,6 @@ import {
   listReleasePeriods,
   type ReleasePeriod,
 } from '@/api/releasePeriods'
-import { ErrorBanner } from '@/components/ui/error-banner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -46,6 +49,7 @@ export function ReleasePeriodManagement() {
   })
   const pending = useQuery({
     enabled: !!orgSlug,
+    placeholderData: keepPreviousData,
     queryFn: ({ signal }) =>
       listPendingApprovals(orgSlug, includeUpcoming, signal),
     queryKey: [...key, 'pending', includeUpcoming],
@@ -67,11 +71,6 @@ export function ReleasePeriodManagement() {
       r.periods.some((p) => p.slug === period.slug),
     ).length,
   })
-
-  const error = periods.error ?? pending.error ?? approved.error
-  if (error) {
-    return <ErrorBanner error={error} title="Failed to load release periods" />
-  }
 
   return (
     <div className="space-y-6">
@@ -100,8 +99,10 @@ export function ReleasePeriodManagement() {
             approved={approved.data ?? []}
             canWrite={canApprove}
             counts={counts}
+            error={periods.error ?? pending.error ?? approved.error}
             includeUpcoming={includeUpcoming}
             invalidate={invalidate}
+            loading={periods.isLoading || pending.isLoading}
             onIncludeUpcoming={setIncludeUpcoming}
             orgSlug={orgSlug}
             pending={pending.data ?? []}
@@ -115,6 +116,7 @@ export function ReleasePeriodManagement() {
             canWrite={canWritePeriods}
             counts={counts}
             environments={environments.data ?? []}
+            error={periods.error ?? environments.error}
             invalidate={invalidate}
             loading={periods.isLoading}
             orgSlug={orgSlug}

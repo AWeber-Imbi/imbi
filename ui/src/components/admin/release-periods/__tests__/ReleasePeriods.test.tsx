@@ -118,8 +118,10 @@ describe('ApprovalsTab', () => {
         approved={[]}
         canWrite
         counts={() => ({ approved: 0, pending: 0 })}
+        error={null}
         includeUpcoming={false}
         invalidate={vi.fn()}
+        loading={false}
         onIncludeUpcoming={vi.fn()}
         orgSlug="acme"
         pending={[row('api', 'aaaaaaa'), row('web', 'bbbbbbb')]}

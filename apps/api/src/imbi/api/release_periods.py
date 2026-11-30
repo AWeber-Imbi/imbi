@@ -31,21 +31,21 @@ PeriodState = typing.Literal['active', 'upcoming', 'past']
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class OrgPeriods:
-    """The release periods of one organization and its time zone."""
+    """The release periods of one organization and its time zone.
+
+    ``today`` is read once at load, so every reader of one request
+    agrees on the date, also across midnight.
+    """
 
     org_id: str
     zone: zoneinfo.ZoneInfo
     periods: list[models.ReleasePeriod]
-
-    @property
-    def today(self) -> datetime.date:
-        return datetime.datetime.now(self.zone).date()
+    today: datetime.date
 
     def state(self, period: models.ReleasePeriod) -> PeriodState:
-        today = self.today
-        if period.end_date < today:
+        if period.end_date < self.today:
             return 'past'
-        if period.start_date > today:
+        if period.start_date > self.today:
             return 'upcoming'
         return 'active'
 
@@ -90,10 +90,12 @@ async def load(db: graph.Graph, org_slug: str) -> OrgPeriods:
         if p
     ]
     periods.sort(key=lambda p: (p.start_date, p.name))
+    zone = zoneinfo.ZoneInfo(org.get('timezone') or 'UTC')
     return OrgPeriods(
         org_id=str(org['id']),
-        zone=zoneinfo.ZoneInfo(org.get('timezone') or 'UTC'),
+        zone=zone,
         periods=periods,
+        today=datetime.datetime.now(zone).date(),
     )
 
 
@@ -145,13 +147,7 @@ async def resolve_sha(project_id: str, ref: str) -> str | None:
 async def _candidates(project_id: str, ref: str) -> set[str]:
     """Every synced commit that ``ref`` can name (see resolve_sha)."""
     ref = ref.strip()
-    tag_query = _shas(
-        'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
-        ' WHERE project_id = {project_id:String} AND name = {ref:String}'
-        ' LIMIT 2',
-        project_id,
-        ref,
-    )
+    tag_query = _tagged(project_id, ref)
     if _FULL_SHA.fullmatch(ref):
         found, tagged = {ref.lower()}, await tag_query
     elif _SHA_PREFIX.fullmatch(ref):
@@ -168,6 +164,17 @@ async def _candidates(project_id: str, ref: str) -> set[str]:
     else:
         found, tagged = set[str](), await tag_query
     return found | tagged
+
+
+def _tagged(project_id: str, name: str) -> collections.abc.Awaitable[set[str]]:
+    """The synced commits that the tag ``name`` points to (at most 2)."""
+    return _shas(
+        'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
+        ' WHERE project_id = {project_id:String} AND name = {ref:String}'
+        ' LIMIT 2',
+        project_id,
+        name.strip(),
+    )
 
 
 async def _shas(query: str, project_id: str, ref: str) -> set[str]:
@@ -224,7 +231,7 @@ async def assert_not_in_release_period(
     if new_tag:
         # A tag with no synced match is not cut yet; one that names a
         # commit must name this one, and an ambiguous one refuses.
-        tagged = await _candidates(project_id, new_tag)
+        tagged = await _tagged(project_id, new_tag)
         shas |= tagged
         if len(tagged) > 1:
             shas.add(None)

@@ -14,6 +14,7 @@ import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EnvironmentBadge } from '@/components/ui/environment-badge'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildDiffPatch } from '@/lib/json-patch'
 import {
@@ -31,6 +32,7 @@ export function PeriodsTab({
   canWrite,
   counts,
   environments,
+  error,
   invalidate,
   loading,
   orgSlug,
@@ -40,6 +42,7 @@ export function PeriodsTab({
   canWrite: boolean
   counts: (period: ReleasePeriod) => { approved: number; pending: number }
   environments: Environment[]
+  error: Error | null
   invalidate: () => void
   loading: boolean
   orgSlug: string
@@ -81,6 +84,9 @@ export function PeriodsTab({
     onSuccess: invalidate,
   })
 
+  if (error) {
+    return <ErrorBanner error={error} title="Failed to load release periods" />
+  }
   return (
     <div className="space-y-4">
       {canWrite && (

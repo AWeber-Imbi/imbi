@@ -2482,6 +2482,10 @@ class ReleasePeriod(Node):
     def _end_not_before_start(self) -> typing.Self:
         if self.end_date < self.start_date:
             raise ValueError('end_date must not be before start_date')
+        # Approvals expire at the start of the day after end_date, which
+        # must stay a valid date after conversion to UTC.
+        if self.end_date >= datetime.date.max - datetime.timedelta(days=1):
+            raise ValueError('end_date is too far in the future')
         return self
 
 

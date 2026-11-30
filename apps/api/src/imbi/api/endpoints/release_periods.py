@@ -240,11 +240,12 @@ async def _pending(
     if not blocked:
         return []
     # ``Release.committish`` is the 7-character form, so the queue
-    # matches on it; the gate itself compares full shas.
-    approved = {
-        (a.project_id, a.environment, a.committish[:7])
-        for a in await periods_core.approvals(db, org.org_id)
-    }
+    # matches on it; the gate itself compares full shas. The latest
+    # expiry per change, so a row stays when it outlasts the approval.
+    approved: dict[tuple[str, str, str], datetime.datetime] = {}
+    for a in await periods_core.approvals(db, org.org_id):
+        key = (a.project_id, a.environment, a.committish[:7])
+        approved[key] = max(a.expires_at, approved.get(key, a.expires_at))
     rows: list[PendingReleaseApproval] = []
     for data in await projects.promotion_drift(db, org_slug):
         releases = typing.cast(
@@ -262,7 +263,10 @@ async def _pending(
                 # Nothing to approve: the preceding environment has no
                 # known release.
                 continue
-            if (str(data['id']), target.slug, head.committish) in approved:
+            until = approved.get(
+                (str(data['id']), target.slug, head.committish)
+            )
+            if until and until >= org.expires_at(blocked[target.slug]):
                 continue
             rows.append(
                 PendingReleaseApproval.model_validate(
@@ -376,8 +380,13 @@ async def _approve(
                 'synced commit of the project'
             ),
         )
+    expires_at = org.expires_at(covering)
     if found := periods_core.covers(
-        (a for a in existing if a.project_id == item.project_id),
+        (
+            a
+            for a in existing
+            if a.project_id == item.project_id and a.expires_at >= expires_at
+        ),
         item.environment,
         sha,
     ):
@@ -391,7 +400,7 @@ async def _approve(
         reason=reason,
         period_ids=[p.id for p in covering],
         approved_by=approved_by,
-        expires_at=org.expires_at(covering),
+        expires_at=expires_at,
     )
     query: typing.LiteralString = """
     CREATE (a:ReleaseApproval {{
@@ -514,7 +523,10 @@ async def patch_release_period(
     )
     patched = json_patch.apply_patch(current, operations)
     try:
-        updated = existing.model_validate({**existing.model_dump(), **patched})
+        # A key the patch removed stays removed, not restored.
+        updated = existing.model_validate(
+            {**existing.model_dump(exclude=set(current)), **patched}
+        )
     except pydantic.ValidationError as err:
         raise fastapi.HTTPException(
             status_code=400, detail=f'Validation error: {err.errors()}'
@@ -531,6 +543,14 @@ async def patch_release_period(
                 'The period has ended: only the name and description '
                 'can change'
             ),
+        )
+    if org.state(existing) == 'active' and org.state(updated) == 'upcoming':
+        # An upcoming period can be deleted; a started one keeps its
+        # record.
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail='The period has started: its start date cannot move '
+            'into the future',
         )
     if 'environments' in changed:
         await require_org_environments(db, org_slug, updated.environments)
