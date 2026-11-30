@@ -320,12 +320,13 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
         # The release-period gate has its own graph tests; here it
         # must not consume the scripted ``execute`` results.
-        gate = mock.patch(
-            'imbi.api.release_periods.assert_not_in_release_period',
-            new=mock.AsyncMock(),
-        )
-        gate.start()
-        self.addCleanup(gate.stop)
+        for target in ('assert_not_in_release_period', 'resolve_sha'):
+            gate = mock.patch(
+                f'imbi.api.release_periods.{target}',
+                new=mock.AsyncMock(return_value=None),
+            )
+            gate.start()
+            self.addCleanup(gate.stop)
         self.test_user = models.User(
             email='admin@example.com',
             display_name='Admin User',
@@ -3274,11 +3275,17 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
 
     def test_enqueues_a_watch_job_carrying_the_promoter(self) -> None:
         self._enable_dispatch()
-        self._promote()
+        with mock.patch(
+            'imbi.api.release_periods.resolve_sha',
+            new=mock.AsyncMock(return_value='e6a13a0' + 'a' * 33),
+        ):
+            self._promote()
         self.enqueue.assert_awaited_once()
         job = self.enqueue.await_args.args[1]
         self.assertEqual('0.1.5', job.tag)
         self.assertEqual('e6a13a0', job.committish)
+        # The full sha the dispatch gate re-checks (#1119).
+        self.assertEqual('e6a13a0' + 'a' * 33, job.approved_sha)
         self.assertEqual('staging', job.to_environment)
         self.assertEqual('testing', job.from_environment)
         self.assertEqual('4242', job.run_id)
@@ -4608,7 +4615,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         audit.assert_awaited_once()
         self.assertEqual('27f2f81', audit.await_args.kwargs['committish'])
 
-    async def _promote_to_production(self) -> None:
+    async def _promote_to_production(self, approved_sha: str = '') -> None:
         """Finish a promote of 3c1ea7b whose build tagged 27f2f81."""
         self.trigger = mock.AsyncMock(
             return_value=DeploymentRun(run_id='run-1', status='queued')
@@ -4622,14 +4629,21 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             release_id='rel1',
             tag='2.45.3',
             committish='3c1ea7b',
+            approved_sha=approved_sha,
             to_environment='production',
+        )
+
+    def _approve(self) -> None:
+        self._start_period()
+        self.approved.append(
+            mock.Mock(environment='production', committish=_APPROVED_SHA)
         )
 
     async def test_a_period_started_after_the_request_refuses(self) -> None:
         """#1119: the gate runs again at dispatch, not only at request."""
         self._start_period()
         with self.assertRaises(fastapi.HTTPException) as refused:
-            await self._promote_to_production()
+            await self._promote_to_production(_APPROVED_SHA)
         self.assertEqual(409, refused.exception.status_code)
         self.trigger.assert_not_awaited()
 
@@ -4637,13 +4651,19 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """The build tags a bump commit; the approval names the request."""
-        self._start_period()
-        self.approved.append(
-            mock.Mock(environment='production', committish=_APPROVED_SHA)
-        )
+        self._approve()
+        await self._promote_to_production(_APPROVED_SHA)
+        self.trigger.assert_awaited_once()
+        # The approved full sha is gated, not the bump commit 27f2f81.
+        self.resolve_sha.assert_awaited_once_with('p1', _APPROVED_SHA)
+
+    async def test_a_job_without_approved_sha_gates_the_short_sha(
+        self,
+    ) -> None:
+        """A job queued before ``approved_sha`` existed still ships."""
+        self._approve()
         await self._promote_to_production()
         self.trigger.assert_awaited_once()
-        # The approved commit is gated, not the bump commit 27f2f81.
         self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import typing
 import unittest
 from unittest import mock
@@ -547,3 +548,21 @@ class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
         db.execute.return_value = [{'status': 'wat', 'tag': '1.0.0'}]
         status = await service.read_status(db, 'p1')
         self.assertEqual('idle', status.status)
+
+
+class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_job_queued_before_approved_sha_still_runs(self) -> None:
+        """A job already in the stream at deploy time has no approved_sha.
+
+        It parses with an empty value, and ``complete_promote_build``
+        then gates the short ``committish`` instead.
+        """
+        payload = _job().model_dump()
+        del payload['approved_sha']
+        job = service.WatchJob.model_validate_json(json.dumps(payload))
+        self.assertEqual('', job.approved_sha)
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(mock.AsyncMock(), job, sleep=harness.sleep)
+        kwargs = harness.complete.await_args.kwargs
+        self.assertEqual('', kwargs['approved_sha'])
+        self.assertEqual('abc1234', kwargs['committish'])

@@ -4242,6 +4242,7 @@ async def _dispatch_release_build(
     valkey_client: typing.Any,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     title: str,
     notes_markdown: str,
     to_environment: str = '',
@@ -4421,6 +4422,7 @@ async def _dispatch_release_build(
         run_url=artifact.run_url or '',
         requested_by=auth.principal_name,
         deploy=deploy,
+        approved_sha=approved_sha,
     )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
@@ -4498,6 +4500,11 @@ async def _promote_via_dispatch(
         valkey_client=valkey_client,
         tag=body.tag,
         committish=versioning.short_committish(body.from_committish),
+        # The dispatch gate re-checks this commit once the build is done.
+        approved_sha=(
+            await release_periods.resolve_sha(project_id, body.from_committish)
+            or ''
+        ),
         title=body.release_name or body.tag,
         notes_markdown=body.release_notes_markdown,
         to_environment=body.to_environment,
@@ -5681,6 +5688,7 @@ async def complete_promote_build(
     release_id: str,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     to_environment: str,
     from_environment: str = '',
     requested_by: str = '',
@@ -5723,8 +5731,9 @@ async def complete_promote_build(
     handler = _handler(resolved)
     creds = _resolve_credentials(ctx, credentials)
     # The commit the request-time gate approved; ``committish`` becomes
-    # the tagged commit below.
-    requested = committish
+    # the tagged commit below.  A job queued before ``approved_sha``
+    # existed carries only the short sha.
+    approved = approved_sha or committish
 
     tagged = await _best_effort(
         handler.resolve_committish(ctx, creds, committish=tag),
@@ -5836,7 +5845,7 @@ async def complete_promote_build(
     # bump commit, which no approval can name before the build.
     # ponytail: does not check that the bump commit adds only the bump.
     await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, to_environment, [requested]
+        db, org_slug, project_id, to_environment, [approved]
     )
 
     # Look up before the dispatch: a failed lookup must stop the promote
