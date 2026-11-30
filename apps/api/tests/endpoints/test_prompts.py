@@ -1017,6 +1017,28 @@ class EvaluationAndDeleteTestCase(PromptTestBase):
         )
 
 
+class ByNameOrgPromptTestCase(PromptTestBase):
+    """A route with no organization finds a prompt by name; when that
+    is an organization's prompt that the slug does not name (an older
+    agent prompt), only its members see it."""
+
+    def test_non_member_gets_404(self) -> None:
+        self.as_principal('prompt:read')
+        row = prompt_row(namespace='agents', slug='triage', org_id='org-9')
+        for orgs, status in ((['org-1'], 404), (['org-9'], 200)):
+            with (
+                self.subTest(orgs=orgs),
+                mock.patch.object(
+                    prompts,
+                    'caller_org_ids',
+                    mock.AsyncMock(return_value=orgs),
+                ),
+            ):
+                self.route((GET_PROMPT, row))
+                response = self.client.get(BASE + '/agents/triage')
+                self.assertEqual(response.status_code, status, response.text)
+
+
 class DefaultPromptTestCase(PromptTestBase):
     """Every organization uses a default prompt, so only an installation
     admin changes it: a role in one organization is not enough."""

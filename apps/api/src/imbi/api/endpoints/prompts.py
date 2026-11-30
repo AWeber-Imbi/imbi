@@ -35,6 +35,7 @@ from imbi.api import model_calls, secret_broker, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import projects
 from imbi.api.endpoints._helpers import (
+    caller_org_ids,
     caller_org_slugs,
     conflict_on_unique_violation,
 )
@@ -1014,13 +1015,26 @@ async def _fetch_prompt(
     """
     await _require_access(db, auth, namespace, slug)
     try:
-        if org_id is None:
-            return await prompt_resolve.fetch_by_name(db, namespace, slug)
-        return await prompt_resolve.fetch_prompt(
-            db, namespace, slug, org_id=org_id
-        )
+        if org_id is not None:
+            return await prompt_resolve.fetch_prompt(
+                db, namespace, slug, org_id=org_id
+            )
+        found = await prompt_resolve.fetch_by_name(db, namespace, slug)
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
+    # By name, the prompt can be an organization's prompt that the slug
+    # does not name (an older agent prompt, an override): only its
+    # members and installation admins may use it (issue #414).
+    owner = found[0].org_id
+    if (
+        owner is not None
+        and not auth.is_admin
+        and owner not in await caller_org_ids(db, auth)
+    ):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Prompt {namespace}/{slug} not found'
+        )
+    return found
 
 
 async def _fetch_version(
