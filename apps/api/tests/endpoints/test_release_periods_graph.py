@@ -16,6 +16,17 @@ from imbi.common import graph
 from imbi.common import patch as json_patch
 
 ZONE = 'America/New_York'
+FULL = 'abcdef0123456789abcdef0123456789abcdef01'
+OTHER = '1234567890123456789012345678901234567890'
+_TAGS = {'v2.36.0': FULL, 'v9.9.9': OTHER}
+
+
+async def _resolve(_project_id: str, ref: str) -> str | None:
+    """A stand-in for the ClickHouse lookup of synced commits and tags."""
+    for sha in (FULL, OTHER):
+        if len(ref) >= 7 and sha.startswith(ref.lower()):
+            return sha
+    return _TAGS.get(ref)
 
 
 def _today() -> datetime.date:
@@ -37,6 +48,9 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self.graph = graph.Graph()
         await self.graph.open()
         self.addAsyncCleanup(self._cleanup)
+        resolver = mock.patch.object(core, 'resolve_sha', new=_resolve)
+        resolver.start()
+        self.addCleanup(resolver.stop)
         await self.graph.execute(
             """
             CREATE (o:Organization {{id: {org}, slug: {org}, name: {org},
@@ -96,9 +110,9 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.auth,  # type: ignore[arg-type]
         )
 
-    async def gate(self, env: str, sha: str) -> None:
+    async def gate(self, env: str, *refs: str) -> None:
         await core.assert_not_in_release_period(
-            self.graph, self.org, self.project, env, sha
+            self.graph, self.org, self.project, env, refs
         )
 
     async def approve(self, sha: str) -> endpoints.ReleaseApprovalResponse:
@@ -131,7 +145,7 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         await self.create_period('Freeze', 0, 2, ['production'])
-        sha = 'abcdef0123456789abcdef0123456789abcdef01'
+        sha = FULL
         with self.assertRaises(fastapi.HTTPException) as ctx:
             await self.gate('production', sha)
         self.assertEqual(ctx.exception.status_code, 409)
@@ -142,9 +156,16 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
         await self.gate('staging', sha)  # not in the period
 
         first = await self.approve(sha)
-        self.assertEqual(first.committish, 'abcdef0')
+        self.assertEqual(first.committish, FULL)
         await self.gate('production', sha)
-        await self.gate('production', 'abcdef0')
+        await self.gate('production', 'abcdef0', 'v2.36.0')
+
+        # A tag that names another commit ships that commit.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.gate('production', 'abcdef0', 'v9.9.9')
+        # A ref that names no synced commit cannot match an approval.
+        with self.assertRaises(fastapi.HTTPException):
+            await self.gate('production', 'abcdef0', 'v0.0.0-unsynced')
 
         again = await self.approve('abcdef0')
         self.assertEqual(again.id, first.id)  # idempotent
@@ -320,4 +341,34 @@ class ReleasePeriodGraphTestCase(unittest.IsolatedAsyncioTestCase):
             self.auth,  # type: ignore[arg-type]
         )
         self.assertEqual([s.environment for s in found], ['production'])
-        self.assertEqual(found[0].approvals[0].committish, 'abcdef0')
+        self.assertEqual(found[0].approvals[0].committish, FULL)
+
+    async def test_other_org_approval_does_not_open_the_gate(self) -> None:
+        """A period and approval in this org leave another org alone,
+        and an approval stored under another org id opens nothing here."""
+        await self.create_period('Freeze', 0, 2, ['production'])
+        other = f'{self.org}-other'
+        await self.graph.execute(
+            """
+            CREATE (:ReleaseApproval {{
+                id: {id}, org_id: {other}, project_id: {project},
+                environment: 'production', committish: {sha},
+                reason: 'x', period_ids: [], approved_by: 'x',
+                created_at: '2026-01-01T00:00:00+00:00',
+                expires_at: '2999-01-01T00:00:00+00:00'
+            }})
+            """,
+            {
+                'id': other,
+                'other': other,
+                'project': self.project,
+                'sha': FULL,
+            },
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (a:ReleaseApproval {{org_id: {other}}}) DETACH DELETE a',
+            {'other': other},
+        )
+        with self.assertRaises(fastapi.HTTPException):
+            await self.gate('production', FULL)

@@ -1357,7 +1357,8 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         )
         gate.assert_awaited_once()
         self.assertEqual(
-            gate.await_args.args[2:], ('proj1', 'production', '1a9c610')
+            gate.await_args.args[2:],
+            ('proj1', 'production', ['1a9c610', '1a9c610abcdef']),
         )
         self.assertFalse(cut['tag'])
 

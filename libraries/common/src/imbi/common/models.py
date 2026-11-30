@@ -2489,14 +2489,14 @@ class ReleaseApproval(GraphModel):
     """An admin permit for one change into one blocked environment.
 
     The approval binds to the exact change: the project, the environment
-    slug, and the 7-character short sha that ``Release.committish``
-    holds. A new commit needs a new approval. Revoking keeps the record.
+    slug, and the full commit sha. A new commit needs a new approval.
+    Revoking keeps the record.
     """
 
     org_id: str
     project_id: str
     environment: str
-    committish: str = pydantic.Field(pattern=r'^[0-9a-f]{7}$')
+    committish: str = pydantic.Field(pattern=r'^[0-9a-f]{40}$')
     tag: str | None = None
     reason: str = pydantic.Field(min_length=1)
     period_ids: list[str] = []

@@ -2,23 +2,28 @@
 
 A release period blocks deploys and promotes into its environments on
 its dates (inclusive, in the time zone of the organization). An admin
-approval for the exact change -- project, environment, short sha --
+approval for the exact change -- project, environment, full commit sha --
 lets that one change through. The deploy gate and the preflight status
-endpoint both call :func:`status`, so the UI cannot disagree with the
-refusal.
+endpoint read the same periods and approvals (:func:`load`,
+:func:`approvals`), so the UI cannot disagree with the refusal.
 """
 
+import collections.abc
 import dataclasses
 import datetime
+import re
 import typing
 import zoneinfo
 
 import fastapi
 
-from imbi.common import graph, models
+from imbi.common import clickhouse, graph, models
 
 #: The ``detail.error`` of the 409 that the gate raises.
 BLOCKED_ERROR = 'release_period_blocked'
+
+_FULL_SHA = re.compile(r'[0-9a-fA-F]{40}')
+_SHA_PREFIX = re.compile(r'[0-9a-fA-F]{7,39}')
 
 PeriodState = typing.Literal['active', 'upcoming', 'past']
 
@@ -59,11 +64,6 @@ class OrgPeriods:
         return datetime.datetime.combine(
             last, datetime.time(), tzinfo=self.zone
         ).astimezone(datetime.UTC)
-
-
-def short_sha(committish: str) -> str:
-    """The 7-character form that ``Release.committish`` holds."""
-    return committish[:7].lower()
 
 
 async def load(db: graph.Graph, org_slug: str) -> OrgPeriods:
@@ -129,44 +129,32 @@ async def approvals(
     return found
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class Status:
-    """Whether a change into an environment is held by a period."""
+async def resolve_sha(project_id: str, ref: str) -> str | None:
+    """The full sha that ``ref`` (a sha, a sha prefix, or a tag) names.
 
-    periods: list[models.ReleasePeriod]
-    approval: models.ReleaseApproval | None
-
-    @property
-    def refused(self) -> bool:
-        return bool(self.periods) and self.approval is None
-
-
-async def status(
-    db: graph.Graph,
-    org_slug: str,
-    project_id: str,
-    environment: str,
-    committish: str | None,
-) -> Status:
-    """The periods that block ``environment`` and the covering approval.
-
-    Errors propagate: the gate fails closed, so a failed read refuses
-    the deploy instead of letting it through.
+    ``None`` when the synced commits and tags cannot name exactly one
+    commit. A prefix that matches more than one commit is ``None`` too:
+    a crafted commit can share a short prefix with an approved one.
     """
-    org = await load(db, org_slug)
-    periods = org.active(environment)
-    if not periods or not committish:
-        return Status(periods, None)
-    sha = short_sha(committish)
-    match = next(
-        (
-            a
-            for a in await approvals(db, org.org_id, project_id=project_id)
-            if a.environment == environment and a.committish == sha
-        ),
-        None,
+    ref = ref.strip()
+    if _FULL_SHA.fullmatch(ref):
+        return ref.lower()
+    if _SHA_PREFIX.fullmatch(ref):
+        rows = await clickhouse.query(
+            'SELECT DISTINCT lower(sha) AS sha FROM commits FINAL'
+            ' WHERE project_id = {project_id:String}'
+            ' AND startsWith(lower(sha), {prefix:String}) LIMIT 2',
+            {'project_id': project_id, 'prefix': ref.lower()},
+        )
+        if len(rows) == 1:
+            return str(rows[0]['sha'])
+    rows = await clickhouse.query(
+        'SELECT DISTINCT lower(sha) AS sha FROM tags FINAL'
+        ' WHERE project_id = {project_id:String} AND name = {tag:String}'
+        ' LIMIT 2',
+        {'project_id': project_id, 'tag': ref},
     )
-    return Status(periods, match)
+    return str(rows[0]['sha']) if len(rows) == 1 else None
 
 
 async def assert_not_in_release_period(
@@ -174,14 +162,34 @@ async def assert_not_in_release_period(
     org_slug: str,
     project_id: str,
     environment: str,
-    committish: str,
+    refs: collections.abc.Sequence[str],
 ) -> None:
-    """Raise 409 ``release_period_blocked`` for an unapproved change."""
-    found = await status(db, org_slug, project_id, environment, committish)
-    if not found.refused:
+    """Raise 409 ``release_period_blocked`` for an unapproved change.
+
+    ``refs`` are every ref the action ships (the commit, and the tag it
+    dispatches). Into a blocked environment, all of them must resolve to
+    one commit that an active approval names. Errors and refs that do
+    not resolve refuse the action: the gate fails closed.
+    """
+    org = await load(db, org_slug)
+    periods = org.active(environment)
+    if not periods:
+        return
+    shas = {await resolve_sha(project_id, ref) for ref in refs if ref}
+    sha = shas.pop() if len(shas) == 1 else None
+    if sha is not None and any(
+        a.environment == environment and a.committish == sha
+        for a in await approvals(db, org.org_id, project_id=project_id)
+    ):
         return
     names = ', '.join(
-        f'{p.name}, ends {p.end_date.isoformat()}' for p in found.periods
+        f'{p.name}, ends {p.end_date.isoformat()}' for p in periods
+    )
+    reason = (
+        'This change needs admin approval.'
+        if sha is not None
+        else 'Imbi cannot confirm which commit this ships, so it cannot '
+        'match an approval.'
     )
     raise fastapi.HTTPException(
         status_code=409,
@@ -189,7 +197,7 @@ async def assert_not_in_release_period(
             'error': BLOCKED_ERROR,
             'message': (
                 f'Environment {environment!r} is in a sensitive release '
-                f'period ({names}). This change needs admin approval.'
+                f'period ({names}). {reason}'
             ),
             'periods': [
                 {
@@ -197,7 +205,7 @@ async def assert_not_in_release_period(
                     'name': p.name,
                     'ends': p.end_date.isoformat(),
                 }
-                for p in found.periods
+                for p in periods
             ],
             'approval_url': f'/admin/release-periods?project={project_id}',
         },

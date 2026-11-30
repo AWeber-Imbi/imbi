@@ -3525,8 +3525,13 @@ async def _handle_deploy(
         tag=body.ref_label,
         committish=body.committish[:7].lower(),
     )
+    # The dispatch ships ``ref_label`` when it is set, so it is gated too.
     await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, body.environment, body.committish
+        db,
+        org_slug,
+        project_id,
+        body.environment,
+        [body.committish, body.ref_label or ''],
     )
     resolved, ctx, credentials = await _resolve_and_context(
         db,
@@ -4562,8 +4567,13 @@ async def _handle_promote(
         committish=body.from_committish[:7].lower(),
     )
     # Before the tag cut: a refused promote creates no tag or release.
+    # ``tag`` is gated with the commit: an existing tag is what ships.
     await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, body.to_environment, body.from_committish
+        db,
+        org_slug,
+        project_id,
+        body.to_environment,
+        [body.from_committish, body.tag],
     )
 
     # A promote cuts a tag too, so the same duplicate-dispatch window is

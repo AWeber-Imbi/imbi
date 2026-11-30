@@ -173,7 +173,7 @@ class ReleasePeriodEnvironmentStatus(pydantic.BaseModel):
     """The periods that block one environment of a project, now.
 
     ``approvals`` are the project's active approvals into it; a change
-    passes the gate when its short sha matches one of them.
+    passes the gate when its commit matches one of them.
     """
 
     environment: str
@@ -275,7 +275,7 @@ async def _pending(
     if not blocked:
         return []
     approved = {
-        (a.project_id, a.environment, a.committish)
+        (a.project_id, a.environment, a.committish[:7])
         for a in await periods_core.approvals(db, org.org_id)
     }
     rows: list[PendingReleaseApproval] = []
@@ -393,7 +393,15 @@ async def _approve(
         raise fastapi.HTTPException(
             status_code=404, detail=f'Project {item.project_id!r} not found'
         )
-    sha = periods_core.short_sha(item.committish)
+    sha = await periods_core.resolve_sha(item.project_id, item.committish)
+    if sha is None:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=(
+                f'Commit {item.committish!r} does not name exactly one '
+                'synced commit of the project'
+            ),
+        )
     for existing in await periods_core.approvals(
         db, org.org_id, project_id=item.project_id
     ):
@@ -776,7 +784,7 @@ async def project_release_period_status(
     """The blocked environments of the org and this project's approvals.
 
     One entry per environment in an active period. A change into one of
-    them passes the deploy gate only when its short sha matches one of
+    them passes the deploy gate only when its commit matches one of
     the entry's ``approvals``.
     """
     org = await periods_core.load(db, org_slug)

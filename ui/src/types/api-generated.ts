@@ -4575,7 +4575,7 @@ export interface paths {
          * @description The blocked environments of the org and this project's approvals.
          *
          *     One entry per environment in an active period. A change into one of
-         *     them passes the deploy gate only when its short sha matches one of
+         *     them passes the deploy gate only when its commit matches one of
          *     the entry's ``approvals``.
          */
         get: operations["project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get"];
@@ -21523,7 +21523,7 @@ export interface components {
          * @description The periods that block one environment of a project, now.
          *
          *     ``approvals`` are the project's active approvals into it; a change
-         *     passes the gate when its short sha matches one of them.
+         *     passes the gate when its commit matches one of them.
          */
         ReleasePeriodEnvironmentStatus: {
             /** Environment */
