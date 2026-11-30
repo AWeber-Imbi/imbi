@@ -5020,42 +5020,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/documents/{document_id}/editing": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Document Editors
-         * @description List who is currently editing the document.
-         */
-        get: operations["get_document_editors_api_organizations__org_slug__documents__document_id__editing_get"];
-        /**
-         * Heartbeat Document Editing
-         * @description Start or refresh the caller's editing marker.
-         *
-         *     Idempotent; clients call this every few seconds while the editor
-         *     is open. The response includes every active editor (including the
-         *     caller) so the editing client needs no separate GET poll. All four
-         *     Valkey commands are batched in one pipeline (one round-trip).
-         */
-        put: operations["heartbeat_document_editing_api_organizations__org_slug__documents__document_id__editing_put"];
-        post?: never;
-        /**
-         * Clear Document Editing
-         * @description Remove the caller's editing marker (done editing).
-         *
-         *     Best-effort — the marker expires on its own within
-         *     ``PRESENCE_TTL_SECONDS`` regardless.
-         */
-        delete: operations["clear_document_editing_api_organizations__org_slug__documents__document_id__editing_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/documents/{document_id}/like": {
         parameters: {
             query?: never;
@@ -5099,75 +5063,6 @@ export interface paths {
          * @description List who liked the document, most recent first.
          */
         get: operations["list_document_likers_api_organizations__org_slug__documents__document_id__likes_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/documents/{document_id}/read-events": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record Read Events
-         * @description Accept a batch of read heartbeats.
-         *
-         *     Always 202, even when the write fails: the reader has already got
-         *     what they came for and an analytics error is not their problem.
-         *     Returns 404 only when the document does not resolve within the org,
-         *     which is an authorization answer rather than an ingest one.
-         */
-        post: operations["record_read_events_api_organizations__org_slug__documents__document_id__read_events_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/documents/{document_id}/analytics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Document Analytics
-         * @description Aggregate read analytics for one document.
-         */
-        get: operations["get_document_analytics_api_organizations__org_slug__documents__document_id__analytics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/documents/{document_id}/analytics/readers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Document Readers
-         * @description Per-reader detail: who read it, when, how often, how long.
-         *
-         *     Gated by ``document:analytics:read_identities`` and the org's
-         *     ``document_analytics_identities`` setting -- a named list of who
-         *     read what is a different kind of data from an aggregate count.
-         */
-        get: operations["list_document_readers_api_organizations__org_slug__documents__document_id__analytics_readers_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9895,6 +9790,111 @@ export interface paths {
          *     2.0 = maximally dissimilar.
          */
         get: operations["search_api_organizations__org_slug__search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/documents/{document_id}/editing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document Editors
+         * @description List who is currently editing the document.
+         */
+        get: operations["get_document_editors_api_organizations__org_slug__documents__document_id__editing_get"];
+        /**
+         * Heartbeat Document Editing
+         * @description Start or refresh the caller's editing marker.
+         *
+         *     Idempotent; clients call this every few seconds while the editor
+         *     is open. The response includes every active editor (including the
+         *     caller) so the editing client needs no separate GET poll. All four
+         *     Valkey commands are batched in one pipeline (one round-trip).
+         */
+        put: operations["heartbeat_document_editing_api_organizations__org_slug__documents__document_id__editing_put"];
+        post?: never;
+        /**
+         * Clear Document Editing
+         * @description Remove the caller's editing marker (done editing).
+         *
+         *     Best-effort — the marker expires on its own within
+         *     ``PRESENCE_TTL_SECONDS`` regardless.
+         */
+        delete: operations["clear_document_editing_api_organizations__org_slug__documents__document_id__editing_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/documents/{document_id}/read-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Read Events
+         * @description Accept a batch of read heartbeats.
+         *
+         *     Always 202, even when the write fails: the reader has already got
+         *     what they came for and an analytics error is not their problem.
+         *     Returns 404 only when the document does not resolve within the org,
+         *     which is an authorization answer rather than an ingest one.
+         */
+        post: operations["record_read_events_api_organizations__org_slug__documents__document_id__read_events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/documents/{document_id}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document Analytics
+         * @description Aggregate read analytics for one document.
+         */
+        get: operations["get_document_analytics_api_organizations__org_slug__documents__document_id__analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/documents/{document_id}/analytics/readers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Document Readers
+         * @description Per-reader detail: who read it, when, how often, how long.
+         *
+         *     Gated by ``document:analytics:read_identities`` and the org's
+         *     ``document_analytics_identities`` setting -- a named list of who
+         *     read what is a different kind of data from an aggregate count.
+         */
+        get: operations["list_document_readers_api_organizations__org_slug__documents__document_id__analytics_readers_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -34337,100 +34337,6 @@ export interface operations {
             };
         };
     };
-    get_document_editors_api_organizations__org_slug__documents__document_id__editing_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentEditorsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    heartbeat_document_editing_api_organizations__org_slug__documents__document_id__editing_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentEditorsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clear_document_editing_api_organizations__org_slug__documents__document_id__editing_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     like_document_api_organizations__org_slug__documents__document_id__like_put: {
         parameters: {
             query?: never;
@@ -34517,115 +34423,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LikerListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    record_read_events_api_organizations__org_slug__documents__document_id__read_events_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReadEventBatch"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_document_analytics_api_organizations__org_slug__documents__document_id__analytics_get: {
-        parameters: {
-            query?: {
-                surface?: string;
-                include_self?: boolean;
-                trend_days?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentAnalyticsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_document_readers_api_organizations__org_slug__documents__document_id__analytics_readers_get: {
-        parameters: {
-            query?: {
-                surface?: string;
-                include_self?: boolean;
-                limit?: number;
-                cursor?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReaderListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -42158,6 +41955,209 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResult"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_editors_api_organizations__org_slug__documents__document_id__editing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentEditorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    heartbeat_document_editing_api_organizations__org_slug__documents__document_id__editing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentEditorsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_document_editing_api_organizations__org_slug__documents__document_id__editing_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_read_events_api_organizations__org_slug__documents__document_id__read_events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadEventBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_document_analytics_api_organizations__org_slug__documents__document_id__analytics_get: {
+        parameters: {
+            query?: {
+                surface?: string;
+                include_self?: boolean;
+                trend_days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentAnalyticsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_document_readers_api_organizations__org_slug__documents__document_id__analytics_readers_get: {
+        parameters: {
+            query?: {
+                surface?: string;
+                include_self?: boolean;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderListResponse"];
                 };
             };
             /** @description Validation Error */

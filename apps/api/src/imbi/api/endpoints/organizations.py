@@ -237,15 +237,7 @@ org_router.include_router(
     prefix='/documents/{document_id}/versions',
 )
 org_router.include_router(
-    document_presence_router,
-    prefix='/documents/{document_id}/editing',
-)
-org_router.include_router(
     document_likes_router,
-    prefix='/documents/{document_id}',
-)
-org_router.include_router(
-    document_analytics_router,
     prefix='/documents/{document_id}',
 )
 org_router.include_router(
@@ -411,6 +403,18 @@ org_router.include_router(
     search_router,
 )
 organizations_router.include_router(org_router)
+# The document presence and read-event heartbeat routes stay out of
+# org_router until #1112 gives them a cached membership check.
+organizations_router.include_router(
+    document_presence_router,
+    prefix='/{org_slug}/documents/{document_id}/editing',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+)
+organizations_router.include_router(
+    document_analytics_router,
+    prefix='/{org_slug}/documents/{document_id}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+)
 # The harness routes take the organization-membership dependency of the
 # task routes, in the variant that also accepts an agent token (ADR
 # 0022), so no route under /tickets can skip it. They are not in
