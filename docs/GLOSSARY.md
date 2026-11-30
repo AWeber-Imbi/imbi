@@ -117,6 +117,10 @@ A decision model that gives a drift verdict for commits CI left without one. It 
 A proposed change on a code host, synced into Imbi. Imbi uses this name for every code host's equivalent.
 _Avoid_: merge request, change request
 
+**Pending Deploy**:
+A merged pull request whose change has not reached a terminal environment yet.
+_Avoid_: merged not deployed
+
 **SBOM**:
 The software bill of materials Imbi ingests for a release, in CycloneDX format, listing the components the release includes.
 
@@ -174,6 +178,10 @@ A plugin's offer to fix a finding, and running that fix. A finding with a remedi
 **Operations Log**:
 The human-readable record of operational changes to projects, such as deployments, restarts and migrations.
 
+**Operations Log Entry**:
+One record in the Operations Log.
+_Avoid_: event
+
 **Maintenance Operation**:
 An admin-run job that acts across every project at once, such as applying sync fixes or reindexing search.
 
@@ -194,6 +202,10 @@ _Avoid_: plugin type
 Turning on an integration's capability for a project type or for one project.
 _Avoid_: capability binding
 
+**Project Service**:
+The record that a project exists in an integration's remote system, such as its GitHub repository or PagerDuty service, with its identifier there.
+_Avoid_: service connection, integration link
+
 **Integration-wide Capability**:
 A capability, such as identity, that applies to a whole integration rather than through capability assignments.
 _Avoid_: organization-wide capability
@@ -203,6 +215,10 @@ A record of a kind that a plugin adds to Imbi, such as an AWS account.
 
 **Token Exchanger**:
 The part of a plugin that trades Imbi's signed identity token for a short-lived access token from a vendor such as Anthropic or OpenAI.
+
+**Workload Identity**:
+An organization-level signer that issues short-lived credentials for external vendors.
+_Avoid_: identity source
 
 **Identity Connection**:
 A person's link to their own account on an external platform, through one integration, so Imbi can act as them there.
@@ -258,6 +274,10 @@ A named role on a ticket, such as product owner, held by one person in the organ
 **Request**:
 A question or approval request that an agent puts to a person while working a ticket.
 _Avoid_: ask
+
+**Reply**:
+A person's message to the agent on a ticket.
+_Avoid_: turn, message
 
 **Outcome**:
 How a closed ticket ended, such as completed, failed, over budget or cancelled. Reopening the ticket clears it.
@@ -469,6 +489,10 @@ A service account's client ID and secret, which it trades for short-lived access
 **MFA**:
 A second sign-in step for password logins, using a code from an authenticator app or a backup code.
 _Avoid_: two-factor authentication, 2FA
+
+**Login Provider**:
+An integration used to sign in to Imbi.
+_Avoid_: auth provider, SSO provider
 
 ## Documents
 
