@@ -356,6 +356,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         ):
             self.assertIn(needle, call.args[0])
             self.assertIn("p.slug STARTS WITH (o.slug + '.')", call.args[0])
+            # Only unlinked prompts match by prefix.
+            self.assertIn('p.org_id IS NULL', call.args[0])
             self.assertEqual(
                 call.args[1],
                 {'org_id': 'org-1', 'namespaces': ['agents', 'workflows']},

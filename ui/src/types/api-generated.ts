@@ -3090,7 +3090,8 @@ export interface paths {
          *         403: No ``prompt:create`` in the organization.
          *         404: No such default prompt or version.
          *         409: The organization has a prompt with that name.
-         *         422: An agent or workflow prompt, which has no default.
+         *         422: An agent or workflow prompt, which has no default, or the
+         *             model is not in the organization's catalog: give ``model``.
          */
         post: operations["create_override_api_organizations__org_slug__prompts__namespace___slug__override_post"];
         delete?: never;
@@ -3157,8 +3158,9 @@ export interface paths {
          *     Raises:
          *         403: No permission.
          *         404: No such prompt.
-         *         409: The prompt is archived and not a workflows prompt, or
-         *             another version was saved at the same time.
+         *         409: The prompt is archived and not a workflows prompt,
+         *             another version was saved at the same time, or the prompt
+         *             moved or was deleted while this request ran.
          *         422: A template does not parse, the model is not in the
          *             catalog, or a workflows prompt has tools.
          */
@@ -10511,8 +10513,9 @@ export interface paths {
          *     Raises:
          *         403: No permission.
          *         404: No such prompt.
-         *         409: The prompt is archived and not a workflows prompt, or
-         *             another version was saved at the same time.
+         *         409: The prompt is archived and not a workflows prompt,
+         *             another version was saved at the same time, or the prompt
+         *             moved or was deleted while this request ran.
          *         422: A template does not parse, the model is not in the
          *             catalog, or a workflows prompt has tools.
          */
@@ -19317,6 +19320,8 @@ export interface components {
         OverrideCreate: {
             /** Version */
             version?: number | null;
+            /** Model */
+            model?: string | null;
         };
         /**
          * PRActivityResponse

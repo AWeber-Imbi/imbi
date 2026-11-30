@@ -184,6 +184,10 @@ class OverrideCreate(pydantic.BaseModel):
     #: The default version to copy. Default: the version of the default
     #: prompt's default label.
     version: int | None = None
+    #: The model of the copy, when the default version names a model
+    #: that this organization does not have. Default: the model of the
+    #: copied version.
+    model: str | None = None
 
 
 class PromptVersionResponse(PromptVersionContent):
@@ -397,7 +401,8 @@ RETURN 1 AS deleted
 #: prefix; the slug is read in the delete transaction, matched by id.
 _ORG_PROMPT_WHERE: typing.LiteralString = """
 WHERE p.org_id = o.id
-   OR (p.namespace IN {namespaces} AND p.slug STARTS WITH (o.slug + '.'))
+   OR (p.org_id IS NULL AND p.namespace IN {namespaces}
+       AND p.slug STARTS WITH (o.slug + '.'))
 """
 
 _DELETE_ORG_VERSIONS_QUERY: typing.LiteralString = (
@@ -1540,10 +1545,15 @@ async def insert_prompt(
         + '}}'
     )
     # An organization's prompt is linked to the organization in the
-    # same statement. The match on the slug finds nothing when the
-    # organization does not exist, or was renamed after the checks.
+    # same statement. The match on the id and the slug that the checks
+    # read finds nothing when the organization was deleted or renamed
+    # after the checks, also when another organization took its slug.
     query = (
-        ('MATCH (o:Organization {{slug: {org_slug}}}) ' if org_slug else '')
+        (
+            'MATCH (o:Organization {{id: {org_id}, slug: {org_slug}}}) '
+            if org_slug
+            else ''
+        )
         + f'CREATE (p:Prompt {props_template(prompt_props)})'
         + (
             ' SET p.org_id = o.id CREATE (p)-[:BELONGS_TO]->(o)'
@@ -1563,7 +1573,11 @@ async def insert_prompt(
             ['p'],
         )
     if not records and org_slug:
-        raise _unprocessable(f'Organization {org_slug!r} does not exist')
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Organization {org_slug!r} changed while the prompt '
+            'was created; try again',
+        )
     if not records:
         raise fastapi.HTTPException(
             status_code=500, detail='Prompt create returned no row'
@@ -1767,14 +1781,17 @@ async def _check_run_permission(
     auth: permissions.AuthContext,
     data: RunRequest,
     prompt: models.Prompt,
+    org_slug: str | None = None,
 ) -> None:
     """``prompt:update`` may run anything; ``prompt:run`` only a saved
     version of a generative prompt. The author of a workflow
-    (``workflow:write``) may run its step prompts, also as a draft."""
+    (``workflow:write``) may run its step prompts, also as a draft.
+    ``org_slug`` is the organization that owns the prompt (an
+    override), else the permissions come from the slug prefix."""
     if auth.is_admin:
         return
     granted = await _prompt_permissions(
-        db, auth, prompt.namespace, prompt.slug
+        db, auth, prompt.namespace, prompt.slug, org_slug
     )
     if 'prompt:update' in granted:
         return
@@ -1932,7 +1949,14 @@ async def run_prompt(
             return _repeat(row)
     prompt, version, n = await _run_target(db, data, auth, org_id)
     _check_route_org(prompt, org_slug)
-    await _check_run_permission(db, auth, data, prompt)
+    # An override of this organization uses the caller's role here.
+    await _check_run_permission(
+        db,
+        auth,
+        data,
+        prompt,
+        org_slug if prompt.org_id == org_id else None,
+    )
     ref = f'{prompt.namespace}/{prompt.slug}' + (
         f'@{n}' if n is not None else ' (draft)'
     )
@@ -2343,6 +2367,9 @@ async def patch_prompt(
         raise fastapi.HTTPException(
             status_code=409, detail=PROMPT_CHANGED_DETAIL
         )
+    if renamed:
+        # Report the owner that the write committed.
+        updated.org_id = dest_org_id
     return _prompt_response(updated, latest)
 
 
@@ -2473,8 +2500,9 @@ async def create_prompt_version(
     Raises:
         403: No permission.
         404: No such prompt.
-        409: The prompt is archived and not a workflows prompt, or
-            another version was saved at the same time.
+        409: The prompt is archived and not a workflows prompt,
+            another version was saved at the same time, or the prompt
+            moved or was deleted while this request ran.
         422: A template does not parse, the model is not in the
             catalog, or a workflows prompt has tools.
 
@@ -2508,9 +2536,12 @@ async def create_prompt_version(
         prompt, latest + 1, data, model_id, auth.principal_name
     )
     # The prompt is un-archived in the same statement, so a failed
-    # write leaves it archived.
+    # write leaves it archived. The match on the reference that this
+    # request authorized stops a write to a prompt that a rename moved
+    # to another organization in the meantime.
     query = (
-        'MATCH (p:Prompt {{id: {prompt_id}}})'
+        'MATCH (p:Prompt {{id: {prompt_id}, namespace: {read_namespace},'
+        ' slug: {read_slug}}})'
         + (
             ' SET p.archived_at = NULL, p.updated_at = {now}'
             if archived
@@ -2524,10 +2555,19 @@ async def create_prompt_version(
         f'Version {latest + 1} of {namespace}/{slug} was saved by another '
         'request; reload the prompt and try again'
     ):
-        records = await db.execute(query, {**props, 'now': now}, ['v'])
+        records = await db.execute(
+            query,
+            {
+                **props,
+                'now': now,
+                'read_namespace': prompt.namespace,
+                'read_slug': prompt.slug,
+            },
+            ['v'],
+        )
     if not records:
         raise fastapi.HTTPException(
-            status_code=404, detail=f'Prompt {namespace}/{slug} not found'
+            status_code=409, detail=PROMPT_CHANGED_DETAIL
         )
     return _version_response(version, prompt)
 
@@ -2811,7 +2851,8 @@ async def create_override(
         403: No ``prompt:create`` in the organization.
         404: No such default prompt or version.
         409: The organization has a prompt with that name.
-        422: An agent or workflow prompt, which has no default.
+        422: An agent or workflow prompt, which has no default, or the
+            model is not in the organization's catalog: give ``model``.
 
     """
     await _require_permission(
@@ -2840,6 +2881,7 @@ async def create_override(
                 f'Copied from the default {namespace}/{slug}@{version.n}'
             ),
         }
+        | ({'model': data.model} if data.model is not None else {})
     )
     return await insert_prompt(
         db,

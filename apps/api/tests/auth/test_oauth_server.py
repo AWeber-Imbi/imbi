@@ -279,6 +279,32 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertIn('/login?return_to=', resp.headers['location'])
 
+    def test_org_bound_token_is_not_a_user_session(self) -> None:
+        # An OAuth token bound to one organization cannot approve a
+        # client, so it cannot get a code for another organization.
+        self.mock_db.match.return_value = [self._client_node()]
+        token = core.create_access_token(
+            'user@example.com',
+            extra_claims={'org_slug': 'acme'},
+            auth_settings=self.auth_settings,
+        )
+        resp = self.client.get(
+            '/auth/authorize',
+            params={
+                'response_type': 'code',
+                'client_id': 'mcp_test',
+                'redirect_uri': 'https://app.example/cb',
+                'code_challenge': _challenge(_VERIFIER),
+                'code_challenge_method': 'S256',
+                'state': 'xyz',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn('/login?return_to=', resp.headers['location'])
+        self.mock_valkey.set.assert_not_called()
+
     def _sign_in(self, email: str = 'user@example.com') -> None:
         token = core.create_access_token(
             email, auth_settings=self.auth_settings

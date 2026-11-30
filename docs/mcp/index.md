@@ -79,9 +79,13 @@ challenge. That starts OAuth discovery in the client.
 6. You approve the client. When you are in more than one organization,
    you also pick the organization. The token works only in that
    organization (ADR 0035), and the skills are that organization's
-   skills. To use another organization, sign in again. Imbi remembers
-   the approval and the organization for 90 days, while you are still a
-   member of it.
+   skills. Imbi remembers the approval and the organization for 90
+   days, while you are still a member of it. During that time, a new
+   sign-in gets the same organization and does not show the consent
+   page. To use another organization, register the client again (for
+   example, remove the MCP server from the client and add it again).
+   The approval is kept for each client registration, so a new
+   registration shows the consent page.
 7. The client gets a token with the authorization code flow and PKCE
    (`S256`). The scope is `imbi`. A refreshed token keeps the
    organization, and the refresh fails when you left it.
