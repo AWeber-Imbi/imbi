@@ -303,7 +303,9 @@ The tickets that have not started, in an order people set. Runners ignore this o
 
 **Waiting on Me**:
 The list of things one person must act on. It holds their open requests, the person tickets assigned to them, and held tickets whose prerequisite closed unsuccessfully.
-_Avoid_: inbox
+
+**Inbox Group**:
+One of the groups the ticket list sorts tickets into, such as input required, running, paused, queued or recently closed.
 
 **Ticket Session**:
 One period in which a runner works an agent ticket. A ticket can have many sessions.
