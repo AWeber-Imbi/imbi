@@ -42,38 +42,27 @@ class SearchResult(pydantic.BaseModel):
 #: each returning the node id as ``nid`` and taking ``org_slug``.
 _ORG_SCOPE_QUERIES: tuple[str, ...] = (
     # Direct BELONGS_TO children (Team, Environment, ProjectType, ...).
+    # Documents also have the edge, but the documents of an archived
+    # project are out of scope, so they have their own query.
     'MATCH (n)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+    " WHERE label(n) <> 'Document'"
     ' RETURN n.id AS nid',
     'MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->'
     '(:Organization {{slug: {org_slug}}})'
     ' WHERE coalesce(p.archived, false) = false'
     ' RETURN p.id AS nid',
-    'MATCH (d:Document)-[:ATTACHED_TO]->(p:Project)-[:OWNED_BY]->'
-    '(:Team)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
-    ' WHERE coalesce(p.archived, false) = false'
-    ' RETURN d.id AS nid',
-    'MATCH (d:Document)-[:ATTACHED_TO]->(:ProjectType)-[:BELONGS_TO]->'
-    '(:Organization {{slug: {org_slug}}})'
-    ' RETURN d.id AS nid',
-    'MATCH (d:Document)-[:ATTACHED_TO]->(:User)-[:MEMBER_OF]->'
-    '(:Organization {{slug: {org_slug}}})<-[:BELONGS_TO]-(d)'
+    'MATCH (d:Document)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+    ' OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)'
+    ' WITH d, p WHERE p IS NULL OR coalesce(p.archived, false) = false'
     ' RETURN d.id AS nid',
     'MATCH (:Organization {{slug: {org_slug}}})<-[:BELONGS_TO]-'
     '(:Team)<-[:OWNED_BY]-(p:Project)-[:HAS_RELEASE]->(r:Release)'
     ' WHERE coalesce(p.archived, false) = false'
     ' RETURN r.id AS nid',
     'MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)-[:ON_DOCUMENT]->'
-    '(:Document)-[:ATTACHED_TO]->(p:Project)-[:OWNED_BY]->(:Team)'
-    '-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
-    ' WHERE coalesce(p.archived, false) = false'
-    ' RETURN c.id AS nid',
-    'MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)-[:ON_DOCUMENT]->'
-    '(:Document)-[:ATTACHED_TO]->(:ProjectType)-[:BELONGS_TO]->'
-    '(:Organization {{slug: {org_slug}}})'
-    ' RETURN c.id AS nid',
-    'MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)-[:ON_DOCUMENT]->'
-    '(d:Document)-[:ATTACHED_TO]->(:User)-[:MEMBER_OF]->'
-    '(:Organization {{slug: {org_slug}}})<-[:BELONGS_TO]-(d)'
+    '(d:Document)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})'
+    ' OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)'
+    ' WITH c, p WHERE p IS NULL OR coalesce(p.archived, false) = false'
     ' RETURN c.id AS nid',
 )
 
@@ -97,10 +86,10 @@ async def _get_org_node_ids(
     reports unusable. It is now a ClickHouse aggregate over the org
     project set, which is why it sits outside the query loop.
 
-    Documents are reached through all three attachment kinds — Project,
-    ProjectType, and User — so an org-scoped search sees every document
-    the org's document index lists.  Comments follow the same three
-    kinds, so a document in scope always has its comments in scope too.
+    Documents are reached through their ``BELONGS_TO`` edge, so an
+    org-scoped search sees every document the org's document index
+    lists.  Comments follow their document, so a document in scope
+    always has its comments in scope too.
 
     Archived projects are excluded, along with the Documents, Releases,
     Comments, and Components reached through them, so search never

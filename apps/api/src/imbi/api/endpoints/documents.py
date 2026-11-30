@@ -170,16 +170,15 @@ def _parse_document_row(
     return document
 
 
-# Resolves the document's attachment target. Requires ``o`` (the org)
-# and ``n`` (the document) in scope; emits ``n, o, p, team, pt, u``
-# with the org-membership guarantee enforced. Filter fragments are
-# appended to the WHERE clause by callers.
+# Scopes the document to the org by its ``BELONGS_TO`` edge and
+# resolves its attachment target. Requires ``o`` (the org) and ``n``
+# (the document) in scope; emits ``n, o, p, team, pt, u``. Filter
+# fragments are appended to the WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)
-          -[:OWNED_BY]->(team:Team)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)-[:MEMBER_OF]->(o)
-          <-[:BELONGS_TO]-(n)
+    MATCH (n)-[:BELONGS_TO]->(o)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)-[:OWNED_BY]->(team:Team)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
     WITH n, o, p, team, pt, u
     WHERE (p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL)
 """
@@ -1051,6 +1050,51 @@ async def _delete_document_impl(
             status_code=404, detail=f'Document {document_id!r} not found'
         )
     await _search_index.drop(db, models.Document, document_id)
+
+
+_ATTACHED_COMMENTS: typing.LiteralString = """
+    MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)
+          -[:ON_DOCUMENT]->(:Document)-[:ATTACHED_TO]->(target)
+    WITH c, c.id AS id
+    DETACH DELETE c
+    RETURN id
+"""
+_ATTACHED_THREADS: typing.LiteralString = """
+    MATCH (t:CommentThread)-[:ON_DOCUMENT]->(:Document)
+          -[:ATTACHED_TO]->(target)
+    WITH t, t.id AS id
+    DETACH DELETE t
+    RETURN id
+"""
+_ATTACHED_DOCUMENTS: typing.LiteralString = """
+    MATCH (d:Document)-[:ATTACHED_TO]->(target)
+    WITH d, d.id AS id
+    DETACH DELETE d
+    RETURN id
+"""
+
+
+async def delete_attached(
+    db: graph.Graph,
+    target_match: typing.LiteralString,
+    params: dict[str, typing.Any],
+) -> None:
+    """Delete the documents attached to the vertex that
+    ``target_match`` binds as ``target``, with their comment threads
+    and comments. Call it before the vertex is deleted: a document
+    without its attachment is in no list."""
+    for query, model in (
+        (_ATTACHED_COMMENTS, models.Comment),
+        (_ATTACHED_THREADS, None),
+        (_ATTACHED_DOCUMENTS, models.Document),
+    ):
+        records = await db.execute(target_match + query, params, ['id'])
+        if model is None:
+            continue
+        for record in records:
+            await _search_index.drop(
+                db, model, str(graph.parse_agtype(record['id']))
+            )
 
 
 @documents_router.delete('/{document_id}', status_code=204)

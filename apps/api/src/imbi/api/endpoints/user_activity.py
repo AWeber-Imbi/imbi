@@ -273,8 +273,9 @@ async def _events_buckets(
 
 _GRAPH_BUCKET_QUERIES: dict[str, str] = {
     'document': """
-        MATCH (n:Document)
-        WHERE (n.created_by = {email}
+        MATCH (n:Document)-[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+          AND (n.created_by = {email}
                OR n.updated_by = {email})
           AND n.created_at >= {since}
           AND n.created_at <  {until}
@@ -306,6 +307,7 @@ async def _graph_buckets(
     *,
     label: str,
     email: str,
+    org_ids: list[str],
     since: datetime.datetime,
     until: datetime.datetime,
     zone: zoneinfo.ZoneInfo,
@@ -315,6 +317,7 @@ async def _graph_buckets(
         template,
         {
             'email': email,
+            'org_ids': org_ids,
             'since': since.isoformat(),
             'until': until.isoformat(),
         },
@@ -368,6 +371,7 @@ async def get_user_contributions(
             db,
             label='document',
             email=email,
+            org_ids=org_ids,
             since=start,
             until=end,
             zone=zone,
@@ -376,6 +380,7 @@ async def get_user_contributions(
             db,
             label='release',
             email=email,
+            org_ids=org_ids,
             since=start,
             until=end,
             zone=zone,
@@ -384,6 +389,7 @@ async def get_user_contributions(
             db,
             label='upload',
             email=email,
+            org_ids=org_ids,
             since=start,
             until=end,
             zone=zone,
@@ -392,6 +398,7 @@ async def get_user_contributions(
             db,
             label='conversation',
             email=email,
+            org_ids=org_ids,
             since=start,
             until=end,
             zone=zone,
@@ -785,7 +792,9 @@ async def _events_activity(
 _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
     'document': """
         MATCH (n:Document)-[:ATTACHED_TO]->(p:Project)
-        WHERE (n.created_by = {email} OR n.updated_by = {email})
+        MATCH (n)-[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+          AND (n.created_by = {email} OR n.updated_by = {email})
           AND n.created_at <= {before}
         RETURN n.id AS id,
                n.created_at AS ts,
@@ -912,6 +921,7 @@ async def _graph_activity(
     *,
     label: str,
     email: str,
+    org_ids: list[str],
     before: datetime.datetime,
     limit: int,
 ) -> list[ActivityRecord]:
@@ -920,6 +930,7 @@ async def _graph_activity(
         template,
         {
             'email': email,
+            'org_ids': org_ids,
             'before': before.isoformat(),
             'row_limit': limit,
         },
@@ -995,12 +1006,18 @@ async def get_user_activity(
         ),
         _events_activity(subjects=subjects, before=before, limit=per_source),
         _graph_activity(
-            db, label='document', email=email, before=before, limit=per_source
+            db,
+            label='document',
+            email=email,
+            org_ids=org_ids,
+            before=before,
+            limit=per_source,
         ),
         _graph_activity(
             db,
             label='release',
             email=email,
+            org_ids=org_ids,
             before=before,
             limit=per_source,
         ),
@@ -1008,6 +1025,7 @@ async def get_user_activity(
             db,
             label='upload',
             email=email,
+            org_ids=org_ids,
             before=before,
             limit=per_source,
         ),
@@ -1015,6 +1033,7 @@ async def get_user_activity(
             db,
             label='conversation',
             email=email,
+            org_ids=org_ids,
             before=before,
             limit=per_source,
         ),

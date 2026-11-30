@@ -25,6 +25,13 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         """Set up test app with admin authentication."""
         from imbi.api.auth import permissions
 
+        # The delete of attached documents has its own graph test.
+        patcher = mock.patch(
+            'imbi.api.endpoints.documents.delete_attached', mock.AsyncMock()
+        )
+        self.delete_attached = patcher.start()
+        self.addCleanup(patcher.stop)
+
         self.admin_user = models.User(
             email='admin@example.com',
             display_name='Admin User',
@@ -1797,6 +1804,7 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         self.secret_store.remove_project.assert_awaited_once_with(
             'org-1', PROJECT_ID, 'admin@example.com'
         )
+        self.delete_attached.assert_awaited_once()
 
     def test_delete_succeeds_when_grant_cleanup_raises(self) -> None:
         """A grant cleanup failure must not turn the delete into a 500."""
