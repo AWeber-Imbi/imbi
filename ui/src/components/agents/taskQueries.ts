@@ -16,6 +16,7 @@ import {
   getTicket,
   getTicketRelations,
   listTicketEvents,
+  listTicketLinks,
   listTicketProjects,
   listTickets,
   listWaitingTickets,
@@ -226,6 +227,32 @@ export function useTicketGroupPages(
         refetchInterval: LIST_POLL_MS,
       }
     }),
+  })
+}
+
+/** A change to the links of a ticket: its links, events, and task read again. */
+export function useTicketLinkMutation<T>(
+  orgSlug: string,
+  mutationFn: (value: T) => Promise<unknown>,
+) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn,
+    onSettled: () =>
+      Promise.all(
+        [
+          queryKeys.ticketLinks(orgSlug),
+          queryKeys.ticketEvents(orgSlug),
+          queryKeys.ticket(orgSlug),
+        ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+      ),
+  })
+}
+
+export function useTicketLinks(orgSlug: string, shortId: string) {
+  return useQuery({
+    queryFn: ({ signal }) => listTicketLinks(orgSlug, shortId, signal),
+    queryKey: queryKeys.ticketLinks(orgSlug, shortId),
   })
 }
 

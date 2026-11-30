@@ -3305,6 +3305,36 @@ class AttachProjectTestCase(TaskTestCase):
         self.assertIn('`attach_project`', self.run_task.instructions())
 
 
+class AddLinkTestCase(TaskTestCase):
+    async def test_adds_a_pull_request(self) -> None:
+        self.client.request.return_value = mock.Mock()
+        result = await self.run_task.add_link_tool().handler(
+            {'url': 'https://github.com/a/b/pull/1', 'kind': 'pull_request'}
+        )
+        self.assertNotIn('is_error', result)
+        method, path, _token = self.client.request.await_args.args
+        self.assertEqual(
+            (method, path), ('POST', '/harness/tickets/T-1/links')
+        )
+        self.assertEqual(
+            self.client.request.await_args.kwargs['json'],
+            {'url': 'https://github.com/a/b/pull/1', 'kind': 'pull_request'},
+        )
+        self.assertIn('`add_link`', self.run_task.instructions())
+
+    async def test_errors(self) -> None:
+        self.client.request.side_effect = api.Refused(422, '422')
+        result = await self.run_task.add_link(
+            {'url': 'x', 'kind': 'reference'}
+        )
+        self.assertTrue(result['is_error'])
+        self.client.request.side_effect = httpx.ConnectError('down')
+        result = await self.run_task.add_link(
+            {'url': 'x', 'kind': 'reference'}
+        )
+        self.assertIn('not available', result['content'][0]['text'])
+
+
 class DetachProjectTestCase(TaskTestCase):
     async def test_detaches_by_id_or_slug(self) -> None:
         response = mock.Mock()

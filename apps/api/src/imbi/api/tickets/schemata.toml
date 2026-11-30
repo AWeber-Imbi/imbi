@@ -799,6 +799,28 @@ columns = ["organization_id", "dependent_ticket_id", "prerequisite_ticket_id"]
 name = "ticket_dependencies_prerequisite_idx"
 columns = ["organization_id", "prerequisite_ticket_id"]
 
+# One row per link of a ticket: a pull request that an agent opened, or a
+# reference URL that a person added. A ticket has a URL one time.
+[[tables]]
+name = "ticket_links"
+constraints = [
+  "CONSTRAINT ticket_links_ticket_fkey FOREIGN KEY (organization_id, ticket_id) REFERENCES tickets.tickets (organization_id, id) ON DELETE CASCADE",
+  "CONSTRAINT ticket_links_kind_check CHECK (kind IN ('pull_request', 'reference'))",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+ticket_id = "UUID NOT NULL"
+url = "TEXT NOT NULL"
+title = "TEXT"
+kind = "TEXT NOT NULL"
+added_by_kind = "TEXT NOT NULL"
+added_by = "TEXT NOT NULL"
+added_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["organization_id", "ticket_id", "url"]
+
 # One row per project of a task (F13). The project is a graph node; `project_slug` is its slug
 # when the row was added, so the UI can name a project that was deleted.
 [[tables]]

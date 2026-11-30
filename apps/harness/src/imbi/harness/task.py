@@ -189,6 +189,9 @@ _RULES = """\
   references that you may request from then on, in place of the list
   above. A task keeps at least one project, so attach the next project
   before you detach the last one.
+- Use `add_link` to put a URL on this task: each pull request that you
+  open (kind `pull_request`), and pages that a person needs to review
+  your work (kind `reference`).
 - Use `request_input` to ask a person a question. Use
   `create_child_task` to give work to another agent: {subagents}.
   To give work to more than one agent at the same time, use
@@ -263,6 +266,15 @@ _ATTACH_PROJECT_SCHEMA: dict[str, typing.Any] = {
         },
     },
     'required': ['project'],
+}
+_ADD_LINK_SCHEMA: dict[str, typing.Any] = {
+    'type': 'object',
+    'properties': {
+        'url': {'type': 'string', 'description': 'An http or https URL.'},
+        'title': {'type': 'string', 'description': 'A short title.'},
+        'kind': {'type': 'string', 'enum': ['pull_request', 'reference']},
+    },
+    'required': ['url', 'kind'],
 }
 _REPORT_OUTCOME_SCHEMA: dict[str, typing.Any] = {
     'type': 'object',
@@ -2220,6 +2232,7 @@ class TaskRun:
                 self.child_tasks_tool(),
                 self.attach_project_tool(),
                 self.detach_project_tool(),
+                self.add_link_tool(),
                 self.report_outcome_tool(),
                 self.hand_off_tool(),
             ],
@@ -3039,6 +3052,33 @@ class TaskRun:
             f'({detached["project_id"]}) is not on the task.',
             detached,
         )
+
+    # --- add_link -----------------------------------------------------
+
+    def add_link_tool(self) -> sdk.SdkMcpTool[typing.Any]:
+        @sdk.tool(
+            'add_link',
+            'Put a URL on this task: a pull request that you opened, or a '
+            'reference page. People see the links on the ticket.',
+            _ADD_LINK_SCHEMA,
+        )
+        async def add_link(args: Body) -> Body:
+            return await self.add_link(args)
+
+        return add_link
+
+    async def add_link(self, args: Body) -> Body:
+        """Add a link to the task through imbi-api, which checks it."""
+        body = {k: args[k] for k in ('url', 'title', 'kind') if args.get(k)}
+        try:
+            await self.api.add_link(body)
+        except api.Refused as err:
+            return _tool_error(f'The link was refused: {err.detail}')
+        except httpx.HTTPError:
+            return _tool_error('Imbi is not available')
+        return {
+            'content': [{'type': 'text', 'text': 'The link is on the task.'}]
+        }
 
     # --- report_outcome -----------------------------------------------
 

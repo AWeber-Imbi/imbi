@@ -1878,6 +1878,10 @@ export type TicketHandOff = Schemas['TicketHandOff']
 
 export type TicketLabel = Schemas['TicketLabelCount']
 
+export type TicketLink = Schemas['TicketLink']
+
+export type TicketLinkSet = Schemas['TicketLinkSet']
+
 export type TicketListItem = Schemas['AgentTaskListItem']
 
 export type TicketPosition = Schemas['AgentTaskPosition']

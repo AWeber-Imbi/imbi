@@ -93,7 +93,11 @@ import {
   useTicketMutation,
   useTicketRelations,
 } from './taskQueries'
-import { AssociatedProjectsTab, RelatedTasksTab } from './TaskRelations'
+import {
+  AssociatedProjectsTab,
+  RelatedTasksTab,
+  TicketLinksTab,
+} from './TaskRelations'
 import { TaskSearchProvider } from './taskSearch'
 import { ChecksTab, Composer, InputRequiredTab } from './TaskTabs'
 import { ToolbarLead } from './TaskToolbar'
@@ -124,6 +128,7 @@ type TabKey =
   | 'activity'
   | 'checks'
   | 'input'
+  | 'links'
   | 'overview'
   | 'projects'
   | 'related'
@@ -132,6 +137,7 @@ const TAB_KEYS: readonly TabKey[] = [
   'activity',
   'checks',
   'input',
+  'links',
   'overview',
   'projects',
   'related',
@@ -253,6 +259,10 @@ export function TaskDetail({
       count: t.projects.length || undefined,
       key: 'projects',
       label: 'Associated projects',
+    },
+    {
+      key: 'links',
+      label: 'Links',
     },
   ]
   const wanted = legacyRoute(tab)
@@ -385,6 +395,9 @@ export function TaskDetail({
               )}
               {current === 'projects' && (
                 <AssociatedProjectsTab orgSlug={orgSlug} task={t} />
+              )}
+              {current === 'links' && (
+                <TicketLinksTab orgSlug={orgSlug} task={t} />
               )}
             </div>
           )}

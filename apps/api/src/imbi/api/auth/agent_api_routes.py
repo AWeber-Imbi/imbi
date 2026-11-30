@@ -45,6 +45,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/tickets/waiting',
         'GET /organizations/{org_slug}/tickets/{short_id}',
         'GET /organizations/{org_slug}/tickets/{short_id}/events',
+        'GET /organizations/{org_slug}/tickets/{short_id}/links',
         'GET /organizations/{org_slug}/tickets/{short_id}/position',
         'GET /organizations/{org_slug}/tickets/{short_id}/projects',
         'GET /organizations/{org_slug}/tickets/{short_id}/relations',
@@ -272,6 +273,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /prompts/{namespace}/{slug}/versions/{n}/evaluation',
         # Tickets: an agent works on its tickets through the harness routes only, so it cannot answer its own approval or question, reassign, or start another agent outside its chain
         'DELETE /organizations/{org_slug}/tickets/{short_id}',
+        'DELETE /organizations/{org_slug}/tickets/{short_id}/links',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/projects/{project_id}',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/requires/{prerequisite}',
         'PATCH /organizations/{org_slug}/tickets/{short_id}',
@@ -280,6 +282,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/tickets/{short_id}/acknowledge',
         'POST /organizations/{org_slug}/tickets/{short_id}/cancel',
         'POST /organizations/{org_slug}/tickets/{short_id}/hand-off',
+        'POST /organizations/{org_slug}/tickets/{short_id}/links',
         'POST /organizations/{org_slug}/tickets/{short_id}/pause',
         'POST /organizations/{org_slug}/tickets/{short_id}/priority',
         'POST /organizations/{org_slug}/tickets/{short_id}/rank',

@@ -107,6 +107,8 @@ export const queryKeys = {
     ['ticketEvents', orgSlug, ...shortId] as const,
   ticketLabels: (orgSlug: string, q: string) =>
     ['ticketLabels', orgSlug, q] as const,
+  ticketLinks: (orgSlug: string, ...shortId: string[]) =>
+    ['ticketLinks', orgSlug, ...shortId] as const,
   ticketProjects: (orgSlug: string, ...shortId: string[]) =>
     ['ticketProjects', orgSlug, ...shortId] as const,
   ticketRelations: (orgSlug: string, ...shortId: string[]) =>

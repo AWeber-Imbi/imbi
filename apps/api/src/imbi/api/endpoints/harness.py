@@ -2007,6 +2007,47 @@ async def read_harness_ticket_history(
     return cut_history(entries, MAX_HISTORY_BYTES)
 
 
+@harness_router.post(
+    '/tickets/{short_id}/links',
+    response_model=tasks_api.TicketLink,
+    status_code=201,
+    name='add_harness_ticket_link',
+)
+async def add_harness_ticket_link(
+    short_id: str,
+    data: tasks_api.TicketLinkSet,
+    response: fastapi.Response,
+    caller: harness_auth.AgentCaller,
+    db: graph.Pool,
+    store: tickets.Store,
+) -> dict[str, typing.Any]:
+    """Add a link, for example a pull request, to a task of the chain.
+
+    The task gets a ``link.added`` event, with the agent as the actor.
+    When the task has the URL, nothing changes and the status is 200.
+
+    Raises:
+        401: Not a current agent token.
+        403: Another chain or another agent.
+        404: No such task.
+        409: ``task_closed`` or ``task_archived``.
+
+    """
+    task = await _chain_task(caller, short_id, db, store)
+    if task['status'] == 'closed':
+        raise _conflict('task_closed', f'Task {task["short_id"]} is closed')
+    with tasks_api.relation_errors():
+        row, created = await store.add_link(
+            task['organization_id'],
+            task['short_id'],
+            tickets.Link(data.url, data.title, data.kind),
+            tickets.Actor('agent', task['agent_id'], 'harness'),
+        )
+    if not created:
+        response.status_code = 200
+    return row
+
+
 @harness_router.put(
     '/tickets/{short_id}/projects/{project}',
     response_model=AttachedProject,

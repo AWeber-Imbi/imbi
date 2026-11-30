@@ -11,19 +11,23 @@ import {
   LinkProjectDialog,
   LinkTaskDialog,
   RelatedTasksTab,
+  TicketLinksTab,
 } from '../TaskRelations'
 import { agent } from './fixtures'
 import { event, task } from './taskFixtures'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
+  addTicketLink: vi.fn(),
   getProjectsSlim: vi.fn(),
   getTicket: vi.fn(),
   getTicketRelations: vi.fn(),
   listAgents: vi.fn(),
   listTicketEvents: vi.fn(),
+  listTicketLinks: vi.fn().mockResolvedValue([]),
   listTicketProjects: vi.fn(),
   listTickets: vi.fn(),
+  removeTicketLink: vi.fn(),
   setTicketDependency: vi.fn(),
   setTicketParent: vi.fn(),
   setTicketProject: vi.fn(),
@@ -471,6 +475,64 @@ describe('Associated projects', () => {
       />,
     )
     await screen.findByText('Feed Proxy')
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+})
+
+describe('Links', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    auth.permissions = ['agent:read', 'ticket:manage']
+    vi.mocked(endpoints.listTicketLinks).mockResolvedValue([
+      {
+        added_at: '2026-10-08T12:00:00Z',
+        added_by: 'agt-1',
+        added_by_kind: 'agent',
+        kind: 'pull_request',
+        title: 'Fix the build',
+        url: 'https://github.com/acme/app/pull/7',
+      },
+    ])
+    vi.mocked(endpoints.addTicketLink).mockResolvedValue(
+      {} as Awaited<ReturnType<typeof endpoints.addTicketLink>>,
+    )
+    vi.mocked(endpoints.removeTicketLink).mockResolvedValue(undefined)
+  })
+
+  it('lists, adds, and removes links', async () => {
+    render(<TicketLinksTab orgSlug="acme" task={task()} />)
+    const link = await screen.findByRole('link', { name: 'Fix the build' })
+    expect(link).toHaveAttribute('href', 'https://github.com/acme/app/pull/7')
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+
+    fireEvent.change(screen.getByLabelText('URL'), {
+      target: { value: 'https://wiki.example.com/runbook' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add link' }))
+    await waitFor(() =>
+      expect(endpoints.addTicketLink).toHaveBeenCalledWith('acme', 'T-1', {
+        kind: 'reference',
+        title: null,
+        url: 'https://wiki.example.com/runbook',
+      }),
+    )
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove link Fix the build' }),
+    )
+    await waitFor(() =>
+      expect(endpoints.removeTicketLink).toHaveBeenCalledWith(
+        'acme',
+        'T-1',
+        'https://github.com/acme/app/pull/7',
+      ),
+    )
+  })
+
+  it('cannot change links without ticket:manage', async () => {
+    auth.permissions = ['agent:read']
+    render(<TicketLinksTab orgSlug="acme" task={task()} />)
+    await screen.findByRole('link', { name: 'Fix the build' })
     expect(screen.queryByRole('button')).toBeNull()
   })
 })
