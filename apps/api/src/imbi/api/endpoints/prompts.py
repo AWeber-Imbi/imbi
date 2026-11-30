@@ -360,12 +360,13 @@ ORDER BY o.slug
 """
 
 _DELETE_VERSIONS_QUERY: typing.LiteralString = """
-MATCH (v:PromptVersion)-[:VERSION_OF]->(p:Prompt {{id: {id}}})
+MATCH (v:PromptVersion)-[:VERSION_OF]->(p:Prompt {{id: {id},
+      namespace: {namespace}, slug: {slug}}})
 DETACH DELETE v
 """
 
 _DELETE_PROMPT_QUERY: typing.LiteralString = """
-MATCH (p:Prompt {{id: {id}}})
+MATCH (p:Prompt {{id: {id}, namespace: {namespace}, slug: {slug}}})
 DETACH DELETE p
 RETURN 1 AS deleted
 """
@@ -2108,18 +2109,35 @@ async def delete_prompt(
 
     Raises:
         404: No such prompt.
-        409: The prompt is a workflows prompt.
+        409: The prompt is a workflows prompt, or it changed name after
+            the read.
 
     """
     await _require_permission(db, auth, 'prompt:delete', namespace, slug)
     prompt, _latest = await _fetch_prompt(db, namespace, slug, auth)
     if prompt.namespace == WORKFLOWS_NAMESPACE:
         raise _workflow_prompt_locked()
-    params = {'id': prompt.id}
-    # Versions first: a failure between the two writes leaves a prompt
-    # with no versions, which a second DELETE removes.
-    await db.execute(_DELETE_VERSIONS_QUERY, params, [])
-    await db.execute(_DELETE_PROMPT_QUERY, params, ['deleted'])
+    # Both deletes match the name that the permission check read, in one
+    # transaction. If a rename moved the prompt after the check, the
+    # prompt delete matches nothing and the versions come back.
+    params = {
+        'id': prompt.id,
+        'namespace': prompt.namespace,
+        'slug': prompt.slug,
+    }
+    try:
+        await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
+            [
+                graph_cypher.Statement(_DELETE_VERSIONS_QUERY, params),
+                graph_cypher.Statement(
+                    _DELETE_PROMPT_QUERY, params, expect_rows=True
+                ),
+            ]
+        )
+    except graph.StatementMatchedNothing:
+        raise fastapi.HTTPException(
+            status_code=409, detail=PROMPT_CHANGED_DETAIL
+        ) from None
 
 
 # --- Version endpoints -------------------------------------------------

@@ -898,12 +898,30 @@ class EvaluationAndDeleteTestCase(PromptTestBase):
         )
 
     def test_delete_removes_versions_then_prompt(self) -> None:
-        router = self.route((GET_PROMPT, prompt_row()))
+        self.route((GET_PROMPT, prompt_row()))
         response = self.client.delete(BASE + '/mender/core')
         self.assertEqual(response.status_code, 204)
-        queries = [query for query, _ in router.calls]
-        self.assertLess(
-            queries.index(DELETE_VERSIONS), queries.index(DELETE_PROMPT)
+        versions, prompt = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(
+            (versions.cypher, prompt.cypher), (DELETE_VERSIONS, DELETE_PROMPT)
+        )
+        self.assertTrue(prompt.expect_rows)
+        self.assertEqual(
+            (prompt.params['namespace'], prompt.params['slug']),
+            ('mender', 'core'),
+        )
+
+    def test_delete_after_rename_is_409(self) -> None:
+        # A rename after the read moves the prompt, so the prompt delete
+        # matches nothing and the batch rolls back.
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing(DELETE_PROMPT)
+        )
+        self.route((GET_PROMPT, prompt_row()))
+        response = self.client.delete(BASE + '/mender/core')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail'], prompts.PROMPT_CHANGED_DETAIL
         )
 
 
