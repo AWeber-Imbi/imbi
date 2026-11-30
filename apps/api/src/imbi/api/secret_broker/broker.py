@@ -456,11 +456,21 @@ _REASSIGNED = (
 #: the row, so only one revocation runs.
 _ATTEMPT_WINDOW = "INTERVAL '60 seconds'"
 
-#: Return column of a release ``UPDATE`` on ``r``: revoke the lease
-#: now. It is false for a lease that :meth:`Broker._finish` revokes.
-_REVOKE_NOW = (
-    "r.revocation_state = 'pending' AND (r.revocation_attempted_at IS NULL"
+#: ``SET`` item of an expire or release ``UPDATE`` on ``r``: claim a
+#: pending revocation that has no attempt in progress. The new attempt
+#: time keeps the sweep retry and the other release paths off the row.
+#: A lease that :meth:`Broker._finish` revokes is not claimed.
+_CLAIM_REVOCATION = (
+    'revocation_attempted_at = CASE WHEN'
+    " r.revocation_state = 'pending' AND (r.revocation_attempted_at IS NULL"
     ' OR r.revocation_attempted_at < NOW() - ' + _ATTEMPT_WINDOW + ')'
+    ' THEN NOW() ELSE r.revocation_attempted_at END'
+)
+
+#: Return column of an ``UPDATE`` that sets :data:`_CLAIM_REVOCATION`:
+#: this statement claimed the revocation, so revoke the lease now.
+_REVOKE_NOW = (
+    "r.revocation_state = 'pending' AND r.revocation_attempted_at = NOW()"
     ' AS revoke_now'
 )
 
@@ -1638,8 +1648,9 @@ class Broker:
                 "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
-                " THEN 'task_closed' ELSE 'handed_off' END"
-                ' FROM tickets.tickets AS t'
+                " THEN 'task_closed' ELSE 'handed_off' END, "
+                + _CLAIM_REVOCATION
+                + ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id AND r.task_id = %(task)s'
                 ' AND '
                 + _REASSIGNED
@@ -1663,14 +1674,11 @@ class Broker:
         async with self._pool.connection() as conn:
             expired = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions SET state = 'expired',"
-                ' handle_hash = NULL,'
-                # Claims a pending revocation for this sweep, so the
-                # retry below and other replicas leave it alone.
-                ' revocation_attempted_at = CASE WHEN revocation_state ='
-                " 'pending' THEN NOW() ELSE revocation_attempted_at END"
-                " WHERE state IN ('pending', 'active')"
-                ' AND expires_at <= NOW() RETURNING *',
+                "UPDATE secrets.resolutions AS r SET state = 'expired',"  # noqa: S608
+                ' handle_hash = NULL, '
+                + _CLAIM_REVOCATION
+                + " WHERE r.state IN ('pending', 'active')"
+                ' AND r.expires_at <= NOW() RETURNING r.*, ' + _REVOKE_NOW,
                 (),
             )
             # The change hook (release_task_resolutions) releases these at
@@ -1682,8 +1690,9 @@ class Broker:
                 "UPDATE secrets.resolutions AS r SET state = 'released',"  # noqa: S608
                 ' handle_hash = NULL, released_at = NOW(),'
                 " release_reason = CASE WHEN t.status = 'closed'"
-                " THEN 'task_closed' ELSE 'handed_off' END"
-                ' FROM tickets.tickets AS t'
+                " THEN 'task_closed' ELSE 'handed_off' END, "
+                + _CLAIM_REVOCATION
+                + ' FROM tickets.tickets AS t'
                 ' WHERE t.id = r.task_id'
                 ' AND '
                 + _REASSIGNED
@@ -1715,7 +1724,7 @@ class Broker:
             task_events = await _release_events(conn, closed)
         await _publish(task_events)
         for row in expired:
-            if row['revocation_state'] == 'pending':
+            if row['revoke_now']:
                 await self._revoke(row)
         for row in closed:
             if row['revoke_now']:

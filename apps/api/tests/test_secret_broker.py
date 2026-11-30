@@ -14,6 +14,7 @@ import re
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import orjson
@@ -1602,22 +1603,71 @@ class LeaseTestCase(secret_support.SecretCase):
         self.assertEqual(row['revocation_state'], 'succeeded')
         self.assertEqual(self.fake.leases, set())
 
-    async def test_release_paths_skip_a_lease_finish_revokes(self) -> None:
-        # The close hook and the sweep run between the commit of _finish
-        # and its revocation: only _finish revokes the lease.
+    async def _race_finish(
+        self,
+        release: abc.Callable[[], abc.Awaitable[object]],
+        state: str,
+    ) -> None:
+        """Run ``release`` between the commit of _finish and its
+        revocation: only _finish revokes the lease."""
         revoke = self.broker._revoke
-        task = {'id': self.task_id}
 
         async def racing(row: typing.Any, actor: str = 'system') -> bool:
             if row['state'] == 'active':
-                await self.broker.release_task_resolutions(task)
-                await self.broker.sweep()
+                await release()
             return await revoke(row, actor)
 
         with mock.patch.object(self.broker, '_revoke', racing):
             resolution_id = await self._rejected_during_provider_call(
                 "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
             )
+        self.assertEqual(len(self.fake.revoked), 1)
+        row = await self.broker.get(resolution_id)
+        assert row is not None
+        self.assertEqual(
+            (row['state'], row['revocation_state']), (state, 'succeeded')
+        )
+
+    async def test_close_hook_skips_a_lease_finish_revokes(self) -> None:
+        task = {'id': self.task_id}
+        await self._race_finish(
+            lambda: self.broker.release_task_resolutions(task), 'released'
+        )
+
+    async def test_sweep_skips_a_lease_finish_revokes(self) -> None:
+        await self._race_finish(self.broker.sweep, 'released')
+
+    async def test_expiry_skips_a_lease_finish_revokes(self) -> None:
+        async def expire_and_sweep() -> None:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'UPDATE secrets.resolutions'
+                    " SET expires_at = NOW() - INTERVAL '5 minutes'"
+                    ' WHERE task_id = %s',
+                    (self.task_id,),
+                )
+            await self.broker.sweep()
+
+        await self._race_finish(expire_and_sweep, 'expired')
+
+    async def test_sweep_revokes_a_stale_rejected_lease_once(self) -> None:
+        # The process stopped after _finish saved the rejected lease: the
+        # row is still active and pending, with an old attempt time.
+        async def stopped(row: typing.Any, actor: str = 'system') -> bool:
+            return False
+
+        with mock.patch.object(self.broker, '_revoke', stopped):
+            resolution_id = await self._rejected_during_provider_call(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
+            )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE secrets.resolutions SET state = 'active',"
+                " revocation_attempted_at = NOW() - INTERVAL '5 minutes'"
+                ' WHERE id = %s',
+                (resolution_id,),
+            )
+        await self.broker.sweep()
         self.assertEqual(len(self.fake.revoked), 1)
         row = await self.broker.get(resolution_id)
         assert row is not None
