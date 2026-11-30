@@ -1,11 +1,14 @@
 """Membership of the organization in the request path.
 
-Most permissions are not scoped to an organization. Every router
-mounted at ``/organizations/{org_slug}/...`` is in ``org_router``
+Most permissions are not scoped to an organization. Most routers
+mounted at ``/organizations/{org_slug}/...`` are in ``org_router``
 (:mod:`imbi.api.endpoints.organizations`), which has
 :func:`member_org_id` as a router dependency, so that a caller can
 only use the routes of an organization that they are a member of
-(``MEMBER_OF``). The few mounts outside it add their own check. A
+(``MEMBER_OF``). Three mounts are outside it and add their own check:
+the document presence and document analytics routers use
+:func:`member_org_id` on a direct mount, and the ticket harness router
+uses ``harness_member_org_id`` on a direct mount. A
 caller that is not a member gets ``403 organization_forbidden``, as in
 :mod:`imbi.api.auth.autonomous`. There is no admin bypass.
 

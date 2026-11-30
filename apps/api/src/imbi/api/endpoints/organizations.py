@@ -418,8 +418,11 @@ org_router.include_router(
     prefix='/projects/{project_id}/score',
 )
 organizations_router.include_router(org_router)
-# The document presence and read-event heartbeat routes stay out of
-# org_router until #1112 gives them a cached membership check.
+# The document presence router and all of the document analytics
+# router (the read-event heartbeat, GET /analytics, and
+# GET /analytics/readers) stay out of org_router, because the presence
+# and heartbeat routes are polled. #1112 gives them a cached
+# membership check.
 organizations_router.include_router(
     document_presence_router,
     prefix='/{org_slug}/documents/{document_id}/editing',
