@@ -151,7 +151,9 @@ starts no new work and finishes the work in progress
 Before a deployment or a maintenance window:
 
 1. Click **Pause** on the workflow engine, and type a reason. Wait until
-   its row shows **Drained**. A workflow run that is in progress can
+   its row shows **Drained**. If the row shows **Draining — unknown in
+   progress**, make sure by a different method that all workflow runs
+   are complete, then continue. A workflow run that is in progress can
    start new agent tasks, so pause the workflow engine first.
 2. Click **Pause** on the scheduler and on the agent harness, and type a
    reason.
