@@ -35,6 +35,7 @@ import typing
 
 import pydantic
 
+from imbi.api import release_periods
 from imbi.api.auth import permissions, principals
 from imbi.common import graph
 
@@ -451,6 +452,22 @@ async def run_watch(
             valkey_client=valkey_client,
         )
     except Exception as exc:
+        detail: object = getattr(exc, 'detail', None)
+        if not isinstance(detail, dict):
+            detail = {}
+        detail = typing.cast('dict[str, object]', detail)
+        if detail.get('error') == release_periods.BLOCKED_ERROR:
+            # Refused at dispatch: the tag exists, nothing was deployed.
+            await mark(
+                'failed',
+                error=(
+                    f'Release built, but the deployment was refused. '
+                    f'{detail.get("message", "")} Deploy the tag once it '
+                    f'is approved or the period ends.'
+                ),
+                run_url=run_url or '',
+            )
+            return 'failed'
         LOGGER.exception(
             'release-promote completion failed for project %s tag %s',
             job.project_id,

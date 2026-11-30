@@ -6,6 +6,8 @@ import typing
 import unittest
 from unittest import mock
 
+import fastapi
+
 from imbi.api.release_promote import service
 from imbi.common.plugins import base as plugin_base
 
@@ -337,6 +339,23 @@ class RunWatchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(['deploying', 'failed'], harness.states())
         error = harness.set_status.await_args_list[-1].kwargs['error']
         self.assertIn('graph exploded', error)
+
+    async def test_release_period_refusal_reports_the_reason(self) -> None:
+        db = mock.AsyncMock()
+        with _Harness('success') as harness:
+            harness.complete.side_effect = fastapi.HTTPException(
+                409,
+                {
+                    'error': 'release_period_blocked',
+                    'message': 'Needs admin approval.',
+                },
+            )
+            state = await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual('failed', state)
+        harness.fail.assert_not_awaited()
+        self.assertEqual(['deploying', 'failed'], harness.states())
+        error = harness.set_status.await_args_list[-1].kwargs['error']
+        self.assertIn('refused. Needs admin approval.', error)
 
     async def test_run_url_from_the_poll_is_carried_forward(self) -> None:
         db = mock.AsyncMock()
