@@ -469,6 +469,9 @@ _CLAIM_REVOCATION = (
 
 #: Return column of an ``UPDATE`` that sets :data:`_CLAIM_REVOCATION`:
 #: this statement claimed the revocation, so revoke the lease now.
+#: NOW() is the same for a full transaction, but each claiming UPDATE
+#: needs state pending or active and sets another state, so no row
+#: matches two of them in one transaction.
 _REVOKE_NOW = (
     "r.revocation_state = 'pending' AND r.revocation_attempted_at = NOW()"
     ' AS revoke_now'
