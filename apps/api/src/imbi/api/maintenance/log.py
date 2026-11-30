@@ -215,12 +215,21 @@ class ItemLog:
         The level is the disposition and the logger name is the action,
         so the rows read like the server log. More people can read this
         table than the server log, so the message is scrubbed of
-        credential-shaped text, and an exception adds only its type: its
-        text can hold a URL or a response body, which is why the worker
+        credential-shaped text, and an exception shows only as its type,
+        whether it is attached or passed as a format argument: its text
+        can hold a URL or a response body, which is why the worker
         records "See server logs" for an unexpected failure. Shares the
         :data:`MAX_ITEM_ROWS` cap with :meth:`record`.
         """
-        message = redact.scrub(record.getMessage())
+        args = record.args
+        if isinstance(args, tuple):
+            args = tuple(_hide_exception(arg) for arg in args)
+        elif args:
+            args = {key: _hide_exception(v) for key, v in args.items()}
+        message = str(record.msg)
+        if args:
+            message %= args
+        message = redact.scrub(message)
         if record.exc_info and record.exc_info[1] is not None:
             message = f'{message} ({type(record.exc_info[1]).__name__})'
         level = typing.cast('LogLevel', record.levelname.lower())
@@ -326,6 +335,13 @@ class MaintenanceContext:
     project_id: str
     project_slug: str
     log: ItemLog
+
+
+def _hide_exception(value: object) -> object:
+    """Replace an exception with its type name; keep any other value."""
+    if isinstance(value, BaseException):
+        return f'<{type(value).__name__}>'
+    return value
 
 
 #: The attempt whose activity log receives captured log records. Set only

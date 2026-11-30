@@ -273,6 +273,16 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
             self._emit(msg='GET %s failed', args=('https://x.test/?token=s3',))
         self.assertNotIn('s3', item.rows[0].message)
 
+    async def test_an_exception_argument_shows_only_its_type(self) -> None:
+        item = _item_log()
+        with log.capturing(item):
+            self._emit(msg='sync failed: %s', args=(ValueError('body'),))
+            self._emit(msg='%(err)s', args={'err': KeyError('body')})
+        self.assertEqual(
+            ['sync failed: <ValueError>', '<KeyError>'],
+            [r.message for r in item.rows],
+        )
+
     async def test_ignores_its_own_module(self) -> None:
         item = _item_log()
         with log.capturing(item):

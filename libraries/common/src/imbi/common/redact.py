@@ -18,6 +18,12 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r'(?i)\b(bearer|basic)\s+[\w\-.~+/=]+'),
         rf'\1 {_REDACTED}',
     ),
+    # GitHub's `Authorization: token <value>` scheme. The value must be
+    # long, so prose such as "token expired" stays readable.
+    (
+        re.compile(r'(?i)\b(token)\s+[\w\-.~+/=]{20,}'),
+        rf'\1 {_REDACTED}',
+    ),
     (re.compile(r'\bik_[A-Za-z0-9]{8,}'), _REDACTED),
     (re.compile(r'\beyJ[\w-]+\.[\w-]+\.[\w-]+'), _REDACTED),
     (
@@ -43,13 +49,14 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # `response_excerpt`. `client_secret` needs no separate alternative now
     # that `secret` matches as a substring. Deliberately over-broad —
     # redacting a `token_type` costs a log reader nothing, while missing an
-    # access token costs a credential.
+    # access token costs a credential. Single quotes cover a Python dict
+    # repr, which is how a payload usually reaches a log line.
     (
         re.compile(
-            r'(?i)"([\w-]*(?:password|secret|token|api_key)[\w-]*)"'
-            r'\s*:\s*"[^"]*"'
+            r"""(?i)(["'])([\w-]*(?:password|secret|token|api_key)[\w-]*)\1"""
+            r"""\s*:\s*(["'])(?:(?!\3).)*\3"""
         ),
-        rf'"\1": "{_REDACTED}"',
+        rf'\1\2\1: \3{_REDACTED}\3',
     ),
 )
 

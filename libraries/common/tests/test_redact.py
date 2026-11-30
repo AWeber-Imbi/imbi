@@ -69,3 +69,14 @@ class ScrubTests(unittest.TestCase):
         scrubbed = redact.scrub('clone https://user:hunter2@git.test/r.git')
         self.assertNotIn('hunter2', scrubbed)
         self.assertIn('https://user:[redacted]@git.test/r.git', scrubbed)
+
+    def test_redacts_single_quoted_dict_reprs(self) -> None:
+        scrubbed = redact.scrub("payload {'api_key': 'hunter2', 'keep': 'me'}")
+        self.assertNotIn('hunter2', scrubbed)
+        self.assertIn("'api_key': '[redacted]'", scrubbed)
+        self.assertIn("'keep': 'me'", scrubbed)
+
+    def test_redacts_the_token_scheme(self) -> None:
+        scrubbed = redact.scrub('Authorization: token ' + 'f' * 40)
+        self.assertEqual('Authorization: token [redacted]', scrubbed)
+        self.assertEqual('token expired', redact.scrub('token expired'))
