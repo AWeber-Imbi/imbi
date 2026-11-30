@@ -746,6 +746,8 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
                     'o': {'name': 'Engineering', 'slug': 'engineering'},
                 },
             ],
+            # The release periods of the org: none hold the slug.
+            [{'o': {'id': 'org-1', 'slug': 'engineering'}, 'periods': []}],
             psycopg.errors.UniqueViolation(),
         ]
 

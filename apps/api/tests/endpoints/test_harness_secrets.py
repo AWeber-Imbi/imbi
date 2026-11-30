@@ -198,11 +198,12 @@ class CloseTests(SecretRunnerTestCase):
             self.token, 'POST', 'T-1/outcome', {'outcome': 'done_acted'}
         )
         self.assertEqual(response.status_code, 200, response.text)
-        # No sweep ran: the close hook released it and revoked the lease.
+        # No sweep ran: the change hook released it and revoked the
+        # lease. A person made T-1, so it went to its owner for review.
         row = await self.resolution(created)
         self.assertEqual(
             (row['state'], row['release_reason'], row['revocation_state']),
-            ('released', 'task_closed', 'succeeded'),
+            ('released', 'handed_off', 'succeeded'),
         )
         self.assertEqual(self.fake.leases, set())
         events = [
@@ -222,7 +223,8 @@ class CloseTests(SecretRunnerTestCase):
                 self.token, 'POST', 'T-1/outcome', {'outcome': 'done_acted'}
             )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual((await self.task_row())['status'], 'closed')
+        # A person made T-1, so it goes to its owner for review.
+        self.assertEqual((await self.task_row())['status'], 'needs_review')
         self.assertEqual((await self.resolution(created))['state'], 'active')
         # The sweep releases what the hook left open.
         await self.broker.sweep()

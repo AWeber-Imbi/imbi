@@ -17,7 +17,7 @@ are for the service accounts of Imbi services.
 | Role | Name | For | What it gives |
 |---|---|---|---|
 | `admin` | Administrator | People | Every permission |
-| `developer` | Developer | People | Read most resources. Create and change projects, blueprints, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
+| `developer` | Developer | People | Read most resources. Create and change projects, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
 | `default` | Default | People | Read most resources, and rescore projects (`scoring_policy:rescore`). Imbi gives this role to a new user on first sign-in |
 | `readonly` | Read Only | People | The `default` role without `scoring_policy:rescore` |
 | `imbi-scheduler` | Imbi Scheduler | `imbi-scheduler` | Manage and run scheduled tasks, start agent tasks and workflow runs, and read the resources that a task looks at |
@@ -170,7 +170,7 @@ it.
 | `team:update` | Update teams | yes | yes |  |  |  |  |  |  |  |
 | `team:delete` | Delete teams | yes |  |  |  |  |  |  |  |  |
 | `blueprint:read` | View blueprints | yes | yes | yes | yes | yes |  |  |  |  |
-| `blueprint:write` | Create/update blueprints | yes | yes |  |  |  |  |  |  |  |
+| `blueprint:write` | Create/update blueprints | yes |  |  |  |  |  |  |  |  |
 | `blueprint:delete` | Delete blueprints | yes |  |  |  |  |  |  |  |  |
 | `project:create` | Create projects | yes | yes |  |  |  |  |  |  |  |
 | `project:read` | View projects | yes | yes | yes | yes | yes | yes | yes |  |  |
@@ -228,6 +228,10 @@ it.
 | `operations_log:delete` | Delete operations log entries | yes | yes |  |  |  |  |  |  |  |
 | `component:read` | View package governance and the package reports | yes | yes | yes | yes |  |  |  |  |  |
 | `component:write` | Mark packages, record advisories, and add package notes | yes |  |  |  |  |  |  |  |  |
+| `release_period:read` | View release periods | yes |  |  |  |  |  |  |  |  |
+| `release_period:write` | Create, update, and delete release periods | yes |  |  |  |  |  |  |  |  |
+| `release_approval:read` | View pending and granted release approvals | yes |  |  |  |  |  |  |  |  |
+| `release_approval:write` | Approve and revoke changes during a release period | yes |  |  |  |  |  |  |  |  |
 | `tag:create` | Create tags | yes | yes |  |  |  |  |  |  |  |
 | `tag:read` | View tags | yes | yes | yes | yes | yes |  |  |  |  |
 | `tag:write` | Update tags | yes | yes |  |  |  |  |  |  |  |

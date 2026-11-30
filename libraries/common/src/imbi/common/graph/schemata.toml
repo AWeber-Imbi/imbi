@@ -59,6 +59,8 @@ name = [
   "Prompt",
   "PromptVersion",
   "Release",
+  "ReleaseApproval",
+  "ReleasePeriod",
   "Role",
   "ScoringPolicy",
   "ServiceAccount",
@@ -162,6 +164,26 @@ attributes = ["slug"]
 vlabel = "Environment"
 attributes = ["org_id", "slug"]
 unique = true
+
+# ``ReleasePeriod`` slugs are unique per organization, like ``Tag``.
+[[vlabel_indexes]]
+vlabel = "ReleasePeriod"
+attributes = ["id"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleasePeriod"
+attributes = ["org_id", "slug"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleaseApproval"
+attributes = ["id"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleaseApproval"
+attributes = ["org_id", "project_id"]
 
 # Two concurrent saves compute the same next ``n``; this index makes
 # the second CREATE fail instead of writing a duplicate version.

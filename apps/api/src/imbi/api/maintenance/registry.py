@@ -43,6 +43,7 @@ MaintenanceSlug = typing.Literal[
     'plugin-step-calls-prune',
     'mcp-server-org-backfill',
     'conversation-org-backfill',
+    'document-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -408,6 +409,21 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_conversation_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='document-org-backfill',
+            label='Link Documents to an Organization',
+            description=(
+                'Link each document that has no organization to the '
+                'organization of its project, project type, or user. A '
+                'document that has no attachment, or whose user is in no '
+                'or many organizations, stays without one and is logged. '
+                'Run it one time after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_document_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

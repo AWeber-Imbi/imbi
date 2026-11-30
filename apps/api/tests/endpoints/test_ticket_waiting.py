@@ -45,6 +45,7 @@ class WaitingTests(test_agent_tasks.AgentTaskTestCase):
         )
 
     async def test_three_lists(self) -> None:
+        await self.without_review()
         await self.create_task()  # T-1, owned by the caller
         await self.create_task()  # T-2, owned by someone else
         await self.request('T-1', 'Which branch?')

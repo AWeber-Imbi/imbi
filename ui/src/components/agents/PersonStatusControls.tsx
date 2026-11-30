@@ -18,6 +18,13 @@ import { errorMessage, useTicketMutation } from './taskQueries'
 
 type Outcome = NonNullable<TicketStatusSet['outcome']>
 
+// The statuses that move to `in_progress`, with the button label.
+const START_LABELS: Partial<Record<Ticket['status'], string>> = {
+  blocked: 'Unblock',
+  needs_review: 'Take over',
+  open: 'Start',
+}
+
 const OUTCOMES: { label: string; value: Outcome }[] = [
   { label: 'Done', value: 'done_acted' },
   { label: 'Nothing to do', value: 'done_nothing_to_act_on' },
@@ -27,7 +34,8 @@ const OUTCOMES: { label: string; value: Outcome }[] = [
 
 /**
  * The status controls of a person ticket (ADR 0028): start, block with
- * a reason, unblock, and close with an outcome. The assignee and holders
+ * a reason, unblock, take over a ticket that needs review, and close
+ * with an outcome. The assignee and holders
  * of `ticket:manage` see them. A held ticket opens by its gates only.
  */
 export function PersonStatusControls({
@@ -66,7 +74,7 @@ export function PersonStatusControls({
       : ['closed']
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {(task.status === 'open' || task.status === 'blocked') && (
+      {START_LABELS[task.status] && (
         <Button
           disabled={move.isPending}
           onClick={() => submit({ status: 'in_progress' })}
@@ -74,7 +82,7 @@ export function PersonStatusControls({
           variant="outline"
         >
           <Play className="mr-1 size-3.5" />
-          {task.status === 'open' ? 'Start' : 'Unblock'}
+          {START_LABELS[task.status]}
         </Button>
       )}
       {forms.map((to) => (

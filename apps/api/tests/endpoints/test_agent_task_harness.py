@@ -455,6 +455,7 @@ class TimeoutTests(HarnessTestCase):
     }
 
     async def test_heartbeat_closes_a_task_past_its_timeout(self) -> None:
+        await self.without_review()
         session = (await self.open_session())['session']
         path = f'sessions/{session["id"]}/heartbeat'
         self.assertEqual((await self.post(path)).json()['status'], 'running')
@@ -1212,6 +1213,7 @@ class OutcomeTests(HarnessTestCase):
         )
 
     async def test_outcome_closes_the_task_and_sessions(self) -> None:
+        await self.without_review()
         await self.open_session()
         await self.open_session('s-2')
         response = await self.post(
@@ -1261,6 +1263,7 @@ class OutcomeTests(HarnessTestCase):
         self.assertIsNone(response.json()['outcome_reason'])
 
     async def test_closed_task_refuses_everything(self) -> None:
+        await self.without_review()
         session = (await self.open_session())['session']
         await self.post('outcome', {'outcome': 'done_acted'})
         last_seq = (await self.task_row())['last_seq']
@@ -1432,6 +1435,7 @@ class UsageTests(HarnessTestCase):
         return spend.get(ai_model_id)
 
     async def test_spend_cap_closes_the_task(self) -> None:
+        await self.without_review()
         await model_calls.initialize()
         under = f'under-{uuid.uuid4().hex[:8]}'
         await self.make_model(under, under, monthly_spend_cap='1')
@@ -1659,7 +1663,25 @@ class UsageTests(HarnessTestCase):
             decimal.Decimal(response.json()['cost']), decimal.Decimal('0.018')
         )
 
+    async def test_budget_sends_a_person_ticket_to_review(self) -> None:
+        await self.open_session()
+        await self.report('u-1')
+        state = (await self.report('u-2')).json()['task']
+        # A person made T-1: the owner reviews it, and the harness stops.
+        self.assertEqual(state['status'], 'needs_review')
+        self.assertIsNone(state['outcome'])
+        self.assertEqual(
+            (await self.events())[-1]['payload'],
+            {
+                'from': 'running',
+                'to': 'needs_review',
+                'reason': 'review_requested',
+                'outcome': 'exceeded_ceiling',
+            },
+        )
+
     async def test_budget_closes_the_task(self) -> None:
+        await self.without_review()
         await self.open_session()
         first = await self.report('u-1')
         self.assertEqual(first.json()['task']['status'], 'running')

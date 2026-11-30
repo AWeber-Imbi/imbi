@@ -16,6 +16,7 @@ import type { Environment } from '@/types'
 import { EnvironmentDetail } from './EnvironmentDetail'
 import { EnvironmentNav } from './EnvironmentNav'
 import { buildPipeline, defaultStageSlug } from './pipeline'
+import { useReleasePeriodStatus } from './ReleasePeriodNotice'
 import { useDeploymentActions } from './useDeploymentActions'
 import { useDeploymentSync } from './useDeploymentSync'
 
@@ -119,6 +120,7 @@ export function DeploymentsTab({
     projectId,
   })
   const { isSyncing, sync } = useDeploymentSync(orgSlug, projectId)
+  const holds = useReleasePeriodStatus(orgSlug, projectId)
 
   if (currentLoading || historyLoading || commitsLoading) {
     return <DeploymentsTabSkeleton />
@@ -142,6 +144,7 @@ export function DeploymentsTab({
     <div className="grid items-start gap-5 md:grid-cols-[240px_minmax(0,1fr)]">
       <EnvironmentNav
         connectLabel={connectLabel}
+        holds={holds}
         isDarkMode={isDarkMode}
         isSyncing={isSyncing}
         onSelect={selectStage}
@@ -161,6 +164,7 @@ export function DeploymentsTab({
           }
           actions={actions}
           canTrigger={canTrigger}
+          hold={holds?.find((h) => h.environment === selectedStage.env.slug)}
           orgSlug={orgSlug}
           projectId={projectId}
           recentCommits={recentCommits}

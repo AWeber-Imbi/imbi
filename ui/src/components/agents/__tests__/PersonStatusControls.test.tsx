@@ -53,6 +53,18 @@ describe('PersonStatusControls', () => {
     )
   })
 
+  it('lets the owner take over a ticket that needs review', async () => {
+    render(
+      <PersonStatusControls orgSlug="acme" task={person('needs_review')} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
+    await waitFor(() =>
+      expect(endpoints.setTicketStatus).toHaveBeenCalledWith('acme', 'T-1', {
+        status: 'in_progress',
+      }),
+    )
+  })
+
   it('blocks with a reason', async () => {
     render(<PersonStatusControls orgSlug="acme" task={person('in_progress')} />)
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()

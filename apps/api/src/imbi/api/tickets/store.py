@@ -136,7 +136,9 @@ async def after_commit(
 
 #: ``held`` is the status of a ticket that an open gating prerequisite
 #: holds (ADR 0028). ``open`` and ``in_progress`` are the statuses of a
-#: person ticket that is not held, blocked, or closed.
+#: person ticket that is not held, blocked, or closed. ``needs_review``
+#: is the status of a person ticket that an agent finished or failed, and
+#: that went back to its owner (see :func:`_needs_review`).
 Status = typing.Literal[
     'held',
     'queued',
@@ -144,6 +146,7 @@ Status = typing.Literal[
     'paused',
     'open',
     'in_progress',
+    'needs_review',
     'blocked',
     'closed',
 ]
@@ -172,7 +175,7 @@ _EVENT_NAMES = {'team_id': 'team'}
 #: gates, and ``closed`` comes from every other status.
 PERSON_TRANSITIONS: dict[Status, tuple[Status, ...]] = {
     'open': ('blocked',),
-    'in_progress': ('open', 'blocked'),
+    'in_progress': ('open', 'blocked', 'needs_review'),
     'blocked': ('open', 'in_progress'),
 }
 
@@ -268,11 +271,12 @@ _WAITING_COUNT: typing.LiteralString = (
 Group = typing.Literal['input', 'running', 'paused', 'queued', 'closed']
 
 #: The inbox group of task ``t``: ``input`` when it waits on a person
-#: (blocked, or not closed with an open request), else its status. A
-#: ticket that has not started (``held``, ``open``) is ``queued``; a
-#: person ticket in work (``in_progress``) is ``running``.
+#: (blocked, needs review, or not closed with an open request), else
+#: its status. A ticket that has not started (``held``, ``open``) is
+#: ``queued``; a person ticket in work (``in_progress``) is ``running``.
 _GROUP = sql.SQL(
-    "CASE WHEN t.status = 'blocked' OR (t.status <> 'closed'"
+    "CASE WHEN t.status IN ('blocked', 'needs_review')"
+    " OR (t.status <> 'closed'"
     ' AND EXISTS (SELECT 1 {open})) THEN {input}'
     " WHEN t.status IN ('held', 'open') THEN 'queued'"
     " WHEN t.status = 'in_progress' THEN 'running'"
@@ -3264,14 +3268,14 @@ class TicketStore:
         try:
             async with self._write(organization_id, short_id) as write:
                 task = write.task
-                if task['assignee_kind'] == 'person':
-                    raise WrongAssigneeKind(short_id)
                 # Two reports with one key wait for the same task lock.
                 existing = await _ledger_row(
                     write.conn, task['id'], usage.idempotency_key
                 )
                 if existing is not None:
                     return task, existing, False
+                if task['assignee_kind'] == 'person':
+                    raise WrongAssigneeKind(short_id)
                 if usage.session_id is not None:
                     await _open_session(
                         write.conn, task['id'], usage.session_id
@@ -3390,6 +3394,7 @@ class TicketStore:
         structured_output: Row | None = None,
         *,
         attempt: int | None = None,
+        agent_id: str | None = None,
     ) -> Row:
         """Close the task with ``outcome``; see :func:`_close`.
 
@@ -3400,13 +3405,24 @@ class TicketStore:
         check locks the chain row, so an attempt increment waits until
         the close commits.
 
+        With ``agent_id``, the write applies only while the task is
+        assigned to that agent. A task that went to a person (for
+        example as ``needs_review``) after the caller read it does not
+        close.
+
         Raises:
             TaskNotFound: No such task.
-            TaskClosed: The task is closed.
+            TaskClosed: The task is closed, or it is not assigned to
+                ``agent_id``.
             AttemptStale: ``attempt`` is not the current attempt.
 
         """
         async with self._write(organization_id, short_id) as write:
+            if agent_id is not None and (
+                write.task['assignee_kind'] != 'agent'
+                or str(write.task['agent_id']) != str(agent_id)
+            ):
+                raise TaskClosed(short_id)
             if attempt is not None:
                 cursor = await write.conn.execute(
                     'SELECT 1 FROM harness.claims k JOIN harness.chains c'
@@ -3907,7 +3923,20 @@ async def _close(
     request (``request.withdrawn``), then write ``state.changed`` and
     ``outcome.set``. A ``done_*`` outcome
     releases the dependents that the task gates, in this transaction.
+
+    An agent ticket that a person made does not close: it goes to its
+    owner as ``needs_review``, with the outcome in ``state.changed``
+    (:func:`_needs_review`).
     """
+    if _needs_review(write.task, outcome):
+        await _close_sessions(write, 'handed_off', actor)
+        await _hand_off(
+            write,
+            HandOff('person', write.task['owner'], note=reason),
+            actor,
+            review=outcome,
+        )
+        return
     await _close_sessions(write, 'task_closed', actor)
     await _withdraw_requests(write, actor)
     await write.event(
@@ -4020,17 +4049,72 @@ async def _withdraw_requests(write: _Write, actor: Actor) -> None:
         )
 
 
-async def _hand_off(write: _Write, to: HandOff, actor: Actor) -> None:
-    """Change the assignee kind; see :meth:`TicketStore.hand_off`."""
+def workflow_step_origin(
+    task: dict[str, typing.Any],
+) -> tuple[str, str] | None:
+    """Return the run id and node key of the workflow step that made
+    ``task``, or ``None``.
+
+    Only the agent step route of imbi-api writes ``workflow_run_id`` in
+    an origin record (``workflow_runs._agent_step``).
+    """
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    run_id = origin.get('workflow_run_id')
+    if not run_id:
+        return None
+    return str(run_id), str(origin.get('node_key') or '')
+
+
+#: The outcomes that close an agent ticket that a person made: a
+#: person, an operator, or another ticket ended it. Every other outcome,
+#: done or failed, goes to the owner for review.
+_NO_REVIEW_OUTCOMES: frozenset[Outcome] = frozenset(
+    {
+        'cancelled_by_human',
+        'interrupted_by_operator',
+        'superseded',
+        'suppressed_duplicate',
+    }
+)
+
+
+def _needs_review(task: Row, outcome: Outcome) -> bool:
+    """Return whether an agent ticket that a person made goes back to
+    its owner for review when it ends with ``outcome``. The step ticket
+    of a workflow run that a person started has a ``human`` origin too;
+    it closes, so that the run goes on. A ticket that a person cancels
+    closes too. A ``held`` ticket closes, so that its outcome stays on
+    it."""
+    return (
+        task['status'] != 'held'
+        and task['assignee_kind'] == 'agent'
+        and task['origin_kind'] == 'human'
+        and workflow_step_origin(task) is None
+        and task['control'] != 'cancel'
+        and outcome not in _NO_REVIEW_OUTCOMES
+    )
+
+
+async def _hand_off(
+    write: _Write, to: HandOff, actor: Actor, *, review: Outcome | None = None
+) -> None:
+    """Change the assignee kind; see :meth:`TicketStore.hand_off`.
+
+    With ``review``, the outcome of the agent, the ticket goes to the
+    person as ``needs_review`` instead of ``open``.
+    """
     task = write.task
     await _withdraw_requests(write, actor)
-    status: Status = (
-        'held'
-        if task['status'] == 'held'
-        else 'open'
-        if to.assignee_kind == 'person'
-        else 'queued'
-    )
+    status: Status
+    if task['status'] == 'held':
+        status = 'held'
+    elif review is not None:
+        status = 'needs_review'
+    elif to.assignee_kind == 'person':
+        status = 'open'
+    else:
+        status = 'queued'
+
     await write.event(
         'handed_off',
         {
@@ -4041,11 +4125,12 @@ async def _hand_off(write: _Write, to: HandOff, actor: Actor) -> None:
         actor,
     )
     if status != task['status']:
-        await write.event(
-            'state.changed',
-            {'from': task['status'], 'to': status, 'reason': 'handed_off'},
-            actor,
-        )
+        change: Row = {'from': task['status'], 'to': status}
+        if review is None:
+            change['reason'] = 'handed_off'
+        else:
+            change.update(reason='review_requested', outcome=review)
+        await write.event('state.changed', change, actor)
     # One write, so the checks of the assignee kind hold on the row.
     changes: Row = {
         'status': status,

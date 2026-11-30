@@ -940,6 +940,7 @@ class DocumentModelTestCase(unittest.TestCase):
 
     def test_document_without_attachment_edges(self) -> None:
         document = models.Document(
+            organization=models.Organization(name='Org', slug='org'),
             title='Runbook',
             content='# Runbook\n',
             created_by='alice@example.com',
@@ -949,6 +950,7 @@ class DocumentModelTestCase(unittest.TestCase):
 
     def test_document_attached_to_project(self) -> None:
         document = models.Document(
+            organization=models.Organization(name='Org', slug='org'),
             project=_make_project(),
             title='Runbook',
             content='# Runbook\n',
@@ -963,6 +965,7 @@ class DocumentModelTestCase(unittest.TestCase):
             name='HTTP API', slug='http-api', organization=org
         )
         document = models.Document(
+            organization=org,
             project_type=project_type,
             title='Runbook',
             content='# Runbook\n',
@@ -984,6 +987,7 @@ class DocumentModelTestCase(unittest.TestCase):
 def _make_document() -> models.Document:
     return models.Document.model_construct(
         id='doc-id',
+        organization=models.Organization(name='Org', slug='org'),
         project=_make_project(),
         title='Runbook',
         content='# Runbook\n',

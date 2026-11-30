@@ -65,6 +65,7 @@ const GROUP_OF: Record<TicketStatus, InboxGroupId> = {
   closed: 'closed',
   held: 'queued',
   in_progress: 'running',
+  needs_review: 'input',
   open: 'queued',
   paused: 'paused',
   queued: 'queued',
@@ -128,6 +129,7 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
   closed: 'Closed',
   held: 'Held',
   in_progress: 'In progress',
+  needs_review: 'Needs review',
   open: 'Open',
   paused: 'Paused',
   queued: 'Queued',
@@ -286,7 +288,8 @@ export function statusVariant(task: {
   outcome?: null | string
   status: TicketStatus
 }): 'danger' | 'info' | 'neutral' | 'success' | 'warning' {
-  if (task.status === 'blocked') return 'warning'
+  if (task.status === 'blocked' || task.status === 'needs_review')
+    return 'warning'
   if (task.status === 'running') return 'info'
   if (task.status !== 'closed') return 'neutral'
   if (task.outcome?.startsWith('done_')) return 'success'

@@ -1469,6 +1469,7 @@ export interface OrganizationCreate {
   name: string
   slack_team_id?: null | string
   slug: string
+  timezone?: string
 }
 
 export type OrganizationMember = Schemas['OrganizationMember']

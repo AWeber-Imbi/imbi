@@ -250,11 +250,9 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
         version: 1
     }})
     CREATE (n)-[:ATTACHED_TO]->(target)
+    CREATE (n)-[:BELONGS_TO]->(o)
 """
 _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
-#: A user document belongs to the organization it is made through: a
-#: user can be a member of more than one (issue #414). Needs ``o``.
-_LINK_ORG: typing.LiteralString = '\n    CREATE (n)-[:BELONGS_TO]->(o)'
 
 
 async def _create_document_impl(
@@ -266,16 +264,15 @@ async def _create_document_impl(
     anchor_match: typing.LiteralString,
     anchor_params: dict[str, typing.Any],
     not_found_detail: str,
-    after_create: typing.LiteralString = '',
 ) -> dict[str, typing.Any]:
-    """Create a document attached to the vertex bound as ``target``."""
+    """Create a document attached to ``target``, in the org ``o``."""
     tag_slugs = list(dict.fromkeys(data.tags))
     await org_tags.require_ids(db, org_slug, tag_slugs)
 
     now = datetime.datetime.now(datetime.UTC)
     document_id = nanoid.generate()
     records = await db.execute(
-        anchor_match + _DOCUMENT_CREATE_FRAGMENT + after_create + _RETURN_ID,
+        anchor_match + _DOCUMENT_CREATE_FRAGMENT + _RETURN_ID,
         {
             **anchor_params,
             'org_slug': org_slug,
@@ -352,7 +349,7 @@ async def create_document(
     anchor: typing.LiteralString = """
     MATCH (target:Project {{id: {project_id}}})
           -[:OWNED_BY]->(:Team)
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
         db,
@@ -383,7 +380,7 @@ async def create_project_type_document(
     """Create a document attached to a project type."""
     anchor: typing.LiteralString = """
     MATCH (target:ProjectType {{slug: {type_slug}}})
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
         db,
@@ -425,7 +422,6 @@ async def create_user_document(
         anchor,
         {'email': email},
         f'User {email!r} not found',
-        after_create=_LINK_ORG,
     )
 
 

@@ -137,7 +137,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    count of replicas again. After the upgrade, you can delete an
    environment that you do not need in
    **Admin > &lt;Org&gt; Admin > Environments**.
-2. The environment routes (`/organizations/{org_slug}/environments`)
+2. Run `imbi-api setup-permissions`. It adds `release_period:read`,
+   `release_period:write`, `release_approval:read`, and
+   `release_approval:write` for sensitive release periods. Only the
+   `admin` role gets them.
+3. An organization now has a time zone (`timezone`, default `UTC`). The
+   dates of a release period are days in that zone. Before you create a
+   release period, set the time zone of the organization, for example
+   `America/New_York`.
+4. The environment routes (`/organizations/{org_slug}/environments`)
    and the plugin environment edge list
    (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
    member of the organization (`403 organization_forbidden`). On the

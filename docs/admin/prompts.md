@@ -6,6 +6,15 @@ parameters as one unit, and cannot change after it is saved. A **label**
 (for example `stable`) points at one version. Consumers ask for
 `namespace/slug@label`.
 
+A **default prompt** is a prompt that is not the data of one
+organization, for example `imbi-assistant/system` or a skill. Every
+organization uses it, so only an installation administrator can create,
+change, promote, or delete it. A role in an organization is not enough.
+Other users can read it.
+
+An organization's prompt (an agent or workflow prompt) uses the
+caller's role in that organization only.
+
 Moving a label changes what consumers run, so it needs the
 `prompt:promote` permission. An agent's own prompt
 (`agents/<organization slug>.<agent slug>`) is the exception:
@@ -105,12 +114,9 @@ characters. When a request matches a skill, the model calls the
 The bot reads the skills on each turn, so a change applies to the next
 message. Decision prompts in the namespace are ignored.
 
-You can also ask the bot to create or change a skill. It uses the prompt
-API with your token, so you need `prompt:create` (or `prompt:update`).
-When you cannot promote, the new version gets no label, and an admin
-must point `stable` at it before the bot uses it. The name and
-description go into every user's system prompt, so a change to the name
-or description of a skill needs `prompt:promote`.
+An installation administrator can also ask the bot to create or
+change a skill. It uses the prompt API with their token. A skill is a
+default prompt, so the bot cannot change it for other users.
 
 ## MCP skills
 
@@ -131,8 +137,8 @@ the caller's token on each request, so a caller without `prompt:read`
 gets no skills. Archived prompts, decision prompts, and prompts with no
 label on a version are not served.
 
-The name and description of a skill reach every MCP user's model, so
-changing them needs `prompt:promote`, as in `imbi-skills`.
+A skill is a default prompt, so only an installation administrator
+can change it.
 
 ## Decision prompts
 

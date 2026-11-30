@@ -1,5 +1,6 @@
-import { ArrowUp, Check, GitMerge } from 'lucide-react'
+import { ArrowUp, Check, GitMerge, Lock } from 'lucide-react'
 
+import type { ReleasePeriodStatus } from '@/api/releasePeriods'
 import {
   IntegrationSyncStatus,
   type Readiness,
@@ -8,9 +9,12 @@ import { deriveChipColors } from '@/lib/chip-colors'
 import { cn } from '@/lib/utils'
 
 import type { PipelineStage } from './pipeline'
+import { holdLabel } from './ReleasePeriodNotice'
 
 interface EnvironmentNavProps {
   connectLabel: string
+  /** Environments in an active sensitive release period. */
+  holds?: ReleasePeriodStatus[]
   isDarkMode: boolean
   isSyncing: boolean
   onSelect: (slug: string) => void
@@ -27,6 +31,7 @@ interface EnvironmentNavProps {
 // fallow-ignore-next-line complexity
 export function EnvironmentNav({
   connectLabel,
+  holds,
   isDarkMode,
   isSyncing,
   onSelect,
@@ -47,6 +52,7 @@ export function EnvironmentNav({
           ? deriveChipColors(stage.env.label_color, isDarkMode)
           : null
         const active = stage.env.slug === selectedSlug
+        const hold = holds?.find((h) => h.environment === stage.env.slug)
         const version =
           stage.current?.release?.tag ??
           stage.current?.release?.committish.slice(0, 7) ??
@@ -74,6 +80,14 @@ export function EnvironmentNav({
                 )}
               >
                 {stage.env.name}
+                {hold && (
+                  <Lock
+                    aria-label={`Sensitive release period: ${holdLabel(hold)}`}
+                    className="text-warning ml-1.5 inline size-3.5 align-[-2px]"
+                  >
+                    <title>Sensitive release period: {holdLabel(hold)}</title>
+                  </Lock>
+                )}
               </span>
               <span className="text-tertiary block font-mono text-[11px]">
                 {version}

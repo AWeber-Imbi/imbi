@@ -1,4 +1,4 @@
-import { createElement, useEffect, useState } from 'react'
+import { createElement, type CSSProperties, useEffect, useState } from 'react'
 
 import type {
   IconComponent,
@@ -71,18 +71,28 @@ function createLazyDeviconImg(value: string): IconComponent {
       }
     }, [])
     if (!url) return null
-    const { className, height, width, ...rest } = props as Record<
-      string,
-      unknown
-    >
-    return createElement('img', {
-      alt: '',
-      className,
-      height: height ?? 16,
-      src: url,
-      style: { filter: 'brightness(0)' },
-      width: width ?? 16,
+    const { className, height, style, width, ...rest } = props as {
+      [prop: string]: unknown
+      className?: string
+      height?: number | string
+      style?: CSSProperties
+      width?: number | string
+    }
+    const mask = `url("${url}") center / contain no-repeat`
+    return createElement('svg', {
       ...rest,
+      'aria-hidden': true,
+      className,
+      'data-devicon': value,
+      height: height ?? 16,
+      style: {
+        backgroundColor: 'currentColor',
+        flexShrink: 0,
+        mask,
+        WebkitMask: mask,
+        ...style,
+      },
+      width: width ?? 16,
     })
   }
   return Img

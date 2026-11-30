@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
+import { Bot } from 'lucide-react'
 
 import { listTeams } from '@/api/endpoints'
 import { TagPicker } from '@/components/tags/TagPicker'
 import { Combobox } from '@/components/ui/combobox'
 import { IconPicker } from '@/components/ui/icon-picker'
-import { IconUpload } from '@/components/ui/icon-upload'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
@@ -61,7 +61,6 @@ export function OverviewTab({
   orgSlug,
 }: OverviewTabProps) {
   const setIcon = useIconWithCleanup(draft.icon, (icon) => onChange({ icon }))
-  const isUpload = draft.icon.startsWith('/') || draft.icon.startsWith('http')
   const { data: teams = [] } = useQuery({
     queryFn: ({ signal }) => listTeams(orgSlug, signal),
     queryKey: queryKeys.teams(orgSlug),
@@ -85,18 +84,9 @@ export function OverviewTab({
           value={draft.name}
         />
       </Field>
-      <div className="grid grid-cols-2 gap-4">
-        <Field label="Icon">
-          <IconPicker onChange={setIcon} value={isUpload ? '' : draft.icon} />
-        </Field>
-        <Field label="Or upload a custom image">
-          <IconUpload
-            maxSizeKB={500}
-            onChange={setIcon}
-            value={isUpload ? draft.icon : ''}
-          />
-        </Field>
-      </div>
+      <Field label="Icon">
+        <IconPicker fallback={<Bot />} onChange={setIcon} value={draft.icon} />
+      </Field>
       <Field
         help="Where this agent posts updates and asks for input."
         htmlFor="agent-slack"

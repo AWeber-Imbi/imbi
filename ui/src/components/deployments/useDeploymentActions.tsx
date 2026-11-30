@@ -6,10 +6,12 @@ import { toast } from 'sonner'
 
 import { ApiError } from '@/api/client'
 import { promoteDeployment, triggerDeployment } from '@/api/endpoints'
+import { isReleasePeriodRefusal } from '@/api/releasePeriods'
 import type { DeploymentRunStarted } from '@/components/deploy/DeploymentRunWatcher'
 import { handleDispatchedBuild } from '@/components/deploy/releaseBuildHandoff'
 import type { ReleaseBuildStarted } from '@/components/deploy/ReleaseBuildWatcher'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { queryKeys } from '@/lib/queryKeys'
 
 export interface DeploymentActions {
   deploy: (req: DeployRequest) => void
@@ -91,6 +93,18 @@ export function useDeploymentActions({
     }
   }
   const onError = (err: unknown) => {
+    // A period can start while the tab is open: show the hold, not a
+    // generic failure.
+    if (isReleasePeriodRefusal(err)) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.releasePeriodStatus(orgSlug, projectId),
+      })
+      toast.warning('Held by a sensitive release period', {
+        description: extractApiErrorDetail(err),
+        duration: 10_000,
+      })
+      return
+    }
     toast.error(
       err instanceof ApiError
         ? (extractApiErrorDetail(err) ?? err.message)

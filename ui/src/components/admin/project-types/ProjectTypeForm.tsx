@@ -11,7 +11,6 @@ import {
   validateDynamicFields,
 } from '@/components/ui/dynamic-fields'
 import { IconPicker } from '@/components/ui/icon-picker'
-import { IconUpload } from '@/components/ui/icon-upload'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
@@ -324,32 +323,7 @@ export function ProjectTypeForm({
               <Label className="text-secondary mb-1.5 block text-sm">
                 Icon
               </Label>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <p className="text-tertiary mb-1.5 text-xs">Pick an icon</p>
-                  <IconPicker
-                    onChange={handleIconChange}
-                    value={
-                      !icon.startsWith('/') && !icon.startsWith('http')
-                        ? icon
-                        : ''
-                    }
-                  />
-                </div>
-                <div>
-                  <p className="text-tertiary mb-1.5 text-xs">
-                    Or upload a custom image
-                  </p>
-                  <IconUpload
-                    onChange={handleIconChange}
-                    value={
-                      icon.startsWith('/') || icon.startsWith('http')
-                        ? icon
-                        : ''
-                    }
-                  />
-                </div>
-              </div>
+              <IconPicker onChange={handleIconChange} value={icon} />
             </div>
 
             <VersionFormatsEditor

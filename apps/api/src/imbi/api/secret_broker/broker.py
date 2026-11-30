@@ -1297,7 +1297,8 @@ class Broker:
         The resolution is locked ``FOR UPDATE``, and its task and runner
         ``FOR SHARE``, so a release, a task close, or fencing that ran
         during the provider call is seen here. When the resolution is
-        no longer ``active``, its task is closed or has other projects
+        no longer ``active``, its task is closed, is not with the agent
+        of the resolution, or has other projects
         than at create, or its runner is not
         live (``idle`` or ``busy``, as for the executor credential), the
         new lease is revoked at once and the material is not returned.
@@ -1567,28 +1568,37 @@ class Broker:
         return ok
 
     async def ticket_changed(self, task: Row, _outbox: bool) -> None:
-        """Release the resolutions of a ticket that closed.
+        """Release the resolutions of a ticket that closed or that left
+        the agent of the resolution (to a person or to another agent).
 
         A change hook of the ticket store
-        (:func:`imbi.api.tickets.store.register_change_hook`).
+        (:func:`imbi.api.tickets.store.register_change_hook`). The hook
+        snapshot can be out of date, so the query reads the ticket as
+        it is now; when nothing is to release, it changes no row.
         """
-        if task['status'] == 'closed':
-            await self.release_task_resolutions(task)
+        await self.release_task_resolutions(task)
 
     async def release_task_resolutions(self, task: Row) -> None:
-        """Release the open resolutions of a task that closed, and
-        revoke their provider leases.
+        """Release the open resolutions of a task that closed or that
+        left their agent, and revoke their provider leases.
 
         When it fails, the sweep releases them.
         """
         async with self._pool.connection() as conn:
+            # The ticket as it is now, not the snapshot of the hook: it
+            # can be back with an agent since. The resolutions of that
+            # agent stay; the resolutions of the agent before it go.
             released = await _fetch(
                 conn,
-                "UPDATE secrets.resolutions SET state = 'released',"
+                "UPDATE secrets.resolutions AS r SET state = 'released',"
                 ' handle_hash = NULL, released_at = NOW(),'
-                " release_reason = 'task_closed'"
-                " WHERE task_id = %s AND state IN ('pending', 'active')"
-                ' RETURNING *',
+                " release_reason = CASE WHEN t.status = 'closed'"
+                " THEN 'task_closed' ELSE 'handed_off' END"
+                ' FROM tickets.tickets AS t'
+                ' WHERE t.id = r.task_id AND r.task_id = %s'
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
+                " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (task['id'],),
             )
             task_events = await _release_events(conn, released)
@@ -1618,15 +1628,19 @@ class Broker:
                 (),
             )
             # The change hook (release_task_resolutions) releases these at
-            # once; this catches a task whose hook failed. Materialize
-            # refuses them already.
+            # once; this catches a task whose hook failed, also when the
+            # task went back to an agent since. Materialize refuses them
+            # already.
             closed = await _fetch(
                 conn,
                 "UPDATE secrets.resolutions AS r SET state = 'released',"
                 ' handle_hash = NULL, released_at = NOW(),'
-                " release_reason = 'task_closed'"
+                " release_reason = CASE WHEN t.status = 'closed'"
+                " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
-                " WHERE t.id = r.task_id AND t.status = 'closed'"
+                ' WHERE t.id = r.task_id'
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person'"
+                ' OR t.agent_id IS DISTINCT FROM r.agent_id)'
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (),
             )
@@ -1971,7 +1985,8 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
     )
     resolution = await cur.fetchone()
     cur = await conn.execute(
-        'SELECT status FROM tickets.tickets WHERE id = %s FOR SHARE',
+        'SELECT status, assignee_kind, agent_id FROM tickets.tickets'
+        ' WHERE id = %s FOR SHARE',
         (row['task_id'],),
     )
     task = await cur.fetchone()
@@ -1989,6 +2004,10 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
         and resolution[0] == 'active'
         and task is not None
         and task[0] != 'closed'
+        # A ticket that went to a person or to another agent has no
+        # use for this resolution.
+        and task[1] == 'agent'
+        and task[2] == row['agent_id']
         # The projects can change while the provider call runs.
         and await _task_project_ids(
             conn, row['organization_id'], row['task_id']

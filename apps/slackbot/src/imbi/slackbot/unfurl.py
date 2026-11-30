@@ -49,6 +49,7 @@ ACTION_PREFIX = 'unfurl_'
 STATUS_COLORS = {
     'open': 'blue',
     'in_progress': 'yellow',
+    'needs_review': 'yellow',
     'blocked': 'red',
     'closed': 'green',
 }

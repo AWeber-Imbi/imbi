@@ -586,6 +586,7 @@ class GatingTests(RelationTestCase):
         return str(task['status'])
 
     async def close(self, short_id: str, outcome: tickets.Outcome) -> None:
+        await self.without_review()
         await self.store.set_outcome(
             self.org, short_id, outcome, None, self.actor
         )
