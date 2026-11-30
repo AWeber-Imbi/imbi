@@ -1,6 +1,8 @@
 """Tests for the global maintenance endpoints."""
 
+import contextlib
 import datetime
+import typing
 from unittest import mock
 
 import httpx
@@ -11,7 +13,7 @@ from imbi.api import models, scoring
 from imbi.api.auth import permissions
 from imbi.api.endpoints import _pagination, maintenance
 from imbi.api.maintenance import OPERATIONS, state
-from imbi.common import graph
+from imbi.common import graph, pauses
 
 
 class MaintenanceEndpointTestCase(support.SharedAppTestCase):
@@ -402,3 +404,98 @@ class MaintenanceLogEndpointTests(MaintenanceEndpointTestCase):
         with testclient.TestClient(self.test_app) as client:
             response = client.get('/maintenance/log')
         self.assertEqual(403, response.status_code)
+
+
+@contextlib.asynccontextmanager
+async def _connection() -> typing.AsyncIterator[mock.AsyncMock]:
+    yield mock.AsyncMock()
+
+
+class ServicePauseEndpointTests(MaintenanceEndpointTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.mock_db.pool = mock.Mock(connection=_connection)
+        self.rows: list[dict[str, typing.Any]] = [
+            {
+                'service': 'harness',
+                'paused_at': datetime.datetime.now(datetime.UTC),
+                'paused_by': 'admin@example.com',
+                'reason': 'deploy',
+            }
+        ]
+        self.in_flight: dict[str, int | None] = {
+            'workflows': 3,
+            'scheduler': None,
+            'harness': 0,
+        }
+        self.pause = mock.AsyncMock()
+        self.resume = mock.AsyncMock(return_value=True)
+        for target, name, value in (
+            (pauses, 'pauses', mock.AsyncMock(side_effect=self._rows)),
+            (pauses, 'pause', self.pause),
+            (pauses, 'resume', self.resume),
+            (
+                maintenance,
+                '_in_flight',
+                mock.AsyncMock(
+                    side_effect=lambda _, service: self.in_flight[service]
+                ),
+            ),
+        ):
+            patcher = mock.patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def _rows(self, _: object) -> list[dict[str, typing.Any]]:
+        return self.rows
+
+    def test_lists_every_service(self) -> None:
+        with testclient.TestClient(self.test_app) as client:
+            response = client.get('/maintenance/pauses')
+        self.assertEqual(200, response.status_code)
+        state = {row['service']: row for row in response.json()}
+        self.assertEqual(['workflows', 'scheduler', 'harness'], list(state))
+        self.assertTrue(state['harness']['paused'])
+        self.assertEqual(0, state['harness']['in_flight'])
+        self.assertEqual('deploy', state['harness']['reason'])
+        self.assertFalse(state['workflows']['paused'])
+        self.assertEqual(3, state['workflows']['in_flight'])
+        self.assertIsNone(state['scheduler']['in_flight'])
+
+    def test_pause(self) -> None:
+        with testclient.TestClient(self.test_app) as client:
+            response = client.put(
+                '/maintenance/pauses/workflows', json={'reason': 'upgrade'}
+            )
+        self.assertEqual(200, response.status_code)
+        self.pause.assert_awaited_once_with(
+            mock.ANY, 'workflows', 'admin@example.com', 'upgrade'
+        )
+
+    def test_resume(self) -> None:
+        with testclient.TestClient(self.test_app) as client:
+            response = client.delete('/maintenance/pauses/harness')
+        self.assertEqual(200, response.status_code)
+        self.resume.assert_awaited_once_with(mock.ANY, 'harness')
+
+    def test_an_unknown_service_is_rejected(self) -> None:
+        with testclient.TestClient(self.test_app) as client:
+            response = client.put('/maintenance/pauses/gateway', json={})
+        self.assertEqual(422, response.status_code)
+        self.pause.assert_not_awaited()
+
+    def test_reading_requires_the_permission(self) -> None:
+        self._use_non_admin()
+        with testclient.TestClient(self.test_app) as client:
+            response = client.get('/maintenance/pauses')
+        self.assertEqual(403, response.status_code)
+
+    def test_pausing_requires_the_manage_permission(self) -> None:
+        self.auth_context.permissions = {'admin:maintenance:read'}
+        self.auth_context.user.is_admin = False
+        with testclient.TestClient(self.test_app) as client:
+            put = client.put('/maintenance/pauses/workflows', json={})
+            delete = client.delete('/maintenance/pauses/workflows')
+        self.assertEqual((403, 403), (put.status_code, delete.status_code))
+        self.pause.assert_not_awaited()
+        self.resume.assert_not_awaited()

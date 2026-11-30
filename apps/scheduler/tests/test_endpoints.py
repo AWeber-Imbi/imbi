@@ -14,6 +14,7 @@ import asyncio
 import datetime
 import typing
 import uuid
+from unittest import mock
 
 import httpx
 
@@ -613,6 +614,15 @@ class RunNowTests(EndpointTestCase):
         self.assertEqual('succeeded', response.json()['state'])
         self.assertEqual([task.slug], self.executor.fired)
         self.assertEqual(1, len(await runs.for_task(task.id)))
+
+    async def test_a_paused_scheduler_refuses_to_run(self) -> None:
+        task = await self.given_task()
+        with mock.patch.object(
+            self.tasks, 'paused', mock.AsyncMock(return_value=True)
+        ):
+            response = await self.client.post(f'/api/tasks/{task.slug}/run')
+        self.assertEqual(409, response.status_code)
+        self.assertEqual([], self.executor.fired)
 
     async def test_a_disabled_task_still_runs_on_demand(self) -> None:
         # Disabling stops the schedule; firing by hand is usually how an

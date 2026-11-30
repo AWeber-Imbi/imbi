@@ -590,15 +590,15 @@ Asks a TypeSafe decision model whether a commit with no CI drift note can change
 
 #### [ADR 0034: Service Pause and Drain](adr/0034-service-pause-and-drain.md)
 
-*Date: 2026-11-29 | Status: Proposed*
+*Date: 2026-11-29 | Status: Accepted*
 
 Gives operators one control for each of the workflow engine, the scheduler, and the agent harness that stops new work and lets work in progress finish, so a deployment or maintenance window can wait until each service is drained.
 
 **Key Decisions:**
 
-- One pause row for each service in the shared PostgreSQL database; no row means not paused; a NOTIFY wakes the loops immediately
+- One pause row for each service in the shared PostgreSQL database; no row means not paused; each claim query reads it, and a resume sends a NOTIFY that wakes the loops
 - A pause is a drain: workflow workers claim only `running` runs, the scheduler stops `claim_due` and returns `409` for run-now, and imbi-api returns `204` from harness `claim` and `queued: 0` to KEDA while `chain/claim` continues
-- The admin UI shows the state, reason, and in-flight count for each service, and shows **drained** at zero; each change goes to the operations log under a new admin-only permission
+- The Services section of the admin Maintenance page shows the state, reason, and in-flight count for each service, and shows **drained** at zero; the existing `admin:maintenance:*` permissions control it, and each change is logged by imbi-api
 - Runners and SIGTERM behavior do not change
 
 ---

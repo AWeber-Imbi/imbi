@@ -17,6 +17,7 @@ import psycopg_pool
 from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
+from imbi.common import pauses
 from imbi.common.workflows import history, runtime
 
 type Pool = psycopg_pool.AsyncConnectionPool[
@@ -29,10 +30,15 @@ type Conn = psycopg.AsyncConnection[typing.Any]
 #: run starts when no run with its concurrency key is running and no
 #: older run with the key is queued, so runs with one key start in
 #: creation order. A run with a cancel request is always claimable, so
-#: that it can close.
-_CLAIMABLE = """
- WHERE r.status IN ('queued', 'running')
+#: that it can close. While the engine is paused (ADR 0034), queued
+#: runs do not start; running runs continue to their end.
+_CLAIMABLE = (
+    "\n WHERE r.status IN ('queued', 'running')"  # noqa: S608 -- constants
+    """
    AND (%(org)s::text IS NULL OR r.organization_id = %(org)s)
+   AND (r.status = 'running' OR r.cancel_requested OR NOT """
+    + pauses.PAUSED
+    + """)
    AND NOT EXISTS (SELECT 1 FROM workflow_runtime.leases AS l
                     WHERE l.run_id = r.id AND l.expires_at > NOW())
    AND (r.status = 'running' OR r.cancel_requested
@@ -46,6 +52,7 @@ _CLAIMABLE = """
                   OR (o.status = 'queued'
                       AND (o.created_at, o.id) < (r.created_at, r.id)))))
 """
+)
 
 # Both queries are built from module constants only.
 _CLAIM = (
@@ -80,6 +87,13 @@ class Store:
         #: production, claims every run. Tests that share one database
         #: with other engines set it.
         self.organization_id = organization_id
+        #: The ``platform.service_pauses`` row that pauses this engine.
+        #: Tests set a name of their own, so that a pause does not stop
+        #: the engines of other tests.
+        self.pause_service = 'workflows'
+
+    def _params(self) -> dict[str, str | None]:
+        return {'org': self.organization_id, 'pause': self.pause_service}
 
     async def claim(self, ttl: datetime.timedelta) -> Row | None:
         """Claim the claimable run that is due first."""
@@ -88,7 +102,7 @@ class Store:
             conn.transaction(),
             conn.cursor(row_factory=rows.dict_row) as cur,
         ):
-            await cur.execute(_CLAIM, {'org': self.organization_id})
+            await cur.execute(_CLAIM, self._params())
             run = await cur.fetchone()
             if run is None:
                 return None
@@ -156,7 +170,7 @@ class Store:
 
     async def next_due(self) -> datetime.datetime | None:
         async with self.pool.connection() as conn:
-            cur = await conn.execute(_NEXT_DUE, {'org': self.organization_id})
+            cur = await conn.execute(_NEXT_DUE, self._params())
             row = await cur.fetchone()
             return row[0] if row else None
 

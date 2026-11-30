@@ -33,7 +33,7 @@ from imbi.api.harness.store import (
     RunnerBusy,
 )
 from imbi.api.tickets import create_pool
-from imbi.common import lifespan, relational
+from imbi.common import lifespan, pauses, relational
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
@@ -49,6 +49,7 @@ async def initialize() -> None:
         relational.load_schemata(SCHEMATA_PATH),
         f'imbi.api.initialize.{SCHEMA}',
     )
+    await pauses.initialize()
 
 
 @contextlib.asynccontextmanager

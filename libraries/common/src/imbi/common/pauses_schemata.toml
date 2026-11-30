@@ -1,0 +1,13 @@
+# The services that an operator paused (ADR 0034). No row: not paused.
+
+[[tables]]
+name = "service_pauses"
+
+[tables.columns]
+service = "TEXT NOT NULL"
+paused_at = "TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+paused_by = "TEXT NOT NULL"
+reason = "TEXT"
+
+[tables.primary_key]
+columns = ["service"]

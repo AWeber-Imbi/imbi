@@ -1233,6 +1233,31 @@ export const cancelMaintenanceOperation = (slug: string) =>
     `/maintenance/operations/${encodeURIComponent(slug)}/cancel`,
   )
 
+// Service pauses (ADR 0034): a paused service claims no new work and
+// finishes the work in progress. Paused with `in_flight` 0 is drained;
+// `null` means the API cannot count the work of the service.
+export type PausableService = 'harness' | 'scheduler' | 'workflows'
+
+export interface ServicePause {
+  in_flight: null | number
+  paused: boolean
+  paused_at?: null | string
+  paused_by?: null | string
+  reason?: null | string
+  service: PausableService
+}
+
+export const getServicePauses = (signal?: AbortSignal) =>
+  apiClient.get<ServicePause[]>('/maintenance/pauses', undefined, signal)
+
+export const pauseService = (service: PausableService, reason: string) =>
+  apiClient.put<ServicePause[]>(`/maintenance/pauses/${service}`, {
+    reason: reason || null,
+  })
+
+export const resumeService = (service: PausableService) =>
+  apiClient.delete<ServicePause[]>(`/maintenance/pauses/${service}`)
+
 // The durable activity log behind the Maintenance page's Activity tab.
 // `attempt` rows are one per work item per claim; `activity` rows are what
 // an operation recorded while working on one of them, and `run` rows close

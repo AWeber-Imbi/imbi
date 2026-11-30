@@ -4,7 +4,7 @@ Date: 2026-11-29
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -48,12 +48,13 @@ The three services take work from the same PostgreSQL database:
 A table in the shared database holds one row for each service that is
 paused: `workflows`, `scheduler`, or `harness`. The row records
 `paused_at`, `paused_by`, and `reason`. When a service has no row, it
-is not paused. The default is "not paused", so a missing table or a new
-installation runs normally.
+is not paused, so a new installation runs normally. imbi-api and the
+scheduler create the table when they start.
 
-A pause or a resume sends a PostgreSQL NOTIFY. The workflow engine and
-the scheduler already listen on the database, so their loops read the
-change immediately and do not wait for the next poll.
+Each claim query reads the row, so a pause applies at the next claim.
+A resume sends a PostgreSQL NOTIFY on the channel that the loop of the
+workflow engine or the scheduler already listens on, so the loop does
+not wait for its next poll.
 
 ### Pause stops new work; work in progress continues
 
@@ -81,9 +82,10 @@ pause of the workflow engine does not stop the scheduler from creating
 ### Control and visibility in imbi-api
 
 imbi-api has endpoints to read, set, and clear the pause for each
-service, and the admin UI shows them as one page. For each service, the
-page shows the pause state, who set it, the reason, and the quantity of
-work in progress:
+service (`/maintenance/pauses`). The Services section of the admin
+Maintenance page shows them. For each service, the section shows the
+pause state, who set it, the reason, and the quantity of work in
+progress:
 
 - workflows: runs with status `running`
 - scheduler: task calls in progress
@@ -92,9 +94,11 @@ work in progress:
 When a paused service has no work in progress, the page shows it as
 **drained**. An operator can then deploy or do maintenance safely.
 
-Each pause and each resume writes an entry to the operations log. A new
-permission controls the endpoints, and only administrators get it by
-default.
+The existing maintenance permissions control the endpoints:
+`admin:maintenance:read` to read and `admin:maintenance:manage` to pause
+and resume. Only administrators have them by default. Each pause and
+each resume writes a warning to the imbi-api log. The operations log is
+not used, because each of its entries is for one project.
 
 ## Consequences
 

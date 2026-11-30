@@ -239,11 +239,13 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
     {
         # Platform administration: arbitrary graph queries, plugin entities, maintenance jobs
         'DELETE /admin/plugins/{slug}/entities/{label}/{id}',
+        'DELETE /maintenance/pauses/{service}',
         'PATCH /admin/plugins/{slug}/entities/{label}/{id}',
         'POST /admin/graph/query',
         'POST /admin/plugins/{slug}/entities/{label}',
         'POST /maintenance/operations/{slug}/cancel',
         'POST /maintenance/operations/{slug}/run',
+        'PUT /maintenance/pauses/{service}',
         # Agent rules: platform configuration, marketplaces, AI models and providers, prompts and prompt runs
         'DELETE /organizations/{org_slug}/ai-models/{id}',
         'GET /organizations/{org_slug}/ai-models/',
@@ -384,6 +386,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'GET /maintenance/log',
         'GET /maintenance/operations',
         'GET /maintenance/operations/{slug}',
+        'GET /maintenance/pauses',
         # Shared records that hold data of other organizations: the
         # prompt library holds every organization's agent prompts
         # (agents/<org>.<agent>), and component release notes are

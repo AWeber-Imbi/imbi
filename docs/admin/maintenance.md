@@ -135,6 +135,31 @@ the person accountable for it, so the job works only when that person
 holds the permission. See [Scheduled jobs](scheduled-jobs.md) and
 [Scheduler tasks](../scheduler/tasks.md).
 
+### Pause a service
+
+The **Services** section at the top of the **Operations** tab pauses the
+workflow engine, the scheduler, or the agent harness. A paused service
+starts no new work and finishes the work in progress
+([ADR 0034](../api/adr/0034-service-pause-and-drain.md)):
+
+| Service | While paused |
+|---|---|
+| Workflow engine | New runs stay queued. Runs that started continue to their end. |
+| Scheduler | No task fires. **Run now** returns `409`. On resume, a task that is late by less than its misfire grace time fires one time. |
+| Agent harness | Runners claim no new tickets, and KEDA starts no new runners. Chains that started finish their child tasks. |
+
+Before a deployment or a maintenance window:
+
+1. Click **Pause** on each service, and type a reason.
+2. Wait until each row shows **Drained**. The page refreshes the count
+   every 5 seconds.
+3. Do the deployment or the maintenance.
+4. Click **Resume** on each service.
+
+A workflow run that is in progress can start new agent tasks. To drain
+all agent work, pause the workflow engine and the agent harness
+together.
+
 ### Activity log
 
 The **Activity** tab shows what each run did. Imbi keeps one row for

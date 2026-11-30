@@ -13,6 +13,8 @@ import typing
 import fastapi
 import fastapi.encoders
 import fastapi.responses
+import psycopg
+import psycopg.errors
 import pydantic
 
 from imbi.api.auth import permissions
@@ -29,7 +31,7 @@ from imbi.api.maintenance import (
     state,
 )
 from imbi.api.scoring import OptionalValkeyClient
-from imbi.common import clickhouse, graph
+from imbi.common import clickhouse, graph, pauses
 
 LOGGER = logging.getLogger(__name__)
 
@@ -502,3 +504,108 @@ async def list_maintenance_log(
     )
     response.headers['Link'] = build_link_header(request, next_cursor)
     return response
+
+
+# --- Service pauses (ADR 0034) ------------------------------------------
+
+#: The work in progress of each service. ponytail: the scheduler schema
+#: is its default name; a deployment that sets ``IMBI_SCHEDULER_SCHEMA``
+#: gets ``in_flight: null`` (unknown), never a false zero.
+_IN_FLIGHT: dict[pauses.Service, typing.LiteralString] = {
+    'workflows': (
+        "SELECT count(*) FROM workflow_runtime.runs WHERE status = 'running'"
+    ),
+    'scheduler': (
+        'SELECT count(*) FROM scheduler.run_leases WHERE expires_at > NOW()'
+    ),
+    'harness': (
+        'SELECT count(*) FROM harness.chains'
+        " WHERE state IN ('running', 'fencing')"
+    ),
+}
+
+type _Connection = psycopg.AsyncConnection[typing.Any]
+
+
+class PauseRequest(pydantic.BaseModel):
+    reason: str | None = pydantic.Field(default=None, max_length=1000)
+
+
+class ServicePause(pydantic.BaseModel):
+    service: pauses.Service
+    paused: bool
+    paused_at: datetime.datetime | None = None
+    paused_by: str | None = None
+    reason: str | None = None
+    #: The work that the service started and did not finish; ``None``
+    #: when the table of the service is not there. Paused with ``0``
+    #: is drained.
+    in_flight: int | None
+
+
+async def _in_flight(conn: _Connection, service: pauses.Service) -> int | None:
+    try:
+        async with conn.transaction():
+            cursor = await conn.execute(_IN_FLIGHT[service])
+            row = await cursor.fetchone()
+    except psycopg.errors.UndefinedTable:
+        return None
+    return int(row[0]) if row else 0
+
+
+async def _service_pauses(conn: _Connection) -> list[ServicePause]:
+    rows = {row['service']: row for row in await pauses.pauses(conn)}
+    return [
+        ServicePause(
+            service=service,
+            paused=service in rows,
+            in_flight=await _in_flight(conn, service),
+            **{
+                key: rows.get(service, {}).get(key)
+                for key in ('paused_at', 'paused_by', 'reason')
+            },
+        )
+        for service in pauses.SERVICES
+    ]
+
+
+@maintenance_router.get('/pauses')
+async def list_service_pauses(
+    auth: RequireRead, db: graph.Pool
+) -> list[ServicePause]:
+    """The pause state and work in progress of each service."""
+    _ = auth
+    async with db.pool.connection() as conn:
+        return await _service_pauses(conn)
+
+
+@maintenance_router.put('/pauses/{service}')
+async def pause_service(
+    service: pauses.Service,
+    data: PauseRequest,
+    auth: RequireManage,
+    db: graph.Pool,
+) -> list[ServicePause]:
+    """Pause a service: it claims no new work and finishes its work."""
+    async with db.pool.connection() as conn:
+        await pauses.pause(conn, service, auth.principal_name, data.reason)
+        LOGGER.warning(
+            'Service %s paused by %s: %s',
+            service,
+            auth.principal_name,
+            data.reason,
+        )
+        return await _service_pauses(conn)
+
+
+@maintenance_router.delete('/pauses/{service}')
+async def resume_service(
+    service: pauses.Service, auth: RequireManage, db: graph.Pool
+) -> list[ServicePause]:
+    """Resume a paused service."""
+    async with db.pool.connection() as conn:
+        if await pauses.resume(conn, service):
+            LOGGER.warning(
+                'Service %s resumed by %s', service, auth.principal_name
+            )
+        return await _service_pauses(conn)

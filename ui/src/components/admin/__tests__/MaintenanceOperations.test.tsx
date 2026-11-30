@@ -8,6 +8,9 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 vi.mock('@/api/endpoints', () => ({
   cancelMaintenanceOperation: vi.fn(),
   getMaintenanceOperations: vi.fn(),
+  getServicePauses: vi.fn().mockResolvedValue([]),
+  pauseService: vi.fn(),
+  resumeService: vi.fn(),
   runMaintenanceOperation: vi.fn(),
 }))
 
