@@ -256,6 +256,9 @@ export function useTicketLinks(orgSlug: string, shortId: string) {
   return useQuery({
     queryFn: ({ signal }) => listTicketLinks(orgSlug, shortId, signal),
     queryKey: queryKeys.ticketLinks(orgSlug, shortId),
+    // The events of a closed ticket do not poll, so a link change by
+    // another person does not come through them.
+    refetchInterval: LIST_POLL_MS,
   })
 }
 
