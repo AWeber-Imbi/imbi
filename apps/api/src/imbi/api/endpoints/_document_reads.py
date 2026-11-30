@@ -297,7 +297,7 @@ FROM (
            -- An old row has an empty `org_id`; `max` keeps the one that
            -- a newer row of the same session has. Not aliased back to
            -- `org_id` or `org_slug`, for the same reason as
-           -- `seq_started_at` below: the scoped WHERE filters on them.
+           -- `seq_started_at` below: the outer select uses those names.
            max(org_id)                             AS seq_org_id,
            document_id,
            session_id,
@@ -325,11 +325,20 @@ GROUP BY document_id, session_id
 
 # A reader's own final flush finalizes only its own sessions: the
 # session IDs come from the request body (#1044).
-_SCOPED_SESSION_AGGREGATE_SQL = _SESSION_AGGREGATE_SQL.replace(
-    'WHERE session_id IN {session_ids:Array(String)}',
-    'WHERE session_id IN {session_ids:Array(String)}'
-    ' AND ' + ORG_FILTER + ' AND document_id = {document_id:String}'
-    ' AND principal = {principal:String}',
+#
+# The organization check is in HAVING, on the aggregated session. In the
+# inner WHERE it would drop a legacy row (empty ``org_id``, slug from
+# before a rename) of the same session, and lose its ``engaged_ms``.
+_SCOPED_SESSION_AGGREGATE_SQL = (
+    _SESSION_AGGREGATE_SQL.replace(
+        'WHERE session_id IN {session_ids:Array(String)}',
+        'WHERE session_id IN {session_ids:Array(String)}'
+        ' AND document_id = {document_id:String}'
+        ' AND principal = {principal:String}',
+    )
+    + 'HAVING '
+    + ORG_FILTER
+    + '\n'
 )
 
 

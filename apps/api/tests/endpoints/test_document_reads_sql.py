@@ -390,3 +390,64 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(rows))
         self.assertEqual('renamed', rows[0]['org_slug'])
         self.assertEqual(8000, int(rows[0]['engaged_ms']))
+
+    async def test_legacy_row_and_rename_in_one_session(self) -> None:
+        """A legacy row with the old slug counts in both aggregates."""
+        now = datetime.datetime.now(datetime.UTC)
+        session_id = f'org-test-{uuid.uuid4()}'
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'document_read_events',
+                'documents',
+                [
+                    _document_reads.DocumentReadEventRow(
+                        org_slug=slug,
+                        document_id='doc',
+                        session_id=session_id,
+                        seq=seq,
+                        principal='nobody@example.com',
+                        surface='web',
+                        project_id='',
+                        document_version=1,
+                        estimated_read_ms=1000,
+                        session_started_at=now,
+                        recorded_at=now + datetime.timedelta(seconds=seq),
+                        engaged_ms=4000,
+                        max_scroll_pct=50,
+                        clamped=0,
+                        is_final=0,
+                        org_id=org_id,
+                    )
+                    # Before the upgrade, then after a rename.
+                    for seq, slug, org_id in (
+                        (1, self.slug, ''),
+                        (2, 'renamed', self.org_id),
+                    )
+                ],
+            )
+        scope = {
+            'org_slug': 'renamed',
+            'org_id': self.org_id,
+            'document_id': 'doc',
+            'principal': 'nobody@example.com',
+        }
+        for name, sql, params in (
+            ('unscoped', _document_reads._SESSION_AGGREGATE_SQL, {}),
+            ('scoped', _document_reads._SCOPED_SESSION_AGGREGATE_SQL, scope),
+        ):
+            with self.subTest(name):
+                rows = await clickhouse.query(
+                    sql, {'session_ids': [session_id], **params}
+                )
+                self.assertEqual(1, len(rows))
+                self.assertEqual(self.org_id, rows[0]['org_id'])
+                self.assertEqual(8000, int(rows[0]['engaged_ms']))
+        # Another organization does not finalize the session.
+        other = {**scope, 'org_slug': 'other', 'org_id': 'other-org'}
+        self.assertEqual(
+            [],
+            await clickhouse.query(
+                _document_reads._SCOPED_SESSION_AGGREGATE_SQL,
+                {'session_ids': [session_id], **other},
+            ),
+        )
