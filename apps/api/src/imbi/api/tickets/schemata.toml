@@ -875,6 +875,12 @@ reason = "TEXT"
 # 2.67.0.
 from_assignee_kind = "TEXT"
 from_assignee = "TEXT"
+# Who holds the ticket after the change, as `from_assignee_kind` and
+# `from_assignee`: a hand-off before the trigger runs changes the
+# holder of the ticket. Set on every row of 2.67.0 or later, so a NULL
+# `to_assignee_kind` marks a row of an earlier release.
+to_assignee_kind = "TEXT"
+to_assignee = "TEXT"
 # The agent that held the ticket at the change, from its transaction: a
 # handoff before the trigger runs changes the agent of the ticket. NULL
 # for a person ticket and on a row of the release before

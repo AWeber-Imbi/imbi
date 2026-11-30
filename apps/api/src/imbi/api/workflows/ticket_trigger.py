@@ -88,11 +88,20 @@ def _outcome(task: store.Row, change: store.Row) -> str | None:
     return None
 
 
+def _legacy(change: store.Row) -> bool:
+    """Return whether ``change`` is a row of a release before 2.67.0,
+    which records no reason and no holder."""
+    return change.get('to_assignee_kind') is None
+
+
 def _reason(task: store.Row, change: store.Row) -> str | None:
-    """Return the reason of the outcome of ``change``, as
-    :func:`_outcome` does."""
-    if change.get('reason'):
-        return str(change['reason'])
+    """Return the reason of the outcome of ``change``. A row of 2.67.0
+    or later keeps it, even when it is NULL, so a later close of the
+    ticket does not lend its reason; an older close reads the ticket,
+    as :func:`_outcome` does."""
+    if not _legacy(change):
+        recorded: str | None = change['reason']
+        return recorded
     if change['to_state'] == 'closed':
         reason: str | None = task['outcome_reason']
         return reason
@@ -101,13 +110,15 @@ def _reason(task: store.Row, change: store.Row) -> str | None:
 
 def _people(task: store.Row, change: store.Row) -> dict[str, typing.Any]:
     """Return the fields of the payload about where the ticket came from
-    and who holds it, now and before the change."""
-    person = task['assignee_kind'] == 'person'
+    and who held it, before and after the change. The holders come from
+    the outbox row, as a hand-off before a retry changes the ticket; an
+    older row has none, so they are ``None``."""
+    kind = change.get('to_assignee_kind')
     return {
         'origin_kind': task['origin_kind'],
         'owner': task['owner'],
-        'assignee_kind': task['assignee_kind'],
-        'assignee': task['assignee'] if person else None,
+        'assignee_kind': kind,
+        'assignee': change['to_assignee'] if kind == 'person' else None,
         'from_assignee_kind': change.get('from_assignee_kind'),
         'from_assignee': change.get('from_assignee'),
         'description': task['description'],

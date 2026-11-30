@@ -67,10 +67,17 @@ class FakeTasks:
         reason: str | None = None,
         from_assignee_kind: str | None = None,
         from_assignee: str | None = None,
+        legacy: bool = False,
     ) -> dict[str, typing.Any]:
         """Add an outbox row for a change of ``task`` and return it.
-        ``agent_id`` defaults to the agent of ``task``."""
+        ``agent_id`` defaults to the agent of ``task``, and the holder
+        after the change to the holder of ``task``. A ``legacy`` row,
+        of a release before 2.67.0, has no holder after the change."""
+        person = task['assignee_kind'] == 'person'
+        holder = task['assignee'] if person else task['agent_id']
         row = {
+            'to_assignee_kind': None if legacy else task['assignee_kind'],
+            'to_assignee': None if legacy else holder,
             'id': uuid.uuid4(),
             'ticket_id': task['id'],
             'from_state': from_state,
@@ -527,6 +534,55 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['assignee'], 'owner@example.com')
         self.assertEqual(payload['origin_kind'], 'human')
         self.assertEqual(payload['owner'], 'owner@example.com')
+
+    async def test_holder_comes_from_the_change(self) -> None:
+        """A hand-off to an agent before a retry changes the holder of
+        the ticket; the outbox row keeps the person who held it after
+        the change."""
+        await self._activate(states=['needs_review'])
+        task = _task(
+            organization_id=self.org,
+            assignee_kind='person',
+            assignee='owner@example.com',
+        )
+        self.tasks.change(task, to_state='needs_review')
+        await self.trigger(
+            {**task, 'assignee_kind': 'agent', 'assignee': None}
+        )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['assignee_kind'], 'person')
+        self.assertEqual(run['payload']['assignee'], 'owner@example.com')
+
+    async def test_previous_release_row_has_no_holder(self) -> None:
+        """A row of a release before 2.67.0 records no holder; the run
+        does not read the holder of the ticket now."""
+        await self._activate(states=['closed'])
+        await self._trigger(_task(organization_id=self.org), legacy=True)
+        [run] = await self._runs()
+        self.assertIsNone(run['payload']['assignee_kind'])
+        self.assertIsNone(run['payload']['assignee'])
+
+    async def test_recorded_null_reason_is_kept(self) -> None:
+        """A close without a reason whose row is still pending when the
+        ticket closes again with one keeps its own NULL reason."""
+        await self._activate(states=['closed'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome_reason='later'),
+            outcome='failed_external',
+        )
+        [run] = await self._runs()
+        self.assertIsNone(run['payload']['reason'])
+
+    async def test_previous_release_close_reads_the_reason(self) -> None:
+        """A close row of a release before 2.67.0 has no reason column
+        value; the run reads the reason of the ticket."""
+        await self._activate(states=['closed'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome_reason='ci_failed'),
+            legacy=True,
+        )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['reason'], 'ci_failed')
 
     async def test_outcomes_filter_a_review(self) -> None:
         await self._activate(states=['needs_review'], outcomes=['done_acted'])

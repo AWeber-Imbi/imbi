@@ -4507,8 +4507,8 @@ async def _write_outbox(
 
     The row keeps the outcome and reason of a close, or ``review`` of a
     ticket that goes to ``needs_review``, and who held the ticket
-    before. Its agent is the agent that held the ticket at the change:
-    the agent before a hand-off to a person.
+    before and after. Its agent is the agent that held the ticket at
+    the change: the agent before a hand-off to a person.
 
     Most changes start no run, so the row is written only when the
     outbox filter says the org can start one. Return whether it was.
@@ -4532,8 +4532,10 @@ async def _write_outbox(
     await conn.execute(
         'INSERT INTO tickets.trigger_outbox'
         ' (ticket_id, from_state, to_state, outcome, reason, agent_id,'
-        ' from_assignee_kind, from_assignee, created_at)'
-        ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())',
+        ' from_assignee_kind, from_assignee, to_assignee_kind,'
+        ' to_assignee, created_at)'
+        ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,'
+        ' clock_timestamp())',
         (
             task['id'],
             None if before is None else before['status'],
@@ -4543,6 +4545,8 @@ async def _write_outbox(
             agent_id,
             None if before is None else before['assignee_kind'],
             None if before is None else _holder(before),
+            task['assignee_kind'],
+            _holder(task),
         ),
     )
     return True

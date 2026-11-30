@@ -282,8 +282,8 @@ before its runs start.
 | `reason` | The reason of `outcome`, for example `pr_opened`, or `null` |
 | `origin_kind` | How the ticket was made: `human` (a person, in the UI, Slack, or the API), `schedule`, `webhook`, a workflow run, or a parent ticket |
 | `owner` | The email of the person accountable for the ticket |
-| `assignee_kind` | `agent` or `person`: who holds the ticket after the change |
-| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `assignee_kind` | `agent` or `person`: who held the ticket right after the change. `null` on a change recorded before 2.67.0 |
+| `assignee` | The email of the person who held the ticket right after the change, or `null` when an agent held it |
 | `from_assignee_kind` | `agent` or `person`: who held the ticket before the change. `null` on creation |
 | `from_assignee` | The email of the person, or the id of the agent, that held the ticket before the change. `null` on creation |
 | `description` | The description of the ticket |
