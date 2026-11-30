@@ -581,6 +581,26 @@ class ReviewTests(HandOffTestCase):
             (await self.events())[-1]['payload']['outcome'], 'failed_external'
         )
 
+    async def test_held_ticket_closes_with_its_outcome(self) -> None:
+        self.act_as_user()
+        await self.create_task()
+        response = await self.client.put(
+            self.url('T-1/requires/T-2'), json={'gates': True}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual((await self.task_row())['status'], 'held')
+        await self.store.set_outcome(
+            self.org,
+            'T-1',
+            'failed_external',
+            'down',
+            tickets.Actor('human', self.email, 'web'),
+        )
+        task = await self.task_row()
+        self.assertEqual(task['status'], 'closed')
+        self.assertEqual(task['outcome'], 'failed_external')
+        self.assertEqual(task['assignee_kind'], 'agent')
+
     async def test_other_tickets_close(self) -> None:
         response = await self.post(
             'outcome', {'outcome': 'superseded', 'reason': 'newer'}
