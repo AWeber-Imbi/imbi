@@ -24,7 +24,7 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import permissions
-from imbi.api.endpoints import _search_index
+from imbi.api.endpoints import _document_scope, _search_index
 from imbi.common import graph, iggy, models
 from imbi.common import patch as json_patch
 
@@ -256,23 +256,15 @@ _COMMENTS_TAIL: typing.LiteralString = """
     RETURN t, d, comments
 """
 
-# Document-ownership join used by every query to scope the document to
-# the organization by its ``BELONGS_TO`` edge. When ``{project_id}`` is
-# non-null the document must additionally be attached to that project —
-# this keeps the project-scoped comment routes from resolving another
-# project's document.
-_DOC_JOIN: typing.LiteralString = """
-    MATCH (d:Document {{id: {document_id}}})
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(p:Project)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(pt:ProjectType)
-    OPTIONAL MATCH (d)-[:ATTACHED_TO]->(u:User)
-    WITH d, p, pt, u
-    WHERE ({project_id} IS NULL
-           AND (p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL))
-       OR (p IS NOT NULL AND p.id = {project_id})
-    WITH DISTINCT d
-"""
+# The shared document scope join used by every query. When
+# ``{project_id}`` is non-null the document must additionally be
+# attached to that project — this keeps the project-scoped comment
+# routes from resolving another project's document.
+_DOC_JOIN: typing.LiteralString = (
+    _document_scope.BY_ID
+    + '      AND ({project_id} IS NULL OR p.id = {project_id})\n'
+    + _document_scope.DISTINCT_DOCUMENT
+)
 
 
 async def _verify_document(

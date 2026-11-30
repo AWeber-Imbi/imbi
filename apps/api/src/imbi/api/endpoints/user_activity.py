@@ -486,7 +486,9 @@ async def _projects_touched(
         """
         MATCH (p:Project)
         OPTIONAL MATCH (p)<-[:ATTACHED_TO]-(n:Document)
-        WHERE (n.created_by = {email} OR n.updated_by = {email})
+              -[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+          AND (n.created_by = {email} OR n.updated_by = {email})
           AND n.created_at >= {since}
           AND n.created_at <  {until}
         WITH p, count(n) AS document_count
@@ -498,6 +500,7 @@ async def _projects_touched(
         """,
         {
             'email': email,
+            'org_ids': org_ids,
             'since': since.isoformat(),
             'until': until.isoformat(),
         },

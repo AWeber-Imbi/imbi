@@ -13,6 +13,7 @@ document is attached. ``documents_project_router``,
 handle list + create scoped to a single attachment target.
 """
 
+import asyncio
 import datetime
 import logging
 import typing
@@ -176,7 +177,8 @@ def _parse_document_row(
 # fragments are appended to the WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
     MATCH (n)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)-[:OWNED_BY]->(team:Team)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)
+    OPTIONAL MATCH (p)-[:OWNED_BY]->(team:Team)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
     WITH n, o, p, team, pt, u
@@ -1083,18 +1085,23 @@ async def delete_attached(
     ``target_match`` binds as ``target``, with their comment threads
     and comments. Call it before the vertex is deleted: a document
     without its attachment is in no list."""
-    for query, model in (
-        (_ATTACHED_COMMENTS, models.Comment),
-        (_ATTACHED_THREADS, None),
-        (_ATTACHED_DOCUMENTS, models.Document),
-    ):
-        records = await db.execute(target_match + query, params, ['id'])
-        if model is None:
-            continue
-        for record in records:
-            await _search_index.drop(
-                db, model, str(graph.parse_agtype(record['id']))
+    comments = await db.execute(
+        target_match + _ATTACHED_COMMENTS, params, ['id']
+    )
+    await db.execute(target_match + _ATTACHED_THREADS, params, ['id'])
+    documents = await db.execute(
+        target_match + _ATTACHED_DOCUMENTS, params, ['id']
+    )
+    await asyncio.gather(
+        *(
+            _search_index.drop(db, model, str(graph.parse_agtype(r['id'])))
+            for model, records in (
+                (models.Comment, comments),
+                (models.Document, documents),
             )
+            for r in records
+        )
+    )
 
 
 @documents_router.delete('/{document_id}', status_code=204)
