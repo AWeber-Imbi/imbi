@@ -385,6 +385,9 @@ Walking a workflow's graph with sample step outputs, without running the steps.
 **Preview**:
 Running one script or LLM step for real, without storing its result.
 
+**Automation**:
+An organization's versioned definition of a change, written as a `workflow.toml` directory, that Imbi applies to many selected projects with one agent ticket per project. Work that no person started is not an automation.
+
 **Dry Run**:
 Running a maintenance operation or an automation with its writes suppressed.
 
