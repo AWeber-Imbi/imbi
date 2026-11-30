@@ -28,21 +28,19 @@ WITH d, head(orgs) AS o
 CREATE (d)-[:BELONGS_TO]->(o)
 RETURN d.id AS id
 """
-_LINKS: tuple[typing.LiteralString, ...] = (
+#: The organization of each attachment kind, bound as ``o``.
+_HEADS: tuple[typing.LiteralString, ...] = (
     """
 MATCH (d:Document)-[:ATTACHED_TO]->(:Project)
       -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
-"""
-    + _TAIL,
+""",
     """
 MATCH (d:Document)-[:ATTACHED_TO]->(:ProjectType)
       -[:BELONGS_TO]->(o:Organization)
-"""
-    + _TAIL,
+""",
     """
 MATCH (d:Document)-[:ATTACHED_TO]->(:User)-[:MEMBER_OF]->(o:Organization)
-"""
-    + _TAIL,
+""",
 )
 _UNPLACED: typing.LiteralString = """
 MATCH (d:Document)
@@ -55,8 +53,8 @@ async def backfill(db: graph.Graph) -> int:
     """Link each document that has no organization to the organization
     of its attachment; return the count of documents linked."""
     linked = 0
-    for query in _LINKS:
-        linked += len(await db.execute(query, {}, ['id']))
+    for head in _HEADS:
+        linked += len(await db.execute(head + _TAIL, {}, ['id']))
     for record in await db.execute(_UNPLACED, {}, ['id']):
         LOGGER.warning(
             'Document %s has no organization: its attachment is gone, or '
