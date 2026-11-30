@@ -24,7 +24,19 @@ A place where projects run, such as Testing, Staging or Production. Environments
 An environment marked as the end of the environment order, usually Production. Work counts as shipped once it reaches one.
 
 **Blueprint**:
-An admin-defined schema that adds custom fields to a kind of entity, such as projects, tickets or deployments, or to a relationship between two kinds.
+An admin-defined schema that adds attributes to a kind of entity, such as projects, tickets or deployments, or to a relationship between two kinds.
+
+**Attribute**:
+A named value on an entity, such as a project's name or its framework. An entity has built-in attributes, and blueprints add more.
+
+**Project Fact**:
+An attribute on a project that a blueprint defines, such as its framework or test coverage. Every project fact is an attribute, but a project's built-in attributes, such as its name, are not facts.
+
+**Project Dependency**:
+A project that another project depends on.
+
+**Tag**:
+An organization-defined keyword attached to records such as agents and documents. A version tag in a project's git repository is a release tag.
 
 ## Delivery
 
@@ -60,12 +72,29 @@ A proposed change on a code host, synced into Imbi. Imbi uses this name for ever
 _Avoid_: merge request, change request
 
 **SBOM**:
-The software bill of materials Imbi ingests for a release, in CycloneDX format, listing the third-party software the release includes.
+The software bill of materials Imbi ingests for a release, in CycloneDX format, listing the components the release includes.
+
+**Component**:
+A piece of third-party software that a release includes, as listed in its SBOM.
+_Avoid_: package
 
 ## Health
 
 **Scoring Policy**:
-An admin-defined rule that rates one aspect of a project from 0 to 100 and carries a weight. A project's score is the weighted average of the policies that apply to it.
+An admin-defined rule that rates one aspect of a project from 0 to 100 and carries a weight.
+
+**Project Health Score**:
+A project's score from 0 to 100, the weighted average of the scoring policies that apply to it.
+_Avoid_: quality score
+
+**Stack Health Score**:
+The average of all project health scores.
+
+**Doctor**:
+Per-project checks that a project is set up correctly in Imbi and in its integrations, with one-click fixes for some failures.
+
+**Finding**:
+One result of a Doctor check, rated Pass, Warn or Fail.
 
 **Operations Log**:
 The human-readable record of operational changes to projects, such as deployments, restarts and migrations.
@@ -85,6 +114,10 @@ _Avoid_: third-party service, service application
 **Capability**:
 One kind of work a plugin offers through an integration, such as deployment, logs or identity. Each capability is turned on per integration.
 _Avoid_: plugin type
+
+**Capability Assignment**:
+Turning on an integration's capability for a project type or for one project.
+_Avoid_: capability binding
 
 **Identity Connection**:
 A person's link to their own account on an external platform, through one integration, so Imbi can act as them there.
@@ -114,8 +147,36 @@ The agent or person currently working a ticket.
 **Handoff**:
 Moving a ticket from an agent to a person, or from a person to an agent. Moving a ticket from one person to another is not a handoff.
 
+**Ticket Owner**:
+The person accountable for a ticket. They answer its requests, and it appears on their Waiting on Me list. The ticket owner can be someone other than the assignee.
+
+**Ticket Role**:
+A named role on a ticket, such as product owner, held by one person in the organization.
+
+**Request**:
+A question or approval request that an agent puts to a person while working a ticket.
+_Avoid_: ask
+
+**Blocked**:
+The status of a ticket that is waiting on an open request.
+_Avoid_: needs input
+
+**Prerequisite**:
+A ticket that another ticket, its dependent, must wait on.
+
+**Waiting on Me**:
+The list of things one person must act on. It holds their open requests, the person tickets assigned to them, and held tickets whose prerequisite closed unsuccessfully.
+_Avoid_: inbox
+
 **Agent**:
 An organization's configured AI worker, with an owner team, model, prompt, tools and limits.
+
+**Agent Platform Configuration**:
+Organization-wide agent settings that each agent can only narrow.
+_Avoid_: base configuration
+
+**Agent Plugin**:
+A Claude Code plugin that agents load from a marketplace. It is unrelated to Imbi plugins.
 
 **Agent Version**:
 An immutable snapshot of an agent's configuration, saved on each change. A ticket keeps the version that was current when it was created.
@@ -136,6 +197,32 @@ An immutable saved revision of a workflow. Only the active version runs.
 
 **Workflow Run**:
 One execution of a workflow's active version.
+
+**Origin**:
+What started a ticket or a workflow run, such as a person, a schedule, a webhook or another ticket.
+
+**Stale Side Effect**:
+A step's call to an outside system that may or may not have taken effect. A person must resolve it.
+_Avoid_: unknown outcome
+
+**Test Run**:
+Walking a workflow's graph with sample step outputs, without running the steps.
+
+**Preview**:
+Running one script or LLM step for real, without storing its result.
+
+**Dry Run**:
+Running a maintenance operation or an automation with its writes suppressed.
+
+## Scheduler
+
+**Scheduled Task**:
+A timed call to the Imbi API or a gateway webhook that runs on a cron, interval, calendar or one-off schedule.
+_Avoid_: scheduled job
+
+**Scheduled Task Run**:
+One execution of a scheduled task.
+_Avoid_: firing, occurrence
 
 ## Secrets
 
@@ -178,6 +265,9 @@ The chat interface that answers questions and acts in Imbi as the signed-in pers
 
 **Service Account**:
 A non-human principal used for automation. Each agent acts as its own service account.
+
+**Role**:
+A named set of permissions. A person's membership in an organization carries one role.
 
 ## Documents
 
