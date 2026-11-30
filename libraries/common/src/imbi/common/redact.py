@@ -50,11 +50,13 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # that `secret` matches as a substring. Deliberately over-broad —
     # redacting a `token_type` costs a log reader nothing, while missing an
     # access token costs a credential. Single quotes cover a Python dict
-    # repr, which is how a payload usually reaches a log line.
+    # repr, which is how a payload usually reaches a log line. The value
+    # consumes backslash escapes, so an escaped quote does not end it early
+    # and leave the rest of the secret behind.
     (
         re.compile(
             r"""(?i)(["'])([\w-]*(?:password|secret|token|api_key)[\w-]*)\1"""
-            r"""\s*:\s*(["'])(?:(?!\3).)*\3"""
+            r"""\s*:\s*(["'])(?:\\.|(?!\3)[^\\])*\3"""
         ),
         rf'\1\2\1: \3{_REDACTED}\3',
     ),

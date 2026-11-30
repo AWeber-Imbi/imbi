@@ -76,6 +76,24 @@ class ScrubTests(unittest.TestCase):
         self.assertIn("'api_key': '[redacted]'", scrubbed)
         self.assertIn("'keep': 'me'", scrubbed)
 
+    def test_redacts_values_with_escaped_quotes(self) -> None:
+        for body, kept in (
+            (
+                r'{"password": "abc\"remaining-secret", "keep": "me"}',
+                '"keep": "me"',
+            ),
+            (r'{"password": "abc\\", "keep": "me"}', '"keep": "me"'),
+            (
+                r"{'password': 'abc\'remaining-secret', 'keep': 'me'}",
+                "'keep': 'me'",
+            ),
+        ):
+            with self.subTest(body=body):
+                scrubbed = redact.scrub(body)
+                self.assertNotIn('remaining-secret', scrubbed)
+                self.assertIn('[redacted]', scrubbed)
+                self.assertIn(kept, scrubbed)
+
     def test_redacts_the_token_scheme(self) -> None:
         scrubbed = redact.scrub('Authorization: token ' + 'f' * 40)
         self.assertEqual('Authorization: token [redacted]', scrubbed)
