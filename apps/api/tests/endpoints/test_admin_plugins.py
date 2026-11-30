@@ -3,6 +3,7 @@
 import datetime
 from unittest import mock
 
+import fastapi
 from fastapi import testclient
 
 from apps.api.tests import support
@@ -42,6 +43,12 @@ class AdminPluginsEndpointTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
         )
+        patcher = mock.patch(
+            'imbi.api.endpoints.admin_plugins.org_auth.check_member',
+            new_callable=mock.AsyncMock,
+        )
+        self.check_member = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_list_installed_plugins_empty(self) -> None:
         with (
@@ -224,6 +231,28 @@ class AdminPluginsEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(
             data['prod'][0]['target']['account_id'], '111122223333'
         )
+
+    def test_list_plugin_edges_refuses_a_non_member(self) -> None:
+        self.check_member.side_effect = fastapi.HTTPException(status_code=403)
+        with (
+            mock.patch(
+                'imbi.api.endpoints.admin_plugins.get_plugin',
+                return_value=self._make_entry(),
+            ),
+            mock.patch(
+                'imbi.api.endpoints.admin_plugins'
+                '._plugin_edges.list_org_environment_edges',
+                new_callable=mock.AsyncMock,
+            ) as list_edges,
+        ):
+            with testclient.TestClient(self.test_app) as client:
+                response = client.get(
+                    '/admin/plugins/ssm/edges',
+                    params={'rel_type': 'MAPS_TO', 'org_slug': 'other'},
+                )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.check_member.await_args.args[0], 'other')
+        list_edges.assert_not_called()
 
     def test_list_plugin_edges_rejects_foreign_rel_type(self) -> None:
         entry = self._make_entry()

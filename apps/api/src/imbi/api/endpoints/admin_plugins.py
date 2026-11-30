@@ -5,6 +5,7 @@ import typing
 
 import fastapi
 
+from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.domain import models
 from imbi.api.endpoints import plugin_edges as _plugin_edges
@@ -131,7 +132,6 @@ async def list_plugin_edges(
     the plugin admin UI to render the per-org edge mapping table without
     one HTTP request per environment.
     """
-    _ = auth
     try:
         entry = get_plugin(slug)
     except PluginNotFoundError as exc:
@@ -151,6 +151,7 @@ async def list_plugin_edges(
                 f'{rel_type!r}'
             ),
         )
+    await org_auth.check_member(org_slug, db, auth)
     return await _plugin_edges.list_org_environment_edges(
         db=db, rel_type=rel_type, org_slug=org_slug
     )

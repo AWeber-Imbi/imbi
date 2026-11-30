@@ -1,13 +1,19 @@
 """Tests for environment CRUD endpoints."""
 
 import datetime
+import typing
+import unittest
+import uuid
 from unittest import mock
 
+import fastapi
 import psycopg.errors
 from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models
+from imbi.api.auth import organizations as org_auth
+from imbi.api.endpoints import environments
 from imbi.common import graph
 
 
@@ -55,6 +61,23 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
 
         self.client = testclient.TestClient(self.test_app)
 
+    def test_non_member_is_refused(self) -> None:
+        """A caller that is not a member of the org gets 403."""
+        del self.test_app.dependency_overrides[org_auth.member_org_id]
+        self.mock_db.execute.return_value = [{'id': 'org-1', 'member': False}]
+
+        with mock.patch(
+            'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+        ):
+            response = self.client.get(
+                '/organizations/engineering/environments/'
+            )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()['detail']['error'], 'organization_forbidden'
+        )
+
     def test_create_environment_success(self) -> None:
         """Test successful environment creation."""
         self.mock_db.execute.return_value = [
@@ -92,6 +115,8 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
             )
 
         self.assertEqual(response.status_code, 201)
+        query = self.mock_db.execute.await_args.args[0]
+        self.assertIn('SET e.org_id = o.id', query)
         data = response.json()
         self.assertEqual(data['slug'], 'production')
         self.assertEqual(data['name'], 'Production')
@@ -803,3 +828,59 @@ class EnvironmentEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 404)
         self.assertIn('not found', response.json()['detail'])
+
+
+class EnvironmentGraphTestCase(unittest.IsolatedAsyncioTestCase):
+    """Environment slug uniqueness against the real graph."""
+
+    async def asyncSetUp(self) -> None:
+        suffix = uuid.uuid4().hex[:10]
+        self.orgs = [f'env-a-{suffix}', f'env-b-{suffix}']
+        await graph.initialize()
+        self.graph = graph.Graph()
+        await self.graph.open()
+        self.addAsyncCleanup(self.graph.close)
+        self.addAsyncCleanup(self._cleanup)
+        for org in self.orgs:
+            await self._run(
+                'CREATE (:Organization {{id: {org}, slug: {org}}})'
+                ' RETURN 1 AS ok',
+                org=org,
+            )
+        self.request = mock.Mock()
+        self.request.app.url_path_for.return_value = '/projects'
+
+    async def _run(
+        self, query: str, **params: typing.Any
+    ) -> list[dict[str, typing.Any]]:
+        return await self.graph.execute(query, params, ['ok'])
+
+    async def _cleanup(self) -> None:
+        await self._run(
+            'MATCH (n)-[:BELONGS_TO]->(o:Organization) WHERE o.id IN {ids}'
+            ' DETACH DELETE n RETURN 1 AS ok',
+            ids=self.orgs,
+        )
+        await self._run(
+            'MATCH (o:Organization) WHERE o.id IN {ids}'
+            ' DETACH DELETE o RETURN 1 AS ok',
+            ids=self.orgs,
+        )
+
+    async def _create(self, org: str) -> dict[str, typing.Any]:
+        return await environments.create_environment(
+            org,
+            {'name': 'Production', 'slug': 'production'},
+            self.request,
+            self.graph,
+            mock.Mock(),
+        )
+
+    async def test_slug_is_unique_per_organization(self) -> None:
+        created = await self._create(self.orgs[0])
+        self.assertEqual(created['org_id'], self.orgs[0])
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await self._create(self.orgs[0])
+        self.assertEqual(ctx.exception.status_code, 409)
+        other = await self._create(self.orgs[1])
+        self.assertEqual(other['org_id'], self.orgs[1])

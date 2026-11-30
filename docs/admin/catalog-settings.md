@@ -57,20 +57,21 @@ the union of your roles in all your organizations. See
 
 An environment is a place where a project runs, for example `testing`,
 `staging`, or `production`. Deployments, the release train, and the
-promotion pipeline use environments.
+promotion pipeline use environments. Each organization has its own
+environments. Only the members of an organization can see them.
 
 ### Create an environment
 
-1. Open **Admin > &lt;Org&gt; Admin > Environments**.
+1. Select the organization, then open **Admin > &lt;Org&gt; Admin >
+   Environments**.
 2. Click **New Environment**.
 3. Enter the fields in the table below.
 4. Click **Create Environment**.
 
 | Field | What to enter |
 |---|---|
-| Organization | Required. The organization of the environment |
 | Environment Name | Required. Imbi makes the slug from the name |
-| Slug | Required. You cannot change the slug later |
+| Slug | Required. Unique in the organization. You cannot change the slug later |
 | Sort Order | The display order. Lower numbers show first. The promotion pipeline also goes from one environment to the next by this order |
 | Allow Direct Deploys | On by default. Lets people deploy a commit or an existing release into this environment. Clear it to make promotion the only way in |
 | Allow Promotion | Off by default. Lets people promote what the previous environment runs into this environment, which cuts a new release tag |

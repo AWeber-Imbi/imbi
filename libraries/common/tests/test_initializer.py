@@ -46,16 +46,32 @@ class UniqueIndexTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any('CREATE' in q for q in executed(cur)))
 
 
-class BackfillTagOrgIdTestCase(unittest.IsolatedAsyncioTestCase):
+ORG_SCHEMATA = {
+    'vlabel_indexes': [
+        {'vlabel': 'Tag', 'attributes': ['slug']},
+        {'vlabel': 'Tag', 'attributes': ['org_id', 'slug'], 'unique': True},
+        {
+            'vlabel': 'Environment',
+            'attributes': ['org_id', 'slug'],
+            'unique': True,
+        },
+    ],
+}
+
+
+class BackfillOrgIdTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_existing_index_skips_the_backfill(self) -> None:
         cur = cursor(index_exists=True, duplicates=[])
-        await initializer._backfill_tag_org_id(cur, 'imbi')
+        await initializer._backfill_org_id(cur, 'imbi', ORG_SCHEMATA)
         self.assertFalse(any('cypher' in q for q in executed(cur)))
 
     async def test_missing_index_runs_the_backfill(self) -> None:
         cur = cursor(index_exists=False, duplicates=[])
-        await initializer._backfill_tag_org_id(cur, 'imbi')
-        self.assertTrue(any('SET t.org_id' in q for q in executed(cur)))
+        await initializer._backfill_org_id(cur, 'imbi', ORG_SCHEMATA)
+        queries = [q for q in executed(cur) if 'SET n.org_id' in q]
+        self.assertEqual(len(queries), 2)
+        self.assertTrue(any("SQL('Tag')" in q for q in queries))
+        self.assertTrue(any("SQL('Environment')" in q for q in queries))
 
 
 class DropRetiredIndexesTestCase(unittest.IsolatedAsyncioTestCase):
@@ -89,7 +105,7 @@ class InitializeLockTestCase(unittest.IsolatedAsyncioTestCase):
             '_create_extensions',
             '_create_graph',
             '_create_vlabels',
-            '_backfill_tag_org_id',
+            '_backfill_org_id',
             '_drop_retired_indexes',
             '_create_vlabel_indexes',
             '_create_embeddings_table',

@@ -103,6 +103,7 @@ async def create_environment(
     query = (
         f'MATCH (o:Organization {{{{slug: {{org_slug}}}}}})'
         f' CREATE (e:Environment {create_tpl})'
+        f' SET e.org_id = o.id'
         f' CREATE (e)-[:BELONGS_TO]->(o)'
         f' RETURN e, o'
     )

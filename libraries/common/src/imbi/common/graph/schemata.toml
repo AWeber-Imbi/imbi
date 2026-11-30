@@ -154,6 +154,17 @@ vlabel = "Tag"
 attributes = ["org_id", "slug"]
 unique = true
 
+# ``Environment`` slugs are unique per organization, like ``Tag`` slugs.
+# The initializer copies ``org_id`` onto older environments first.
+[[vlabel_indexes]]
+vlabel = "Environment"
+attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "Environment"
+attributes = ["org_id", "slug"]
+unique = true
+
 # ``ReleasePeriod`` slugs are unique per organization, like ``Tag``.
 [[vlabel_indexes]]
 vlabel = "ReleasePeriod"

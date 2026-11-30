@@ -76,14 +76,86 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Unreleased
 
-1. Run `imbi-api setup-permissions`. It adds `release_period:read`,
+1. **Before you deploy**, scale imbi-api to zero and wait until no pod
+   of the earlier release runs (see step 1 of 2.62.0). Then make sure
+   that no organization has two environments with the same slug.
+   imbi-api now builds a unique `(org_id, slug)` index on `Environment`
+   at startup, and startup stops with
+   `Cannot create unique index environment_org_id_slug_unique_idx`
+   when duplicates exist. The earlier release does not set `org_id`.
+   If one of its pods creates an environment after the first new pod
+   starts, that environment has no `org_id` and the index does not
+   find its duplicates. Scaling to zero first prevents this.
+
+   To find duplicates, run this in the database. The queries in this
+   step use the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`,
+   use that name instead:
+
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment)-[:BELONGS_TO]->(o:Organization)
+      WITH o.slug AS org, e.slug AS slug, count(e) AS n
+      WHERE n > 1 RETURN org, slug, n
+    $$) AS (org agtype, slug agtype, n agtype);
+    ```
+
+   Do not use the UI or the API to fix a duplicate: they find an
+   environment by organization and slug, so they change or delete all
+   the duplicates together. Instead, list the duplicates with their
+   graph vertex ids. Replace `<org>` and `<slug>` with the values from
+   the query above:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment {slug: '<slug>'})
+            -[:BELONGS_TO]->(:Organization {slug: '<org>'})
+      OPTIONAL MATCH (p:Project)-[:DEPLOYED_IN]->(e)
+      RETURN id(e), e.name, count(p)
+    $$) AS (vertex_id agtype, name agtype, projects agtype);
+    ```
+
+   Keep one environment, usually the one with the most projects. Give
+   each of the others a new slug that is unique in the organization.
+   Replace `<vertex_id>` with its `vertex_id` and `<new-slug>` with
+   the new slug:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment) WHERE id(e) = <vertex_id>
+      SET e.slug = '<new-slug>'
+      RETURN e.slug
+    $$) AS (slug agtype);
+    ```
+
+   Blueprint filters (`filter.environment`) and deployment status
+   scoring policies (`environment_slug`) name environments by slug.
+   For each blueprint or policy that names the old slug, add the new
+   slug where it must also apply to the renamed environment.
+   Scripts and integrations that use the old slug also continue to
+   address the environment that you kept, not the renamed one. Examine
+   them and change the slug where they must address the renamed
+   environment.
+
+   Deploy, then make sure that the imbi-api Deployment has its usual
+   count of replicas again. After the upgrade, you can delete an
+   environment that you do not need in
+   **Admin > &lt;Org&gt; Admin > Environments**.
+2. Run `imbi-api setup-permissions`. It adds `release_period:read`,
    `release_period:write`, `release_approval:read`, and
    `release_approval:write` for sensitive release periods. Only the
    `admin` role gets them.
-2. An organization now has a time zone (`timezone`, default `UTC`). The
+3. An organization now has a time zone (`timezone`, default `UTC`). The
    dates of a release period are days in that zone. Before you create a
    release period, set the time zone of the organization, for example
    `America/New_York`.
+4. The environment routes (`/organizations/{org_slug}/environments`)
+   and the plugin environment edge list
+   (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
+   member of the organization (`403 organization_forbidden`). On the
+   environment routes, the caller's permissions are those of their role
+   in that organization only. Give an integration or a script that
+   uses these routes a membership in the organization.
 
 ## 2.66.0
 

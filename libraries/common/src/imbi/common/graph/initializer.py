@@ -43,7 +43,7 @@ async def initialize() -> None:
                 postgres.graph_name,
                 schemata,
             )
-            await _backfill_tag_org_id(cursor, postgres.graph_name)
+            await _backfill_org_id(cursor, postgres.graph_name, schemata)
             await _drop_retired_indexes(
                 cursor,
                 postgres.graph_name,
@@ -129,32 +129,48 @@ async def _create_vlabels(
         )
 
 
-async def _backfill_tag_org_id(
+def _index_name(idx: dict[str, typing.Any]) -> str:
+    """The name of a ``vlabel_indexes`` entry of the schemata."""
+    parts = [idx['vlabel'].lower(), *(a.lower() for a in idx['attributes'])]
+    if idx.get('unique', False):
+        parts.append('unique')
+    return '_'.join([*parts, 'idx'])
+
+
+async def _backfill_org_id(
     cursor: psycopg.AsyncCursor[typing.Any],
     graph_name: str,
+    schemata: dict[str, typing.Any],
 ) -> None:
-    """Copy the organization id onto tags that do not have it.
+    """Copy the organization id onto nodes that do not have it.
 
-    Tags created before the ``(org_id, slug)`` unique index have no
-    ``org_id``. This must run before the index is built, so it runs only
-    while the index does not exist. A normal restart does not scan the
-    tags.
+    A label whose slugs are unique per organization has a unique
+    ``(org_id, slug)`` index. Its nodes created before that index have
+    no ``org_id``. This must run before the index is built, so it runs
+    for a label only while its index does not exist. A normal restart
+    does not scan the nodes.
 
     """
-    await cursor.execute(
-        'SELECT 1 FROM pg_indexes WHERE schemaname = %s AND indexname = %s',
-        (graph_name, 'tag_org_id_slug_unique_idx'),
-    )
-    if await cursor.fetchone() is not None:
-        return
-    await cursor.execute(
-        sql.SQL(
-            'SELECT * FROM cypher({graph}, $$'
-            ' MATCH (t:Tag)-[:BELONGS_TO]->(o:Organization)'
-            ' WHERE t.org_id IS NULL SET t.org_id = o.id'
-            ' $$) AS (n agtype)',
-        ).format(graph=sql.Literal(graph_name)),
-    )
+    for idx in schemata.get('vlabel_indexes', []):
+        if not idx.get('unique') or idx['attributes'] != ['org_id', 'slug']:
+            continue
+        await cursor.execute(
+            'SELECT 1 FROM pg_indexes'
+            ' WHERE schemaname = %s AND indexname = %s',
+            (graph_name, _index_name(idx)),
+        )
+        if await cursor.fetchone() is not None:
+            continue
+        await cursor.execute(
+            sql.SQL(
+                'SELECT * FROM cypher({graph}, $$'
+                ' MATCH (n:{label})-[:BELONGS_TO]->(o:Organization)'
+                ' WHERE n.org_id IS NULL SET n.org_id = o.id'
+                ' $$) AS (n agtype)',
+            ).format(
+                graph=sql.Literal(graph_name), label=sql.SQL(idx['vlabel'])
+            ),
+        )
 
 
 async def _drop_retired_indexes(
@@ -182,12 +198,7 @@ async def _create_vlabel_indexes(
         attrs = idx['attributes']
         unique = idx.get('unique', False)
 
-        name_parts = [vlabel.lower()]
-        name_parts.extend(a.lower() for a in attrs)
-        if unique:
-            name_parts.append('unique')
-        name_parts.append('idx')
-        idx_name = '_'.join(name_parts)
+        idx_name = _index_name(idx)
 
         cols = sql.SQL(', ').join(
             sql.SQL(
