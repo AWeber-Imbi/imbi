@@ -743,15 +743,13 @@ async def _prompt_permissions(
     For an organization's prompt, these are the permissions of the
     caller's role in that organization only, not in their other
     organizations. The organization is ``org_slug`` (an org route),
-    else the slug prefix. For a default prompt, only read and run. An
-    older agent prompt with no organization prefix keeps the
-    permissions of all the caller's roles.
+    else the slug prefix. For a prompt with no organization, only read
+    and run: an older agent prompt with no prefix is a default prompt
+    too.
     """
     org = org_slug or _prompt_org(namespace, slug)
     if org is not None:
         return await organizations.org_permissions(db, auth, org)
-    if namespace in _ORG_NAMESPACES:
-        return auth.permissions
     return _DEFAULT_PROMPT_PERMISSIONS & auth.permissions
 
 
@@ -920,6 +918,58 @@ async def delete_org_prompts(
     await execute(_DELETE_ORG_PROMPTS_QUERY, params, [])
 
 
+def _moved_ref(ref: object, keys: dict[str, str]) -> str | None:
+    """The new ``namespace/slug@label`` for ``ref``, or ``None`` when
+    ``keys`` (old ``namespace/slug`` to new) does not move it."""
+    if not isinstance(ref, str):
+        return None
+    key, at, label = ref.partition('@')
+    return f'{keys[key]}{at}{label}' if key in keys else None
+
+
+async def rewrite_agent_refs(
+    execute: graph.CypherExecute, org_id: str, keys: dict[str, str]
+) -> None:
+    """Change the prompt references of the agents of an organization.
+
+    ``keys`` maps an old ``namespace/slug`` to the new one; the label
+    stays. The ``prompt_ref`` of each agent and of the snapshot of each
+    agent version changes. Call this in the transaction that moves or
+    copies the prompts.
+    """
+    for row in await execute(
+        _AGENT_REFS_QUERY, {'org_id': org_id}, ['id', 'ref']
+    ):
+        agent_ref = _moved_ref(graph.parse_agtype(row['ref']), keys)
+        if agent_ref is not None:
+            await execute(
+                _SET_AGENT_REF_QUERY,
+                {'id': graph.parse_agtype(row['id']), 'ref': agent_ref},
+                [],
+            )
+    for row in await execute(
+        _AGENT_VERSIONS_QUERY,
+        {'org_id': org_id},
+        ['agent_id', 'n', 'snapshot'],
+    ):
+        raw = graph.parse_agtype(row['snapshot'])
+        snapshot: dict[str, typing.Any] = (
+            json.loads(raw) if isinstance(raw, str) else raw or {}
+        )
+        snapshot_ref = _moved_ref(snapshot.get('prompt_ref'), keys)
+        if snapshot_ref is not None:
+            snapshot['prompt_ref'] = snapshot_ref
+            await execute(
+                _SET_AGENT_SNAPSHOT_QUERY,
+                {
+                    'agent_id': graph.parse_agtype(row['agent_id']),
+                    'n': graph.parse_agtype(row['n']),
+                    'snapshot': json.dumps(snapshot),
+                },
+                [],
+            )
+
+
 async def move_org_prompts(
     execute: graph.CypherExecute,
     conn: psycopg.AsyncConnection[typing.Any],
@@ -954,49 +1004,12 @@ async def move_org_prompts(
             },
             ['key'],
         )
-    moved_keys = {str(graph.parse_agtype(r['key'])) for r in rows}
-
-    def moved(ref: object) -> str | None:
-        """The new ``ref``, or ``None`` when its prompt did not move."""
-        if not isinstance(ref, str):
-            return None
-        key, at, label = ref.partition('@')
-        if key not in moved_keys:
-            return None
+    keys: dict[str, str] = {}
+    for r in rows:
+        key = str(graph.parse_agtype(r['key']))
         namespace, _, slug = key.partition('/')
-        return f'{namespace}/{new}{slug[len(old) :]}{at}{label}'
-
-    for row in await execute(
-        _AGENT_REFS_QUERY, {'org_id': org_id}, ['id', 'ref']
-    ):
-        agent_ref = moved(graph.parse_agtype(row['ref']))
-        if agent_ref is not None:
-            await execute(
-                _SET_AGENT_REF_QUERY,
-                {'id': graph.parse_agtype(row['id']), 'ref': agent_ref},
-                [],
-            )
-    for row in await execute(
-        _AGENT_VERSIONS_QUERY,
-        {'org_id': org_id},
-        ['agent_id', 'n', 'snapshot'],
-    ):
-        raw = graph.parse_agtype(row['snapshot'])
-        snapshot: dict[str, typing.Any] = (
-            json.loads(raw) if isinstance(raw, str) else raw or {}
-        )
-        snapshot_ref = moved(snapshot.get('prompt_ref'))
-        if snapshot_ref is not None:
-            snapshot['prompt_ref'] = snapshot_ref
-            await execute(
-                _SET_AGENT_SNAPSHOT_QUERY,
-                {
-                    'agent_id': graph.parse_agtype(row['agent_id']),
-                    'n': graph.parse_agtype(row['n']),
-                    'snapshot': json.dumps(snapshot),
-                },
-                [],
-            )
+        keys[key] = f'{namespace}/{new}{slug[len(old) :]}'
+    await rewrite_agent_refs(execute, org_id, keys)
     cursor = await conn.execute(
         'SELECT v.workflow_id, v.version, v.graph'
         ' FROM workflows.workflow_versions AS v'
@@ -1008,7 +1021,7 @@ async def move_org_prompts(
         changed = False
         for node in wf_graph.get('nodes', []):
             params: dict[str, typing.Any] = node.get('params') or {}
-            node_ref = moved(params.get('prompt_ref'))
+            node_ref = _moved_ref(params.get('prompt_ref'), keys)
             if node.get('type') == llm_call.STEP.type and node_ref:
                 params['prompt_ref'] = node_ref
                 changed = True

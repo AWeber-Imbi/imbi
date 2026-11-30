@@ -4,7 +4,7 @@ Date: 2026-11-30
 
 ## Status
 
-Proposed
+Accepted
 
 Related: [Prompts](../../admin/prompts.md).
 
@@ -64,13 +64,15 @@ The `/prompts` routes serve only the default prompts. The routes under
 `/organizations/{org_slug}/prompts` serve the prompts of that
 organization, which include its agent and workflow prompts.
 
-### Agent and workflow prompts use the edge, not the slug prefix
+### Agent and workflow prompts keep the slug prefix
 
 Prompts in the `agents` and `workflows` namespaces are always
-organization prompts. The organization comes from the edge. The
-`<org>.` slug prefix stays in existing slugs, but Imbi does not read
-the organization from it. An organization slug change does not rename
-prompts.
+organization prompts. Lookups use the edge. The slug of these prompts
+still starts with `<org>.`: the org routes refuse a slug that names
+another organization, and the agent and workflow editors make their
+slugs that way. When an organization slug changes, Imbi changes the
+prefix of its prompts, and of the references to them, in the same
+transaction, so the prefix always names the organization of the edge.
 
 ### Who can change which prompt
 
@@ -94,8 +96,13 @@ change existing ones. It never creates or changes an override.
   override does not get that change. The UI shows that the override is
   based on an older default version.
 - A maintenance operation sets the `BELONGS_TO` edge on existing agent
-  and workflow prompts. Agent prompts with no slug prefix get the
-  organization of the agent that uses them.
+  and workflow prompts. An agent prompt with no slug prefix gets the
+  organization of the agents that use it. When agents of more than one
+  organization use it, each of those organizations gets its own copy,
+  with all versions and the `<org>.` prefix, and its agents use the
+  copy. The original stays, unused, for an installation administrator
+  to delete. A prompt with no organization is a default prompt for
+  permissions too.
 - Every caller of the resolve functions must pass an organization. The
   slackbot skills, the MCP skills, and the `imbi-api` helper prompts
   do not pass one now.

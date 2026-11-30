@@ -1046,6 +1046,19 @@ class DefaultPromptTestCase(PromptTestBase):
         response = self.client.get(BASE + '/imbi-assistant/system')
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_agent_prompt_without_org_is_a_default_prompt(self) -> None:
+        # An older agent prompt with no prefix and no organization: the
+        # roles of the caller in their organizations give no write.
+        self.as_principal('prompt:read', 'prompt:run', 'prompt:update')
+        self.route((GET_PROMPT, prompt_row(namespace='agents', slug='triage')))
+        url = BASE + '/agents/triage'
+        response = self.client.post(
+            url + '/versions', json={'system': 'x', 'model': 'default-chat'}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_org_prompt_uses_the_role_in_its_org_only(self) -> None:
         # The caller has prompt:update from a role in another
         # organization, and no role in the organization of the prompt.
