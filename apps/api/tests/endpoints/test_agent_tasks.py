@@ -163,6 +163,17 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
             base_url='http://test',
         )
 
+    async def without_review(self) -> None:
+        """Make the tickets of the organization close on a ``done_*``
+        outcome. A person made them, so they go to review instead
+        (``needs_review``); a ticket of a schedule does not."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET origin_kind = 'schedule'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+
     async def _cleanup(self) -> None:
         await self.client.aclose()
         for org in (self.org, self.other_org, self.foreign_org):

@@ -1268,11 +1268,13 @@ def _jsonable(row: Row) -> Row:
 
 
 async def _chain_open(conn: Conn, chain_id: uuid.UUID) -> bool:
-    """Return whether a task of the chain is not closed."""
+    """Return whether an agent task of the chain is not closed. A person
+    ticket does not keep the chain open: no runner works it, and a
+    handoff back to an agent queues a ``done`` chain again."""
     cursor = await conn.execute(
         'SELECT EXISTS (SELECT 1 FROM tickets.tickets'
         ' WHERE (chain_id = %s OR (chain_id IS NULL AND id = %s))'
-        " AND status <> 'closed')",
+        " AND status <> 'closed' AND assignee_kind = 'agent')",
         (chain_id, chain_id),
     )
     row = await cursor.fetchone()

@@ -274,8 +274,9 @@ class ReferenceClientTests(
     async def test_run_task_end_to_end(self) -> None:
         harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
         state = await ticket_client.run_task(harness, model_id=self.slug)
-        self.assertEqual(state['status'], 'closed')
-        self.assertEqual(state['outcome'], 'done_acted')
+        # A person made T-1, so it goes to its owner for review.
+        self.assertEqual(state['status'], 'needs_review')
+        self.assertIsNone(state['outcome'])
         self.assertEqual(state['phase'], 'done')
 
         expected = await self.postgres_events(self.task['id'])
@@ -294,8 +295,8 @@ class ReferenceClientTests(
                 'phase.changed',
                 'turn',
                 'session.closed',
+                'handed_off',
                 'state.changed',
-                'outcome.set',
             ],
         )
         # Every Postgres event has exactly one ClickHouse row.
@@ -340,7 +341,7 @@ class ReferenceClientTests(
     ) -> None:
         harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
         state = await ticket_client.run_rich_task(harness, model_id=self.slug)
-        self.assertEqual(state['status'], 'closed')
+        self.assertEqual(state['status'], 'needs_review')
         events = await self.postgres_events(self.task['id'])
         payloads = [e['payload'] for e in events]
         kinds = [p.get('kind') for p in payloads if 'kind' in p]

@@ -136,7 +136,9 @@ async def after_commit(
 
 #: ``held`` is the status of a ticket that an open gating prerequisite
 #: holds (ADR 0028). ``open`` and ``in_progress`` are the statuses of a
-#: person ticket that is not held, blocked, or closed.
+#: person ticket that is not held, blocked, or closed. ``needs_review``
+#: is the status of a person ticket that an agent finished and gave back
+#: to its owner (see :func:`_needs_review`).
 Status = typing.Literal[
     'held',
     'queued',
@@ -144,6 +146,7 @@ Status = typing.Literal[
     'paused',
     'open',
     'in_progress',
+    'needs_review',
     'blocked',
     'closed',
 ]
@@ -172,7 +175,7 @@ _EVENT_NAMES = {'team_id': 'team'}
 #: gates, and ``closed`` comes from every other status.
 PERSON_TRANSITIONS: dict[Status, tuple[Status, ...]] = {
     'open': ('blocked',),
-    'in_progress': ('open', 'blocked'),
+    'in_progress': ('open', 'blocked', 'needs_review'),
     'blocked': ('open', 'in_progress'),
 }
 
@@ -268,11 +271,12 @@ _WAITING_COUNT: typing.LiteralString = (
 Group = typing.Literal['input', 'running', 'paused', 'queued', 'closed']
 
 #: The inbox group of task ``t``: ``input`` when it waits on a person
-#: (blocked, or not closed with an open request), else its status. A
-#: ticket that has not started (``held``, ``open``) is ``queued``; a
-#: person ticket in work (``in_progress``) is ``running``.
+#: (blocked, needs review, or not closed with an open request), else
+#: its status. A ticket that has not started (``held``, ``open``) is
+#: ``queued``; a person ticket in work (``in_progress``) is ``running``.
 _GROUP = sql.SQL(
-    "CASE WHEN t.status = 'blocked' OR (t.status <> 'closed'"
+    "CASE WHEN t.status IN ('blocked', 'needs_review')"
+    " OR (t.status <> 'closed'"
     ' AND EXISTS (SELECT 1 {open})) THEN {input}'
     " WHEN t.status IN ('held', 'open') THEN 'queued'"
     " WHEN t.status = 'in_progress' THEN 'running'"
@@ -3391,7 +3395,9 @@ class TicketStore:
         *,
         attempt: int | None = None,
     ) -> Row:
-        """Close the task with ``outcome``; see :func:`_close`.
+        """Close the task with ``outcome``; see :func:`_close`. An
+        agent ticket that a person made and that ends ``done_*`` goes to
+        its owner as ``needs_review`` instead (:func:`_needs_review`).
 
         Keep the ``structured_output`` that the agent returned, if any.
         With ``attempt``, the write applies only while the claim of
@@ -3418,7 +3424,16 @@ class TicketStore:
                 )
                 if await cursor.fetchone() is None:
                     raise AttemptStale(short_id)
-            await _close(write, outcome, reason, actor)
+            if _needs_review(write.task, outcome):
+                await _close_sessions(write, 'handed_off', actor)
+                await _hand_off(
+                    write,
+                    HandOff('person', write.task['owner'], note=reason),
+                    actor,
+                    review=outcome,
+                )
+            else:
+                await _close(write, outcome, reason, actor)
             if structured_output is not None:
                 await write.update(
                     {'structured_output': _jsonb(structured_output)}
@@ -4020,17 +4035,57 @@ async def _withdraw_requests(write: _Write, actor: Actor) -> None:
         )
 
 
-async def _hand_off(write: _Write, to: HandOff, actor: Actor) -> None:
-    """Change the assignee kind; see :meth:`TicketStore.hand_off`."""
+def workflow_step_origin(
+    task: dict[str, typing.Any],
+) -> tuple[str, str] | None:
+    """Return the run id and node key of the workflow step that made
+    ``task``, or ``None``.
+
+    Only the agent step route of imbi-api writes ``workflow_run_id`` in
+    an origin record (``workflow_runs._agent_step``).
+    """
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    run_id = origin.get('workflow_run_id')
+    if not run_id:
+        return None
+    return str(run_id), str(origin.get('node_key') or '')
+
+
+def _needs_review(task: Row, outcome: Outcome) -> bool:
+    """Return whether an agent ticket that a person made goes back to
+    its owner for review when it ends with ``outcome``. The step ticket
+    of a workflow run that a person started has a ``human`` origin too;
+    it closes, so that the run goes on. A ticket that a person cancels
+    closes too."""
+    return (
+        task['assignee_kind'] == 'agent'
+        and task['origin_kind'] == 'human'
+        and workflow_step_origin(task) is None
+        and task['control'] != 'cancel'
+        and outcome in DONE_OUTCOMES
+    )
+
+
+async def _hand_off(
+    write: _Write, to: HandOff, actor: Actor, *, review: Outcome | None = None
+) -> None:
+    """Change the assignee kind; see :meth:`TicketStore.hand_off`.
+
+    With ``review``, the outcome of the agent, the ticket goes to the
+    person as ``needs_review`` instead of ``open``.
+    """
     task = write.task
     await _withdraw_requests(write, actor)
-    status: Status = (
-        'held'
-        if task['status'] == 'held'
-        else 'open'
-        if to.assignee_kind == 'person'
-        else 'queued'
-    )
+    status: Status
+    if task['status'] == 'held':
+        status = 'held'
+    elif review is not None:
+        status = 'needs_review'
+    elif to.assignee_kind == 'person':
+        status = 'open'
+    else:
+        status = 'queued'
+
     await write.event(
         'handed_off',
         {
@@ -4041,11 +4096,12 @@ async def _hand_off(write: _Write, to: HandOff, actor: Actor) -> None:
         actor,
     )
     if status != task['status']:
-        await write.event(
-            'state.changed',
-            {'from': task['status'], 'to': status, 'reason': 'handed_off'},
-            actor,
-        )
+        change: Row = {'from': task['status'], 'to': status}
+        if review is None:
+            change['reason'] = 'handed_off'
+        else:
+            change.update(reason='review_requested', outcome=review)
+        await write.event('state.changed', change, actor)
     # One write, so the checks of the assignee kind hold on the row.
     changes: Row = {
         'status': status,

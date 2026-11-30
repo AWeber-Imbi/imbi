@@ -372,6 +372,7 @@ class ReopenedChildClaimTests(test_harness.RunnerTestCase):
         response = await self.runner_post(runner, 'chain/claim')
         self.assertEqual(response.status_code, 200, response.text)
         actor = tickets.Actor('agent', 'triage', 'harness')
+        await self.without_review()
         for short_id in (child['short_id'], 'T-1'):
             await self.store.set_outcome(
                 self.org, short_id, 'done_acted', None, actor

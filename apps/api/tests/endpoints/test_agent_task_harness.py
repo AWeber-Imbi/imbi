@@ -1261,6 +1261,7 @@ class OutcomeTests(HarnessTestCase):
         self.assertIsNone(response.json()['outcome_reason'])
 
     async def test_closed_task_refuses_everything(self) -> None:
+        await self.without_review()
         session = (await self.open_session())['session']
         await self.post('outcome', {'outcome': 'done_acted'})
         last_seq = (await self.task_row())['last_seq']

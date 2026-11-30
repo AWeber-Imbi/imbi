@@ -276,6 +276,32 @@ ALTER TABLE tickets.tickets
       AND status IN ('held', 'open', 'in_progress', 'blocked', 'closed')));
 '''
 
+# Needs review: an agent ticket that a person made goes back to its
+# owner as `needs_review` when the agent finishes it. The check keeps its
+# name, so the `when` of `tickets-assignee-checks` stays false on a pod
+# of the previous release, and that pod does not add the old check back.
+[[steps]]
+name = "tickets-person-needs-review"
+after_tables = true
+when = """
+SELECT NOT EXISTS (
+         SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'tickets.tickets'::regclass
+            AND conname = 'tickets_person_assignee_check'
+            AND pg_get_constraintdef(oid) LIKE '%needs_review%')
+"""
+sql = '''
+ALTER TABLE tickets.tickets
+  DROP CONSTRAINT IF EXISTS tickets_person_assignee_check,
+  ADD CONSTRAINT tickets_person_assignee_check
+    CHECK (assignee_kind <> 'person' OR (
+      assignee IS NOT NULL AND assignee <> ''
+      AND agent_id IS NULL AND agent_version IS NULL
+      AND service_account_id IS NULL
+      AND status IN ('held', 'open', 'in_progress', 'needs_review',
+                     'blocked', 'closed')));
+'''
+
 # Reopen (ADR 0028): the claim query finds a chain root by
 # `COALESCE(chain_id, id) = id`. A child ticket made before `chain_id`
 # existed has no `chain_id`, so it gets the chain of its origin ticket

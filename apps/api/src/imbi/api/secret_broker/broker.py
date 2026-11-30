@@ -1567,29 +1567,31 @@ class Broker:
         return ok
 
     async def ticket_changed(self, task: Row, _outbox: bool) -> None:
-        """Release the resolutions of a ticket that closed.
+        """Release the resolutions of a ticket that closed or that went
+        to a person (a handoff, or a review): no agent works it now.
 
         A change hook of the ticket store
         (:func:`imbi.api.tickets.store.register_change_hook`).
         """
-        if task['status'] == 'closed':
+        if task['status'] == 'closed' or task['assignee_kind'] == 'person':
             await self.release_task_resolutions(task)
 
     async def release_task_resolutions(self, task: Row) -> None:
-        """Release the open resolutions of a task that closed, and
-        revoke their provider leases.
+        """Release the open resolutions of a task that closed or went to
+        a person, and revoke their provider leases.
 
         When it fails, the sweep releases them.
         """
+        reason = 'task_closed' if task['status'] == 'closed' else 'handed_off'
         async with self._pool.connection() as conn:
             released = await _fetch(
                 conn,
                 "UPDATE secrets.resolutions SET state = 'released',"
                 ' handle_hash = NULL, released_at = NOW(),'
-                " release_reason = 'task_closed'"
+                ' release_reason = %s'
                 " WHERE task_id = %s AND state IN ('pending', 'active')"
                 ' RETURNING *',
-                (task['id'],),
+                (reason, task['id']),
             )
             task_events = await _release_events(conn, released)
         await _publish(task_events)
@@ -1624,9 +1626,11 @@ class Broker:
                 conn,
                 "UPDATE secrets.resolutions AS r SET state = 'released',"
                 ' handle_hash = NULL, released_at = NOW(),'
-                " release_reason = 'task_closed'"
+                " release_reason = CASE WHEN t.status = 'closed'"
+                " THEN 'task_closed' ELSE 'handed_off' END"
                 ' FROM tickets.tickets AS t'
-                " WHERE t.id = r.task_id AND t.status = 'closed'"
+                ' WHERE t.id = r.task_id'
+                " AND (t.status = 'closed' OR t.assignee_kind = 'person')"
                 " AND r.state IN ('pending', 'active') RETURNING r.*",
                 (),
             )

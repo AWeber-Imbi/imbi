@@ -268,6 +268,7 @@ class ResolveTests(ActionTestCase):
         self.assertEqual(response.status_code, 404, response.text)
 
     async def test_closed_task_refuses_resolution(self) -> None:
+        await self.without_review()
         opened = await self.open_request(FEEDBACK)
         client = mock.AsyncMock()
         with mock.patch.object(
@@ -412,6 +413,7 @@ class ReplyTests(ActionTestCase):
         self.assertEqual(response.status_code, 403, response.text)
 
     async def test_reply_to_a_closed_task_is_refused(self) -> None:
+        await self.without_review()
         await self.post('outcome', {'outcome': 'done_acted'})
         response = await self.reply(body='Hello.')
         self.assertEqual(response.status_code, 409, response.text)
@@ -428,6 +430,7 @@ class ReplyTests(ActionTestCase):
 
 class ClientWaitTests(ActionTestCase):
     async def test_client_waits_for_the_answer_and_finishes(self) -> None:
+        await self.without_review()
         slug = f'opus-{uuid.uuid4().hex[:8]}'
         await self.make_model(slug, slug)
         harness = ticket_client.HarnessClient(self.client, self.org, 'T-1')
@@ -510,6 +513,7 @@ class ClientWaitTests(ActionTestCase):
         self.assertEqual(state['outcome'], 'cancelled_by_human')
 
     async def test_client_waits_for_run_after_a_pause(self) -> None:
+        await self.without_review()
         human = tickets.Actor('human', self.email, 'web')
 
         async def pause_then_run() -> None:
