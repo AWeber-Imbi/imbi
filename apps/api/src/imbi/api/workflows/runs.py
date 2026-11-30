@@ -261,17 +261,22 @@ class RunStore:
         return created, True
 
     async def lineage_runs(self, organization_id: str, lineage: str) -> int:
-        """Return how many ``ticket_state_changed`` runs have
-        ``lineage`` in their origin
+        """Return how many ``ticket_state_changed`` and
+        ``ticket_commented`` runs have ``lineage`` in their origin
         (:mod:`imbi.api.workflows.ticket_trigger`)."""
         found = await self._all(
             'SELECT count(*) AS n FROM workflow_runtime.runs'
-            # A literal kind, so the planner uses runs_lineage_idx.
+            # A literal kind per branch, so the planner uses the partial
+            # index of each kind.
             " WHERE origin_kind = 'ticket_state_changed'"
+            " AND organization_id = %s AND origin->>'lineage' = %s"
+            ' UNION ALL'
+            ' SELECT count(*) AS n FROM workflow_runtime.runs'
+            " WHERE origin_kind = 'ticket_commented'"
             " AND organization_id = %s AND origin->>'lineage' = %s",
-            (organization_id, lineage),
+            (organization_id, lineage, organization_id, lineage),
         )
-        return int(found[0]['n'])
+        return sum(int(row['n']) for row in found)
 
     async def list_runs(
         self, workflow_id: uuid.UUID, limit: int

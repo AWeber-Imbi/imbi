@@ -371,12 +371,23 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
                 (uuid.UUID(task_id),),
             )
 
-    async def bind(self, **params: typing.Any) -> None:
-        """Activate a workflow of the org with a ``ticket_state_changed``
-        trigger, and register the outbox filter."""
+    async def bind(
+        self, kind: str = ticket_trigger.KIND, **params: typing.Any
+    ) -> None:
+        """Activate a workflow of the org with a ``kind`` trigger
+        (``ticket_state_changed`` or ``ticket_commented``), and register
+        its outbox filter."""
         await workflows.initialize()
-        filter_patch = mock.patch.object(
-            tickets.store, '_outbox_filter', ticket_trigger.has_bindings
+        filter_patch = (
+            mock.patch.object(
+                tickets.store,
+                '_comment_filter',
+                ticket_trigger.has_comment_bindings,
+            )
+            if kind == ticket_trigger.COMMENT_KIND
+            else mock.patch.object(
+                tickets.store, '_outbox_filter', ticket_trigger.has_bindings
+            )
         )
         filter_patch.start()
         self.addCleanup(filter_patch.stop)
@@ -399,7 +410,7 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
             'follow-up',
             1,
             'ops@example.com',
-            [workflows.Trigger('start', 'ticket_state_changed', params)],
+            [workflows.Trigger('start', kind, params)],
         )
 
         async def cleanup() -> None:

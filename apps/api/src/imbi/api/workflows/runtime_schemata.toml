@@ -40,6 +40,27 @@ CREATE INDEX CONCURRENTLY runs_lineage_idx
 """,
 ]
 
+# The lineage cap counts `ticket_commented` runs too, with their own
+# partial index, built as `runs-lineage-index` is.
+[[steps]]
+name = "runs-comment-lineage-index"
+after_tables = true
+transaction = false
+when = """
+SELECT NOT EXISTS (
+  SELECT 1 FROM pg_index
+   WHERE indexrelid = to_regclass('workflow_runtime.runs_comment_lineage_idx')
+     AND indisvalid)
+"""
+sql = [
+  "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_comment_lineage_idx",
+  """
+CREATE INDEX CONCURRENTLY runs_comment_lineage_idx
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  WHERE origin_kind = 'ticket_commented'
+""",
+]
+
 # One row per run. The row stays after archive (W4).
 #
 # `last_seq` is the sequence number of the newest event. An event write

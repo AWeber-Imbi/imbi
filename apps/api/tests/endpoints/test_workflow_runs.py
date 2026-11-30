@@ -2866,6 +2866,32 @@ class RunForTestCase(unittest.TestCase):
         self.assertEqual(found['payload'], {})
         self.assertNotIn('steps', found)
 
+    def test_ticket_commented_run_hides_the_comment(self) -> None:
+        """Only what changed stays: the comment, the people, and the
+        ticket's text go, also fields that a later release adds."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        payload = {
+            'task_id': 'T-1',
+            'status': 'needs_review',
+            'comment': 'Secret comment',
+            'author': 'person@example.com',
+            'owner': 'owner@example.com',
+            'description': 'Secret description',
+            'title': 'Secret title',
+            'a_later_field': 'Secret',
+        }
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_commented',
+                'payload': payload,
+            },
+        )
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'needs_review'}
+        )
+
     def test_run_without_agent_content_is_unchanged(self) -> None:
         auth = mock.Mock(is_admin=False, permissions=set())
         self.assertEqual(

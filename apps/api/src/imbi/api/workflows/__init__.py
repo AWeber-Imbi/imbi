@@ -80,6 +80,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
         trigger = ticket_trigger.TaskTrigger(definitions, _runs, tasks, _graph)
         task_store.register_change_hook(trigger)
         task_store.register_outbox_filter(ticket_trigger.has_bindings)
+        task_store.register_comment_filter(ticket_trigger.has_comment_bindings)
         stop = asyncio.Event()
         sweep = asyncio.create_task(
             sweeper.run_sweeper(_runs, tasks, trigger, stop=stop)
@@ -89,6 +90,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
         finally:
             task_store.unregister_change_hook(trigger)
             task_store.register_outbox_filter(None)
+            task_store.register_comment_filter(None)
             stop.set()
             sweep.cancel()
             with contextlib.suppress(asyncio.CancelledError):

@@ -52,7 +52,10 @@ from imbi.common.workflows import (
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import script as script_step
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_commented,
+    ticket_state_changed,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -61,9 +64,14 @@ OrgId = organizations.MemberOrgId
 Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
-#: or (``ticket_state_changed``) only the binding, which the change hook
-#: reads.
-BOUND_TRIGGERS = ('schedule', 'webhook', ticket_state_changed.TYPE)
+#: or (``ticket_state_changed``, ``ticket_commented``) only the binding,
+#: which the change hook reads.
+BOUND_TRIGGERS = (
+    'schedule',
+    'webhook',
+    ticket_state_changed.TYPE,
+    ticket_commented.TYPE,
+)
 
 
 # --- Schemas -----------------------------------------------------------
