@@ -255,21 +255,10 @@ CREATE TABLE IF NOT EXISTS imbi.document_versions {on_cluster}(
   change_kind   LowCardinality(String),
   updated_by    String,
   updated_at    DateTime64(3, 'UTC'),
-  recorded_at   DateTime64(3, 'UTC'),
-  org_id        LowCardinality(String) DEFAULT ''
+  recorded_at   DateTime64(3, 'UTC')
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYear(updated_at)
 ORDER BY (document_id, version);
-"""
-enabled = true
-
-# Adds `org_id` to a `document_versions` made before the column. The
-# `document-clickhouse-org-backfill` maintenance operation fills it in
-# on the rows written before.
-[document_versions_org_id]
-query = """
-ALTER TABLE imbi.document_versions {on_cluster}
-ADD COLUMN IF NOT EXISTS org_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 

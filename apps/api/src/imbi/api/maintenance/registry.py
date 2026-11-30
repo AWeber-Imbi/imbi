@@ -449,13 +449,12 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             slug='document-clickhouse-org-backfill',
             label='Backfill Organization IDs to Document Analytics',
             description=(
-                'Fill the organization ID in on the document read and '
-                'version rows in ClickHouse written before rows recorded '
-                'it, so a rename of the organization does not hide them. '
-                'Run it after Link Documents to an Organization. Rows of '
-                'an organization that no longer exists, or of a document '
-                'that has no organization, are not changed. Safe to '
-                're-run.'
+                'Fill the organization ID in on the document read rows '
+                'in ClickHouse written before rows recorded it, from '
+                'their organization slug, so a rename of the '
+                'organization does not hide them. Run it before any '
+                'organization is renamed: rows of a slug that no '
+                'organization has now are not changed. Safe to re-run.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_one_run,

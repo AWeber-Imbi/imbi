@@ -24,12 +24,7 @@ import uuid
 
 from apps.api.tests import support
 from imbi.api import document_orgs
-from imbi.api.endpoints import (
-    _document_history,
-    _document_reads,
-    document_analytics,
-    document_versions,
-)
+from imbi.api.endpoints import _document_reads, document_analytics
 from imbi.common import clickhouse, graph, iggy
 from imbi.common.clickhouse import client
 
@@ -285,24 +280,6 @@ def _session(
     )
 
 
-def _version(
-    document_id: str, version: int, org_id: str
-) -> _document_history.DocumentVersionRow:
-    now = datetime.datetime.now(datetime.UTC)
-    return _document_history.DocumentVersionRow(
-        document_id=document_id,
-        version=version,
-        title='t',
-        content='c',
-        tags=[],
-        change_kind='update',
-        updated_by='nobody@example.com',
-        updated_at=now,
-        recorded_at=now,
-        org_id=org_id,
-    )
-
-
 class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
     """Rows are read by ``org_id``, and by ``org_slug`` when they have
     none, and the backfill fills ``org_id`` in."""
@@ -339,77 +316,39 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual({'old', 'new'}, read)
 
-    async def test_versions_read_own_and_old_rows(self) -> None:
-        document_id = f'oid-doc-{uuid.uuid4()}'
-        with support.sink_to_clickhouse():
-            await iggy.publish(
-                'document_versions',
-                'documents',
-                [
-                    _version(document_id, version, org_id)
-                    for version, org_id in (
-                        (1, ''),
-                        (2, self.org_id),
-                        (3, 'other-org'),
-                    )
-                ],
-            )
-        for version, found in ((1, True), (2, True), (3, False)):
-            with self.subTest(version=version):
-                row = await document_versions._fetch_version(
-                    self.org_id, document_id, version
-                )
-                self.assertEqual(found, row is not None)
-
     async def test_backfill_fills_org_id(self) -> None:
-        document_id = f'oid-doc-{uuid.uuid4()}'
         await graph.initialize()
         db = graph.Graph()
         await db.open()
         self.addAsyncCleanup(db.close)
         await db.execute(
-            'CREATE (o:Organization {{id: {org_id}, slug: {slug},'
-            ' name: {slug}}})'
-            ' CREATE (:Document {{id: {document_id}}})-[:BELONGS_TO]->(o)'
-            ' RETURN 1 AS ok',
-            {
-                'org_id': self.org_id,
-                'slug': self.slug,
-                'document_id': document_id,
-            },
+            'CREATE (:Organization {{id: {org_id}, slug: {slug},'
+            ' name: {slug}}}) RETURN 1 AS ok',
+            {'org_id': self.org_id, 'slug': self.slug},
             ['ok'],
         )
         self.addAsyncCleanup(
             db.execute,
-            'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
-            {'ids': [self.org_id, document_id]},
+            'MATCH (o:Organization {{id: {org_id}}}) DETACH DELETE o'
+            ' RETURN 1 AS ok',
+            {'org_id': self.org_id},
             ['ok'],
         )
-        session = _session(self.slug, '', document_id)
+        session = _session(self.slug, '', 'doc')
         with support.sink_to_clickhouse():
             await iggy.publish(
                 'document_read_sessions', 'documents', [session]
-            )
-            await iggy.publish(
-                'document_versions',
-                'documents',
-                [_version(document_id, 1, '')],
             )
 
         async def org_ids() -> list[dict[str, str]]:
             return await clickhouse.query(
                 'SELECT org_id FROM imbi.document_read_sessions'
-                ' WHERE session_id = {session_id:String}'
-                ' UNION ALL SELECT org_id FROM imbi.document_versions'
-                ' WHERE document_id = {document_id:String}',
-                {
-                    'session_id': session.session_id,
-                    'document_id': document_id,
-                },
+                ' WHERE session_id = {session_id:String}',
+                {'session_id': session.session_id},
             )
 
-        filled = [{'org_id': self.org_id}] * 2
-        self.assertGreaterEqual(await document_orgs.clickhouse_backfill(db), 2)
+        filled = [{'org_id': self.org_id}]
+        self.assertGreaterEqual(await document_orgs.clickhouse_backfill(db), 1)
         self.assertEqual(filled, await org_ids())
         # A second run changes nothing of these rows.
         await document_orgs.clickhouse_backfill(db)

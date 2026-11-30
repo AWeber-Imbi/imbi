@@ -16,7 +16,7 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
     """Version list/get/restore endpoints."""
 
     def setUp(self) -> None:
-        from imbi.api.auth import organizations, permissions
+        from imbi.api.auth import permissions
 
         self.admin_user = models.User(
             email='admin@example.com',
@@ -43,9 +43,6 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
         support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
-        )
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'org-1'
         )
 
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
@@ -124,7 +121,6 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
         data = response.json()['data']
         self.assertEqual([v['version'] for v in data], [2, 1])
         self.assertEqual(data[0]['change_kind'], 'update')
-        self.assertEqual(self.ch_query.await_args.args[1]['org_id'], 'org-1')
         # Naive ClickHouse timestamps must serialize with a UTC offset.
         self.assertTrue(data[0]['updated_at'].endswith('Z'))
 
@@ -190,7 +186,7 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [self._project_row(n=current)],
             [{'slug': 'runbook', 'id': 'runbook'}],
-            [{'id': 'document-1', 'version': 3, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 3}],
             [{'removed': 0}],
             [{'attached': 1}],
             [
@@ -220,7 +216,6 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].version, 3)
         self.assertEqual(rows[0].change_kind, 'restore')
-        self.assertEqual(rows[0].org_id, 'org-1')
 
     def test_restore_drops_deleted_tags(self) -> None:
         """Snapshot tags gone from the org are dropped, not fatal."""
@@ -239,7 +234,7 @@ class DocumentVersionEndpointsTestCase(support.SharedAppTestCase):
             [
                 {'slug': 'runbook', 'id': 'runbook'},
             ],
-            [{'id': 'document-1', 'version': 3, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 3}],
             [{'removed': 0}],
             [{'attached': 1}],
             [

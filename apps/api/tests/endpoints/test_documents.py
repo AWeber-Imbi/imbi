@@ -127,7 +127,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_success_no_tags(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -157,7 +157,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
                 {'slug': 'runbook', 'id': 'runbook'},
                 {'slug': 'alert', 'id': 'alert'},
             ],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [{'attached': 2}],
             [
                 self._project_row(
@@ -243,7 +243,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_user_document(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._row(
                     u={
@@ -284,7 +284,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_project_type_document(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._row(
                     pt={'slug': 'http-api', 'name': 'HTTP API'},
@@ -499,7 +499,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         # 3: _fetch_document (final)
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(content='Updated text'))],
         ]
         with mock.patch(
@@ -526,7 +526,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         }
         self.mock_db.execute.side_effect = [
             [self._row(u=user)],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._row(
                     n=self._document_data(content='Updated text'),
@@ -555,7 +555,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.side_effect = [
             [self._project_row()],
             [{'slug': 'runbook', 'id': 'runbook'}],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [{'removed': 0}],
             [{'attached': 1}],
             [
@@ -585,7 +585,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_defaults_is_pinned_false(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -606,7 +606,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
     def test_patch_title(self) -> None:
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(title='New title'))],
         ]
         with mock.patch(
@@ -631,7 +631,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
     def test_patch_is_pinned(self) -> None:
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(is_pinned=True))],
         ]
         with mock.patch(
@@ -736,7 +736,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_records_version_snapshot(self) -> None:
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         with mock.patch(
@@ -758,12 +758,11 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(rows[0].version, 1)
         self.assertEqual(rows[0].change_kind, 'create')
         self.assertEqual(rows[0].content, 'Watch out for DB locks')
-        self.assertEqual(rows[0].org_id, 'org-1')
 
     def test_patch_content_bumps_version_and_snapshots(self) -> None:
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._project_row(
                     n=self._document_data(content='Updated text', version=2)
@@ -793,12 +792,11 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].version, 2)
         self.assertEqual(rows[0].change_kind, 'update')
-        self.assertEqual(rows[0].org_id, 'org-1')
 
     def test_patch_is_pinned_does_not_bump_version(self) -> None:
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(is_pinned=True))],
         ]
         with mock.patch(
@@ -818,7 +816,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.ch_query.return_value = [{'v': 0, 'c': 0}]
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._project_row(
                     n=self._document_data(content='Updated text', version=2)
@@ -853,7 +851,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         self.publish.side_effect = RuntimeError('iggy down')
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [
                 self._project_row(
                     n=self._document_data(content='Updated text', version=2)
@@ -924,7 +922,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
     def test_create_embeds_document(self) -> None:
         """Creation is raw Cypher, so it must embed the document itself."""
         self.mock_db.execute.side_effect = [
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row()],
         ]
         persisted = self._persisted_document(
@@ -954,7 +952,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
     def test_patch_content_re_embeds_document(self) -> None:
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(content='New content'))],
         ]
         persisted = self._persisted_document(
@@ -983,7 +981,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         """A document deleted before the task runs is skipped quietly."""
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(content='New content'))],
         ]
         self.mock_db.match.return_value = []
@@ -1007,7 +1005,7 @@ class DocumentEndpointsTestCase(support.SharedAppTestCase):
         """A pin toggle leaves title/content alone, so nothing to re-embed."""
         self.mock_db.execute.side_effect = [
             [self._project_row()],
-            [{'id': 'document-1', 'version': 2, 'org_id': 'org-1'}],
+            [{'id': 'document-1', 'version': 2}],
             [self._project_row(n=self._document_data(is_pinned=True))],
         ]
         with mock.patch(
