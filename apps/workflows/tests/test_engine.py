@@ -3062,7 +3062,8 @@ class AgentStepTestCase(EngineTestCase):
         ask = run['steps']['ask']
         self.assertEqual((ask['status'], ask['port']), ('failed', 1))
         self.assertEqual(ask['output']['reason'], 'ci_down')
-        self.assertIsNone(ask['output']['summary'])
+        # No text turn: the summary is the outcome reason.
+        self.assertEqual(ask['output']['summary'], 'ci_down')
         self.assertEqual(run['steps']['ok']['status'], 'skipped')
         self.assertEqual(run['steps']['bad']['status'], 'succeeded')
 
