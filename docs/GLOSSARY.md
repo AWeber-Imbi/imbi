@@ -46,7 +46,7 @@ _Avoid_: link type
 A project's URL for one link definition.
 
 **Relocation**:
-Moving the remote resource behind a project, such as transferring its GitHub repository to another organization, after the project's type or team changes.
+Moving the remote resource behind a project, such as moving its GitHub repository to another organization, after the project's type or team changes.
 _Avoid_: transfer
 
 ## Delivery
@@ -426,7 +426,7 @@ _Avoid_: firing, occurrence
 An organization's connection to an external secret store. Imbi reads secrets through it and stores none itself.
 
 **Secret Reference**:
-A `secret://<scope>/<path>#<field>` name for one secret.
+A `secret://<scope>/<path>[#<field>]` name for one secret.
 
 **Secret Binding**:
 The record that ties a secret reference to one secret at a secret provider. It limits which fields, delivery targets and secret delivery modes requests may use.
