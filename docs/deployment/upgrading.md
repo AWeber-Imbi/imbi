@@ -119,9 +119,30 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     $$) AS (slug agtype);
     ```
 
+   Blueprint filters (`filter.environment`) and deployment status
+   scoring policies (`environment_slug`) name environments by slug.
+   For each blueprint or policy that names the old slug, add the new
+   slug where it must also apply to the renamed environment.
+
    After the upgrade, you can delete an environment that you do not
    need in **Admin > &lt;Org&gt; Admin > Environments**.
-2. The environment routes (`/organizations/{org_slug}/environments`)
+2. **After the rollout**, set the organization id on environments that
+   pods of the earlier release created while the new pods started. The
+   earlier release does not set it, and the startup backfill runs only
+   once. First run the duplicate query from step 1 again, and fix any
+   duplicate that it finds the same way. Then run:
+
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment)-[:BELONGS_TO]->(o:Organization)
+      WHERE e.org_id IS NULL SET e.org_id = o.id
+      RETURN count(e)
+    $$) AS (updated agtype);
+    ```
+
+   If imbi-api was scaled to zero before the deploy, `updated` is 0.
+3. The environment routes (`/organizations/{org_slug}/environments`)
    and the plugin environment edge list
    (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
    member of the organization (`403 organization_forbidden`). On the
