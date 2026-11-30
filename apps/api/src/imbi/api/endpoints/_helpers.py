@@ -376,12 +376,15 @@ _ORG_IDS_QUERY: typing.LiteralString = (
 
 
 async def caller_org_ids(
-    db: graph.Graph, auth: permissions.AuthContext
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    slugs: collections.abc.Collection[str] | None = None,
 ) -> list[str]:
     """The ids of the caller's organizations (see
-    :func:`caller_org_slugs`), for an ``IN`` filter on
-    ``organization_id``. An organization with no id yet is left out."""
-    slugs = list(await caller_org_slugs(db, auth))
+    :func:`caller_org_slugs`, or ``slugs`` when the caller has them
+    already), for an ``IN`` filter on ``organization_id``. An
+    organization with no id yet is left out."""
+    slugs = list(await caller_org_slugs(db, auth) if slugs is None else slugs)
     if not slugs:
         return []
     records = await db.execute(_ORG_IDS_QUERY, {'slugs': slugs}, ['id'])

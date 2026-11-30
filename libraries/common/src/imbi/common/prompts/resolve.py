@@ -217,11 +217,11 @@ async def fetch_prompt(
 
     """
     named = await _fetch_named(db, namespace, slug)
+    latest = {prompt.id: n for prompt, n in named}
     used = for_org([p for p, _ in named], org_id)
-    for prompt, latest in named:
-        if used and prompt is used[0]:
-            return prompt, latest
-    raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
+    if not used:
+        raise PromptNotFound(f'Prompt {namespace}/{slug} not found')
+    return used[0], latest[used[0].id]
 
 
 async def fetch_by_name(

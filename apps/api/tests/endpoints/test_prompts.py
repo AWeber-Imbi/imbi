@@ -1554,3 +1554,27 @@ class OrgPromptRoutesTestCase(PromptTestBase):
             '/organizations/{org_slug}/prompts/{namespace}/{slug}/override'
         ]['post']
         self.assertIn('org_slug', [p['name'] for p in operation['parameters']])
+
+
+class OrgRoutePrefixTestCase(PromptTestBase):
+    """An org route never serves or makes a prompt whose slug names
+    another organization, or an agent prompt with no prefix."""
+
+    def test_other_org_prefix_is_404(self) -> None:
+        self.route((GET_PROMPT, prompt_row(namespace='agents', slug='beta.x')))
+        response = self.client.get(ORG_BASE + '/agents/beta.x')
+        self.assertEqual(response.status_code, 404, response.text)
+
+    def test_agent_prompt_needs_the_org_prefix(self) -> None:
+        self.route((MODEL, MODEL_ROW))
+        body = {
+            'namespace': 'agents',
+            'name': 'X',
+            'version': {'system': 'x', 'model': 'default-chat'},
+        }
+        for slug in ('x', 'beta.x'):
+            with self.subTest(slug=slug):
+                response = self.client.post(
+                    ORG_BASE + '/', json={**body, 'slug': slug}
+                )
+                self.assertEqual(response.status_code, 422, response.text)

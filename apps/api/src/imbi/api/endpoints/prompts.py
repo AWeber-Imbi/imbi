@@ -741,17 +741,19 @@ async def _prompt_permissions(
     auth: permissions.AuthContext,
     namespace: str,
     slug: str,
+    org_slug: str | None = None,
 ) -> set[str] | frozenset[str]:
     """The prompt permissions of a caller who is not an installation
     administrator.
 
     For an organization's prompt, these are the permissions of the
     caller's role in that organization only, not in their other
-    organizations. For a default prompt, only read and run. An older
-    agent prompt with no organization prefix keeps the permissions of
-    all the caller's roles.
+    organizations. The organization is ``org_slug`` (an org route),
+    else the slug prefix. For a default prompt, only read and run. An
+    older agent prompt with no organization prefix keeps the
+    permissions of all the caller's roles.
     """
-    org = _prompt_org(namespace, slug)
+    org = org_slug or _prompt_org(namespace, slug)
     if org is not None:
         return await organizations.org_permissions(db, auth, org)
     if namespace in _ORG_NAMESPACES:
@@ -764,6 +766,7 @@ async def can_promote(
     auth: permissions.AuthContext,
     namespace: str,
     slug: str,
+    org_slug: str | None = None,
 ) -> bool:
     """Whether the caller may point a label of the prompt at a version.
 
@@ -778,9 +781,10 @@ async def can_promote(
     """
     if auth.is_admin:
         return True
-    granted = await _prompt_permissions(db, auth, namespace, slug)
+    granted = await _prompt_permissions(db, auth, namespace, slug, org_slug)
     return 'prompt:promote' in granted or (
-        _prompt_org(namespace, slug) is not None
+        namespace in _ORG_NAMESPACES
+        and (org_slug or _prompt_org(namespace, slug)) is not None
         and _ORG_NAMESPACES[namespace] in granted
     )
 
@@ -790,10 +794,11 @@ async def _require_promote(
     auth: permissions.AuthContext,
     namespace: str,
     slug: str,
+    org_slug: str | None = None,
 ) -> None:
     """Raise 403 unless the caller may move the labels of the prompt
     (see :func:`can_promote`)."""
-    if not await can_promote(db, auth, namespace, slug):
+    if not await can_promote(db, auth, namespace, slug, org_slug):
         raise fastapi.HTTPException(
             status_code=403,
             detail=f'Moving a label of {namespace}/{slug} requires '
@@ -808,6 +813,7 @@ async def _require_permission(
     namespace: str,
     slug: str,
     workflow_permission: str = 'workflow:write',
+    org_slug: str | None = None,
 ) -> None:
     """Raise 403 unless the caller has ``permission`` for the prompt
     (see :func:`_prompt_permissions`).
@@ -819,10 +825,10 @@ async def _require_permission(
     """
     if auth.is_admin:
         return
-    granted = await _prompt_permissions(db, auth, namespace, slug)
+    granted = await _prompt_permissions(db, auth, namespace, slug, org_slug)
     if permission in granted or (
         namespace == WORKFLOWS_NAMESPACE
-        and _prompt_org(namespace, slug) is not None
+        and (org_slug or _prompt_org(namespace, slug)) is not None
         and workflow_permission in granted
     ):
         return
@@ -832,11 +838,15 @@ async def _require_permission(
 
 
 async def _require_read(
-    db: graph.Graph, auth: permissions.AuthContext, namespace: str, slug: str
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    namespace: str,
+    slug: str,
+    org_slug: str | None = None,
 ) -> None:
     """Raise 403 unless the caller may read the prompt."""
     await _require_permission(
-        db, auth, 'prompt:read', namespace, slug, 'workflow:read'
+        db, auth, 'prompt:read', namespace, slug, 'workflow:read', org_slug
     )
 
 
@@ -1058,39 +1068,31 @@ async def _route_org(
 
 RouteOrg = typing.Annotated[_Org | None, fastapi.Depends(_route_org)]
 
-#: On an org route, an organization permission that is also enough
-#: for a permission on an agent or workflow prompt: these prompts are
-#: part of the agent or the workflow (see :func:`can_promote` and
-#: :func:`_require_permission`).
-_OWNER_ALTERNATIVES: dict[tuple[str, str], str] = {
-    ('agents', 'prompt:promote'): 'agent:write',
-    (WORKFLOWS_NAMESPACE, 'prompt:read'): 'workflow:read',
-    (WORKFLOWS_NAMESPACE, 'prompt:create'): 'workflow:write',
-    (WORKFLOWS_NAMESPACE, 'prompt:update'): 'workflow:write',
-    (WORKFLOWS_NAMESPACE, 'prompt:promote'): 'workflow:write',
-}
+
+async def _org(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> _Org:
+    """The organization of a route that only exists under
+    ``/organizations/{org_slug}/prompts``."""
+    return _Org(await organizations.check_member(org_slug, db, auth), org_slug)
 
 
-async def _require_org_permission(
-    db: graph.Graph,
-    auth: permissions.AuthContext,
-    org: _Org,
-    permission: str,
-    namespace: str,
-) -> None:
-    """Raise 403 unless the caller's role in ``org`` has ``permission``
-    for a prompt in ``namespace``."""
-    if auth.is_admin:
-        return
-    granted = await organizations.org_permissions(db, auth, org.slug)
-    alternative = _OWNER_ALTERNATIVES.get((namespace, permission))
-    if permission in granted or (
-        alternative is not None and alternative in granted
-    ):
-        return
-    raise fastapi.HTTPException(
-        status_code=403, detail=f'Permission denied: {permission} required'
-    )
+Org = typing.Annotated[_Org, fastapi.Depends(_org)]
+
+
+def _check_prefix(namespace: str, slug: str, org: _Org | None) -> None:
+    """On an org route, 404 for a prompt whose slug names another
+    organization: the role of the route's organization does not apply
+    to it."""
+    prefix = _prompt_org(namespace, slug)
+    if org is not None and prefix not in (None, org.slug):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Prompt {namespace}/{slug} not found'
+        )
 
 
 async def _read_target(
@@ -1102,11 +1104,9 @@ async def _read_target(
 ) -> tuple[models.Prompt, int]:
     """The prompt that a read route names. On an org route, the
     organization's prompt, else the default prompt."""
-    if org is None:
-        await _require_read(db, auth, namespace, slug)
-        return await _fetch_prompt(db, namespace, slug, auth)
-    await _require_org_permission(db, auth, org, 'prompt:read', namespace)
-    return await _fetch_prompt(db, namespace, slug, auth, org.id)
+    _check_prefix(namespace, slug, org)
+    await _require_read(db, auth, namespace, slug, org and org.slug)
+    return await _fetch_prompt(db, namespace, slug, auth, org and org.id)
 
 
 async def _write_target(
@@ -1120,15 +1120,18 @@ async def _write_target(
     """The prompt that a write route changes, after the permission
     check. On an org route, only the organization's own prompt: a
     write there never changes a default prompt."""
-    if org is None:
-        if permission == 'prompt:promote':
-            await _require_promote(db, auth, namespace, slug)
-        else:
-            await _require_permission(db, auth, permission, namespace, slug)
-        return await _fetch_prompt(db, namespace, slug, auth)
-    await _require_org_permission(db, auth, org, permission, namespace)
-    prompt, latest = await _fetch_prompt(db, namespace, slug, auth, org.id)
-    if prompt.org_id != org.id:
+    _check_prefix(namespace, slug, org)
+    org_slug = org and org.slug
+    if permission == 'prompt:promote':
+        await _require_promote(db, auth, namespace, slug, org_slug)
+    else:
+        await _require_permission(
+            db, auth, permission, namespace, slug, org_slug=org_slug
+        )
+    prompt, latest = await _fetch_prompt(
+        db, namespace, slug, auth, org and org.id
+    )
+    if org is not None and prompt.org_id != org.id:
         raise fastapi.HTTPException(
             status_code=404,
             detail=f'The {org.slug!r} organization has no prompt '
@@ -1182,6 +1185,16 @@ async def _fetch_version(
         return await prompt_resolve.fetch_version(db, prompt, n)
     except prompt_resolve.PromptNotFound as e:
         raise fastapi.HTTPException(status_code=404, detail=str(e)) from e
+
+
+async def _org_id(db: graph.Graph, org_slug: str) -> str:
+    """The id of the organization ``org_slug``, or 422."""
+    rows = await db.execute(_ORG_ID_QUERY, {'slug': org_slug}, ['id'])
+    if not rows:
+        raise _unprocessable(f'Organization {org_slug!r} does not exist')
+    return organizations.organization_id(
+        graph.parse_agtype(rows[0]['id']), org_slug
+    )
 
 
 async def _assert_ref_free(
@@ -1361,7 +1374,9 @@ async def list_prompts(
             ['p', 'latest'],
         )
     members = None if auth.is_admin else await caller_org_slugs(db, auth)
-    member_ids = None if auth.is_admin else await caller_org_ids(db, auth)
+    member_ids = (
+        None if members is None else await caller_org_ids(db, auth, members)
+    )
     responses: list[PromptResponse] = []
     for record in records:
         props = _props(record['p'])
@@ -1451,10 +1466,16 @@ async def insert_prompt(
     if not re.match(models.PROMPT_NAME_PATTERN, slug):
         raise _unprocessable(f'Slug {slug!r} is not valid')
     prefix = _prompt_org(data.namespace, slug)
-    if org_slug is not None and prefix not in (None, org_slug):
+    if (
+        org_slug is not None
+        and data.namespace in _ORG_NAMESPACES
+        and (prefix != org_slug)
+    ):
+        # The /prompts routes find the organization of an agent or
+        # workflow prompt by its slug prefix.
         raise _unprocessable(
-            f'A prompt of the {org_slug!r} organization cannot have the '
-            f'{prefix!r} slug prefix'
+            f'A {data.namespace} prompt of the {org_slug!r} organization '
+            f'must have the slug prefix {org_slug}.'
         )
     org_slug = org_slug or prefix
     if data.namespace == WORKFLOWS_NAMESPACE and (
@@ -1472,14 +1493,7 @@ async def insert_prompt(
     _check_tools(data.namespace, data.version)
     _check_templates(data.version)
     model_id = await _model_id_for(db, data.version.model, data.kind, org_slug)
-    org_rows = (
-        await db.execute(_ORG_ID_QUERY, {'slug': org_slug}, ['id'])
-        if org_slug
-        else []
-    )
-    if org_slug and not org_rows:
-        raise _unprocessable(f'Organization {org_slug!r} does not exist')
-    org_id = str(graph.parse_agtype(org_rows[0]['id'])) if org_rows else None
+    org_id = await _org_id(db, org_slug) if org_slug else None
     await _assert_ref_free(db, data.namespace, slug, org_id=org_id)
 
     now = _now()
@@ -2262,15 +2276,10 @@ async def patch_prompt(
     )
     renamed = (namespace, slug) != (updated.namespace, updated.slug)
     dest_org = _prompt_org(updated.namespace, updated.slug)
-    org_rows = (
-        await db.execute(_ORG_ID_QUERY, {'slug': dest_org}, ['id'])
-        if dest_org is not None and renamed
-        else []
-    )
-    if dest_org is not None and renamed and not org_rows:
-        raise _unprocessable(f'Organization {dest_org!r} does not exist')
     dest_org_id = (
-        str(graph.parse_agtype(org_rows[0]['id'])) if org_rows else None
+        await _org_id(db, dest_org)
+        if dest_org is not None and renamed
+        else None
     )
     # The match on the reference that this patch read stops it from
     # writing an old slug back over a move (an organization rename).
@@ -2693,24 +2702,10 @@ def _org_slug_path(org_slug: str) -> None:
 _ORG_SLUG = [fastapi.Depends(_org_slug_path)]
 
 
-async def _org_can_promote(
-    db: graph.Graph, auth: permissions.AuthContext, org: _Org, namespace: str
-) -> bool:
-    try:
-        await _require_org_permission(
-            db, auth, org, 'prompt:promote', namespace
-        )
-    except fastapi.HTTPException:
-        return False
-    return True
-
-
-@prompt_render_router.get(
-    '/', response_model=list[PromptResponse], dependencies=_ORG_SLUG
-)
+@prompt_render_router.get('/', response_model=list[PromptResponse])
 async def list_org_prompts(
     db: graph.Pool,
-    org: RouteOrg,
+    org: Org,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
@@ -2725,8 +2720,7 @@ async def list_org_prompts(
         namespace: Only list prompts in this namespace.
 
     """
-    org = typing.cast('_Org', org)
-    await _require_org_permission(db, auth, org, 'prompt:read', '')
+    await _require_read(db, auth, namespace or '', '', org.slug)
     if namespace is None:
         records = await db.execute(_LIST_QUERY, {}, ['p', 'latest'])
     else:
@@ -2762,13 +2756,11 @@ async def list_org_prompts(
     return sorted(responses, key=lambda r: (r.namespace, r.slug))
 
 
-@prompt_render_router.post(
-    '/', response_model=PromptResponse, status_code=201, dependencies=_ORG_SLUG
-)
+@prompt_render_router.post('/', response_model=PromptResponse, status_code=201)
 async def create_org_prompt(
     data: PromptCreate,
     db: graph.Pool,
-    org: RouteOrg,
+    org: Org,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
@@ -2782,16 +2774,15 @@ async def create_org_prompt(
         422: As :func:`create_prompt`.
 
     """
-    org = typing.cast('_Org', org)
-    await _require_org_permission(
-        db, auth, org, 'prompt:create', data.namespace
+    await _require_permission(
+        db, auth, 'prompt:create', data.namespace, '', org_slug=org.slug
     )
     return await insert_prompt(
         db,
         data,
         auth.principal_name,
-        label_first_version=await _org_can_promote(
-            db, auth, org, data.namespace
+        label_first_version=await can_promote(
+            db, auth, data.namespace, '', org.slug
         ),
         org_slug=org.slug,
     )
@@ -2801,14 +2792,13 @@ async def create_org_prompt(
     '/{namespace}/{slug}/override',
     response_model=PromptResponse,
     status_code=201,
-    dependencies=_ORG_SLUG,
 )
 async def create_override(
     namespace: str,
     slug: str,
     data: OverrideCreate,
     db: graph.Pool,
-    org: RouteOrg,
+    org: Org,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
@@ -2824,8 +2814,9 @@ async def create_override(
         422: An agent or workflow prompt, which has no default.
 
     """
-    org = typing.cast('_Org', org)
-    await _require_org_permission(db, auth, org, 'prompt:create', namespace)
+    await _require_permission(
+        db, auth, 'prompt:create', namespace, slug, org_slug=org.slug
+    )
     if namespace in _ORG_NAMESPACES:
         raise _unprocessable(
             f'A {namespace} prompt belongs to one organization and has no '
@@ -2864,7 +2855,9 @@ async def create_override(
             version=content,
         ),
         auth.principal_name,
-        label_first_version=await _org_can_promote(db, auth, org, namespace),
+        label_first_version=await can_promote(
+            db, auth, namespace, slug, org.slug
+        ),
         org_slug=org.slug,
         based_on_version=version.n,
     )
