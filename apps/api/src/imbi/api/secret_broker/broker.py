@@ -1297,7 +1297,8 @@ class Broker:
         The resolution is locked ``FOR UPDATE``, and its task and runner
         ``FOR SHARE``, so a release, a task close, or fencing that ran
         during the provider call is seen here. When the resolution is
-        no longer ``active``, its task is closed or has other projects
+        no longer ``active``, its task is closed, is not with the agent
+        of the resolution, or has other projects
         than at create, or its runner is not
         live (``idle`` or ``busy``, as for the executor credential), the
         new lease is revoked at once and the material is not returned.
@@ -1979,7 +1980,7 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
     )
     resolution = await cur.fetchone()
     cur = await conn.execute(
-        'SELECT status, assignee_kind FROM tickets.tickets'
+        'SELECT status, assignee_kind, agent_id FROM tickets.tickets'
         ' WHERE id = %s FOR SHARE',
         (row['task_id'],),
     )
@@ -1998,8 +1999,10 @@ async def _still_usable(conn: Conn, row: Row) -> bool:
         and resolution[0] == 'active'
         and task is not None
         and task[0] != 'closed'
-        # A ticket that went to a person has no agent to use it.
+        # A ticket that went to a person or to another agent has no
+        # use for this resolution.
         and task[1] == 'agent'
+        and task[2] == row['agent_id']
         # The projects can change while the provider call runs.
         and await _task_project_ids(
             conn, row['organization_id'], row['task_id']

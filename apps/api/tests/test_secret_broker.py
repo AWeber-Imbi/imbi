@@ -1492,6 +1492,24 @@ class LeaseTestCase(secret_support.SecretCase):
             "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s"
         )
 
+    async def test_task_handed_to_a_person_during_a_provider_call(
+        self,
+    ) -> None:
+        # The handoff committed; its release hook has not run yet.
+        await self._change_during_provider_call(
+            "UPDATE tickets.tickets SET assignee_kind = 'person',"
+            " assignee = 'someone', agent_id = NULL, agent_version = NULL,"
+            " service_account_id = NULL, status = 'needs_review'"
+            ' WHERE id = %s'
+        )
+
+    async def test_task_given_to_another_agent_during_a_provider_call(
+        self,
+    ) -> None:
+        await self._change_during_provider_call(
+            "UPDATE tickets.tickets SET agent_id = 'other-agent' WHERE id = %s"
+        )
+
     async def test_project_added_during_a_provider_call(self) -> None:
         await self._change_during_provider_call(
             'INSERT INTO tickets.ticket_projects (organization_id,'
