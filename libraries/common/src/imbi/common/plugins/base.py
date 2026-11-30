@@ -308,6 +308,11 @@ class PluginManifest(pydantic.BaseModel):
     #: identifier another project already holds, because a lookup by
     #: identifier (for example a gateway delivery) must find one project.
     shareable_service_identifier: bool = True
+    #: Whether a gateway delivery can also name its project by the bare
+    #: Imbi project ID. When no ``EXISTS_IN`` identifier matches, the
+    #: gateway matches the project ID of the projects linked to the
+    #: Integration instead.
+    project_id_service_identifier: bool = False
     #: Integration-level options — asked ONCE per Integration
     #: (e.g. github: flavor, host; aws: region, default_role_name).
     options: list[PluginOption] = []

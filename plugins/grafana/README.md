@@ -11,13 +11,15 @@ exposing one Integration (`grafana`) with four capabilities:
   integration slug. Removes both on delete.
 - **`webhook-actions`** — receives deliveries from a Grafana Alerting
   webhook contact point. imbi-gateway finds the project by the label
-  value and records each delivery as an event. It verifies the
+  value and records each delivery as an event. The label can hold the
+  identifier or the bare project ID (for example
+  `service:V1StGXR8_Z5jdHi6B-myT`). It verifies the
   signature only when the webhook has a secret.
   The capability advertises no custom actions.
 - **`analysis`** — Project Doctor checks that the edge and link exist
   and match the integration options, with a one-click repair. With the
   `api_token`, it also checks that Grafana accepts the token, that alert
-  rules carry the label, and that a dashboard has the
+  rules carry the label with either value, and that a dashboard has the
   `<label>:<value>` tag (for example `service:my-api-V1StGXR8_Z5jdHi6B-myT`).
 - **`workflow-steps`** — `gather_metrics` and `metric_threshold` run
   PromQL through a Prometheus data source. When the workflow gives the

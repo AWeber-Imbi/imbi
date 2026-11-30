@@ -14,6 +14,7 @@ checks.
 
 from __future__ import annotations
 
+import asyncio
 import typing
 import urllib.parse
 
@@ -112,31 +113,56 @@ class GrafanaDoctor(AnalysisCapability):
             self._check_identifier(ctx, value),
         ]
         if credentials.get('api_token', '').strip():
-            items.extend(await self._check_grafana(ctx, credentials, value))
+            items.extend(await self._check_grafana(ctx, credentials))
         return items
 
     @staticmethod
     async def _check_grafana(
-        ctx: PluginContext, credentials: dict[str, str], value: str
+        ctx: PluginContext, credentials: dict[str, str]
     ) -> list[AnalysisResultItem]:
         """Ask Grafana for the alert rules and dashboards of the project."""
         name = links.label(ctx)
-        tag = f'{name}:{value}'
+        accepted = links.values(ctx)
+        tag = ' or '.join(f'`{name}:{v}`' for v in accepted)
+        pair = ' or '.join(f'`{name}={v}`' for v in accepted)
         try:
-            rules = await steps.request(
-                ctx, credentials, 'GET', links.rules_path(name, value)
+            # Grafana filters by one value, so ask once for each value.
+            rules = await asyncio.gather(
+                *(
+                    steps.request(
+                        ctx, credentials, 'GET', links.rules_path(name, v)
+                    )
+                    for v in accepted
+                )
             )
-            dashboards = await steps.request(
-                ctx,
-                credentials,
-                'GET',
-                '/api/search?'
-                + urllib.parse.urlencode({'type': 'dash-db', 'tag': tag}),
+            searches = await asyncio.gather(
+                *(
+                    steps.request(
+                        ctx,
+                        credentials,
+                        'GET',
+                        '/api/search?'
+                        + urllib.parse.urlencode(
+                            {'type': 'dash-db', 'tag': f'{name}:{v}'}
+                        ),
+                    )
+                    for v in accepted
+                )
             )
-            count = _count_rules(rules, name, value)
+            count = sum(
+                _count_rules(r, name, v)
+                for r, v in zip(rules, accepted, strict=True)
+            )
+            # A dashboard with both tags is counted once.
             found = (
-                len(typing.cast('list[object]', dashboards))
-                if isinstance(dashboards, list)
+                len(
+                    {
+                        str(d.get('uid'))
+                        for s in searches
+                        for d in typing.cast('list[dict[str, object]]', s)
+                    }
+                )
+                if all(isinstance(s, list) for s in searches)
                 else None
             )
         except errors.PluginAuthenticationFailed as exc:
@@ -161,9 +187,9 @@ class GrafanaDoctor(AnalysisCapability):
                 'alert-rules',
                 'Grafana alert rules',
                 'pass' if count else 'warn',
-                f'{count} alert rule(s) carry `{name}={value}`.'
+                f'{count} alert rule(s) carry {pair}.'
                 if count
-                else f'No alert rule carries `{name}={value}`, so Grafana '
+                else f'No alert rule carries {pair}, so Grafana '
                 'sends no alerts for this project. Add the label to its '
                 'rules.',
             ),
@@ -178,9 +204,9 @@ class GrafanaDoctor(AnalysisCapability):
                 'dashboards',
                 'Grafana dashboards',
                 'pass' if found else 'warn',
-                f'{found} dashboard(s) have the tag `{tag}`.'
+                f'{found} dashboard(s) have the tag {tag}.'
                 if found
-                else f'No dashboard has the tag `{tag}`. Add the tag to the '
+                else f'No dashboard has the tag {tag}. Add the tag to the '
                 'dashboards of this project.',
             ),
         ]
@@ -230,7 +256,8 @@ class GrafanaDoctor(AnalysisCapability):
                 'identifier',
                 'Grafana identifier',
                 'pass',
-                f'Alert rules and dashboards must carry `{name}={value}`.',
+                f'Alert rules and dashboards must carry `{name}={value}` '
+                f'or `{name}={ctx.project_id}`.',
             )
         return _item(
             'identifier',
@@ -238,8 +265,9 @@ class GrafanaDoctor(AnalysisCapability):
             'warn',
             f'The Grafana identifier `{value}` differs from the current '
             f'project value `{default}`. Alert rules must carry '
-            f'`{name}={value}`. Update the labels in Grafana, then use the '
-            f'Fix action to switch to `{default}`.',
+            f'`{name}={value}` or `{name}={ctx.project_id}`. Update the '
+            f'labels in Grafana, then use the Fix action to switch to '
+            f'`{default}`.',
             _USE_DEFAULT_OFFER,
         )
 
