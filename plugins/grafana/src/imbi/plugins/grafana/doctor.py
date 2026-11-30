@@ -256,7 +256,8 @@ class GrafanaDoctor(AnalysisCapability):
                 'identifier',
                 'Grafana identifier',
                 'pass',
-                f'Alert rules and dashboards must carry `{name}={value}`.',
+                f'Alert rules and dashboards must carry `{name}={value}` '
+                f'or `{name}={ctx.project_id}`.',
             )
         return _item(
             'identifier',
@@ -264,8 +265,9 @@ class GrafanaDoctor(AnalysisCapability):
             'warn',
             f'The Grafana identifier `{value}` differs from the current '
             f'project value `{default}`. Alert rules must carry '
-            f'`{name}={value}`. Update the labels in Grafana, then use the '
-            f'Fix action to switch to `{default}`.',
+            f'`{name}={value}` or `{name}={ctx.project_id}`. Update the '
+            f'labels in Grafana, then use the Fix action to switch to '
+            f'`{default}`.',
             _USE_DEFAULT_OFFER,
         )
 
