@@ -38,6 +38,17 @@ A project that another project depends on.
 **Tag**:
 An organization-defined keyword attached to records such as agents and documents. A version tag in a project's git repository is a release tag.
 
+**Link Definition**:
+An organization-defined kind of link that projects can have, such as a GitHub repository or a Grafana dashboard. It can carry a URL template.
+_Avoid_: link type
+
+**Link**:
+A project's URL for one link definition.
+
+**Relocation**:
+Moving the remote resource behind a project, such as transferring its GitHub repository to another organization, after the project's type or team changes.
+_Avoid_: transfer
+
 ## Delivery
 
 **Delivery Mode**:
@@ -52,20 +63,55 @@ The human-editable description of what changed in a release.
 **Tag Format**:
 The allowed pattern for new release tags: semantic, calendar, git short SHA or any.
 
+**Release Workflow**:
+The CI workflow on a project's code host that Imbi starts to build a release. It is unrelated to Imbi workflows.
+_Avoid_: artifact workflow
+
 **Blocker**:
 A record that stops a release from being deployed, promoted or published until someone resolves it.
 
 **Deployment**:
 One rollout of a project's release or commit into one environment.
 
+**Current Release**:
+The release a project runs in one environment right now.
+
+**Unattached Deployment**:
+A deployment Imbi recorded before it could match it to a release. Imbi attaches it later.
+_Avoid_: early deployment
+
 **Rollback**:
 Redeploying an earlier release or commit to an environment.
+
+**Release Period**:
+A date window in which deploys to chosen environments need an admin's approval.
+_Avoid_: sensitive release period
+
+**Release Approval**:
+An admin's permission for one commit of one project to enter one environment during a release period. It ends with the period and can be revoked.
+
+**CI Status**:
+The result of CI for one commit, such as pass, fail or unknown.
+_Avoid_: check status
+
+**CI Override**:
+A person's recorded decision to deploy, promote or release a commit whose CI failed. Only a person can make one.
 
 **Drift**:
 Changes that exist but have not shipped yet. Imbi tracks drift between adjacent environments, between a project's latest release and newer commits, and on a release's own commit.
 
+**Environment Drift**:
+Drift between two adjacent environments. They run different code, and CI has not shown that every commit between them is clean.
+
+**Release Drift**:
+Drift between a releasable project's latest release and newer commits that CI has not proven clean.
+_Avoid_: commit-to-release drift
+
 **Drift Verdict**:
 CI's per-commit answer to whether a commit is drift. A range of commits counts as proven clean only when every commit in it has a "no drift" verdict.
+
+**Drift Classifier**:
+A decision model that gives a drift verdict for commits CI left without one. It can clear only documentation, CI, test or metadata changes, and a verdict from CI always overrides it.
 
 **Pull Request**:
 A proposed change on a code host, synced into Imbi. Imbi uses this name for every code host's equivalent.
@@ -78,6 +124,24 @@ The software bill of materials Imbi ingests for a release, in CycloneDX format, 
 A piece of third-party software that a release includes, as listed in its SBOM.
 _Avoid_: package
 
+**Component Version**:
+One version of a component.
+_Avoid_: component release, package version
+
+**Component Status**:
+A governance flag, such as deprecated or forbidden, on a component or on one component version.
+_Avoid_: mark, governance mark
+
+**Ecosystem**:
+The packaging system a component comes from, such as npm, PyPI or Maven.
+_Avoid_: package type
+
+**Advisory**:
+A published security advisory, such as a CVE or GHSA, recorded against component versions.
+
+**CVE Catalog**:
+Imbi's daily copy of the public CVE List, which supplies advisory severity and descriptions.
+
 ## Health
 
 **Scoring Policy**:
@@ -89,6 +153,14 @@ _Avoid_: quality score
 
 **Stack Health Score**:
 The average of all project health scores.
+
+**Score Band**:
+One of the named ranges that group project health scores, such as Healthy or At risk.
+_Avoid_: score bucket
+
+**Rescore**:
+Calculating a project's health score again.
+_Avoid_: recompute
 
 **Doctor**:
 Per-project checks that a project is set up correctly in Imbi and in its integrations, with one-click fixes for some failures.
@@ -119,6 +191,16 @@ _Avoid_: plugin type
 Turning on an integration's capability for a project type or for one project.
 _Avoid_: capability binding
 
+**Integration-wide Capability**:
+A capability, such as identity, that applies to a whole integration rather than through capability assignments.
+_Avoid_: organization-wide capability
+
+**Plugin Entity**:
+A record of a kind that a plugin adds to Imbi, such as an AWS account.
+
+**Token Exchanger**:
+The part of a plugin that trades Imbi's signed identity token for a short-lived access token from a vendor such as Anthropic or OpenAI.
+
 **Identity Connection**:
 A person's link to their own account on an external platform, through one integration, so Imbi can act as them there.
 _Avoid_: OAuth identity
@@ -127,19 +209,29 @@ _Avoid_: OAuth identity
 An inbound endpoint that receives notifications from one integration.
 
 **Webhook Rule**:
-A filter and an action that Imbi runs, in order, on each request a webhook receives.
+A filter and a webhook action that Imbi runs, in order, on each request a webhook receives.
+
+**Webhook Action**:
+An operation that a plugin offers for webhook rules to run, such as creating a release.
+
+**MCP Server**:
+A server that offers tools over the Model Context Protocol. Organizations register MCP servers for the assistant and the Slack bot, Imbi runs its own, and agent plugins bring theirs.
 
 ## Tickets and agents
 
 **Ticket**:
-A tracked item of work assigned to an agent or a person. It keeps its identity as it passes between assignees, and it can be reopened after it closes.
-_Avoid_: agent task, task
+A tracked item of work assigned to an agent or a person. It keeps its identity as it passes between assignees, and it can be reopened after it closes. Each ticket has a type, such as task, bug or feature.
+_Avoid_: agent task, and "task" for a ticket of any type
 
 **Agent Ticket**:
 A ticket whose assignee is an agent.
 
 **Person Ticket**:
 A ticket whose assignee is a person.
+
+**Child Ticket**:
+A ticket an agent creates from its own ticket to hand part of the work to another agent. Its parent is the ticket that created it.
+_Avoid_: delegation, child task
 
 **Assignee**:
 The agent or person currently working a ticket.
@@ -157,35 +249,71 @@ A named role on a ticket, such as product owner, held by one person in the organ
 A question or approval request that an agent puts to a person while working a ticket.
 _Avoid_: ask
 
+**Outcome**:
+How a closed ticket ended, such as completed, failed, over budget or cancelled. Reopening the ticket clears it.
+
+**Control**:
+The run, pause or cancel setting that people put on an agent ticket. The runner applies it at the next turn boundary.
+
 **Blocked**:
 The status of a ticket that is waiting on an open request.
 _Avoid_: needs input
 
+**Held**:
+The status of a ticket waiting on a gating prerequisite. It is released when every gating prerequisite closes successfully.
+
+**Needs Review**:
+The status of a ticket that a person gave to an agent, after the agent finished or failed. The ticket goes back to its owner, who closes it, takes it over or hands it back.
+
 **Prerequisite**:
-A ticket that another ticket, its dependent, must wait on.
+A ticket that another ticket, its dependent, depends on. A gating prerequisite holds its dependent until it closes.
+
+**Backlog**:
+The tickets that have not started, in an order people set. Runners ignore this order and take work by priority, then age.
 
 **Waiting on Me**:
 The list of things one person must act on. It holds their open requests, the person tickets assigned to them, and held tickets whose prerequisite closed unsuccessfully.
 _Avoid_: inbox
 
+**Ticket Session**:
+One period in which a runner works an agent ticket. A ticket can have many sessions.
+
+**Budget**:
+The hard USD limit on an agent ticket's model cost. A ticket that exceeds it closes as over budget.
+_Avoid_: task budget
+
 **Agent**:
 An organization's configured AI worker, with an owner team, model, prompt, tools and limits.
+
+**Agent Version**:
+An immutable snapshot of an agent's configuration, saved on each change. A ticket keeps the version that was current when it was created.
+
+**Cost Cap**:
+An agent's advisory monthly USD limit on model cost.
 
 **Agent Platform Configuration**:
 Organization-wide agent settings that each agent can only narrow.
 _Avoid_: base configuration
 
+**Tool Catalog**:
+The tools an agent can be given.
+
 **Agent Plugin**:
 A Claude Code plugin that agents load from a marketplace. It is unrelated to Imbi plugins.
 
-**Agent Version**:
-An immutable snapshot of an agent's configuration, saved on each change. A ticket keeps the version that was current when it was created.
+**Agent Marketplace**:
+A git repository of Claude Code plugins that an organization registers, so its agents can load agent plugins from it.
+_Avoid_: plugin marketplace
 
 **Runner**:
 A worker that executes agent tickets.
 
-**Runner Pool**:
+**Harness Pool**:
 A platform-managed group of runners that serves one or more organizations.
+_Avoid_: runner pool
+
+**Egress Destination**:
+An internal host or address range, with ports, that runners may connect to when egress is locked down. Some apply to every runner, and others are added per agent.
 
 ## Workflows
 
@@ -196,6 +324,17 @@ A versioned graph of steps, owned by an organization, that Imbi runs each time i
 One element of a workflow graph, such as a condition, a script or an LLM call. Its step type says which kind it is.
 _Avoid_: node
 
+**Edge**:
+A link in a workflow graph from one output of a step to the next step.
+_Avoid_: connection
+
+**Trigger**:
+A step that starts a workflow run, such as a manual start, a schedule, a webhook or a ticket's state changing.
+
+**Agent Step**:
+A step that gives an agent a ticket and waits for its outcome.
+_Avoid_: agent task
+
 **Workflow Version**:
 An immutable saved revision of a workflow. Only the active version runs.
 
@@ -204,6 +343,7 @@ One execution of a workflow's active version.
 
 **Origin**:
 What started a ticket or a workflow run, such as a person, a schedule, a webhook or another ticket.
+_Avoid_: trigger
 
 **Stale Side Effect**:
 A step's call to an outside system that may or may not have taken effect. A person must resolve it.
@@ -224,6 +364,14 @@ Running a maintenance operation or an automation with its writes suppressed.
 A timed call to the Imbi API or a gateway webhook that runs on a cron, interval, calendar or one-off schedule.
 _Avoid_: scheduled job
 
+**System Task**:
+A scheduled task that Imbi creates for itself, such as the nightly CVE sync. It comes back if deleted, and only its schedule and execution policy can change.
+_Avoid_: system job
+
+**Execution Policy**:
+A scheduled task's rules for each run, such as its timeout, retries, backoff, how late a run may start, and how many runs may overlap.
+_Avoid_: failure policy
+
 **Scheduled Task Run**:
 One execution of a scheduled task.
 _Avoid_: firing, occurrence
@@ -233,14 +381,26 @@ _Avoid_: firing, occurrence
 **Secret Provider**:
 An organization's connection to an external secret store. Imbi reads secrets through it and stores none itself.
 
+**Secret Reference**:
+A `secret://<scope>/<path>#<field>` name for one secret.
+
 **Secret Binding**:
-A named `secret://` reference to one secret at a secret provider.
+The record that ties a secret reference to one secret at a secret provider. It limits which fields, delivery targets and secret delivery modes requests may use.
 
 **Secret Grant**:
 Permission for specific agents and projects to resolve specific secret bindings for stated purposes.
 
+**Secret Purpose**:
+A short name for what a requested secret is for, such as `github_write`. A secret grant lists the purposes it allows.
+
 **Secret Resolution**:
 One short-lived issuance of a secret to a ticket on a runner. It can be released or revoked.
+
+**Secret Materialization**:
+One fetch of a secret resolution's value by a runner. A resolution can be materialized a limited number of times.
+
+**Secret Delivery Mode**:
+How a secret's value reaches the process that uses it, such as through a file descriptor, stdin, a file or an environment variable.
 
 ## AI
 
@@ -250,14 +410,21 @@ A configured, credentialed account with an LLM vendor.
 **AI Model**:
 A model in Imbi's catalog, served by an AI provider, with its price and the teams allowed to use it.
 
+**Spend Cap**:
+An AI model's monthly USD limit. Imbi refuses calls to the model once the month's spend reaches it.
+
 **Generative Model**:
 An AI model that returns text.
 
 **Decision Model**:
 An AI model that returns probabilities over a fixed set of choices. Workflows use it to pick a branch.
 
+**Prompt CMS**:
+Imbi's store of versioned prompts, with their labels and namespaces.
+_Avoid_: prompt library
+
 **Prompt**:
-A versioned template in Imbi's prompt library.
+A versioned template in the Prompt CMS.
 
 **Prompt Label**:
 A named pointer, such as `stable`, to one version of a prompt.
@@ -270,13 +437,44 @@ The chat interface that answers questions and acts in Imbi as the signed-in pers
 **Service Account**:
 A non-human principal used for automation. Each agent acts as its own service account.
 
+**Membership**:
+A person's or service account's link to one organization. A principal can belong to many organizations, with a different role in each.
+
 **Role**:
-A named set of permissions. A person's membership in an organization carries one role.
+A named set of permissions. Each membership carries one role.
+
+**System Role**:
+A role that Imbi creates. Nobody can change its permissions or delete it.
+_Avoid_: built-in role
+
+**Permission**:
+The right to do one action on one kind of resource, such as `project:write`.
+
+**API Key**:
+A long-lived secret that a person or service account sends to call the Imbi API. Scopes can narrow it, and it can be rotated or revoked.
+
+**Client Credential**:
+A service account's client ID and secret, which it trades for short-lived access tokens. Scopes can narrow it, and it can be rotated or revoked.
+
+**MFA**:
+A second sign-in step for password logins, using a code from an authenticator app or a backup code.
+_Avoid_: two-factor authentication, 2FA
 
 ## Documents
 
 **Document**:
 Markdown content attached to a project, a project type or a person, with versions and comments.
 
+**User Document**:
+A document attached to one person.
+_Avoid_: personal document
+
 **Document Template**:
 Starter content for new documents.
+
+**Comment Thread**:
+A discussion on a document, about the whole page or one quoted span of text. It can be resolved.
+
+**Readership**:
+Statistics on who viewed and read a document.
+_Avoid_: document analytics
