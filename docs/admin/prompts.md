@@ -31,7 +31,10 @@ keep the default.
 - The prompt routes under `/organizations/{org_slug}/prompts` read the
   prompt that the organization uses, and change only the
   organization's own prompt. They use the caller's role in that
-  organization.
+  organization. The agent and workflow prompts of the organization
+  are on these routes too.
+- The `/prompts` routes serve only the default prompts. They answer
+  404 for a prompt of an organization.
 - `DELETE /organizations/{org_slug}/prompts/{namespace}/{slug}` deletes
   the override, and the organization uses the default again.
 - The organization list gives each prompt a `scope` (`default`,

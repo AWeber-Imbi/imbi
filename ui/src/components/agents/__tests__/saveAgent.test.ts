@@ -77,6 +77,7 @@ describe('saveAgent', () => {
       'acme.mender',
       'stable',
       4,
+      'acme',
     )
     const [ns, slug, body] = vi.mocked(endpoints.createPromptVersion).mock
       .calls[0]
@@ -211,6 +212,7 @@ describe('saveAgent', () => {
       'acme.herald',
       'stable',
       1,
+      'acme',
     )
     const doc = vi.mocked(endpoints.createAgent).mock.calls[0][1]
     expect(doc).toMatchObject({
@@ -269,6 +271,7 @@ describe('saveAgent', () => {
       'acme.mender',
       'stable',
       4,
+      'acme',
     )
     expect(vi.mocked(endpoints.updateAgent).mock.calls[0][2].prompt_ref).toBe(
       'agents/acme.mender@stable',

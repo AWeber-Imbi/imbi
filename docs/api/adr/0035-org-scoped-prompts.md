@@ -60,6 +60,10 @@ applies again.
 Every consumer gives its organization when it resolves a prompt. A
 resolve with no organization reads the default prompts only.
 
+The `/prompts` routes serve only the default prompts. The routes under
+`/organizations/{org_slug}/prompts` serve the prompts of that
+organization, which include its agent and workflow prompts.
+
 ### Agent and workflow prompts use the edge, not the slug prefix
 
 Prompts in the `agents` and `workflows` namespaces are always

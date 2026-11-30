@@ -86,7 +86,7 @@ export function AgentDetail({ agent }: { agent: Agent }) {
   const canCreate = useHasPermission('agent:create', agent.organization.slug)
   const canWrite = useHasPermission('agent:write', agent.organization.slug)
   const Icon = useIcon(agent.icon, Bot)
-  const prompt = usePromptResolution(agent.prompt_ref)
+  const prompt = usePromptResolution(agent.prompt_ref, agent.organization.slug)
   const version = prompt.data ?? null
   const settings: Partial<AgentSettings> = agent.settings ?? {}
   const { data: usage } = useAgentUsage(agent.organization.slug, {

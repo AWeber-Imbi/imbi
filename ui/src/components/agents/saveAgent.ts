@@ -93,7 +93,12 @@ export async function saveAgent({
       `Saved from the ${draft.name} agent editor`,
     )
     try {
-      promptVersion = await writePromptVersion(target, draft.name, body)
+      promptVersion = await writePromptVersion(
+        orgSlug,
+        target,
+        draft.name,
+        body,
+      )
     } catch (error) {
       throw new AgentSaveError('prompt-version', error, null)
     }
@@ -103,6 +108,7 @@ export async function saveAgent({
         target.slug,
         AGENT_PROMPT_LABEL,
         promptVersion,
+        orgSlug,
       )
     } catch (error) {
       throw new AgentSaveError('prompt-label', error, promptVersion)
@@ -192,6 +198,7 @@ function saveErrorMessage(
  * prompt does not exist, create it; its first version is the body.
  */
 async function writePromptVersion(
+  orgSlug: string,
   target: { namespace: string; slug: string },
   agentName: string,
   body: ReturnType<typeof promptVersionBody>,
@@ -201,19 +208,23 @@ async function writePromptVersion(
       target.namespace,
       target.slug,
       body,
+      orgSlug,
     )
     return version.n
   } catch (error) {
     if (!(error instanceof ApiError) || error.status !== 404) throw error
   }
-  const prompt = await createPrompt({
-    default_label: AGENT_PROMPT_LABEL,
-    description: `System prompt and model for the ${agentName} agent.`,
-    kind: 'generative',
-    name: agentName,
-    namespace: target.namespace,
-    slug: target.slug,
-    version: body,
-  })
+  const prompt = await createPrompt(
+    {
+      default_label: AGENT_PROMPT_LABEL,
+      description: `System prompt and model for the ${agentName} agent.`,
+      kind: 'generative',
+      name: agentName,
+      namespace: target.namespace,
+      slug: target.slug,
+      version: body,
+    },
+    orgSlug,
+  )
   return prompt.latest_version || 1
 }
