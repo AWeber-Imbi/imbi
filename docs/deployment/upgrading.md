@@ -91,9 +91,36 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     $$) AS (org agtype, slug agtype, n agtype);
     ```
 
-   For each duplicate, change the slug of all but one environment in
-   **Admin > &lt;Org&gt; Admin > Environments**, or delete the extra
-   environments.
+   Do not use the UI or the API to fix a duplicate: they find an
+   environment by organization and slug, so they change or delete all
+   the duplicates together. Instead, list the duplicates with their
+   graph vertex ids. Replace `<org>` and `<slug>` with the values from
+   the query above:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment {slug: '<slug>'})
+            -[:BELONGS_TO]->(:Organization {slug: '<org>'})
+      OPTIONAL MATCH (p:Project)-[:DEPLOYED_IN]->(e)
+      RETURN id(e), e.name, count(p)
+    $$) AS (vertex_id agtype, name agtype, projects agtype);
+    ```
+
+   Keep one environment, usually the one with the most projects. Give
+   each of the others a new slug that is unique in the organization.
+   Replace `<vertex_id>` with its `vertex_id` and `<new-slug>` with
+   the new slug:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment) WHERE id(e) = <vertex_id>
+      SET e.slug = '<new-slug>'
+      RETURN e.slug
+    $$) AS (slug agtype);
+    ```
+
+   After the upgrade, you can delete an environment that you do not
+   need in **Admin > &lt;Org&gt; Admin > Environments**.
 2. The environment routes (`/organizations/{org_slug}/environments`)
    and the plugin environment edge list
    (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
