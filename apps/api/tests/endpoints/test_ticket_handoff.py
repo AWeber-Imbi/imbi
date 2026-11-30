@@ -219,6 +219,7 @@ class HandOffTests(HandOffTestCase):
         self.assertEqual(response.json()['status'], 'held')
         # The release reads the new kind.
         await self.to_person()
+        await self.without_review()
         await self.store.set_outcome(
             self.org,
             'T-2',
@@ -281,6 +282,7 @@ class HandOffTests(HandOffTestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'chain_pinned')
 
+        await self.without_review()
         await self.store.set_outcome(
             self.org,
             'T-1',
@@ -525,3 +527,115 @@ class HarnessHandOffTests(test_harness.RunnerTestCase):
         self.assertEqual(response.status_code, 404, response.text)
         response = await self.agent_hand_off(note='')
         self.assertEqual(response.status_code, 422, response.text)
+
+
+class ReviewTests(HandOffTestCase):
+    """A person made ``T-1``: a ``done_*`` outcome gives it to its owner
+    as ``needs_review``."""
+
+    async def test_done_goes_to_the_owner_for_review(self) -> None:
+        response = await self.post(
+            'outcome', {'outcome': 'done_nothing_to_act_on', 'reason': 'ok'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.task_row()
+        self.assertEqual(task['status'], 'needs_review')
+        self.assertEqual(task['assignee_kind'], 'person')
+        self.assertEqual(task['assignee'], self.email)
+        self.assertIsNone(task['outcome'])
+        self.assertEqual(
+            (await self.events())[-1]['payload'],
+            {
+                'from': 'queued',
+                'to': 'needs_review',
+                'reason': 'review_requested',
+                'outcome': 'done_nothing_to_act_on',
+            },
+        )
+        # The owner takes it over, then closes it.
+        response = await self.as_user(
+            'POST', 'T-1/status', json={'status': 'in_progress'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.as_user(
+            'POST',
+            'T-1/status',
+            json={'status': 'closed', 'outcome': 'done_acted'},
+        )
+        self.assertEqual(response.json()['status'], 'closed')
+
+    async def test_owner_hands_it_back_to_the_agent(self) -> None:
+        await self.post('outcome', {'outcome': 'done_acted'})
+        response = await self.to_agent()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'queued')
+
+    async def test_failure_goes_to_the_owner_for_review(self) -> None:
+        response = await self.post(
+            'outcome', {'outcome': 'failed_external', 'reason': 'down'}
+        )
+        self.assertEqual(response.json()['status'], 'needs_review')
+        task = await self.task_row()
+        self.assertEqual(task['assignee'], self.email)
+        self.assertEqual(
+            (await self.events())[-1]['payload']['outcome'], 'failed_external'
+        )
+
+    async def test_late_agent_outcome_does_not_close_the_review(self) -> None:
+        # The harness read the task before the ticket went to the owner.
+        await self.post('outcome', {'outcome': 'done_acted'})
+        with self.assertRaises(tickets.TaskClosed):
+            await self.store.set_outcome(
+                self.org,
+                'T-1',
+                'failed_external',
+                'down',
+                tickets.Actor('agent', self.agent_id, 'harness'),
+                agent_id=self.agent_id,
+            )
+        self.assertEqual((await self.task_row())['status'], 'needs_review')
+
+    async def test_held_ticket_closes_with_its_outcome(self) -> None:
+        self.act_as_user()
+        await self.create_task()
+        response = await self.client.put(
+            self.url('T-1/requires/T-2'), json={'gates': True}
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual((await self.task_row())['status'], 'held')
+        await self.store.set_outcome(
+            self.org,
+            'T-1',
+            'failed_external',
+            'down',
+            tickets.Actor('human', self.email, 'web'),
+        )
+        task = await self.task_row()
+        self.assertEqual(task['status'], 'closed')
+        self.assertEqual(task['outcome'], 'failed_external')
+        self.assertEqual(task['assignee_kind'], 'agent')
+
+    async def test_other_tickets_close(self) -> None:
+        response = await self.post(
+            'outcome', {'outcome': 'superseded', 'reason': 'newer'}
+        )
+        self.assertEqual(response.json()['status'], 'closed')
+        # The step ticket of a run that a person started closes too.
+        self.act_as_user()
+        response = await self.create_task()
+        self.assertEqual(response.json()['short_id'], 'T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin = origin'
+                ' || \'{"workflow_run_id": "r"}\''
+                " WHERE organization_id = %s AND short_id = 'T-2'",
+                (self.org,),
+            )
+        await self.store.set_outcome(
+            self.org,
+            'T-2',
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent_id, 'harness'),
+        )
+        self.assertEqual((await self.task_row('T-2'))['status'], 'closed')

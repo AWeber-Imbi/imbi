@@ -190,6 +190,7 @@ class CreateTests(PersonTicketTestCase):
             ['ticket.created', *['dependency.added'] * 3],
         )
         # A done close releases both kinds.
+        await self.without_review()
         await self.store.set_outcome(
             self.org,
             prerequisite['short_id'],

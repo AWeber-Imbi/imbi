@@ -25,6 +25,7 @@ State = typing.Literal[
     'paused',
     'open',
     'in_progress',
+    'needs_review',
     'blocked',
     'closed',
 ]

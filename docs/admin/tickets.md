@@ -57,9 +57,10 @@ when it has the permission.
 | `paused` | Paused | A person paused the ticket |
 | `open` | Open | A person ticket that its assignee has not started |
 | `in_progress` | In progress | The assignee of a person ticket started work |
+| `needs_review` | Needs review | An agent finished or failed a ticket that a person made. The owner reviews it |
 | `closed` | Closed | The ticket is done. It has an outcome |
 
-An agent ticket is never `open` or `in_progress`; a person ticket is
+An agent ticket is never `open`, `in_progress`, or `needs_review`; a person ticket is
 never `queued`, `running`, or `paused`. A person ticket is `blocked` when
 its assignee waits on something.
 
@@ -112,7 +113,7 @@ A person ticket starts **Open**. Its assignee, or a person with
 
 | From | To | Body |
 |---|---|---|
-| `open` | `in_progress` | `{"status": "in_progress"}` |
+| `open`, `needs_review` | `in_progress` | `{"status": "in_progress"}` |
 | `open`, `in_progress` | `blocked` | `{"status": "blocked", "reason": "Waiting on ops"}` |
 | `blocked` | `open`, `in_progress` | `{"status": "in_progress"}` |
 | every status | `closed` | `{"status": "closed", "outcome": "done_acted"}` |
@@ -125,6 +126,32 @@ prerequisites are done.
 You cannot retry an agent ticket that a workflow step made. The retry
 returns `409` with `workflow_step_task`. Start a new run of the workflow
 instead. See [Agent task](workflows.md#agent-task).
+
+## Review a finished ticket
+
+When a person makes a ticket and gives it to an agent, the agent does not
+close it. When the agent's work ends, done or failed, Imbi gives the
+ticket to its **owner** with the status **Needs review**. This includes
+failures that Imbi detects: a budget or spend cap, a timeout, or a model
+that cannot be used. The `state.changed` event has the reason
+`review_requested` and the agent's `outcome`.
+
+These close the ticket as before:
+
+- A person cancels the ticket (`cancelled_by_human`).
+- The outcome is `interrupted_by_operator`, `superseded`, or
+  `suppressed_duplicate`.
+- A workflow, a schedule, a webhook, or another ticket made the ticket.
+
+The owner then does one of these:
+
+- **Close** the ticket with an outcome.
+- **Take over** the ticket (`in_progress`) and finish it.
+- **Hand off** the ticket to the agent again, with a note about what to
+  change.
+
+A gating prerequisite releases its dependents only when the ticket
+closes, so the dependents wait for the review.
 
 ## Hand off a ticket
 
@@ -145,7 +172,7 @@ ticket. The status changes in the same write:
 | From | To a person | To an agent |
 |---|---|---|
 | `queued`, `paused` | `open` | |
-| `open`, `in_progress` | | `queued` |
+| `open`, `in_progress`, `needs_review` | | `queued` |
 | `blocked` | `open` | `queued` |
 | `held` | `held` | `held` |
 

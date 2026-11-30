@@ -6101,11 +6101,11 @@ export interface paths {
          * Set Ticket Status
          * @description Move a person ticket to a status, or close it (ADR 0028).
          *
-         *     ``open`` -> ``in_progress``; ``open`` or ``in_progress`` ->
-         *     ``blocked`` (with a ``reason``) and back; ``closed`` with an
-         *     ``outcome`` from every status. A ``held`` ticket opens when its
-         *     gating prerequisites are done. The assignee makes these changes;
-         *     other people need ``ticket:manage``.
+         *     ``open`` or ``needs_review`` -> ``in_progress``; ``open`` or
+         *     ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
+         *     ``closed`` with an ``outcome`` from every status. A ``held`` ticket
+         *     opens when its gating prerequisites are done. The assignee makes
+         *     these changes; other people need ``ticket:manage``.
          *
          *     Raises:
          *         403: The caller is not a person, or is not the assignee and has
@@ -12639,7 +12639,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Control
              * @enum {string}
@@ -12811,7 +12811,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Control
              * @enum {string}
@@ -13071,7 +13071,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Control
              * @enum {string}
@@ -20813,7 +20813,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /** Outcome */
             outcome?: string | null;
             /**
@@ -23636,7 +23636,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Control
              * @enum {string}
@@ -23995,7 +23995,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /** Outcome */
             outcome?: string | null;
             /** Outcome Reason */
@@ -24533,7 +24533,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed";
+            status: "held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed";
             /**
              * Priority
              * @default normal
@@ -34814,7 +34814,7 @@ export interface operations {
     list_tickets_api_organizations__org_slug__tickets__get: {
         parameters: {
             query?: {
-                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed")[] | null;
+                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
                 label?: string[] | null;
@@ -34911,7 +34911,7 @@ export interface operations {
     count_tickets_api_organizations__org_slug__tickets_counts_get: {
         parameters: {
             query?: {
-                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed")[] | null;
+                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
                 label?: string[] | null;
@@ -34953,7 +34953,7 @@ export interface operations {
     get_ticket_position_api_organizations__org_slug__tickets__short_id__position_get: {
         parameters: {
             query?: {
-                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "blocked" | "closed")[] | null;
+                status?: ("held" | "queued" | "running" | "paused" | "open" | "in_progress" | "needs_review" | "blocked" | "closed")[] | null;
                 agent_id?: string[] | null;
                 owner?: string[] | null;
                 label?: string[] | null;

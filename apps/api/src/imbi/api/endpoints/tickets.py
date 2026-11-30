@@ -69,6 +69,7 @@ from imbi.api.tickets.store import (
     TicketType,
     normalize_label,
     normalize_labels,
+    workflow_step_origin,
 )
 from imbi.common import graph, models
 from imbi.common.auth import permissions as common_permissions
@@ -2556,22 +2557,6 @@ async def acknowledge_agent_task(
 RETRY_TURN_LIMIT = 16_000
 
 
-def workflow_step_origin(
-    task: dict[str, typing.Any],
-) -> tuple[str, str] | None:
-    """Return the run id and node key of the workflow step that made
-    ``task``, or ``None``.
-
-    Only the agent step route of imbi-api writes ``workflow_run_id`` in
-    an origin record (``workflow_runs._agent_step``).
-    """
-    origin: dict[str, typing.Any] = task['origin'] or {}
-    run_id = origin.get('workflow_run_id')
-    if not run_id:
-        return None
-    return str(run_id), str(origin.get('node_key') or '')
-
-
 def _workflow_step_task(
     short_id: str, run_id: str, node_key: str
 ) -> fastapi.HTTPException:
@@ -2786,11 +2771,11 @@ async def set_ticket_status(
 ) -> dict[str, typing.Any]:
     """Move a person ticket to a status, or close it (ADR 0028).
 
-    ``open`` -> ``in_progress``; ``open`` or ``in_progress`` ->
-    ``blocked`` (with a ``reason``) and back; ``closed`` with an
-    ``outcome`` from every status. A ``held`` ticket opens when its
-    gating prerequisites are done. The assignee makes these changes;
-    other people need ``ticket:manage``.
+    ``open`` or ``needs_review`` -> ``in_progress``; ``open`` or
+    ``in_progress`` -> ``blocked`` (with a ``reason``) and back;
+    ``closed`` with an ``outcome`` from every status. A ``held`` ticket
+    opens when its gating prerequisites are done. The assignee makes
+    these changes; other people need ``ticket:manage``.
 
     Raises:
         403: The caller is not a person, or is not the assignee and has
