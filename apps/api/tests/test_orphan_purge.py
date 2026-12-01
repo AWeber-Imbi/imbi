@@ -103,8 +103,11 @@ class OrphanPurgeTestCase(support.LiveClickhouseTestCase):
         counts: dict[str, int] = {}
         for kind in orphan_purge.KINDS:
             for table in kind.tables:
+                # Another worker's ClickHouse setup can insert the
+                # states into a filled view again. FINAL merges them.
+                final = ' FINAL' if table in _FILLED else ''
                 rows = await clickhouse.query(
-                    f'SELECT count() AS c FROM imbi.{table}'
+                    f'SELECT count() AS c FROM imbi.{table}{final}'
                     f' WHERE {kind.column} = {{id:String}}',
                     {'id': ids[kind.name]},
                 )
