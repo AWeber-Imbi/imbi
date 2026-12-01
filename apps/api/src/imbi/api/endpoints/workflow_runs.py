@@ -2602,6 +2602,10 @@ async def _start_child(
     """Start the child run of a ``run_workflow`` step, as the activator
     of the parent run.
 
+    The engine starts it, not a person, so a child run that repeats the
+    target's dedupe key within the window is written ``skipped``, with
+    ``duplicate_of``, as a webhook run is.
+
     Raises:
         HTTPException: An error of :data:`_CHILD_REFUSALS`.
 
@@ -2661,6 +2665,7 @@ async def _start_child(
                 activated_by=target['activated_by'],
                 dedupe_key=validation.dedupe_key(settings, payload),
                 dedupe_window_seconds=settings.dedupe_window_seconds,
+                skip_duplicate=True,
             ),
             ticket_trigger.MAX_LINEAGE_RUNS,
         )
