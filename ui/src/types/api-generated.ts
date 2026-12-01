@@ -24657,9 +24657,11 @@ export interface components {
          *     A tag is accepted when it matches *any* configured ``TagFormat`` --
          *     see ``imbi.common.versioning.matches_tag_formats``.
          *
-         *     Patterns are matched with :func:`re.fullmatch` and validated as
-         *     compilable at assignment time so an invalid expression is rejected at
-         *     the API boundary rather than at deploy/release time.
+         *     Patterns are matched with RE2 (no backreferences or lookarounds; see
+         *     ``imbi.common.versioning.compile_tag_pattern``) and validated as
+         *     compilable at assignment time, so an invalid expression is rejected
+         *     at the API boundary rather than at deploy/release time.  An earlier
+         *     spelling of a built-in pattern is rewritten to the current one.
          *
          *     ``scheme`` is an optional calver.org scheme such as ``YY.0M.MICRO``.
          *     When it is set, ``pattern`` is derived from it (any ``pattern`` sent

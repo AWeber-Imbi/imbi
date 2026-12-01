@@ -298,7 +298,10 @@ Imbi ignores a stored format that is not valid. If all the formats at one
 level are not valid, Imbi goes to the next level.
 
 A tag is valid when it matches one of the formats. Imbi matches the whole
-tag. When a user cuts a release with a tag that matches no format, Imbi
+tag with [RE2](https://github.com/google/re2/wiki/Syntax), so a pattern
+cannot use backreferences (`\1`) or lookaround assertions (`(?=…)`,
+`(?<!…)`). The API refuses such a pattern with `400`. A tag longer than
+128 characters matches no format. When a user cuts a release with a tag that matches no format, Imbi
 refuses it with `400`. A promote accepts a Git commit SHA (7 to 40 lowercase
 hexadecimal characters) as well as a matching tag.
 
