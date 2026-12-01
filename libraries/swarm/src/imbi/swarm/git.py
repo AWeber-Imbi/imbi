@@ -14,6 +14,19 @@ LOGGER = logging.getLogger(__name__)
 
 _run_git_command = utils.run_command
 
+# Refuse every transport except HTTPS and SSH, so a clone URL cannot use
+# ext:: (runs a command) or file:// (reads the local disk).
+_CLONE_COMMAND = (
+    'git',
+    '-c',
+    'protocol.allow=never',
+    '-c',
+    'protocol.https.allow=always',
+    '-c',
+    'protocol.ssh.allow=always',
+    'clone',
+)
+
 
 async def clone_repository(
     working_directory: pathlib.Path,
@@ -40,12 +53,12 @@ async def clone_repository(
 
     LOGGER.debug('Cloning repository %s to %s', clone_url, repo_dir)
 
-    command = ['git', 'clone']
+    command = list(_CLONE_COMMAND)
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:
         command.extend(['--depth', str(depth)])
-    command.extend([clone_url, str(repo_dir)])
+    command.extend(['--', clone_url, str(repo_dir)])
 
     try:
         returncode, stdout, stderr = await _run_git_command(
@@ -112,12 +125,12 @@ async def clone_to_directory(
 
     LOGGER.debug('Cloning repository %s to %s', clone_url, dest_dir)
 
-    command = ['git', 'clone']
+    command = list(_CLONE_COMMAND)
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:
         command.extend(['--depth', str(depth)])
-    command.extend([clone_url, str(dest_dir)])
+    command.extend(['--', clone_url, str(dest_dir)])
 
     try:
         returncode, stdout, stderr = await _run_git_command(

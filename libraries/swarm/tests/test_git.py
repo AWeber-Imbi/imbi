@@ -51,17 +51,52 @@ class GitModuleTestCase(base.AsyncTestCase):
         command = clone_call[0][0]
 
         self.assertEqual(command[0], 'git')
-        self.assertEqual(command[1], 'clone')
+        self.assertEqual(
+            command[1:7],
+            [
+                '-c',
+                'protocol.allow=never',
+                '-c',
+                'protocol.https.allow=always',
+                '-c',
+                'protocol.ssh.allow=always',
+            ],
+        )
+        self.assertEqual(command[7], 'clone')
         self.assertIn('--depth', command)
         self.assertIn('1', command)
         self.assertIn('--branch', command)
         self.assertIn('main', command)
-        self.assertIn('https://github.com/test/repo.git', command)
+        self.assertEqual(
+            command[-3:],
+            [
+                '--',
+                'https://github.com/test/repo.git',
+                str(self.working_directory / 'repository'),
+            ],
+        )
 
         # Verify git rev-parse HEAD command was called
         rev_parse_call = mock_run_git.call_args_list[1]
         rev_parse_command = rev_parse_call[0][0]
         self.assertEqual(rev_parse_command, ['git', 'rev-parse', 'HEAD'])
+
+    async def test_clone_refuses_ext_and_file_transports(self) -> None:
+        """Real git refuses ext:: and file:// clone URLs."""
+        marker = self.working_directory / 'pwned'
+        for url in (
+            f'ext::sh -c touch% {marker}',
+            f'file://{self.working_directory}',
+        ):
+            with self.subTest(url=url):
+                with self.assertRaises(RuntimeError) as ctx:
+                    await git.clone_to_directory(
+                        working_directory=self.working_directory,
+                        clone_url=url,
+                        destination=self.working_directory / 'dest',
+                    )
+                self.assertIn('not allowed', str(ctx.exception))
+        self.assertFalse(marker.exists())
 
     @mock.patch('imbi.swarm.git._run_git_command')
     async def test_clone_repository_failure(
