@@ -114,7 +114,12 @@ Bad: "Optimized query execution path"
 
 Link related work inline:
 - PRs: extract (#\d+) and emit as plain text refs like `#29`
-- Jira tickets: extract [A-Z]+-\d+ → [TICKET-123](https://aweber.atlassian.net/browse/TICKET-123)
+- Imbi tickets: a whole key T-\d+ is an Imbi ticket, never a Jira
+  ticket. A longer key that ends in T-\d+, such as ANT-42, is a Jira
+  ticket. @@IMBI_TICKET_LINKS@@
+- Jira tickets: extract every other whole [A-Z]+-\d+ key (never a
+  standalone T-\d+) →
+  [TICKET-123](https://aweber.atlassian.net/browse/TICKET-123)
 - Skip these false positives: CVE-\d+, BLUE-\d+, GREEN-\d+, GREY-\d+,
   PURPLE-\d+, RED-\d+, YELLOW-\d+
 
