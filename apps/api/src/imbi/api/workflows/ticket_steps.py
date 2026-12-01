@@ -1,5 +1,5 @@
-"""The ticket reads and writes of the ``get_ticket`` and
-``update_ticket`` workflow steps.
+"""The ticket reads and writes of the ``get_ticket``,
+``update_ticket``, and ``create_ticket`` workflow steps.
 
 The engine-only routes of :mod:`imbi.api.endpoints.workflow_runs` call
 these. Each write goes through :class:`imbi.api.tickets.TicketStore`,
@@ -27,10 +27,12 @@ from imbi.api import tickets as ticket_store
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import tickets as ticket_routes
 from imbi.api.tickets import custom_fields
+from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import clickhouse, graph
 from imbi.common import deployments as deployment_nodes
 from imbi.common.labels import normalize_label, normalize_labels
+from imbi.common.workflows.registry import create_ticket as create_step
 from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import update_ticket as update_step
 
@@ -844,3 +846,172 @@ def default_comment_key(run_id: uuid.UUID, node_key: str) -> str:
     """The comment key of a step that gives none: one per step of a
     run, so a repeat of the step does not comment twice."""
     return f'{run_id}:{node_key}'
+
+
+# --- create_ticket ------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class NewTicket:
+    """Where the ticket of a ``create_ticket`` step comes from."""
+
+    #: The origin of the run, with the ``created_by_*`` keys of the
+    #: step (see :func:`ticket_rows.created_by_workflow`).
+    origin: ticket_routes.TaskOrigin
+    #: The idempotency key of the ticket.
+    key: str
+    #: The owner when the step names none. ``None`` when the person
+    #: who activated the workflow can no longer make tickets.
+    default_owner: str | None
+    #: The id of the workflow of the run.
+    workflow_id: str
+
+
+async def _created(
+    db: graph.Graph, task: dict[str, typing.Any]
+) -> dict[str, typing.Any]:
+    attributes = await workflow_tickets.attributes(db, task)
+    return create_step.Output.model_validate(
+        {
+            **attributes,
+            'task_id': task['short_id'],
+            'status': task['status'],
+            'description': task['description'],
+            'owner': task['owner'],
+            'assignee_kind': task['assignee_kind'],
+            'assignee': task['assignee'],
+            'stage': stage_of(task),
+        }
+    ).model_dump(mode='json')
+
+
+def _key_conflict(key: str) -> fastapi.HTTPException:
+    return _conflict(
+        'task_key_conflict',
+        f'Another ticket has the idempotency key {key!r}',
+    )
+
+
+async def _checked(
+    db: graph.Graph,
+    org_slug: str,
+    params: create_step.Params,
+    owner: str,
+) -> ticket_routes.AgentTaskCreate:
+    """Return the ticket of ``params``, checked as the create route
+    checks it, with an error code for each refusal.
+
+    Raises:
+        409: ``owner_forbidden``, ``agent_disabled``.
+        422: ``owner_not_member``, ``assignee_not_member``,
+            ``agent_not_found``, ``invalid_due_date``,
+            ``invalid_params``, ``role_not_member``, or
+            ``project_not_found``.
+
+    """
+    try:
+        await ticket_routes.person_assignee(db, org_slug, owner)
+    except fastapi.HTTPException as e:
+        raise _unprocessable(
+            'owner_not_member', f'{owner!r} is not in the organization'
+        ) from e
+    slug: str | None = None
+    assignee: str | None = None
+    if params.agent_id:
+        await _agent(db, org_slug, owner, params.agent_id)
+        slug = await ticket_routes.agent_slug(db, org_slug, params.agent_id)
+    else:
+        assignee = params.assignee or owner
+        await _person(db, org_slug, assignee)
+    due_date: datetime.date | None = None
+    if params.due_date:
+        try:
+            due_date = datetime.date.fromisoformat(params.due_date)
+        except ValueError as e:
+            raise _unprocessable(
+                'invalid_due_date', f'{params.due_date!r} is not a date'
+            ) from e
+    try:
+        data = ticket_routes.AgentTaskCreate(
+            assignee_kind='agent' if slug else 'person',
+            agent_slug=slug,
+            assignee=assignee,
+            title=params.title,
+            description=params.description,
+            project_ids=[params.project] if params.project else [],
+            priority=params.priority,
+            type=params.type,
+            due_date=due_date,
+            labels=params.labels,
+            roles=params.roles,
+            custom_fields=params.custom_fields,
+        )
+    except pydantic.ValidationError as e:
+        raise _unprocessable('invalid_params', str(e)) from e
+    try:
+        await ticket_routes.role_members(db, org_slug, data.roles)
+    except fastapi.HTTPException as e:
+        raise _unprocessable('role_not_member', str(e.detail)) from e
+    try:
+        await ticket_routes.project_slugs(db, org_slug, data.project_ids)
+    except fastapi.HTTPException as e:
+        raise _unprocessable('project_not_found', str(e.detail)) from e
+    return data
+
+
+async def create(
+    caller: Caller, params: create_step.Params, new: NewTicket
+) -> dict[str, typing.Any]:
+    """Make the ticket of a ``create_ticket`` step and return the
+    output of the step.
+
+    A ticket with the key that a ``create_ticket`` step of the same
+    workflow made is returned as it is, so a retry, or a run that
+    repeats a custom key, makes no second ticket. The key is unique
+    per run origin (kind and id), as for every ticket: a run of another
+    origin, such as another deployment or another ticket of a
+    ``ticket_state_changed`` trigger, makes its own ticket with it. The
+    ticket has the origin of the run, so it is not the work of the
+    step: the run does not cancel it when it ends.
+
+    Raises:
+        403: ``owner_forbidden``: the person who activated the workflow
+            can no longer make tickets.
+        409: ``task_key_conflict``: a ticket with the key that the
+            workflow did not make. ``owner_forbidden``: the owner of an
+            agent ticket cannot make agent tickets. ``agent_disabled``.
+        422: See :func:`_checked`, ``team_not_found``, or
+            ``custom_fields_invalid`` (the Ticket blueprints, as the
+            create route checks them).
+
+    """
+    found = await caller.tasks.find_by_idempotency_key(
+        caller.org_id, new.origin.kind, new.origin.id, new.key
+    )
+    if found is None:
+        if new.default_owner is None:
+            raise fastapi.HTTPException(
+                status_code=403, detail={'error': 'owner_forbidden'}
+            )
+        owner = params.owner or new.default_owner
+        data = await _checked(caller.db, caller.org_slug, params, owner)
+        try:
+            found, _ = await ticket_routes.make_task(
+                caller.db,
+                caller.tasks,
+                caller.org_slug,
+                caller.org_id,
+                data,
+                new.origin,
+                new.key,
+                owner,
+                caller.actor,
+            )
+        except fastapi.HTTPException as e:
+            if e.status_code == http.HTTPStatus.CONFLICT:
+                # The agent was disabled after the check.
+                raise _conflict('agent_disabled', str(e.detail)) from e
+            raise
+    if ticket_rows.created_by_workflow(found) != new.workflow_id:
+        raise _key_conflict(new.key)
+    return await _created(caller.db, found)

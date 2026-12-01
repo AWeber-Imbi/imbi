@@ -131,7 +131,8 @@ instead. See [Agent task](workflows.md#agent-task).
 ## Review a finished ticket
 
 When a person makes a ticket and gives it to an agent, the agent does not
-close it. When the agent's work ends, done or failed, Imbi gives the
+close it. The same holds for a ticket that a [Create
+ticket](workflows.md#create-ticket) workflow step makes. When the agent's work ends, done or failed, Imbi gives the
 ticket to its **owner** with the status **Needs review**. This includes
 failures that Imbi detects: a budget or spend cap, a timeout, or a model
 that cannot be used. The `state.changed` event has the reason
@@ -142,7 +143,8 @@ These close the ticket as before:
 - A person cancels the ticket (`cancelled_by_human`).
 - The outcome is `interrupted_by_operator`, `superseded`, or
   `suppressed_duplicate`.
-- A workflow, a schedule, a webhook, or another ticket made the ticket.
+- The agent step of a workflow, a schedule, a webhook, or another
+  ticket made the ticket.
 
 The owner then does one of these:
 

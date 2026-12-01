@@ -546,6 +546,7 @@ class RegistryTestCase(unittest.TestCase):
                 'assign_ticket',
                 'get_ticket',
                 'update_ticket',
+                'create_ticket',
                 'deploy',
                 'release',
                 'rollback',
@@ -597,6 +598,32 @@ class RegistryTestCase(unittest.TestCase):
             registry.STEP_TYPES['update_ticket'].ports_for({}),
             ['Updated', 'Nobody', 'Not found'],
         )
+
+    def test_create_ticket_step(self) -> None:
+        step = registry.STEP_TYPES['create_ticket']
+        self.assertEqual(
+            step.required_permissions({'agent_id': 'a1'}), {'ticket:create'}
+        )
+        self.assertEqual(step.ports_for({}), ['Created', 'Failed'])
+        params = step.params.model_validate(
+            {
+                'title': 'Nightly audit',
+                'description': '{{ trigger.body }}',
+                'owner': '{{ trigger.owner }}',
+                'due_date': '2026-12-31',
+            }
+        )
+        self.assertEqual(params.model_dump()['type'], 'task')
+        for bad in (
+            {'assignee': 'p@example.com', 'agent_id': 'a1'},
+            {'owner': 'not-an-email'},
+            {'due_date': 'tomorrow'},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(pydantic.ValidationError):
+                    step.params.model_validate(
+                        {'title': 't', 'description': 'd', **bad}
+                    )
 
     def test_search_logs_empty_values_take_the_default(self) -> None:
         params = registry.STEP_TYPES['search_logs'].params.model_validate(

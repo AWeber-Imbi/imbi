@@ -1086,6 +1086,13 @@ async def _fetch_agent(
     return typing.cast('dict[str, typing.Any]', props)
 
 
+async def agent_slug(db: graph.Graph, org_slug: str, agent_id: str) -> str:
+    """Return the slug of the agent ``agent_id`` of the org, or raise
+    422."""
+    agent = await _fetch_agent(db, org_slug, agent_id, by_id=True)
+    return str(agent['slug'])
+
+
 def _ids(value: typing.Any) -> list[str]:
     """Return the ids in an agtype list."""
     items = typing.cast('list[typing.Any]', graph.parse_agtype(value) or [])
