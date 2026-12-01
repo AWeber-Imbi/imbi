@@ -10,6 +10,7 @@ before committing, so a firing is consumed exactly once. See ADR 0001.
 import copy
 import datetime
 import logging
+import types
 import typing
 import uuid
 from collections import abc
@@ -388,12 +389,22 @@ class Tasks:
         return following
 
     async def set_enabled(
-        self, slug: str, *, enabled: bool, updated_by: str | None = None
+        self,
+        slug: str,
+        *,
+        enabled: bool,
+        updated_by: str | None = None,
+        organization_id: str | None | types.EllipsisType = ...,
     ) -> models.Task | None:
         """Enable or disable a task without deleting it.
 
         ``updated_by``, when given, becomes accountable for the task in the
         same statement: whoever lets a task run again answers for it.
+
+        ``organization_id``, when given, must be the organization of the
+        task when the statement runs, else nothing changes and the return
+        is ``None``. Thus a task that moved to a different organization
+        after the caller was authorized does not change.
 
         Enabling also reschedules. A task that has been disabled — by an
         operator or by the engine's skip limit — keeps the ``next_run_at`` it
@@ -404,12 +415,24 @@ class Tasks:
         statement = sql.SQL(
             'UPDATE {table} SET enabled = %s, updated_at = %s,'
             ' updated_by = COALESCE(%s, updated_by)'
-            ' WHERE slug = %s RETURNING {columns}'
+            ' WHERE slug = %s'
+            ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+            ' RETURNING {columns}'
         ).format(table=self._table, columns=self._columns())
         now = datetime.datetime.now(datetime.UTC)
+        any_org = organization_id is ...
         async with self._pool.connection() as conn, conn.transaction():
             row = await self._fetch_one(
-                conn, statement, (enabled, now, updated_by, slug)
+                conn,
+                statement,
+                (
+                    enabled,
+                    now,
+                    updated_by,
+                    slug,
+                    any_org,
+                    None if any_org else organization_id,
+                ),
             )
             if row is not None and enabled:
                 following = row.next_fire_time(now)

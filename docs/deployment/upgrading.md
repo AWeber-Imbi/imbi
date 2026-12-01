@@ -120,7 +120,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    the organization of the role that gives them. A token bound to one
    organization works only in that organization. Only a platform
    admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
-   jobs with no organization (the system tasks). **Before you deploy**,
+   jobs with no organization (the system tasks), when the token is not
+   bound to an organization and the request is not on behalf of a
+   different principal. **Before you deploy**,
    run `imbi-api setup-clickhouse`. It adds the `organization_id`
    column to `scheduler_runs`. imbi-scheduler adds the
    `organization_id` column to its `tasks` table at startup. Right
@@ -131,9 +133,19 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    a platform admin sees the jobs from before the upgrade. It logs each
    job that has no organization, or the slug of a deleted
    organization: only a platform admin sees such a job, so give it an
-   organization or make it again. The `org-purge` operation of step 1
-   now also deletes the `scheduler_runs` rows of a deleted
-   organization.
+   organization or make it again. A run that starts before this
+   operation and ends after it, and a run row that Iggy queued before
+   it, can arrive with no organization ID. Thus, when each run that
+   started before the operation has ended and the ClickHouse sink
+   consumer of `scheduler_runs` has no lag, run the operation again. The
+   `org-purge` operation of step 1 now also deletes the
+   `scheduler_runs` rows of a deleted organization. It finds the rows
+   only by organization ID. The operation does not change the runs of a
+   job that was deleted before it ran, so these runs keep no
+   organization ID and `org-purge` does not delete them. Only a
+   platform admin sees them, and ClickHouse deletes them 90 days after
+   they fired. To delete them before then, delete their rows from
+   `scheduler_runs` in ClickHouse by `task_id`.
 
 ## 2.69.0
 

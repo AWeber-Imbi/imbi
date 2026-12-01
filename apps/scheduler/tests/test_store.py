@@ -389,6 +389,20 @@ class CrudTests(StoreTestCase):
     async def test_set_enabled_unknown_task(self) -> None:
         self.assertIsNone(await self.tasks.set_enabled('nope', enabled=False))
 
+    async def test_set_enabled_in_a_different_organization(self) -> None:
+        task = await self.tasks.create(helpers.build_task())
+        self.assertIsNone(
+            await self.tasks.set_enabled(
+                task.slug, enabled=False, organization_id='other-org'
+            )
+        )
+        self.assertTrue(await self._column_value(task.id, 'enabled'))
+        paused = await self.tasks.set_enabled(
+            task.slug, enabled=False, organization_id=task.organization_id
+        )
+        assert paused is not None
+        self.assertFalse(paused.enabled)
+
 
 class ListTests(StoreTestCase):
     async def asyncSetUp(self) -> None:
