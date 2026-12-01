@@ -356,8 +356,10 @@ starts no run when:
 - it is not finished (`pending` or `in_progress`);
 - the workflow was activated after the deployment was recorded.
 
-A deployment starts at most one run of each workflow for each status, also
-when the gateway and the promote both report it.
+A deployment starts at most one run of each `Deployment recorded` trigger
+for each status, also when the gateway and the promote both report it. A
+workflow with two such triggers starts two runs, unless its dedupe key
+makes the second a duplicate.
 
 | Parameter | What to enter | Default |
 |---|---|---|
