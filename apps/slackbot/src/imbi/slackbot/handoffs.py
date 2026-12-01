@@ -48,12 +48,22 @@ class NotSent(Exception):
     a failed lookup of the person. The entry is tried again."""
 
 
+class _ThreadGone(Exception):
+    """Slack refused the first part in a stored thread because the
+    thread is gone. Nothing is sent, so the handoff starts a new one."""
+
+
 def _rate_limited(err: errors.SlackApiError) -> bool:
     response: typing.Any = err.response
     return (
         getattr(response, 'status_code', None) == _HTTP_TOO_MANY_REQUESTS
         or response.get('error') == 'ratelimited'
     )
+
+
+def _gone(err: errors.SlackApiError) -> bool:
+    response: typing.Any = err.response
+    return response.get('error') in _GONE
 
 
 async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
@@ -80,10 +90,8 @@ async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
     if thread is not None and thread.channel == channel:
         try:
             await _post(slack, channel, thread.ts, message(entry, org_slug))
-        except errors.SlackApiError as err:
-            response: typing.Any = err.response
-            if response.get('error') not in _GONE:
-                raise
+        except _ThreadGone:
+            pass
         else:
             # Keep the thread in use for another TTL.
             await _keep(client, entry, email, thread)
@@ -121,8 +129,10 @@ async def _post(
 
     The client retries a request that Slack rejects with HTTP 429. A
     rate limit that is left on the first part sent nothing, so it is
-    :class:`NotSent`. On a later part it is raised as it is: the earlier
-    parts are sent, and trying the entry again would repeat them.
+    :class:`NotSent`. A refusal of the first part in a ``thread_ts``
+    that is gone is :class:`_ThreadGone`. On a later part both are
+    raised as they are: the earlier parts are sent, and sending the
+    handoff again would repeat them.
     """
     timestamps: list[str] = []
     for index, part in enumerate(render.split_markdown(text)):
@@ -142,6 +152,8 @@ async def _post(
         except errors.SlackApiError as err:
             if index == 0 and _rate_limited(err):
                 raise NotSent(str(err)) from err
+            if index == 0 and thread_ts is not None and _gone(err):
+                raise _ThreadGone(str(err)) from err
             raise
         timestamps.append(response['ts'])
         if thread_ts is None:

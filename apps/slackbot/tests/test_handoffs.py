@@ -257,6 +257,24 @@ class PostTests(HandOffTestCase):
             ).ts,
         )
 
+    async def test_gone_thread_after_a_sent_part_is_raised(self) -> None:
+        """A new thread would repeat the part that was sent."""
+        await self.keep_thread()
+
+        async def gone(**_kw: typing.Any) -> None:
+            raise errors.SlackApiError(
+                'message_not_found',
+                {'ok': False, 'error': 'message_not_found'},
+            )
+
+        # The note is too long for a message, so it is a later part.
+        self.slack.files_upload_v2 = gone
+        note = '\n'.join(['word ' * 20] * 150)
+        with self.assertRaises(errors.SlackApiError):
+            await handoffs.post(self.slack, entry(note=note), 'acme')
+        (sent,) = self.slack.posts
+        self.assertEqual('1600000000.000001', sent['thread_ts'])
+
     async def test_thread_of_another_channel_starts_a_new_one(self) -> None:
         await self.keep_thread('D-OLD')
         await handoffs.post(self.slack, entry(), 'acme')
