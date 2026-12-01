@@ -32,8 +32,8 @@ interface AssistantStore {
   clearConversation: () => void
   clearStreamingContent: () => void
   currentConversationId: null | string
-  // The type:id of the context the reader removed from this new chat.
-  dismissedPageContext: null | string
+  // The type:id keys of the contexts the reader removed from this new chat.
+  dismissedPageContexts: string[]
   dismissPageContext: () => void
   finishStreaming: (messageId: string) => void
 
@@ -73,7 +73,7 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
       activeToolUse: null,
       currentConversationId: null,
       // A new conversation offers the page context again.
-      dismissedPageContext: null,
+      dismissedPageContexts: [],
       isStreaming: false,
       messages: [],
       pendingToolUses: [],
@@ -81,10 +81,13 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
     }),
   clearStreamingContent: () => set({ streamingContent: '' }),
   currentConversationId: null,
-  dismissedPageContext: null,
+  dismissedPageContexts: [],
   dismissPageContext: () => {
     const shown = selectPageContext(get())
-    if (shown) set({ dismissedPageContext: pageKey(shown) })
+    if (!shown) return
+    set((state) => ({
+      dismissedPageContexts: [...state.dismissedPageContexts, pageKey(shown)],
+    }))
   },
   finishStreaming: (messageId) => {
     const state = get()
@@ -166,14 +169,14 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
  * reader removed it from this new chat.
  */
 export function selectPageContext(state: {
-  dismissedPageContext: null | string
+  dismissedPageContexts: string[]
   pageContexts: AssistantPageContext[]
 }): AssistantPageContext | null {
   let top: AssistantPageContext | null = null
   for (const context of state.pageContexts) {
     if (!top || rank(context) >= rank(top)) top = context
   }
-  return top && pageKey(top) !== state.dismissedPageContext ? top : null
+  return top && !state.dismissedPageContexts.includes(pageKey(top)) ? top : null
 }
 
 function pageKey(context: AssistantPageContext): string {

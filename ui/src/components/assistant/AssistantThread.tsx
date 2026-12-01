@@ -25,10 +25,9 @@ export function AssistantComposer({
   const { send } = useAssistantChat()
   const isStreaming = useAssistantStore((s) => s.isStreaming)
   const pageContext = useAssistantStore(selectPageContext)
-  // The context goes with the first message only, so show it on a new chat.
-  const isNewChat = useAssistantStore(
-    (s) => !s.currentConversationId && s.messages.length === 0,
-  )
+  // The context goes with the first message of a new conversation, so
+  // show it until one exists, also after a failed create.
+  const isNewChat = !useAssistantStore((s) => s.currentConversationId)
   const [input, setInput] = useState('')
 
   const submit = () => {
@@ -46,7 +45,7 @@ export function AssistantComposer({
         submit()
       }}
     >
-      {pageContext && isNewChat && (
+      {pageContext && isNewChat && !isStreaming && (
         <div className="px-1 pb-1">
           <span className="border-tertiary bg-secondary text-secondary inline-flex max-w-full items-center gap-1 rounded border-[0.5px] py-0.5 pr-0.5 pl-2 text-xs">
             <span className="truncate">

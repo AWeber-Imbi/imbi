@@ -185,6 +185,7 @@ describe('useAssistantChat', () => {
     const doc = renderHook(() =>
       useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
     )
+    useAssistantStore.getState().dismissPageContext()
     doc.unmount()
     expect(shown()).toBeNull()
     newAssistantConversation('acme')
