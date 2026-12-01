@@ -79,6 +79,7 @@ class GitModuleTestCase(base.AsyncTestCase):
         rev_parse_command = rev_parse_call[0][0]
         self.assertEqual(rev_parse_command, ['git', 'rev-parse', 'HEAD'])
 
+    @mock.patch.dict('os.environ', {'LC_ALL': 'C'})
     async def test_clone_refuses_non_https_transports(self) -> None:
         """Real git refuses ext::, file:// and ssh:// clone URLs."""
         marker = self.working_directory / 'pwned'
