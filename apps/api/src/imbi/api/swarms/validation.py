@@ -26,12 +26,16 @@ class InvalidDefinition(ValueError):
 def validate(
     definition: dict[str, typing.Any], allowed_marketplaces: list[str]
 ) -> dict[str, typing.Any]:
-    """Return the definition, as given, after validation with the engine
-    models (:func:`imbi.swarm.validation.validate`).
+    """Return the normalized definition (the JSON of the engine model,
+    :func:`imbi.swarm.validation.validate`). Store it, not the input, so
+    what is checked is what runs.
 
-    ``definition`` is the parsed ``workflow.toml``. A marketplace that is
-    not in ``allowed_marketplaces`` and an ``mcp_servers`` section are
-    refused (D16).
+    ``definition`` is the parsed ``workflow.toml``. Refused (D16): an
+    ``mcp_servers`` section, a marketplace that is not in
+    ``allowed_marketplaces``, and any plugin source of the definition
+    itself: ``plugins.marketplaces`` (the runner takes each marketplace
+    from the registry of the organization), ``plugins.local_plugins``,
+    and an ``enabled_plugins`` key with no ``@marketplace``.
 
     Raises:
         InvalidDefinition: The definition is not valid.
@@ -40,17 +44,30 @@ def validate(
     result = swarm_validation.validate(definition, set(allowed_marketplaces))
     if isinstance(result, list):
         raise InvalidDefinition(result)
-    return definition
+    plugins = result.plugins
+    errors = [
+        f'plugins.marketplaces.{name}: a definition cannot declare a '
+        'marketplace source; use a marketplace of the organization'
+        for name in plugins.marketplaces
+    ]
+    if plugins.local_plugins:
+        errors.append('plugins.local_plugins: not supported')
+    errors.extend(
+        f'plugins.enabled_plugins.{spec}: name the marketplace '
+        '(plugin@marketplace)'
+        for spec in plugins.enabled_plugins
+        if not all(spec.rpartition('@')[::2])
+    )
+    if errors:
+        raise InvalidDefinition(errors)
+    return result.model_dump(mode='json')
 
 
 def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
     """Whether the definition clones and pushes with no pull request,
     to the default branch (D6)."""
-    git: typing.Any = definition.get('git') or {}
-    github: typing.Any = definition.get('github') or {}
-    return bool(git.get('clone', True)) and not github.get(
-        'create_pull_request', True
-    )
+    config = workflow.WorkflowConfiguration.model_validate(definition)
+    return config.git.clone and not config.github.create_pull_request
 
 
 def enabled_plugins(
@@ -64,5 +81,4 @@ def enabled_plugins(
         for spec, on in plugins.enabled_plugins.items()
         if on
         for plugin, _, marketplace in [spec.rpartition('@')]
-        if plugin and marketplace
     ]
