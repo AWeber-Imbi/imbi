@@ -147,6 +147,7 @@ with one output port has no port name.
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False` |
+| `for_each` | For each | Logic | `Each`, `Done`, `Failed` |
 | `script` | Script | Logic | One, or one for each branch |
 | `llm_call` | LLM Call | Logic | One |
 | `email` | Send email | Actions | One |
@@ -168,6 +169,7 @@ count:
 | `wait` | None | 0 |
 | `model_decision` | 60 seconds | 2 |
 | `condition` | 10 seconds | 0 |
+| `for_each` | None. Each step of its body has its own, and the max run time limits the whole run | 0 |
 | `script` | 30 seconds. The script itself stops at 5 seconds | 0 |
 | `llm_call` | 5 minutes. One model call stops at 165 seconds, which includes the time to get provider credentials | 2 |
 | `email` | 2 minutes | 0 |
@@ -493,6 +495,79 @@ value that does not fit fails the step when the workflow runs.
 
 **Output:** `result`, and `conditions`: each row with its values and its
 `result`.
+
+### For each
+
+Runs a set of steps once for each item of a list. The steps that you
+connect after the **Each** port, and every step after them, are the
+body. When every item is done, the step takes **Done**, or **Failed**
+when an item failed.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `items` | One reference to a list, for example `{{ find.result.items }}` | Required |
+| `max_items` | The most items, 1 to 100. A longer list fails the step with `too_many_items`, and no item runs | 50 |
+| `concurrency` | How many items run at once. Only 1: the engine runs one step of a run at a time | 1 |
+
+The steps of the body can use `{{ item }}`, the item itself, and
+`{{ index }}`, its position from 0. An item can be text, a number, or an
+object: `{{ item.email }}`. They can also reference steps before the For
+each step, and earlier steps of the body for the same item.
+
+How a run goes:
+
+- Items run one after another, in list order. Each item has its own step
+  records, with the id `<step id>.<index>`, the key `<key>.<index>`, and
+  the title `<title> [<index>]`. The run page lists them in that order,
+  for example `Notify [0]`, `Notify [1]`.
+- Each step of an item has its own timeout, retries, and idempotency key
+  `<run id>:<key>.<index>`, so a retry or a repeat after a crash never
+  acts for another item.
+- An item fails when one of its steps fails and that step does not take
+  a `Failed` connection, the same rule that fails a run. The rest of the
+  item's steps are `cancelled`, and the next item starts. A failed item
+  does not stop the others.
+- Branches in the body work as usual: the steps of a port that an item
+  did not take are `skipped` for that item.
+- When every item is done, the step takes **Failed** if an item failed,
+  else **Done**. With no **Failed** connection, a failed item fails the
+  run with `item_failed`, after all the items ran.
+- An empty list takes **Done** at once, with no results.
+- A cancel or the max run time closes the run as usual: the For each
+  step and every open step of every item, a running one too, are
+  `cancelled`.
+
+The steps after **Done** and **Failed** cannot reference the steps of
+the body. They use `results` instead.
+
+**Output:** `results`, one per item, in list order. Each has `index`,
+`item`, `status` (`succeeded` or `failed`), and `outputs`: the output of
+each body step that ran for the item, by its key.
+
+| Error | Cause |
+|---|---|
+| `items_not_list` | `items` is not a list when the step starts |
+| `too_many_items` | The list has more items than `max_items` |
+| `item_failed` | An item failed |
+
+Limits:
+
+- A For each step cannot be in the body of another one
+  (`nested_for_each`).
+- Only the **Each** port and the steps after it can connect to a step of
+  the body (`for_each_body_entry`).
+- No step can have the key `item` or `index` in a workflow with a For
+  each step (`reserved_key`).
+- An operator cannot retry a failed step of an item. Its item failed,
+  not the run. **Retry run** works for a manual run only, and it runs
+  every item again with new idempotency keys, so the items that
+  succeeded repeat their side effects, such as an email. Check what they
+  did before you retry.
+
+The editor shows the three ports and the parameters. The reference picker
+does not offer `item` and `index` yet: type them. The canvas shows the
+result of the For each step, not of each item; the run page lists every
+item's steps.
 
 ### Script
 
@@ -1081,6 +1156,7 @@ is the sandboxed Jinja of [Prompts](prompts.md).
 |---|---|
 | `{{ trigger.<name> }}` | A manual input, `fired_at` of a schedule, `payload` of a webhook, or a field of a ticket state changed trigger |
 | `{{ <key>.<field> }}` | An output field of a step before this one, by its key |
+| `{{ item }}`, `{{ index }}` | In the body of a For each step, the item and its position from 0. See [For each](#for-each) |
 
 Examples:
 
@@ -1258,6 +1334,7 @@ graph is too large.
 | Dedupe key rules | `invalid_dedupe_key`, `dedupe_key_with_schedule`, `dedupe_window_without_key` |
 | An **Any input arrives** step can get two inputs | `any_join_overlap` (warning) |
 | A condition row references an output whose type does not suit its operator | `condition_type_mismatch` (warning) |
+| For each rules. See [For each](#for-each) | `nested_for_each`, `for_each_body_entry`, `reserved_key`, `item_id_conflict` |
 
 ## Delete a workflow
 
@@ -1360,6 +1437,7 @@ sample output. Nothing is sent, deployed, or written.
 
 - Save first. The button is off while there are unsaved changes.
 - A branching step takes its first port.
+- A For each step runs its body for one sample item, then takes **Done**.
 - Errors stop the test run with `422 validation_failed`. Warnings do not.
 
 The **Test log** tab of the bottom panel shows each step, its port, and its

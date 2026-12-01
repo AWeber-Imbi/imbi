@@ -220,3 +220,67 @@ class KeyTemplateTestCase(unittest.TestCase):
         self.assertIsNone(
             validation.dedupe_key(settings, {'n': 'é' * (limit // 2 + 1)})
         )
+
+
+class ForEachTestCase(unittest.TestCase):
+    """The walk of a for_each step's items (``walk.expand``)."""
+
+    def setUp(self) -> None:
+        nodes = [
+            {
+                'id': i,
+                'key': i,
+                'type': 'for_each' if i == 'f' else 'wait',
+                'title': i,
+                'position': {'x': 0, 'y': 0},
+            }
+            for i in ('t', 'f', 'a', 'b', 'd')
+        ]
+        self.graph = graph.Graph.model_validate(
+            {
+                'nodes': nodes,
+                'edges': [
+                    {'source': s, 'port': p, 'target': t}
+                    for s, p, t in [
+                        ('t', 0, 'f'),
+                        ('f', 0, 'a'),
+                        ('a', 0, 'b'),
+                        ('f', 1, 'd'),
+                    ]
+                ],
+            }
+        )
+
+    def _advance(
+        self, status: dict[str, str], ports: dict[str, int | None]
+    ) -> tuple[list[str], list[str]]:
+        return walk.advance(*walk.expand(self.graph, status, ports))
+
+    def test_bodies(self) -> None:
+        self.assertEqual(walk.bodies(self.graph), {'f': ['a', 'b']})
+        self.assertEqual(walk.node_of('a.3', self.graph), 'a')
+        self.assertEqual(walk.node_of('d', self.graph), 'd')
+
+    def test_items_run_one_after_another(self) -> None:
+        status = {
+            't': 'succeeded',
+            'f': 'running',
+            'a.0': 'pending',
+            'b.0': 'pending',
+            'a.1': 'pending',
+            'b.1': 'pending',
+            'd': 'pending',
+        }
+        ports: dict[str, int | None] = {'t': 0}
+        self.assertEqual(self._advance(status, ports), (['a.0'], []))
+        status['a.0'], ports['a.0'] = 'succeeded', 0
+        self.assertEqual(self._advance(status, ports), (['b.0'], []))
+        status['b.0'], ports['b.0'] = 'succeeded', 0
+        # The next item starts when every step of the last one ended.
+        self.assertEqual(self._advance(status, ports), (['a.1'], []))
+
+    def test_done_waits_for_the_for_each_step(self) -> None:
+        status = {'t': 'succeeded', 'f': 'running', 'd': 'pending'}
+        self.assertEqual(self._advance(status, {'t': 0}), ([], []))
+        status['f'] = 'succeeded'
+        self.assertEqual(self._advance(status, {'t': 0, 'f': 1}), (['d'], []))
