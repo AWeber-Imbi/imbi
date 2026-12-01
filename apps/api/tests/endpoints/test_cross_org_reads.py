@@ -389,3 +389,111 @@ class ConversationBackfillTests(CrossOrgTestCase):
         self.assertEqual(await self.org_of(two), min(self.org, self.other_org))
         self.assertIsNone(await self.org_of(nobody))
         self.assertTrue(any('nobody-' in line for line in logs.output))
+
+
+class UserActivityTests(CrossOrgTestCase):
+    """The user is in ``org`` and ``other_org``: profile activity shows
+    no row of ``foreign_org``, and no upload (an upload has no org)."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions |= {'user:read'}
+        self.foreign_project = f'{self.project_id}-foreign'
+        await self.node(
+            'MATCH (o:Organization {{slug: {org}}})'
+            ' CREATE (t:Team {{id: {id}, slug: {id}, name: "Ext"}})'
+            '-[:BELONGS_TO]->(o)'
+            ' CREATE (:Project {{id: {project}, slug: {project},'
+            ' name: "Ext"}})-[:OWNED_BY]->(t) RETURN 1 AS ok',
+            id=f'{self.team_id}-foreign',
+            org=self.foreign_org,
+            project=self.foreign_project,
+        )
+        self.made.append(self.foreign_project)
+        for project, release in (
+            (self.project_id, 'rel-own'),
+            (self.foreign_project, 'rel-foreign'),
+        ):
+            await self.node(
+                'MATCH (p:Project {{id: {project}}})'
+                ' CREATE (p)-[:HAS_RELEASE]->(:Release {{id: {id},'
+                ' tag: {id}, created_by: {email}, created_at: {stamp}}})'
+                ' RETURN 1 AS ok',
+                id=release,
+                project=project,
+                email=self.email,
+                stamp=STAMP,
+            )
+        for org, conversation in (
+            (self.org, 'conv-own'),
+            (self.foreign_org, 'conv-foreign'),
+        ):
+            await self.node(
+                'CREATE (:Conversation {{id: {id}, user_email: {email},'
+                ' org_id: {org}, title: {id}, model: "m",'
+                ' created_at: {stamp}, updated_at: {stamp}}}) RETURN 1 AS ok',
+                id=conversation,
+                email=self.email,
+                org=org,
+                stamp=STAMP,
+            )
+        await self.node(
+            'CREATE (:Upload {{id: {id}, filename: "secret.pdf",'
+            ' uploaded_by: {email}, created_at: {stamp}}}) RETURN 1 AS ok',
+            id=f'upl-{self.org}',
+            email=self.email,
+            stamp=STAMP,
+        )
+        await self.node(
+            'MATCH (u:User {{email: {email}}})'
+            ' CREATE (u)-[:HAS_IDENTITY]->(:IdentityConnection'
+            ' {{id: {id}, subject: {id}}}) RETURN 1 AS ok',
+            id=f'subject-{self.org}',
+            email=self.email,
+        )
+        patcher = mock.patch(
+            'imbi.common.clickhouse.query', mock.AsyncMock(return_value=[])
+        )
+        self.query = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def events_project_ids(self) -> list[list[str]]:
+        return [
+            call.args[1]['project_ids']
+            for call in self.query.call_args_list
+            if 'FROM events' in call.args[0]
+        ]
+
+    async def test_activity(self) -> None:
+        response = await self.get(f'/users/{self.email}/activity')
+        self.assertEqual(response.status_code, 200, response.text)
+        ids = {row['id'] for row in response.json()['data']}
+        self.assertIn('rel-own', ids)
+        self.assertIn('conv-own', ids)
+        self.assertNotIn('rel-foreign', ids)
+        self.assertNotIn('conv-foreign', ids)
+        self.assertNotIn(f'upl-{self.org}', ids)
+        self.assertTrue(self.events_project_ids())
+        for project_ids in self.events_project_ids():
+            self.assertIn(self.project_id, project_ids)
+            self.assertNotIn(self.foreign_project, project_ids)
+
+    async def test_contributions(self) -> None:
+        response = await self.get(f'/users/{self.email}/contributions')
+        self.assertEqual(response.status_code, 200, response.text)
+        sources: dict[str, int] = {}
+        for bucket in response.json()['buckets']:
+            for source, count in bucket['by_source'].items():
+                sources[source] = sources.get(source, 0) + count
+        self.assertEqual({'release': 1, 'conversation': 1}, sources)
+        self.assertTrue(self.events_project_ids())
+        for project_ids in self.events_project_ids():
+            self.assertNotIn(self.foreign_project, project_ids)
+
+    async def test_projects_touched(self) -> None:
+        response = await self.get(f'/users/{self.email}/stats')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(1, response.json()['projects_touched'])
+        self.assertTrue(self.events_project_ids())
+        for project_ids in self.events_project_ids():
+            self.assertNotIn(self.foreign_project, project_ids)

@@ -166,7 +166,8 @@ class ContributionsTests(_Base):
         self.assertEqual(resp.status_code, 404)
 
     def test_aggregates_all_legs(self) -> None:
-        # _ensure_user_exists, _resolve_user_subjects, then 4 graph legs
+        # _ensure_user_exists, _resolve_user_subjects, the org projects,
+        # then 3 graph legs
         self._execute_returns(
             [
                 [{'id': 'u1'}],
@@ -176,6 +177,7 @@ class ContributionsTests(_Base):
                         'oauth_subjects': ['oauth-1'],
                     }
                 ],
+                [{'id': 'p1'}],  # _org_project_ids
                 [
                     {
                         'ts': datetime.datetime(
@@ -189,7 +191,6 @@ class ContributionsTests(_Base):
                     },
                 ],  # documents
                 [],  # releases
-                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -209,6 +210,12 @@ class ContributionsTests(_Base):
         self.assertEqual(sources[events_day.isoformat()]['events'], 2)
         self.assertEqual(sources['2026-04-17']['document'], 2)
         self.assert_opslog_scoped()
+        events = next(
+            call
+            for call in self.mock_query.call_args_list
+            if 'FROM events' in call.args[0]
+        )
+        self.assertEqual(['p1'], events.args[1]['project_ids'])
 
     def test_invalid_tz_returns_400(self) -> None:
         self._execute_returns([[{'id': 'u1'}]])
@@ -313,7 +320,7 @@ class ActivityFeedTests(_Base):
             [
                 [{'id': 'u1'}],  # _ensure_user_exists
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
-                # graph legs in registration order (document, release, upload,
+                # graph legs in registration order (document, release,
                 # conversation)
                 [
                     {
@@ -328,7 +335,6 @@ class ActivityFeedTests(_Base):
                     }
                 ],
                 [],  # releases
-                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -394,7 +400,6 @@ class ActivityFeedTests(_Base):
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
                 [],  # documents
                 [],  # releases
-                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -489,7 +494,6 @@ class GraphActivityExecuteTests(_Base):
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
                 [],  # documents
                 [],  # releases
-                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -498,11 +502,11 @@ class GraphActivityExecuteTests(_Base):
         self.assertEqual(resp.status_code, 200, resp.text)
 
         # First two execute calls are _ensure_user_exists + subjects; the
-        # next four are the graph-activity legs in registration order.
-        graph_calls = self.mock_db.execute.await_args_list[2:6]
+        # next three are the graph-activity legs in registration order.
+        graph_calls = self.mock_db.execute.await_args_list[2:5]
         for call, label in zip(
             graph_calls,
-            ('document', 'release', 'upload', 'conversation'),
+            ('document', 'release', 'conversation'),
             strict=True,
         ):
             with self.subTest(label=label):

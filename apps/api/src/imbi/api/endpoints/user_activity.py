@@ -1,9 +1,11 @@
 """User profile activity endpoints.
 
 Aggregates per-user activity from ClickHouse (`operations_log`,
-`events`) and the AGE graph (`Document`, `Release`, `Upload`,
-`Conversation`) into a small set of read-only endpoints that power the
-v2 UI's user profile page.
+`events`) and the AGE graph (`Document`, `Release`, `Conversation`)
+into a small set of read-only endpoints that power the v2 UI's user
+profile page. Each read returns only rows of the caller's
+organizations. An `Upload` has no organization, thus no read returns
+uploads.
 
 All endpoints are mounted on the existing :data:`users_router` so they
 share the ``/users`` prefix and the OpenAPI tag.
@@ -191,10 +193,31 @@ async def _resolve_user_subjects(db: graph.Graph, email: str) -> list[str]:
     return sorted(subjects)
 
 
+async def _org_project_ids(db: graph.Graph, org_ids: list[str]) -> list[str]:
+    """Return the ids of the projects in ``org_ids``.
+
+    The ``events`` table has no organization column, thus the events
+    legs filter on these project ids.
+    """
+    if not org_ids:
+        return []
+    rows = await db.execute(
+        """
+        MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+        RETURN p.id AS id
+        """,
+        {'org_ids': org_ids},
+        ['id'],
+    )
+    ids = (graph.parse_agtype(row.get('id')) for row in rows)
+    return [str(value) for value in ids if value]
+
+
 def _coerce_dt(value: typing.Any) -> datetime.datetime | None:
     if value is None:
         return None
-    parsed = graph.parse_agtype(value) if not isinstance(value, str) else value
+    parsed = graph.parse_agtype(value)
     if not parsed:
         return None
     if isinstance(parsed, datetime.datetime):
@@ -249,24 +272,32 @@ async def _opslog_buckets(
 async def _events_buckets(
     *,
     subjects: list[str],
+    project_ids: list[str],
     since: datetime.datetime,
     until: datetime.datetime,
     tz: str,
 ) -> dict[datetime.date, int]:
-    if not subjects:
+    if not subjects or not project_ids:
         return {}
     sql: str = (
         'SELECT toDate(toStartOfDay(recorded_at, {tz:String})) AS d, '
         'count() AS c '
         'FROM events '
         'WHERE attributed_to IN {subjects:Array(String)} '
+        '  AND project_id IN {project_ids:Array(String)} '
         '  AND recorded_at >= {since:DateTime64(3)} '
         '  AND recorded_at <  {until:DateTime64(3)} '
         'GROUP BY d'
     )
     rows = await clickhouse.query(
         sql,
-        {'subjects': subjects, 'since': since, 'until': until, 'tz': tz},
+        {
+            'subjects': subjects,
+            'project_ids': project_ids,
+            'since': since,
+            'until': until,
+            'tz': tz,
+        },
     )
     return {row['d']: int(row['c']) for row in rows if row.get('d')}
 
@@ -282,20 +313,17 @@ _GRAPH_BUCKET_QUERIES: dict[str, str] = {
         RETURN n.created_at AS ts
     """,
     'release': """
-        MATCH (r:Release {{created_by: {email}}})
-        WHERE r.created_at >= {since}
+        MATCH (r:Release {{created_by: {email}}})<-[:HAS_RELEASE]-(:Project)
+              -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+          AND r.created_at >= {since}
           AND r.created_at <  {until}
         RETURN r.created_at AS ts
     """,
-    'upload': """
-        MATCH (u:Upload {{uploaded_by: {email}}})
-        WHERE u.created_at >= {since}
-          AND u.created_at <  {until}
-        RETURN u.created_at AS ts
-    """,
     'conversation': """
         MATCH (c:Conversation {{user_email: {email}}})
-        WHERE c.created_at >= {since}
+        WHERE c.org_id IN {org_ids}
+          AND c.created_at >= {since}
           AND c.created_at <  {until}
         RETURN c.created_at AS ts
     """,
@@ -352,8 +380,8 @@ async def get_user_contributions(
     """Return per-day contribution counts for the user.
 
     Aggregates ClickHouse opslog/events with graph-authored items (Document,
-    Release, Upload, Conversation) into one daily map keyed by the
-    requested ``tz``.
+    Release, Conversation) into one daily map keyed by the requested
+    ``tz``.
     """
     await _ensure_user_exists(db, email)
     zone = _resolve_tz(tz)
@@ -362,11 +390,18 @@ async def get_user_contributions(
     subjects, org_ids = await asyncio.gather(
         _resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
+    project_ids = await _org_project_ids(db, org_ids) if subjects else []
     legs = await asyncio.gather(
         _opslog_buckets(
             email=email, org_ids=org_ids, since=start, until=end, tz=tz
         ),
-        _events_buckets(subjects=subjects, since=start, until=end, tz=tz),
+        _events_buckets(
+            subjects=subjects,
+            project_ids=project_ids,
+            since=start,
+            until=end,
+            tz=tz,
+        ),
         _graph_buckets(
             db,
             label='document',
@@ -379,15 +414,6 @@ async def get_user_contributions(
         _graph_buckets(
             db,
             label='release',
-            email=email,
-            org_ids=org_ids,
-            since=start,
-            until=end,
-            zone=zone,
-        ),
-        _graph_buckets(
-            db,
-            label='upload',
             email=email,
             org_ids=org_ids,
             since=start,
@@ -409,7 +435,6 @@ async def get_user_contributions(
         'events',
         'document',
         'release',
-        'upload',
         'conversation',
     )
 
@@ -469,13 +494,22 @@ async def _projects_touched(
         if pid:
             project_ids.add(str(pid))
 
-    if subjects:
+    project_ids_in_org = (
+        await _org_project_ids(db, org_ids) if subjects else []
+    )
+    if project_ids_in_org:
         events_rows = await clickhouse.query(
             'SELECT DISTINCT project_id FROM events '
             'WHERE attributed_to IN {subjects:Array(String)} '
+            '  AND project_id IN {project_ids:Array(String)} '
             '  AND recorded_at >= {since:DateTime64(3)} '
             '  AND recorded_at <  {until:DateTime64(3)}',
-            {'subjects': subjects, 'since': since, 'until': until},
+            {
+                'subjects': subjects,
+                'project_ids': project_ids_in_org,
+                'since': since,
+                'until': until,
+            },
         )
         for row in events_rows:
             pid = row.get('project_id')
@@ -484,7 +518,8 @@ async def _projects_touched(
 
     graph_rows = await db.execute(
         """
-        MATCH (p:Project)
+        MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(po:Organization)
+        WHERE po.id IN {org_ids}
         OPTIONAL MATCH (p)<-[:ATTACHED_TO]-(n:Document)
               -[:BELONGS_TO]->(o:Organization)
         WHERE o.id IN {org_ids}
@@ -740,23 +775,30 @@ async def _opslog_activity(
 async def _events_activity(
     *,
     subjects: list[str],
+    project_ids: list[str],
     before: datetime.datetime,
     limit: int,
 ) -> list[ActivityRecord]:
-    if not subjects:
+    if not subjects or not project_ids:
         return []
     sql: str = (
         'SELECT id, recorded_at, type, integration, '
         'project_id, metadata '
         'FROM events '
         'WHERE attributed_to IN {subjects:Array(String)} '
+        '  AND project_id IN {project_ids:Array(String)} '
         '  AND recorded_at <= {before:DateTime64(3)} '
         'ORDER BY recorded_at DESC, id DESC '
         'LIMIT {row_limit:UInt32}'
     )
     rows = await clickhouse.query(
         sql,
-        {'subjects': subjects, 'before': before, 'row_limit': limit},
+        {
+            'subjects': subjects,
+            'project_ids': project_ids,
+            'before': before,
+            'row_limit': limit,
+        },
     )
     out: list[ActivityRecord] = []
     for row in rows:
@@ -812,7 +854,9 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
     """,
     'release': """
         MATCH (r:Release)<-[:HAS_RELEASE]-(p:Project)
-        WHERE r.created_by = {email}
+              -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
+        WHERE o.id IN {org_ids}
+          AND r.created_by = {email}
           AND r.created_at <= {before}
         RETURN r.id AS id,
                r.created_at AS ts,
@@ -825,18 +869,10 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
         ORDER BY r.created_at DESC, r.id DESC
         LIMIT {row_limit}
     """,
-    'upload': """
-        MATCH (u:Upload {{uploaded_by: {email}}})
-        WHERE u.created_at <= {before}
-        RETURN u.id AS id,
-               u.created_at AS ts,
-               u.filename AS filename
-        ORDER BY u.created_at DESC, u.id DESC
-        LIMIT {row_limit}
-    """,
     'conversation': """
         MATCH (c:Conversation {{user_email: {email}}})
-        WHERE c.created_at <= {before}
+        WHERE c.org_id IN {org_ids}
+          AND c.created_at <= {before}
         RETURN c.id AS id,
                c.created_at AS ts,
                c.title AS title
@@ -865,9 +901,6 @@ def _graph_summary(label: str, row: dict[str, typing.Any]) -> str:
             or 'a project'
         )
         return f'Released {display} of {proj}'.strip()
-    if label == 'upload':
-        filename = graph.parse_agtype(row.get('filename')) or '(unknown)'
-        return f'Uploaded {filename}'
     if label == 'conversation':
         title = graph.parse_agtype(row.get('title')) or '(untitled)'
         return f'Started conversation: {title}'
@@ -877,14 +910,12 @@ def _graph_summary(label: str, row: dict[str, typing.Any]) -> str:
 _LABEL_TO_SOURCE: dict[str, ActivitySource] = {
     'document': 'document',
     'release': 'release',
-    'upload': 'upload',
     'conversation': 'conversation',
 }
 
 _LABEL_TO_TYPE: dict[str, str] = {
     'document': 'Document',
     'release': 'Release',
-    'upload': 'Upload',
     'conversation': 'Conversation',
 }
 
@@ -914,7 +945,6 @@ _GRAPH_ACTIVITY_COLUMNS: dict[str, list[str]] = {
         'project_slug',
         'project_name',
     ],
-    'upload': ['id', 'ts', 'filename'],
     'conversation': ['id', 'ts', 'title'],
 }
 
@@ -1002,12 +1032,18 @@ async def get_user_activity(
     subjects, org_ids = await asyncio.gather(
         _resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
+    project_ids = await _org_project_ids(db, org_ids) if subjects else []
     per_source = limit + 1
     legs = await asyncio.gather(
         _opslog_activity(
             email=email, org_ids=org_ids, before=before, limit=per_source
         ),
-        _events_activity(subjects=subjects, before=before, limit=per_source),
+        _events_activity(
+            subjects=subjects,
+            project_ids=project_ids,
+            before=before,
+            limit=per_source,
+        ),
         _graph_activity(
             db,
             label='document',
@@ -1019,14 +1055,6 @@ async def get_user_activity(
         _graph_activity(
             db,
             label='release',
-            email=email,
-            org_ids=org_ids,
-            before=before,
-            limit=per_source,
-        ),
-        _graph_activity(
-            db,
-            label='upload',
             email=email,
             org_ids=org_ids,
             before=before,
