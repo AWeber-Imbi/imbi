@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react'
 import { TemplateInput } from './ReferencePicker'
 import type { ReferenceGroup } from './references'
 import { type ManualInput, manualTrigger } from './runs'
-import { useWorkflowList, useWorkflowVersion } from './workflowQueries'
+import { useActiveVersion } from './workflowQueries'
 
 const CLEARED_BY_REMOVAL = new Set<ManualInput['type']>(['boolean', 'number'])
 
@@ -26,13 +26,7 @@ export function WorkflowInputsField({
   trigger: null | string
   value: Record<string, unknown>
 }) {
-  const workflows = useWorkflowList(orgSlug)
-  const summary = workflows.data?.find((workflow) => workflow.slug === target)
-  const version = useWorkflowVersion(
-    orgSlug,
-    target || undefined,
-    summary?.status === 'active' ? summary.active_version : null,
-  )
+  const { summary, version, workflows } = useActiveVersion(orgSlug, target)
   const manualCount =
     version.data?.graph.nodes.filter((node) => node.type === 'manual').length ??
     0
@@ -72,7 +66,7 @@ export function WorkflowInputsField({
   if (!version.data) return hint(`Workflow ${target} is not active.`)
   if (ambiguous) {
     return hint(
-      `Workflow ${target} has more than one manual trigger. Set Trigger to the one to run.`,
+      `Workflow ${target} has more than one manual trigger. Choose the Trigger to run.`,
     )
   }
   if (!inputs) {

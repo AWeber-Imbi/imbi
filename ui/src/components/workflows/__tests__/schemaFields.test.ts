@@ -475,6 +475,13 @@ describe('paramFields for the run workflow step', () => {
     })
   })
 
+  it('picks the trigger from the manual triggers of the target', () => {
+    expect(field('trigger')).toMatchObject({
+      kind: 'workflowTrigger',
+      target: 'workflow',
+    })
+  })
+
   it('ignores a source that the editor has no options for', () => {
     const [unknown] = paramFields({
       properties: { thing: { type: 'string', 'x-imbi-source': 'thing' } },

@@ -1251,9 +1251,16 @@ workflow cannot start itself. The inspector lists the active workflows
 that have a manual trigger, other than the workflow that you edit. When
 you pick one, the inspector shows one row for each input of its manual
 trigger, read from its active version. Each row shows the name and the
-type of the input, and takes a value with references. When you pick
-another workflow, the inspector drops the values of the inputs that the
-new workflow does not declare.
+type of the input, and takes a value with references.
+
+When the target has more than one manual trigger, pick one in
+**Trigger**. It lists the manual triggers of the target's active version
+by title. **None** starts the only manual trigger. A saved trigger that
+the target no longer has stays in the list, so that you can see and
+replace it. When you pick another workflow, the inspector clears
+**Trigger**. When you pick another workflow or another trigger, the
+inspector drops the values of the inputs that the new trigger does not
+declare.
 
 A value that is one reference, such as `{{ triage.result.total }}`, keeps
 its type. Any other value is text. For a `number` input, Imbi converts

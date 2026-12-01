@@ -40,6 +40,7 @@ import {
 } from './schemaFields'
 import { WorkflowInputsField } from './WorkflowInputsField'
 import { useSourceOptions, useStepChoices } from './workflowQueries'
+import { WorkflowTriggerField } from './WorkflowTriggerField'
 
 interface ParamsFormProps {
   fields: ParamField[]
@@ -473,6 +474,16 @@ function FieldControl({
           value={isRecord(value) ? value : {}}
         />
       )
+    case 'workflowTrigger':
+      return (
+        <WorkflowTriggerField
+          id={id}
+          onChange={onChange}
+          orgSlug={orgSlug}
+          target={stringParam(params[field.target])}
+          value={stringParam(value)}
+        />
+      )
   }
 }
 
@@ -572,13 +583,11 @@ function paramsPatch(
   previous: unknown,
   next: unknown,
 ): Record<string, unknown> {
-  const runsWorkflow = fields.some((field) => field.kind === 'workflowInputs')
-  if (runsWorkflow && name === 'trigger') return { trigger: next || null }
-  const isTarget = fields.some(
-    (field) => field.kind === 'workflowInputs' && field.target === name,
+  const trigger = fields.find(
+    (field) => field.kind === 'workflowTrigger' && field.target === name,
   )
-  return isTarget && next !== previous
-    ? { [name]: next, trigger: null }
+  return trigger && next !== previous
+    ? { [name]: next, [trigger.name]: null }
     : { [name]: next }
 }
 

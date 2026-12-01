@@ -28,6 +28,17 @@ const LIVE_MS = 2000
 /** How often the runs of every workflow refresh while one is open. */
 const LIST_MS = 15_000
 
+export function useActiveVersion(orgSlug: string, slug: string) {
+  const workflows = useWorkflowList(orgSlug)
+  const summary = workflows.data?.find((workflow) => workflow.slug === slug)
+  const version = useWorkflowVersion(
+    orgSlug,
+    slug || undefined,
+    summary?.status === 'active' ? summary.active_version : null,
+  )
+  return { summary, version, workflows }
+}
+
 /** The runs of every workflow of the org in the last `days` days.
  * Refreshes while one is open and not stuck. */
 export function useOrgRuns(orgSlug: string | undefined, days: number) {

@@ -160,6 +160,7 @@ export const RUN_WORKFLOW: StepType = stepType({
       trigger: {
         anyOf: [{ type: 'string' }, { type: 'null' }],
         default: null,
+        'x-imbi-manual-trigger': 'workflow',
       },
       wait: { default: true, type: 'boolean' },
       workflow: {

@@ -33,6 +33,7 @@ class Params(pydantic.BaseModel):
         min_length=1,
         description='The node id of the manual trigger to start, when '
         'the workflow has more than one.',
+        json_schema_extra={'x-imbi-manual-trigger': 'workflow'},
     )
     inputs: dict[InputName, pydantic.JsonValue] = pydantic.Field(
         default={},

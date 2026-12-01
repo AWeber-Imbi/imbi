@@ -32,7 +32,7 @@ export type ParamField =
   | (FieldBase & { kind: 'multiline'; mono: boolean })
   | (FieldBase & { kind: 'source'; plugin?: string; source: FieldSource })
   | (FieldBase & {
-      kind: 'workflowInputs'
+      kind: 'workflowInputs' | 'workflowTrigger'
       target: string
     })
   | (FieldBase & {
@@ -102,6 +102,10 @@ export function paramFields(
     }
     const target = prop['x-imbi-manual-inputs']
     if (target) return { ...base, kind: 'workflowInputs', target }
+    const triggerTarget = prop['x-imbi-manual-trigger']
+    if (triggerTarget) {
+      return { ...base, kind: 'workflowTrigger', target: triggerTarget }
+    }
     if (prop['x-imbi-choices']) {
       return {
         ...base,
