@@ -278,7 +278,8 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
           <VersionFormatsEditor
             disabled={pendingPath === '/tag_formats'}
             inherited={inheritedFormats}
-            key={formatsEditorKey}
+            // Remount for another project too, so its rows are not kept.
+            key={`${orgSlug}:${project.id}:${formatsEditorKey}`}
             onChange={(next) => {
               patch('/tag_formats', next)
                 .then(() =>

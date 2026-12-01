@@ -3825,12 +3825,14 @@ async def patch_project(
 
     before_snapshot = dict(patchable)
     patched = json_patch.apply_patch(patchable, operations)
+    # The fields the patch writes: a ``test`` path and a ``copy`` source
+    # are only read, and a ``move`` source is removed.
     touched = {
         path.split('/')[1]
         for op in operations
         for path in (
-            op.path,
-            op.from_ if op.op in ('move', 'copy') else None,
+            op.path if op.op != 'test' else None,
+            op.from_ if op.op == 'move' else None,
         )
         if path
     }

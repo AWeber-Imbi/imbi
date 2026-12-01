@@ -77,6 +77,7 @@ interface OverridePanelProps {
   ) => void
   ptName: string
   rows: FormatRow[]
+  saved: boolean
   scope: Scope
 }
 
@@ -153,7 +154,11 @@ export function VersionFormatsEditor({
     commit(override, next)
   }
 
-  const statusBadge = override ? (
+  // An override with no enabled format saves an empty list, which means
+  // inherit; only a nonempty one overrides.
+  const saved = override && toFormats(rows).length > 0
+
+  const statusBadge = saved ? (
     <Badge variant="warning">Overriding defaults</Badge>
   ) : (
     <Badge variant="neutral">Using defaults</Badge>
@@ -190,6 +195,7 @@ export function VersionFormatsEditor({
           onUpsert={upsert}
           ptName={ptName}
           rows={rows}
+          saved={saved}
           scope={scope}
         />
       ) : (
@@ -247,6 +253,7 @@ function OverridePanel({
   onUpsert,
   ptName,
   rows,
+  saved,
   scope,
 }: OverridePanelProps) {
   const [editorOpen, setEditorOpen] = useState(false)
@@ -269,12 +276,19 @@ function OverridePanel({
 
   return (
     <div className="mt-4 space-y-4">
-      <Alert variant="warning">
-        These formats <strong>replace</strong> {COPY[scope].replaces}.{' '}
-        {COPY[scope].alertSubject(ptName)} releases will be validated only
-        against the enabled formats below — the inherited defaults will not
-        apply.
-      </Alert>
+      {saved ? (
+        <Alert variant="warning">
+          These formats <strong>replace</strong> {COPY[scope].replaces}.{' '}
+          {COPY[scope].alertSubject(ptName)} releases will be validated only
+          against the enabled formats below — the inherited defaults will not
+          apply.
+        </Alert>
+      ) : (
+        <Alert>
+          No format is enabled, so the inherited formats still apply. Enable or
+          add a format to override them.
+        </Alert>
+      )}
 
       <div className="flex items-center justify-between gap-3">
         <span className="text-tertiary text-xs font-semibold tracking-wide uppercase">

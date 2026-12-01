@@ -171,6 +171,18 @@ describe('ProjectSettingsTab version formats', () => {
     })
   })
 
+  it('does not claim an override that has no enabled format', async () => {
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([])
+    const { findByText, getByRole, getByText, queryByText } = renderTab()
+    await findByText(/Neither the project types/)
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    expect(await findByText(/No format is enabled/)).toBeInTheDocument()
+    expect(getByText('Using defaults')).toBeInTheDocument()
+    expect(queryByText('Overriding defaults')).not.toBeInTheDocument()
+  })
+
   it('does not claim an empty policy when the lookup fails', async () => {
     vi.mocked(endpoints.getTagFormats).mockRejectedValue(new Error('down'))
     const { findByText, getByRole, queryByText } = renderTab()
