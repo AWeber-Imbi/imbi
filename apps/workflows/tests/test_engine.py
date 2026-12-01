@@ -1935,6 +1935,277 @@ class CancelTestCase(EngineTestCase):
         self.assertFalse(await self.runs.cancel(run_id))
 
 
+class ForEachTestCase(EngineTestCase):
+    """The for_each step runs its body once per item, one at a time."""
+
+    def _positive(self, value: str = '{{ item }}') -> dict[str, typing.Any]:
+        return {
+            'conditions': [{'a': value, 'operator': 'greater_than', 'b': 0}]
+        }
+
+    async def _loop(
+        self,
+        items: typing.Any,
+        params: dict[str, typing.Any] | None = None,
+        *,
+        failed_edge: bool = True,
+    ) -> dict[str, typing.Any]:
+        """Run ``check`` per item: positive items go to ``tell`` (Slack),
+        others to ``other``. ``after`` runs on Done, ``alert`` on
+        Failed."""
+        edges = [
+            _edge('start', 'each'),
+            _edge('each', 'check', 0),
+            _edge('check', 'tell', 0),
+            _edge('check', 'other', 1),
+            _edge('each', 'after', 1),
+        ]
+        if failed_edge:
+            edges.append(_edge('each', 'alert', 2))
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'each',
+                    'for_each',
+                    {'items': '{{ trigger.items }}', **(params or {})},
+                ),
+                _node('check', 'condition', self._positive()),
+                _node(
+                    'tell',
+                    'slack',
+                    {
+                        'channel': 'C0123456789',
+                        'text': '{{ index }}: {{ item }} {{ trigger.who }}'
+                        ' {{ check.result }}',
+                    },
+                ),
+                _node(
+                    'other',
+                    'condition',
+                    {
+                        'conditions': [
+                            {'a': '{{ index }}', 'operator': 'is_not_empty'}
+                        ]
+                    },
+                ),
+                _node(
+                    'after',
+                    'condition',
+                    {
+                        'conditions': [
+                            {
+                                'a': '{{ each.results }}',
+                                'operator': 'is_not_empty',
+                            }
+                        ]
+                    },
+                ),
+                _node(
+                    'alert',
+                    'condition',
+                    {
+                        'conditions': [
+                            {
+                                'a': '{{ each.results }}',
+                                'operator': 'is_not_empty',
+                            }
+                        ]
+                    },
+                ),
+            ],
+            edges,
+            {'on_failure': 'none'},
+        )
+        run_id = await self._start(workflow_id, {'items': items, 'who': 'ops'})
+        return await self._drive(run_id)
+
+    async def test_runs_the_body_once_per_item(self) -> None:
+        run = await self._loop([2, -1, 5])
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(
+            self._states(run),
+            {
+                'start': 'succeeded',
+                'each': 'succeeded',
+                'check.0': 'succeeded',
+                'tell.0': 'succeeded',
+                'other.0': 'skipped',
+                'check.1': 'succeeded',
+                'tell.1': 'skipped',
+                'other.1': 'succeeded',
+                'check.2': 'succeeded',
+                'tell.2': 'succeeded',
+                'other.2': 'skipped',
+                'after': 'succeeded',
+                'alert': 'skipped',
+            },
+        )
+        steps = run['steps']
+        self.assertEqual(steps['each']['port'], 1)
+        # {{ item }} keeps its type; {{ index }} is the item's position.
+        self.assertEqual(steps['check.1']['output']['conditions'][0]['a'], -1)
+        self.assertEqual(steps['other.1']['output']['conditions'][0]['a'], 1)
+        self.assertEqual(steps['tell.2']['input']['text'], '2: 5 ops True')
+        self.assertEqual(
+            (steps['tell.2']['node_key'], steps['tell.2']['title']),
+            ('tell.2', 'Tell [2]'),
+        )
+        # One Slack post per item, each under the item's own step and key.
+        self.assertEqual(
+            self.api.slacks,
+            [
+                f'/organizations/{self.org}/workflows/{self.slug}'
+                f'/runs/{run["id"]}/steps/tell.{i}/slack'
+                for i in (0, 2)
+            ],
+        )
+        self.assertEqual(
+            sorted(self.api.by_key),
+            [f'{run["id"]}:tell.0', f'{run["id"]}:tell.2'],
+        )
+        results = steps['each']['output']['results']
+        self.assertEqual(
+            [(r['index'], r['item'], r['status']) for r in results],
+            [(0, 2, 'succeeded'), (1, -1, 'succeeded'), (2, 5, 'succeeded')],
+        )
+        self.assertEqual(set(results[0]['outputs']), {'check', 'tell'})
+        self.assertEqual(set(results[1]['outputs']), {'check', 'other'})
+        self.assertTrue(steps['after']['output']['result'])
+        # One item at a time: each item starts after the last one ended.
+        self.assertLessEqual(
+            steps['tell.0']['finished_at'], steps['check.1']['started_at']
+        )
+        self.assertLessEqual(
+            steps['other.1']['finished_at'], steps['check.2']['started_at']
+        )
+
+    async def test_empty_list_takes_done(self) -> None:
+        run = await self._loop([])
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['each']['output'], {'results': []})
+        self.assertEqual(run['steps']['each']['port'], 1)
+        self.assertEqual(run['steps']['after']['status'], 'succeeded')
+        self.assertFalse(any('.' in n for n in run['steps']))
+
+    async def test_more_items_than_max_items_fails(self) -> None:
+        run = await self._loop([1, 2, 3], {'max_items': 2})
+        self.assertEqual(run['status'], 'succeeded', run)
+        each = run['steps']['each']
+        self.assertEqual(
+            (each['status'], each['error'], each['port']),
+            ('failed', 'too_many_items', 2),
+        )
+        self.assertEqual(run['steps']['alert']['status'], 'succeeded')
+        self.assertFalse(any('.' in n for n in run['steps']))
+        self.assertEqual(self.api.slacks, [])
+
+    async def test_items_that_are_not_a_list_fail_the_run(self) -> None:
+        run = await self._loop('a,b', failed_edge=False)
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['error'], 'items_not_list')
+
+    async def test_failed_item_does_not_stop_the_others(self) -> None:
+        run = await self._loop([1, 'x', 3])
+        self.assertEqual(run['status'], 'succeeded', run)
+        states = self._states(run)
+        self.assertEqual(
+            {k: v for k, v in states.items() if k.endswith('.1')},
+            {
+                'check.1': 'failed',
+                'tell.1': 'cancelled',
+                'other.1': 'cancelled',
+            },
+        )
+        self.assertEqual(run['steps']['check.1']['error'], 'not_a_number')
+        self.assertEqual(states['tell.2'], 'succeeded')
+        each = run['steps']['each']
+        self.assertEqual(
+            (each['status'], each['error'], each['port']),
+            ('failed', 'item_failed', 2),
+        )
+        self.assertEqual(
+            [r['status'] for r in each['output']['results']],
+            ['succeeded', 'failed', 'succeeded'],
+        )
+        self.assertEqual(
+            (states['after'], states['alert']), ('skipped', 'succeeded')
+        )
+
+    async def test_failed_item_without_failed_edge_fails_the_run(self) -> None:
+        run = await self._loop([1, 'x', 3], failed_edge=False)
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['error'], 'item_failed')
+        # The items after the failed one still ran.
+        self.assertEqual(run['steps']['tell.2']['status'], 'succeeded')
+        self.assertEqual(run['steps']['after']['status'], 'cancelled')
+
+    async def test_cancel_mid_loop(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('each', 'for_each', {'items': '{{ trigger.items }}'}),
+                _node('hold', 'wait', {'duration': '1h'}),
+                _node('after', 'wait', {'duration': '1s'}),
+            ],
+            [
+                _edge('start', 'each'),
+                _edge('each', 'hold', 0),
+                _edge('each', 'after', 1),
+            ],
+        )
+        run_id = await self._start(workflow_id, {'items': ['a', 'b']})
+        await self._drive(
+            run_id,
+            until=lambda r: bool(r['steps'].get('hold.0', {}).get('state')),
+        )
+        self.assertTrue(await self.runs.cancel(run_id))
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'cancelled')
+        self.assertEqual(
+            self._states(run),
+            {
+                'start': 'succeeded',
+                'each': 'cancelled',
+                'hold.0': 'cancelled',
+                'hold.1': 'cancelled',
+                'after': 'cancelled',
+            },
+        )
+
+    async def test_item_step_is_retried(self) -> None:
+        self.api.slack_ratelimited = 1
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            run = await self._loop([1, 2])
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['tell.0']['attempt'], 2)
+        self.assertEqual(run['steps']['tell.1']['attempt'], 1)
+        self.assertEqual(len(self.api.slacks), 3)
+
+    async def test_skipped_for_each_has_no_item_steps(self) -> None:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('gate', 'condition', self._positive('{{ trigger.n }}')),
+                _node('each', 'for_each', {'items': '{{ trigger.items }}'}),
+                _node('hold', 'wait', {'duration': '1s'}),
+            ],
+            [
+                _edge('start', 'gate'),
+                _edge('gate', 'each', 0),
+                _edge('each', 'hold', 0),
+            ],
+        )
+        run = await self._drive(
+            await self._start(workflow_id, {'n': 0, 'items': [1]})
+        )
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(
+            self._states(run),
+            {'start': 'succeeded', 'gate': 'succeeded', 'each': 'skipped'},
+        )
+
+
 class RetryTestCase(EngineTestCase):
     async def test_error_is_retried(self) -> None:
         workflow_id = await self._workflow(
@@ -4234,7 +4505,7 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     'skipped': '[{{ b.result.sender.email }}]',
                 },
                 steps,
-                {},
+                {'trigger': {}},
                 nodes,
             )
         self.assertEqual(
@@ -4277,7 +4548,7 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     'keys': '{% for k in trigger.tags %}{{ k }}{% endfor %}',
                 },
                 steps,
-                payload,
+                {'trigger': payload},
                 {},
             )
         self.assertEqual(
@@ -4319,7 +4590,7 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     'plain': 'no references',
                 },
                 steps,
-                {'count': 3},
+                {'trigger': {'count': 3}},
                 {},
             )
         self.assertEqual(

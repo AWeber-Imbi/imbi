@@ -388,6 +388,13 @@ A step that starts a workflow run, such as a manual start, a schedule, a webhook
 A step that gives an agent a ticket and waits for its outcome.
 _Avoid_: agent task
 
+**For-each Step**:
+A step that runs its body once for each item of a list, one item after another, inside the same workflow run.
+_Avoid_: loop
+
+**Body**:
+The steps after the Each port of a for-each step. They run once per item.
+
 **Workflow Version**:
 An immutable saved revision of a workflow. Only the active version runs.
 
