@@ -300,9 +300,12 @@ The GitHub App of a swarm agent must hold these permissions.
   the project run, not in the pod, so that a second attempt in a new
   pod can read it. When it makes the clone, it records the head of a
   branch only if no earlier attempt recorded a push or a delete for
-  that branch. Thus the last head that the runner pushed stays the
-  expected head across attempts, and a change that a person made
-  between attempts is a conflict. Before a push or a branch delete it compares the
+  that branch. Thus, after the runner records a push or a delete for a
+  branch, that head stays the expected head across attempts, and a
+  change that a person made between attempts is a conflict. If no
+  attempt recorded a push or a delete, the clone of the next attempt
+  sets the expected head, and a change that a person made before that
+  clone is not a conflict. Before a push or a branch delete it compares the
   remote head with the last head that it recorded for that branch. An
   earlier recorded head is not sufficient: a person can reset the
   branch to it. A branch delete is a git push of an empty ref, not an
