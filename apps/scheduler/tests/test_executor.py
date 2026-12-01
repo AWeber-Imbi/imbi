@@ -312,21 +312,16 @@ class ApiTargetTests(ExecutorTestCase):
         )
 
     async def test_sends_the_org_that_the_request_is_in(self) -> None:
-        """A stored target org is moved to the task, as in the path."""
-        stored = helpers.build_task(organization='acme').model_dump()
-        stored['target']['organization'] = 'other'
-        for task, org in (
-            (helpers.build_task(organization='acme'), 'acme'),
-            (models.Task.model_validate(stored), 'other'),
-        ):
-            route = self.mock.post(
-                f'{API_URL}/organizations/{org}/scoring/recompute-all'
-            ).mock(return_value=httpx.Response(202))
-            await self.executor.execute(task, FIRED_AT)
-            self.assertEqual(
-                org,
-                route.calls[-1].request.headers['x-imbi-scheduled-task-org'],
-            )
+        route = self.mock.post(
+            f'{API_URL}/organizations/acme/scoring/recompute-all'
+        ).mock(return_value=httpx.Response(202))
+        await self.executor.execute(
+            helpers.build_task(organization='acme'), FIRED_AT
+        )
+        self.assertEqual(
+            'acme',
+            route.calls[-1].request.headers['x-imbi-scheduled-task-org'],
+        )
 
     async def test_render_failure_makes_no_request(self) -> None:
         route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(

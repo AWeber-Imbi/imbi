@@ -329,30 +329,6 @@ class Task(pydantic.BaseModel):
     consecutive_skips: int = 0
     consecutive_no_effect: int = 0
 
-    @pydantic.model_validator(mode='before')
-    @classmethod
-    def _fold_target_organization(cls, data: typing.Any) -> typing.Any:
-        """Move a stored ``target.organization`` to the task.
-
-        Before 2.70.0 an api target could name its own organization, and
-        it came before the organization of the task. The
-        ``scheduler-org-backfill`` operation moves it in the database.
-        Until that runs, this keeps such a task in the same organization.
-        """
-        if not isinstance(data, dict):
-            return data
-        fields = typing.cast('dict[str, typing.Any]', data)
-        target = fields.get('target')
-        if not isinstance(target, dict) or 'organization' not in target:
-            return fields
-        target = dict(typing.cast('dict[str, typing.Any]', target))
-        organization = target.pop('organization')
-        return {
-            **fields,
-            'organization': organization or fields.get('organization'),
-            'target': target,
-        }
-
     @pydantic.field_validator('slug')
     @classmethod
     def _validate_slug(cls, value: str) -> str:

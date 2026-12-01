@@ -1109,6 +1109,24 @@ class OrganizationScopeTests(EndpointTestCase):
             [row['slug'] for row in response.json()],
         )
 
+    async def test_include_unscoped_adds_the_tasks_of_no_org(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        url = '/api/tasks?organization=acme&include_unscoped=true'
+        # A member does not see the tasks of no organization.
+        response = await self.client.get(url)
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+        self.in_scope({}, everything=True)
+        response = await self.client.get(url)
+        self.assertEqual(
+            ['global', 'mine'], [row['slug'] for row in response.json()]
+        )
+
     async def test_create_in_another_organization_is_refused(self) -> None:
         body = task_body(organization='elsewhere')
         response = await self.client.post('/api/tasks', json=body)

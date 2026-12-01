@@ -192,12 +192,24 @@ class Tasks:
         kind: str | None = None,
         enabled: bool | None = None,
         tag: str | None = None,
+        include_unscoped: bool = False,
     ) -> list[models.Task]:
-        """Return tasks matching every filter supplied."""
+        """Return tasks matching every filter supplied.
+
+        With `include_unscoped`, the `organization` filter also matches
+        the tasks of no organization. The scope still applies, so only a
+        caller that can see those tasks gets them.
+        """
         scope, params = self._scope()
         conditions: list[sql.Composable] = [scope]
+        if organization is not None:
+            conditions.append(
+                sql.SQL('(organization = %s OR organization IS NULL)')
+                if include_unscoped
+                else sql.SQL('organization = %s')
+            )
+            params.append(organization)
         for column, value in (
-            ('organization', organization),
             ('kind', kind),
             ('enabled', enabled),
         ):

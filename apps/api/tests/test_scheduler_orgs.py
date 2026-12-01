@@ -3,7 +3,6 @@ ClickHouse."""
 
 import json
 import os
-import typing
 import unittest
 import uuid
 from unittest import mock
@@ -64,16 +63,7 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self._drop_schema)
         self.ids = {
             name: uuid.uuid4()
-            for name in (
-                'by-task',
-                'by-target',
-                'none',
-                'gone',
-                'done',
-                'prefixed',
-                'global',
-                'system',
-            )
+            for name in ('by-task', 'none', 'gone', 'done', 'global', 'system')
         }
 
     async def _drop_schema(self) -> None:
@@ -92,45 +82,22 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         self,
         slug: str,
         organization: str | None,
-        target_org: str | None,
         organization_id: str | None = None,
+        target: dict[str, str] | None = None,
     ) -> None:
         async with self.db.pool.connection() as conn:
             await conn.execute(
                 sql.SQL(
-                    'INSERT INTO {tasks} VALUES (%s, %s, %s, %s,'
-                    " jsonb_build_object('organization', %s::text))"
+                    'INSERT INTO {tasks} VALUES (%s, %s, %s, %s, %s)'
                 ).format(tasks=sql.Identifier(self.schema, 'tasks')),
                 (
                     self.ids[slug],
                     slug,
                     organization,
                     organization_id,
-                    target_org,
+                    json.dumps(target or {}),
                 ),
             )
-
-    async def _insert_target(
-        self, slug: str, organization: str | None, target: dict[str, str]
-    ) -> None:
-        async with self.db.pool.connection() as conn:
-            await conn.execute(
-                sql.SQL(
-                    'INSERT INTO {tasks} VALUES (%s, %s, %s, NULL, %s)'
-                ).format(tasks=sql.Identifier(self.schema, 'tasks')),
-                (self.ids[slug], slug, organization, json.dumps(target)),
-            )
-
-    async def _targets(self) -> dict[str, tuple[str | None, typing.Any]]:
-        async with self.db.pool.connection() as conn:
-            cursor = await conn.execute(
-                sql.SQL('SELECT slug, organization, target FROM {}').format(
-                    sql.Identifier(self.schema, 'tasks')
-                )
-            )
-            return {
-                row[0]: (row[1], row[2]) for row in await cursor.fetchall()
-            }
 
     async def _stored(self) -> dict[str, str | None]:
         async with self.db.pool.connection() as conn:
@@ -142,11 +109,10 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
             return {row[0]: row[1] for row in await cursor.fetchall()}
 
     async def test_fills_tasks_and_their_runs(self) -> None:
-        await self._insert('by-task', self.org, None)
-        await self._insert('by-target', 'other-slug', self.org)
-        await self._insert('none', None, None)
-        await self._insert('gone', 'no-such-org', None)
-        await self._insert('done', None, None, organization_id='kept')
+        await self._insert('by-task', self.org)
+        await self._insert('none', None)
+        await self._insert('gone', 'no-such-org')
+        await self._insert('done', None, organization_id='kept')
         await clickhouse.command(
             'INSERT INTO imbi.scheduler_runs (run_id, task_id, task_slug,'
             ' fired_at, state, target_kind, target_summary)'
@@ -160,7 +126,6 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {
                 'by-task': self.org,
-                'by-target': self.org,
                 'none': None,
                 'gone': None,
                 'done': 'kept',
@@ -173,59 +138,33 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
             {'a': str(self.ids['by-task'])},
         )
         self.assertEqual([self.org], [r['organization_id'] for r in rows])
-        self.assertEqual(3, changed)
+        self.assertEqual(2, changed)
         self.assertEqual(0, await scheduler_orgs.backfill(self.db))
 
-    async def test_moves_the_target_organization_and_strips_the_prefix(
-        self,
-    ) -> None:
-        api = {'kind': 'api', 'method': 'GET'}
-        await self._insert_target(
-            'prefixed',
-            'other-slug',
-            {
-                **api,
-                'organization': self.org,
-                'path': f'/organizations/{self.org}/projects/',
-            },
-        )
-        await self._insert_target(
+    async def test_logs_a_task_that_cannot_run_under_its_org(self) -> None:
+        await self._insert(
             'global',
             self.org,
-            {
+            target={
                 'kind': 'api',
                 'method': 'POST',
                 'path': '/maintenance/operations/cve-sync/run',
             },
         )
-        # A system task has no organization: its path stays as it is.
-        await self._insert_target(
+        # A system task has no organization: its root path is not checked.
+        await self._insert(
             'system',
             None,
-            {**api, 'path': f'/organizations/{self.org}/projects/'},
+            target={
+                'kind': 'api',
+                'method': 'POST',
+                'path': '/maintenance/operations/cve-sync/run',
+            },
         )
 
         with self.assertLogs('imbi.api.scheduler_orgs', 'WARNING') as logs:
             await scheduler_orgs.backfill(self.db)
 
-        self.assertEqual(
-            {
-                'prefixed': (self.org, {**api, 'path': '/projects/'}),
-                'global': (
-                    self.org,
-                    {
-                        'kind': 'api',
-                        'method': 'POST',
-                        'path': '/maintenance/operations/cve-sync/run',
-                    },
-                ),
-                'system': (
-                    None,
-                    {**api, 'path': f'/organizations/{self.org}/projects/'},
-                ),
-            },
-            await self._targets(),
-        )
         unrunnable = [m for m in logs.output if 'no imbi-api route' in m]
         self.assertEqual(1, len(unrunnable))
         self.assertIn("'global'", unrunnable[0])

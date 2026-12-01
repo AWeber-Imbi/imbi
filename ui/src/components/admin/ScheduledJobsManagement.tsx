@@ -71,22 +71,16 @@ function ScheduledJobsList() {
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
 
+  // A platform admin also sees the system jobs, which have no organization.
+  const listFilter = user?.is_admin
+    ? { include_unscoped: true, organization: orgSlug }
+    : { organization: orgSlug }
   const tasksQuery = useQuery({
     enabled: !!orgSlug,
-    queryFn: ({ signal }) =>
-      listScheduledTasks({ organization: orgSlug }, signal),
-    queryKey: ['scheduler', 'tasks', orgSlug],
+    queryFn: ({ signal }) => listScheduledTasks(listFilter, signal),
+    queryKey: ['scheduler', 'tasks', listFilter],
   })
-  // A platform admin also sees the system jobs, which have no organization.
-  const systemQuery = useQuery({
-    enabled: !!user?.is_admin,
-    queryFn: ({ signal }) => listScheduledTasks({ kind: 'system' }, signal),
-    queryKey: ['scheduler', 'tasks', 'system'],
-  })
-  const tasks = [
-    ...(systemQuery.data ?? []).filter((t) => !t.organization),
-    ...(tasksQuery.data ?? []),
-  ]
+  const tasks = tasksQuery.data ?? []
 
   // Run history needs ownership (or scheduled_task:admin), so only the jobs
   // the caller may read are asked for. The others show no last state.
@@ -133,7 +127,7 @@ function ScheduledJobsList() {
   return (
     <AdminSection
       createLabel="New job"
-      error={tasksQuery.error ?? systemQuery.error}
+      error={tasksQuery.error}
       errorTitle="Failed to load scheduled jobs"
       headerExtras={
         <SegmentedControl
@@ -231,7 +225,7 @@ function ScheduledJobsList() {
         getRowHref={(t) => detailPath(t.slug)}
         getRowKey={(t) => t.slug}
         getRowLabel={(t) => t.name}
-        loading={tasksQuery.isLoading || systemQuery.isLoading}
+        loading={tasksQuery.isLoading}
         rows={rows}
       />
     </AdminSection>

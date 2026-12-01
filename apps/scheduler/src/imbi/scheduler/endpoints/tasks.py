@@ -101,22 +101,30 @@ def _scheduled(task: models.Task) -> models.Task:
     operation_id='listTasks',
     dependencies=[dependencies.requires(dependencies.READ)],
 )
-async def list_tasks(
+async def list_tasks(  # noqa: PLR0913 -- one per query filter
     *,
     tasks: dependencies.ReadableTasks,
     organization: str | None = None,
     kind: typing.Literal['system', 'user'] | None = None,
     enabled: bool | None = None,
     tag: str | None = None,
+    include_unscoped: bool = False,
 ) -> list[models.Task]:
     """Return every task matching the filters supplied.
 
     Only the tasks of the organizations of the caller. Unfiltered by
     ownership: reading the schedule is not managing it, and an
     operator debugging why something fired needs to see the task that did it.
+    With `include_unscoped`, `organization` also matches the tasks of no
+    organization (the system tasks). Only a caller that sees everything
+    (a platform admin) gets them: for others the flag changes nothing.
     """
     return await tasks.search(
-        organization=organization, kind=kind, enabled=enabled, tag=tag
+        organization=organization,
+        kind=kind,
+        enabled=enabled,
+        tag=tag,
+        include_unscoped=include_unscoped,
     )
 
 

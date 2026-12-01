@@ -84,13 +84,13 @@ const busyRun: ScheduledRun = {
   task_slug: 'marketplace-sync',
 }
 
-// The system job comes only from the kind=system query, the user job only
-// from the query of the selected organization.
+// The scheduler returns the system job (no organization) only when the
+// list asks for the tasks of no organization too.
 async function mockLists() {
   const api = await import('@/api/scheduler')
   vi.mocked(api.listScheduledTasks).mockReset()
   vi.mocked(api.listScheduledTasks).mockImplementation(async (filter) =>
-    filter.kind === 'system' ? [tasks[0]] : [tasks[1]],
+    filter.include_unscoped ? tasks : [tasks[1]],
   )
   return api
 }
@@ -133,13 +133,10 @@ describe('ScheduledJobsManagement list', () => {
     await waitFor(() =>
       expect(screen.getByText('Sync agent marketplaces')).toBeInTheDocument(),
     )
-    expect(api.listScheduledTasks).toHaveBeenCalledWith(
-      { organization: 'acme' },
-      expect.anything(),
-    )
     // A platform admin also gets the system jobs, which have no org.
+    expect(api.listScheduledTasks).toHaveBeenCalledTimes(1)
     expect(api.listScheduledTasks).toHaveBeenCalledWith(
-      { kind: 'system' },
+      { include_unscoped: true, organization: 'acme' },
       expect.anything(),
     )
     expect(screen.getByText('system')).toBeInTheDocument()

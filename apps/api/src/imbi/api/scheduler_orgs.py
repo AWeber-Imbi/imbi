@@ -3,17 +3,14 @@ they had it.
 
 The ``scheduler-org-backfill`` maintenance operation runs :func:`backfill`
 after the upgrade, when imbi-scheduler has added the ``organization_id``
-column. First it moves the organization of an ``api`` target to the
-task, because from 2.70.0 only the task has one. The organization of the
-target comes first, as imbi-scheduler used it before. Then it removes
-``/organizations/<slug>`` of the task from the front of the path, because
-imbi-scheduler now always adds it. It logs each task of an organization
-whose path does not match an imbi-api route under the organization, and
-does not change it. A task gets the ID of the organization that its slug
-names now. A task with no organization, or
-with the slug of a deleted organization, keeps none and is logged: only
-a platform admin sees it. Then each ``scheduler_runs`` row gets the
-organization ID of its task. A row of a deleted task is not changed.
+column and moved the organization of each ``api`` target to its task.
+It logs each task of an organization whose path does not match an
+imbi-api route under ``/organizations/<slug>``, and does not change it.
+A task gets the ID of the organization that its slug names now. A task
+with no organization, or with the slug of a deleted organization, keeps
+none and is logged: only a platform admin sees it. Then each
+``scheduler_runs`` row gets the organization ID of its task. A row of a
+deleted task is not changed.
 
 The tasks are in the schema that ``IMBI_SCHEDULER_SCHEMA`` names, as in
 imbi-scheduler.
@@ -23,8 +20,8 @@ import logging
 import os
 import typing
 
-import fastapi.routing
 from psycopg import sql
+from starlette import routing
 
 from imbi.api import clickhouse_orgs
 from imbi.api.endpoints import organizations
@@ -32,20 +29,6 @@ from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
 
-_FOLD: typing.LiteralString = (
-    "UPDATE {tasks} SET organization = COALESCE(target->>'organization',"
-    " organization), target = target - 'organization'"
-    " WHERE target ? 'organization'"
-)
-_STRIP: typing.LiteralString = (
-    "UPDATE {tasks} SET target = jsonb_set(target, ARRAY['path'],"
-    " to_jsonb(COALESCE(NULLIF(substr(target->>'path',"
-    " length('/organizations/' || organization) + 1), ''), '/')))"
-    " WHERE organization IS NOT NULL AND target->>'kind' = 'api'"
-    " AND (target->>'path' = '/organizations/' || organization"
-    " OR starts_with(target->>'path', '/organizations/' || organization"
-    " || '/'))"
-)
 _ORG_TARGETS: typing.LiteralString = (
     "SELECT slug, target->>'method', target->>'path' FROM {tasks}"
     " WHERE organization IS NOT NULL AND target->>'kind' = 'api'"
@@ -73,8 +56,6 @@ async def backfill(db: graph.Graph) -> int:
         os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler'), 'tasks'
     )
     async with db.pool.connection() as conn:
-        for statement in (_FOLD, _STRIP):
-            await conn.execute(sql.SQL(statement).format(tasks=tasks))
         cursor = await conn.execute(sql.SQL(_ORG_TARGETS).format(tasks=tasks))
         for slug, method, path in await cursor.fetchall():
             if not runs_under_organization(method, path):
@@ -114,10 +95,9 @@ def runs_under_organization(method: str, path: str) -> bool:
     if '{{' in path or '{%' in path:
         return True
     route_path = '/org' + path.split('?', 1)[0].rstrip('/')
-    candidates = {route_path, route_path + '/'}
     return any(
-        isinstance(route, fastapi.routing.APIRoute)
-        and method in route.methods
-        and any(route.path_regex.match(c) for c in candidates)
+        route.matches({'type': 'http', 'path': p, 'method': method})[0]
+        == routing.Match.FULL
         for route in organizations.org_router.routes
+        for p in (route_path, route_path + '/')
     )

@@ -189,7 +189,11 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
   const isSystem = task?.kind === 'system'
   // On edit the draft carries the server-owned fields too; buildTaskPatch
   // sends only the editable ones.
-  const [draft, setDraft] = useState<ScheduledTaskCreate>(task ?? NEW_JOB)
+  // A new job belongs to the selected organization. An edit keeps the
+  // organization of the job: buildTaskPatch does not send it.
+  const [draft, setDraft] = useState<ScheduledTaskCreate>(
+    task ?? { ...NEW_JOB, organization: selectedOrganization?.slug ?? null },
+  )
   const [bodyText, setBodyText] = useState(() =>
     json(
       draft.target.kind === 'api' ? draft.target.body : draft.target.payload,
@@ -237,9 +241,6 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
     setFormError('')
     save.mutate({
       ...draft,
-      // A new job belongs to the selected organization. An edit keeps the
-      // organization of the job: buildTaskPatch does not send it.
-      ...(task ? {} : { organization: selectedOrganization?.slug ?? null }),
       description: draft.description?.trim() || null,
       name: draft.name.trim(),
       // An unedited target goes back as it came, so it is not patched.
@@ -252,7 +253,7 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
   const exec = draft.execution
   // The scheduler puts /organizations/<org of the job> in front of an api
   // path. A system job has no organization and calls the root path.
-  const pathOrg = task ? task.organization : selectedOrganization?.slug
+  const pathOrg = draft.organization
 
   return (
     <div className="max-w-3xl space-y-6">

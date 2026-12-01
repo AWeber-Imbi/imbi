@@ -17,7 +17,7 @@ const client = new ApiClient('/scheduler/api')
 const task = (slug: string) => `/tasks/${encodeURIComponent(slug)}`
 
 export const listScheduledTasks = (
-  filter: { kind?: 'system'; organization?: string },
+  filter: { include_unscoped?: boolean; organization: string },
   signal?: AbortSignal,
 ) => client.get<ScheduledTask[]>('/tasks', filter, signal)
 

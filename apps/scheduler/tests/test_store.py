@@ -138,6 +138,61 @@ class InitializerTests(StoreTestCase):
         assert row is not None
         self.assertEqual(1, row[0])
 
+    async def test_makes_api_paths_relative_to_the_task_org(self) -> None:
+        # (organization, target organization, path) as stored before
+        # 2.70.0, and the organization and path after the start.
+        cases = {
+            'moved': (
+                'other',
+                'acme',
+                '/organizations/acme/projects',
+                'acme',
+                '/projects',
+            ),
+            'bare': ('acme', None, '/organizations/acme', 'acme', '/'),
+            'kept': ('acme', None, '/tickets/', 'acme', '/tickets/'),
+            'similar': (
+                'acme',
+                None,
+                '/organizations/acme-corp/x',
+                'acme',
+                '/organizations/acme-corp/x',
+            ),
+            'system': (
+                None,
+                None,
+                '/organizations/acme/projects',
+                None,
+                '/organizations/acme/projects',
+            ),
+        }
+        async with self.pool.connection() as conn:
+            for slug, (org, target_org, path, _, _) in cases.items():
+                await self.tasks.create(
+                    helpers.build_task(slug=slug, organization=org)
+                )
+                await conn.execute(
+                    sql.SQL(
+                        'UPDATE {table} SET target = target'
+                        " || jsonb_build_object('path', %s::text)"
+                        " || CASE WHEN %s::text IS NULL THEN '{{}}'::jsonb"
+                        " ELSE jsonb_build_object('organization', %s::text)"
+                        ' END WHERE slug = %s'
+                    ).format(table=sql.Identifier(TEST_SCHEMA, 'tasks')),
+                    (path, target_org, target_org, slug),
+                )
+
+        await initializer.initialize()
+
+        for slug, (_, _, _, org, path) in cases.items():
+            with self.subTest(slug=slug):
+                task = await self.tasks.get(slug)
+                assert task is not None
+                assert isinstance(task.target, models.ApiTarget)
+                self.assertEqual(
+                    (org, path), (task.organization, task.target.path)
+                )
+
     async def test_declared_columns_match_the_model(self) -> None:
         tables = {
             table['name']: table

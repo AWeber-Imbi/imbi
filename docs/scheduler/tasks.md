@@ -137,7 +137,10 @@ organizations where their role has `scheduled_task:read`. To change,
 run, or delete a task, the role of the caller in the organization of the
 task must have the permission: a role in a different organization does
 not count. Only a platform admin can make a task with no organization,
-and only a platform admin sees one. A token that is bound to one
+and only a platform admin sees one. `GET
+/tasks?organization=<slug>&include_unscoped=true` returns the tasks of
+that organization and, for a platform admin, also the tasks with no
+organization. For other callers the flag changes nothing. A token that is bound to one
 organization works only in it, also for a platform admin.
 
 Every request has headers that the task cannot change:
