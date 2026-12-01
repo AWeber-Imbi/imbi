@@ -9,6 +9,7 @@ A caller sees only the tasks of the organizations that they are a member
 of (:class:`Scope`).
 """
 
+import dataclasses
 import typing
 
 import fastapi
@@ -29,7 +30,7 @@ ADMIN = 'scheduled_task:admin'
 # Each injected resource is declared beside the lifespan hook that opens it,
 # so there is one dependency identity per resource. A second alias here would
 # mean a test overriding one of them silently misses routes wired to the other.
-Tasks = store.TaskStore
+# `Tasks` (below) is `store.TaskStore` limited to the caller's organizations.
 Engine = lifespans.EngineDependency
 
 AuthContext = permissions.AuthContext
@@ -109,14 +110,18 @@ def authorize(auth: AuthContext, task: models.Task) -> None:
         )
 
 
-class Scope(typing.NamedTuple):
+@dataclasses.dataclass(frozen=True)
+class Scope:
     """The organizations whose tasks a caller can see and make."""
 
-    #: Slug to ID of each organization that the caller can use.
+    #: Slug to ID of each organization of the caller. Empty when
+    #: :attr:`everything` is set.
     organizations: dict[str, str]
     #: A platform admin or one of Imbi's own services: the caller sees
     #: all tasks, also the tasks with no organization.
-    everything: bool
+    everything: bool = False
+    #: Finds an organization by its slug when :attr:`everything` is set.
+    db: graph.Graph | None = None
 
     def allows(self, organization_id: str | None) -> bool:
         """Return whether the caller can see a task or run of
@@ -125,12 +130,14 @@ class Scope(typing.NamedTuple):
             organization_id in self.organizations.values()
         )
 
-    def resolve(self, slug: str | None) -> str | None:
-        """Return the ID of the organization `slug` for a new task.
+    async def resolve(self, slug: str | None) -> str | None:
+        """Return the ID of the organization `slug` for a new or moved
+        task.
 
         Raises:
             403: The caller is not a member of the organization.
-            422: No organization, and the caller must give one.
+            422: No organization, and the caller must give one; or no
+                organization has the slug.
 
         """
         if slug is None:
@@ -139,24 +146,25 @@ class Scope(typing.NamedTuple):
             raise fastapi.HTTPException(
                 status_code=422, detail='organization is required'
             )
-        if slug not in self.organizations:
+        if not self.everything:
+            if slug not in self.organizations:
+                raise fastapi.HTTPException(
+                    status_code=403,
+                    detail=f'Not a member of organization {slug!r}',
+                )
+            return self.organizations[slug]
+        assert self.db is not None  # noqa: S101 -- `scope` sets it
+        records = await self.db.execute(_ORG_ID, {'slug': slug}, ['id'])
+        if not records:
             raise fastapi.HTTPException(
-                status_code=403,
-                detail=f'Not a member of organization {slug!r}',
+                status_code=422, detail=f'No organization {slug!r}'
             )
-        return self.organizations[slug]
+        return str(graph.parse_agtype(records[0]['id']))
 
 
-_ALL_ORGS: typing.LiteralString = (
-    'MATCH (o:Organization) RETURN o.slug AS slug, o.id AS id'
-)
-_USER_ORGS: typing.LiteralString = (
-    'MATCH (:User {{email: {who}}})-[:MEMBER_OF]->(o:Organization)'
-    ' RETURN DISTINCT o.slug AS slug, o.id AS id'
-)
-_ACCOUNT_ORGS: typing.LiteralString = (
-    'MATCH (:ServiceAccount {{slug: {who}}})-[:MEMBER_OF]->(o:Organization)'
-    ' RETURN DISTINCT o.slug AS slug, o.id AS id'
+_ORG_ID: typing.LiteralString = (
+    'MATCH (o:Organization {{slug: {slug}}}) WHERE o.id IS NOT NULL'
+    ' RETURN o.id AS id'
 )
 
 
@@ -170,44 +178,37 @@ async def scope(
 
     A platform admin, and the service accounts of imbi-scheduler and
     imbi-workflows, see all tasks. imbi-workflows keeps the tasks of the
-    schedule triggers of all organizations.
+    schedule triggers of all organizations. A token bound to one
+    organization works only in it.
     """
     account = auth.service_account.slug if auth.service_account else None
-    everything = auth.is_admin or account in permissions.INTERNAL_ACCOUNTABLE
-    if everything:
-        query, who = _ALL_ORGS, None
-    elif auth.user is not None:
-        query, who = _USER_ORGS, auth.user.email
-    elif account is not None:
-        query, who = _ACCOUNT_ORGS, account
-    else:
-        return Scope({}, everything=False)
-    records = await db.execute(query, {'who': who}, ['slug', 'id'])
-    organizations = {
-        str(graph.parse_agtype(r['slug'])): str(graph.parse_agtype(r['id']))
-        for r in records
-    }
-    if auth.organization_slug is not None and not everything:
-        # A token bound to one organization works only in it.
-        organizations = {
-            slug: org_id
-            for slug, org_id in organizations.items()
-            if slug == auth.organization_slug
-        }
-    return Scope(organizations, everything=everything)
+    if auth.is_admin or account in permissions.INTERNAL_ACCOUNTABLE:
+        return Scope({}, everything=True, db=db)
+    return Scope(
+        await permissions.member_organizations(
+            db, auth, org_slug=auth.organization_slug
+        )
+    )
 
 
 Scoped = typing.Annotated[Scope, fastapi.Depends(scope)]
 
 
-async def load(tasks: store.Tasks, slug: str, scope: Scope) -> models.Task:
-    """Return the task with `slug`, or raise 404.
+async def _scoped_tasks(tasks: store.TaskStore, scope: Scoped) -> store.Tasks:
+    """Return the task store, limited to the organizations of the
+    caller. A route cannot read a task of another organization."""
+    if scope.everything:
+        return tasks
+    return tasks.scoped(scope.organizations.values())
 
-    A task of an organization that the caller is not a member of is 404
-    too, so that the caller does not learn that it exists.
-    """
+
+Tasks = typing.Annotated[store.Tasks, fastapi.Depends(_scoped_tasks)]
+
+
+async def load(tasks: store.Tasks, slug: str) -> models.Task:
+    """Return the task with `slug`, or raise 404."""
     task = await tasks.get(slug)
-    if task is None or not scope.allows(task.organization_id):
+    if task is None:
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such scheduled task: {slug}'
         )
@@ -215,7 +216,7 @@ async def load(tasks: store.Tasks, slug: str, scope: Scope) -> models.Task:
 
 
 async def load_for_management(
-    tasks: store.Tasks, slug: str, auth: AuthContext, scope: Scope
+    tasks: store.Tasks, slug: str, auth: AuthContext
 ) -> models.Task:
     """Return the task with `slug`, enforcing the ownership rule.
 
@@ -225,6 +226,6 @@ async def load_for_management(
     -- which the ownership rule does not restrict, since reading the
     schedule is not managing it.
     """
-    task = await load(tasks, slug, scope)
+    task = await load(tasks, slug)
     authorize(auth, task)
     return task

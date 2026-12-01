@@ -13,7 +13,7 @@ straight -- a caller can therefore read a task it cannot get the runs of, and
 tightening this side did not tighten that one.
 
 Both sides show only the tasks and runs of the organizations of the caller
-(`dependencies.Scope`).
+(`dependencies.Tasks` is limited to them).
 """
 
 import typing
@@ -22,7 +22,6 @@ import uuid
 import fastapi
 import pydantic
 
-from imbi.scheduler import models
 from imbi.scheduler import runs as runs_module
 from imbi.scheduler.endpoints import dependencies
 
@@ -56,29 +55,16 @@ async def _load(run_id: str) -> runs_module.Run:
     return run
 
 
-def _visible(
-    run: runs_module.Run,
-    task: models.Task | None,
-    scope: dependencies.Scope,
-) -> bool:
-    """Return whether the caller can see the organization of `run`: of
-    its task, or of the run when the task is deleted."""
-    if task is not None:
-        return scope.allows(task.organization_id)
-    return scope.allows(run.organization_id or None)
-
-
 @router.get(
     '/tasks/{slug}/runs',
     summary='List a task run history',
     operation_id='listTaskRuns',
 )
-async def list_task_runs(  # noqa: PLR0913 -- paging and resources
+async def list_task_runs(
     *,
     tasks: dependencies.Tasks,
     slug: str,
     auth: dependencies.RequiresRead,
-    scope: dependencies.Scoped,
     limit: typing.Annotated[
         int, fastapi.Query(ge=1, le=MAX_HISTORY_LIMIT)
     ] = DEFAULT_HISTORY_LIMIT,
@@ -91,7 +77,7 @@ async def list_task_runs(  # noqa: PLR0913 -- paging and resources
     part of the target's reply -- so ownership is enforced here even though
     ``GET /tasks/{slug}`` deliberately does not enforce it.
     """
-    task = await dependencies.load(tasks, slug, scope)
+    task = await dependencies.load(tasks, slug)
     dependencies.authorize(auth, task)
     return await runs_module.for_task(task.id, limit=limit, offset=offset)
 
@@ -122,13 +108,14 @@ async def get_run(
     """
     run = await _load(run_id)
     task = await tasks.get_by_id(uuid.UUID(run.task_id))
-    if not _visible(run, task, scope) or (
-        task is None and not dependencies.is_admin(auth)
-    ):
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'No such run: {run_id}'
-        )
-    if task is not None:
+    if task is None:
+        if not (
+            dependencies.is_admin(auth) and scope.allows(run.organization_id)
+        ):
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'No such run: {run_id}'
+            )
+    else:
         dependencies.authorize(auth, task)
     return run
 
@@ -157,12 +144,12 @@ async def cancel_run(
     """
     run = await _load(run_id)
     task = await tasks.get_by_id(uuid.UUID(run.task_id))
-    if not _visible(run, task, scope):
+    if task is not None:
+        dependencies.authorize(auth, task)
+    elif not scope.allows(run.organization_id):
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such run: {run_id}'
         )
-    if task is not None:
-        dependencies.authorize(auth, task)
     if run.is_terminal:
         raise fastapi.HTTPException(
             status_code=409,

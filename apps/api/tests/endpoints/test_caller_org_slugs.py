@@ -13,8 +13,12 @@ class CallerOrgSlugsTestCase(unittest.IsolatedAsyncioTestCase):
         # The scheduler is in a, b, and c; the accountable user in a only.
         db = mock.AsyncMock()
         db.execute.side_effect = [
-            [{'slug': '"a"'}, {'slug': '"b"'}, {'slug': '"c"'}],
-            [{'slug': '"a"'}],
+            [
+                {'slug': '"a"', 'id': '"ia"'},
+                {'slug': '"b"', 'id': '"ib"'},
+                {'slug': '"c"', 'id': '"ic"'},
+            ],
+            [{'slug': '"a"', 'id': '"ia"'}],
         ]
         auth = permissions.AuthContext(
             service_account=models.ServiceAccount(
@@ -25,5 +29,6 @@ class CallerOrgSlugsTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual({'a'}, await _helpers.caller_org_slugs(db, auth))
         self.assertEqual(
-            {'who': 'dev@example.com'}, db.execute.await_args_list[1].args[1]
+            {'value': 'dev@example.com'},
+            db.execute.await_args_list[1].args[1],
         )

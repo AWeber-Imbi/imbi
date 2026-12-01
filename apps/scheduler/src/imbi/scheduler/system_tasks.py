@@ -13,7 +13,6 @@ import logging
 import typing
 
 from imbi.scheduler import models, settings, store
-from imbi.scheduler.endpoints import dependencies
 from imbi.scheduler.endpoints import tasks as tasks_endpoint
 
 if typing.TYPE_CHECKING:
@@ -160,8 +159,6 @@ async def seed(
                 **definition,
             ),
             account,
-            # A system task has no organization.
-            dependencies.Scope({}, everything=True),
         )
         try:
             await tasks.create(task)

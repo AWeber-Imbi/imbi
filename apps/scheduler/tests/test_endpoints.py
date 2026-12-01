@@ -16,6 +16,7 @@ import typing
 import uuid
 from unittest import mock
 
+import fastapi
 import httpx
 
 import imbi.scheduler.app
@@ -1181,20 +1182,40 @@ class ScopeTests(helpers.TestCase):
         suffix = uuid.uuid4().hex[:10]
         self.a, self.b = f'sa-{suffix}', f'sb-{suffix}'
         self.email = f'scope-{suffix}@example.com'
+        self.account = f'scope-sa-{suffix}'
+        params = {
+            'a': self.a,
+            'b': self.b,
+            'email': self.email,
+            'account': self.account,
+        }
+        # The user is in a only; the service account in a and b.
         await self.db.execute(
             'CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})'
-            ' CREATE (:Organization {{id: {b}, slug: {b}, name: {b}}})'
+            ' CREATE (b:Organization {{id: {b}, slug: {b}, name: {b}}})'
             ' CREATE (:User {{email: {email}}})-[:MEMBER_OF]->(a)'
+            ' CREATE (s:ServiceAccount {{slug: {account}}})'
+            ' CREATE (s)-[:MEMBER_OF]->(a)'
+            ' CREATE (s)-[:MEMBER_OF]->(b)'
             ' RETURN 1 AS ok',
-            {'a': self.a, 'b': self.b, 'email': self.email},
+            params,
             ['ok'],
         )
         self.addAsyncCleanup(
             self.db.execute,
             'MATCH (n) WHERE n.id IN [{a}, {b}] OR n.email = {email}'
-            ' DETACH DELETE n RETURN 1 AS ok',
-            {'a': self.a, 'b': self.b, 'email': self.email},
+            ' OR n.slug = {account} DETACH DELETE n RETURN 1 AS ok',
+            params,
             ['ok'],
+        )
+
+    def _account(self, **kwargs: typing.Any) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=self.account, display_name=self.account
+            ),
+            auth_method='client_credentials',
+            **kwargs,
         )
 
     def _auth(self, *, admin: bool = False) -> permissions.AuthContext:
@@ -1213,7 +1234,32 @@ class ScopeTests(helpers.TestCase):
     async def test_a_platform_admin_gets_every_organization(self) -> None:
         scope = await dependencies.scope(self.db, self._auth(admin=True))
         self.assertTrue(scope.everything)
-        self.assertEqual(self.b, scope.organizations[self.b])
+        self.assertEqual(self.b, await scope.resolve(self.b))
+        with self.assertRaises(fastapi.HTTPException) as caught:
+            await scope.resolve('no-such-org')
+        self.assertEqual(422, caught.exception.status_code)
+
+    async def test_a_scheduler_request_gets_only_shared_organizations(
+        self,
+    ) -> None:
+        # The service account is in a and b; the accountable user in a.
+        scope = await dependencies.scope(
+            self.db,
+            self._account(on_behalf_of=('User', 'email', self.email)),
+        )
+        self.assertEqual({self.a: self.a}, scope.organizations)
+
+    async def test_an_org_bound_token_gets_only_its_organization(
+        self,
+    ) -> None:
+        scope = await dependencies.scope(
+            self.db, self._account(organization_slug=self.b)
+        )
+        self.assertEqual({self.b: self.b}, scope.organizations)
+        unbound = await dependencies.scope(self.db, self._account())
+        self.assertEqual(
+            {self.a: self.a, self.b: self.b}, unbound.organizations
+        )
 
     async def test_imbi_workflows_gets_every_organization(self) -> None:
         auth = permissions.AuthContext(

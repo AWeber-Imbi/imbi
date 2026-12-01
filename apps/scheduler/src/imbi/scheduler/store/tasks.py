@@ -7,6 +7,7 @@ disjoint task sets, and the claiming transaction advances ``next_run_at``
 before committing, so a firing is consumed exactly once. See ADR 0001.
 """
 
+import copy
 import datetime
 import logging
 import typing
@@ -98,6 +99,21 @@ class Tasks:
         # once per repository, so the parse costs nothing per request.
         self._settings = settings.Scheduler()
         self._schema = schema or self._settings.schema_name
+        #: When set, the reads see only the tasks of these organizations.
+        self.organization_ids: list[str] | None = None
+
+    def scoped(self, organization_ids: abc.Iterable[str]) -> typing.Self:
+        """Return a copy whose reads see only the tasks of
+        `organization_ids`. A task with no organization is not seen."""
+        scoped = copy.copy(self)
+        scoped.organization_ids = list(organization_ids)
+        return scoped
+
+    def _scope(self) -> tuple[sql.Composable, list[typing.Any]]:
+        """Return the condition of :meth:`scoped`, and its parameter."""
+        if self.organization_ids is None:
+            return sql.SQL('TRUE'), []
+        return sql.SQL('organization_id = ANY(%s)'), [self.organization_ids]
 
     @property
     def _table(self) -> sql.Identifier:
@@ -157,15 +173,17 @@ class Tasks:
         self, column: str, value: typing.Any
     ) -> models.Task | None:
         """Return the single task whose `column` equals `value`."""
+        scope, params = self._scope()
         statement = sql.SQL(
-            'SELECT {columns} FROM {table} WHERE {column} = %s'
+            'SELECT {columns} FROM {table} WHERE {column} = %s AND {scope}'
         ).format(
             columns=self._columns(),
             table=self._table,
             column=sql.Identifier(column),
+            scope=scope,
         )
         async with self._pool.connection() as conn:
-            return await self._fetch_one(conn, statement, (value,))
+            return await self._fetch_one(conn, statement, (value, *params))
 
     async def search(
         self,
@@ -174,18 +192,10 @@ class Tasks:
         kind: str | None = None,
         enabled: bool | None = None,
         tag: str | None = None,
-        organization_ids: abc.Collection[str] | None = None,
     ) -> list[models.Task]:
-        """Return tasks matching every filter supplied.
-
-        `organization_ids`, when given, limits the result to the tasks of
-        these organizations.
-        """
-        conditions: list[sql.Composable] = []
-        params: list[typing.Any] = []
-        if organization_ids is not None:
-            conditions.append(sql.SQL('organization_id = ANY(%s)'))
-            params.append(list(organization_ids))
+        """Return tasks matching every filter supplied."""
+        scope, params = self._scope()
+        conditions: list[sql.Composable] = [scope]
         for column, value in (
             ('organization', organization),
             ('kind', kind),

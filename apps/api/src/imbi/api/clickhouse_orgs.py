@@ -112,6 +112,21 @@ _FILL = (
 )
 
 
+_ORG_SLUG_IDS: typing.LiteralString = (
+    'MATCH (o:Organization) WHERE o.id IS NOT NULL'
+    ' RETURN o.slug AS slug, o.id AS id'
+)
+
+
+async def org_slug_ids(db: graph.Graph) -> list[tuple[str, str]]:
+    """Return ``(slug, id)`` of each organization that has an id."""
+    records = await db.execute(_ORG_SLUG_IDS, {}, ['slug', 'id'])
+    return [
+        (str(graph.parse_agtype(r['slug'])), str(graph.parse_agtype(r['id'])))
+        for r in records
+    ]
+
+
 async def fill(
     table: str, column: str, key: str, pairs: list[tuple[str, str]]
 ) -> int:

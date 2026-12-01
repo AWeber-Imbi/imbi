@@ -25,10 +25,6 @@ from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
 
-_ORGS: typing.LiteralString = (
-    'MATCH (o:Organization) WHERE o.id IS NOT NULL'
-    ' RETURN o.slug AS slug, o.id AS id'
-)
 _FILL: typing.LiteralString = (
     'UPDATE {tasks} AS t SET organization_id = m.id'
     ' FROM unnest(%s::text[], %s::text[]) AS m(slug, id)'
@@ -47,15 +43,14 @@ _PAIRS: typing.LiteralString = (
 async def backfill(db: graph.Graph) -> int:
     """Fill ``organization_id`` in on the tasks and runs that have none;
     return the count of tasks and rows changed."""
-    records = await db.execute(_ORGS, {}, ['slug', 'id'])
-    slugs = [str(graph.parse_agtype(r['slug'])) for r in records]
-    ids = [str(graph.parse_agtype(r['id'])) for r in records]
+    orgs = await clickhouse_orgs.org_slug_ids(db)
     tasks = sql.Identifier(
         os.environ.get('IMBI_SCHEDULER_SCHEMA', 'scheduler'), 'tasks'
     )
     async with db.pool.connection() as conn:
         cursor = await conn.execute(
-            sql.SQL(_FILL).format(tasks=tasks), (slugs, ids)
+            sql.SQL(_FILL).format(tasks=tasks),
+            ([slug for slug, _ in orgs], [org_id for _, org_id in orgs]),
         )
         changed = cursor.rowcount
         cursor = await conn.execute(sql.SQL(_UNPLACED).format(tasks=tasks))
@@ -66,13 +61,7 @@ async def backfill(db: graph.Graph) -> int:
                 slug,
             )
         cursor = await conn.execute(sql.SQL(_PAIRS).format(tasks=tasks))
-        pairs = [(str(r[0]), str(r[1])) for r in await cursor.fetchall()]
-    changed += await clickhouse_orgs.fill(
+        pairs = await cursor.fetchall()
+    return changed + await clickhouse_orgs.fill(
         'scheduler_runs', 'organization_id', 'task_id', pairs
     )
-    if changed:
-        LOGGER.info(
-            'Filled organization_id in on %d scheduler tasks and runs',
-            changed,
-        )
-    return changed
