@@ -12,8 +12,8 @@ CLI, its package, and its branch and pull request names do not change.
 
 Revised on 2026-12-01 for model selection at claim, spend caps, model
 drivers, plugins, MCP servers, built-in prompts, token purposes, and
-organization scope. The agent no longer gives the model, the budget,
-or MCP servers.
+organization scope. The agent no longer gives the model or MCP
+servers. It still gives the default task budget.
 
 Related: [ADR 0020](0020-agent-task-contract.md) (agent tasks; a project
 run is an agent task), [ADR 0021](0021-workflow-contract.md) (workflows;
@@ -72,8 +72,10 @@ and versions.
   with `_` changed to `-`. The branch name
   `imbi-automations/<slug>` uses it.
 - The agent gives the identity of each run: the GitHub App binding, the
-  pool labels, and its plugins. It gives no model, no budget, and no
-  MCP servers.
+  pool labels, and its plugins. It gives no model and no MCP servers.
+- The budget of each project run and of the planner is the
+  `AgentSettings.task_budget` of the agent, as for each agent task of
+  ADR 0020. The model proxy refuses a call when it is spent.
 - The `plugins` section of the definition is added to the plugins of
   the agent and the default plugins of the organization. Validation
   refuses a marketplace that is not in the `allowed_marketplaces` of
