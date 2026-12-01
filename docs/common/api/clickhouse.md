@@ -40,9 +40,11 @@ for row in results:
 ## Built-in Tables
 
 `schemata.toml` holds the ClickHouse tables and views that every Imbi
-service shares. `setup_schema()` applies the DDL. It runs only
-`CREATE ... IF NOT EXISTS`, so it adds new tables but does not change
-existing ones.
+service shares. `setup_schema()` applies the DDL. Most statements are
+`CREATE ... IF NOT EXISTS` or `ALTER ... ADD COLUMN IF NOT EXISTS`, so a
+second run is safe. Some statements change an existing install: setup
+fills `score_latest_org_data` from `score_history`, points
+`score_latest` at it, and drops the old `score_latest_data` view.
 
 Each table has an Iggy stream with the same name. The topics split the
 stream by the feature that makes the rows. The sink writes every stream

@@ -136,7 +136,7 @@ OPTIMIZE TABLE imbi.<table> FINAL DEDUPLICATE;
 ```
 
 A replay of `score_history` also changes the materialized view
-`score_latest_data`. Make it again from `score_history` after the
+`score_latest_org_data`. Make it again from `score_history` after the
 `OPTIMIZE`.
 
 !!! warning
@@ -156,8 +156,11 @@ Imbi does not create ClickHouse tables at startup. `imbi-api setup` and
 release that adds a table (see [Upgrading](upgrading.md)).
 
 - The DDL is in `libraries/common/src/imbi/common/clickhouse/schemata.toml`.
-  Each statement is `CREATE ... IF NOT EXISTS`. A second run creates only
-  the missing objects, and it does not change a table that exists.
+  Most statements are `CREATE ... IF NOT EXISTS` or
+  `ALTER ... ADD COLUMN IF NOT EXISTS`, so a second run is safe. Some
+  statements change an existing install: setup fills
+  `score_latest_org_data` from `score_history`, points `score_latest` at
+  it, and drops the old `score_latest_data` view.
 - The DDL names the database `imbi`. Create a database with that name
   before setup, and use it in `CLICKHOUSE_URL`.
 - When one statement fails, the command logs the error and continues with
@@ -433,7 +436,7 @@ SELECT * FROM imbi.<table> FORMAT Native
 
 Export the tables only. Do not export the materialized views or their
 `.inner` tables. After you load the tables into a new server, the views
-fill again from the new rows only. Make `score_latest_data` again from
+fill again from the new rows only. Make `score_latest_org_data` again from
 `score_history`.
 
 Before you restore, run `imbi-api setup-clickhouse` on the new server to
