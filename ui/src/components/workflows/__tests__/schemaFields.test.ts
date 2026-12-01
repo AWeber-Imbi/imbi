@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { isIdOrReference, paramFields, paramSummary } from '../schemaFields'
-import { CONDITION, SCRIPT } from './fixtures'
+import { CONDITION, RUN_WORKFLOW, SCRIPT } from './fixtures'
 
 describe('paramFields for the script step', () => {
   it('edits code as plain text and inputs as name and value rows', () => {
@@ -454,5 +454,39 @@ describe('isIdOrReference', () => {
     expect(isIdOrReference('{{ trigger.user | lower }}')).toBe(false)
     expect(isIdOrReference("{{ 'abc' }}")).toBe(false)
     expect(isIdOrReference('{% if x %}a{% endif %}')).toBe(false)
+  })
+})
+
+describe('paramFields for the run workflow step', () => {
+  const fields = paramFields(RUN_WORKFLOW.params_schema)
+  const field = (name: string) => fields.find((f) => f.name === name)
+
+  it('picks the target from the workflows', () => {
+    expect(field('workflow')).toMatchObject({
+      kind: 'source',
+      source: 'workflow',
+    })
+  })
+
+  it('edits the inputs as the rows of the target named by the schema', () => {
+    expect(field('inputs')).toMatchObject({
+      kind: 'workflowInputs',
+      target: 'workflow',
+    })
+  })
+
+  it('picks the trigger from the manual triggers of the target', () => {
+    expect(field('trigger')).toMatchObject({
+      kind: 'workflowTrigger',
+      target: 'workflow',
+    })
+  })
+
+  it('ignores a source that the editor has no options for', () => {
+    const [unknown] = paramFields({
+      properties: { thing: { type: 'string', 'x-imbi-source': 'thing' } },
+      type: 'object',
+    })
+    expect(unknown?.kind).toBe('text')
   })
 })

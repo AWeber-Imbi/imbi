@@ -22,7 +22,9 @@ of them.
 The same round cancels the agent tasks whose agent step has ended
 (:func:`cancel_orphan_agent_tasks`). The engine cancels a task when
 its step or its run ends, but only as best effort; this is what makes
-the cancel certain.
+the cancel certain. It cancels the child runs of the ``run_workflow``
+steps that waited and ended the same way
+(:func:`cancel_orphan_child_runs`).
 
 It also starts again the ``ticket_state_changed`` runs of the ticket
 changes that keep a ``trigger_outbox`` row (:func:`retry_task_triggers`).
@@ -187,6 +189,28 @@ async def cancel_orphan_agent_tasks(
     return cancelled
 
 
+async def cancel_orphan_child_runs(store: run_store.RunStore) -> int:
+    """Cancel the open child runs of waiting ``run_workflow`` steps that
+    ended. Return how many.
+
+    See :meth:`run_store.RunStore.orphan_child_runs`. A child run that
+    closed since the query is not an error.
+    """
+    cancelled = 0
+    for run in await store.orphan_child_runs():
+        try:
+            cancelled += await store.cancel(run['id'])
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Failed to cancel child run %s of an ended step',
+                run['id'],
+                exc_info=True,
+            )
+    if cancelled:
+        LOGGER.info('Cancelled %d child runs of ended steps', cancelled)
+    return cancelled
+
+
 async def retry_task_triggers(
     tasks: tickets.TicketStore, trigger: task_store.ChangeHook
 ) -> None:
@@ -211,6 +235,7 @@ async def sweep_once(
 ) -> SweepResult:
     """Republish what ClickHouse does not have and archive complete runs.
 
+    Cancel the child runs of waiting ``run_workflow`` steps that ended.
     With ``tasks``, also cancel the tasks of agent steps that ended, and
     with ``trigger`` too, start the missed runs of ticket changes. With
     ``deployments``, start the missed runs of finished deployments.
@@ -218,6 +243,10 @@ async def sweep_once(
     result = SweepResult()
     if not await _try_sweep_lock():
         return result
+    try:
+        await cancel_orphan_child_runs(store)
+    except Exception:  # noqa: BLE001 -- the next round tries again
+        LOGGER.warning('Child run reconcile failed', exc_info=True)
     if tasks is not None:
         try:
             await cancel_orphan_agent_tasks(store, tasks)

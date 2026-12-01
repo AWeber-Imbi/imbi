@@ -3,15 +3,19 @@ import type { JsonSchema } from './types'
 
 // Turns a step type's `params_schema` into inspector form fields.
 
+const FIELD_SOURCES = [
+  'agent',
+  'environment',
+  'integration',
+  'model',
+  'project',
+  'team',
+  'webhook',
+  'workflow',
+] as const
+
 /** Live data that a select field takes its options from. */
-export type FieldSource =
-  | 'agent'
-  | 'environment'
-  | 'integration'
-  | 'model'
-  | 'project'
-  | 'team'
-  | 'webhook'
+export type FieldSource = (typeof FIELD_SOURCES)[number]
 
 export type ParamField =
   | (FieldBase & {
@@ -27,6 +31,10 @@ export type ParamField =
     })
   | (FieldBase & { kind: 'multiline'; mono: boolean })
   | (FieldBase & { kind: 'source'; plugin?: string; source: FieldSource })
+  | (FieldBase & {
+      kind: 'workflowInputs' | 'workflowTrigger'
+      target: string
+    })
   | (FieldBase & {
       kind:
         | 'boolean'
@@ -88,15 +96,15 @@ export function paramFields(
       name,
       required: required.has(name),
     }
-    // A plugin step (ADR 0032): the host adds the integration param, and
-    // the plugin marks the fields that its `choices` callable fills.
-    if (prop['x-imbi-source'] === 'integration') {
-      return {
-        ...base,
-        kind: 'source',
-        plugin: prop['x-imbi-plugin'],
-        source: 'integration',
-      }
+    const source = prop['x-imbi-source']
+    if (isFieldSource(source)) {
+      return { ...base, kind: 'source', plugin: prop['x-imbi-plugin'], source }
+    }
+    const target = prop['x-imbi-manual-inputs']
+    if (target) return { ...base, kind: 'workflowInputs', target }
+    const triggerTarget = prop['x-imbi-manual-trigger']
+    if (triggerTarget) {
+      return { ...base, kind: 'workflowTrigger', target: triggerTarget }
     }
     if (prop['x-imbi-choices']) {
       return {
@@ -200,6 +208,10 @@ function enumOptions(values: unknown[]): { label: string; value: string }[] {
 function humanize(name: string): string {
   const words = name.replace(/_id$/, '').replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+function isFieldSource(value: unknown): value is FieldSource {
+  return FIELD_SOURCES.includes(value as FieldSource)
 }
 
 /** Follow a local `$ref`, and take the non-null branch of `X | None`. */

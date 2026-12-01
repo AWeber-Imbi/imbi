@@ -5,8 +5,6 @@ engine is not running: a started run stays ``queued``.
 """
 
 import asyncio
-import collections.abc
-import contextlib
 import datetime
 import typing
 import unittest
@@ -22,6 +20,7 @@ from apps.api.tests import support
 from imbi.api import email, harness, models, tickets, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
+from imbi.api.workflows import manual
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, slack_threads
 from imbi.common import settings as imbi_settings
@@ -102,17 +101,6 @@ def _graph(team: str, project: str) -> dict[str, typing.Any]:
     }
 
 
-class _OneConnection:
-    """A pool that hands out one connection, inside its transaction."""
-
-    def __init__(self, conn: typing.Any) -> None:
-        self.conn = conn
-
-    @contextlib.asynccontextmanager
-    async def connection(self) -> collections.abc.AsyncIterator[typing.Any]:
-        yield self.conn
-
-
 class HeldRunStore(workflows.RunStore):
     """Leases each new run to no one in the transaction that writes it.
 
@@ -120,21 +108,18 @@ class HeldRunStore(workflows.RunStore):
     they claim and execute the runs that these tests leave queued.
     """
 
-    async def create(
-        self, run: workflows.NewRun
+    async def _write(
+        self, conn: typing.Any, run: workflows.NewRun
     ) -> tuple[workflows.Row, bool]:
-        async with self._pool.connection() as conn, conn.transaction():
-            row, created = await workflows.RunStore(
-                typing.cast(typing.Any, _OneConnection(conn))
-            ).create(run)
-            if created:
-                await conn.execute(
-                    'INSERT INTO workflow_runtime.leases'
-                    ' (run_id, worker_id, expires_at)'
-                    " VALUES (%s, 'test-hold', NOW() + INTERVAL '1 hour')",
-                    (row['id'],),
-                )
-            return row, created
+        row, created = await super()._write(conn, run)
+        if created:
+            await conn.execute(
+                'INSERT INTO workflow_runtime.leases'
+                ' (run_id, worker_id, expires_at)'
+                " VALUES (%s, 'test-hold', NOW() + INTERVAL '1 hour')",
+                (row['id'],),
+            )
+        return row, created
 
 
 class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
@@ -3764,11 +3749,11 @@ class CheckInputsTestCase(unittest.TestCase):
                 {'inputs': [{'name': 'notes', 'type': 'text'}]},
             )
         )
-        workflow_runs._check_inputs(trigger, {'notes': 'line 1\nline 2'})
-        with self.assertRaises(fastapi.HTTPException) as raised:
-            workflow_runs._check_inputs(trigger, {'notes': 1})
+        manual.check_inputs(trigger, {'notes': 'line 1\nline 2'})
+        with self.assertRaises(manual.InvalidInputs) as raised:
+            manual.check_inputs(trigger, {'notes': 1})
         self.assertEqual(
-            raised.exception.detail, ["Input 'notes' must be a text"]
+            raised.exception.errors, ["Input 'notes' must be a text"]
         )
 
 

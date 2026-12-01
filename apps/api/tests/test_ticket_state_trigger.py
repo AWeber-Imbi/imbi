@@ -781,3 +781,51 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         [run] = await self._runs()
         self.assertEqual(run['origin']['depth'], 3)
         self.assertEqual(run['origin']['lineage'], 'first')
+
+    async def test_child_run_ticket_keeps_the_chain_depth(self) -> None:
+        """A ticket that an agent step of a ``run_workflow`` child run
+        makes carries the child run's origin; its runs go on
+        from the child run's depth and lineage."""
+        await self._activate()
+        task = _task(
+            organization_id=self.org,
+            origin_kind='workflow',
+            origin={'kind': 'workflow', 'depth': 2, 'lineage': 'first'},
+        )
+        await self._trigger(task)
+        [run] = await self._runs()
+        self.assertEqual(run['origin']['depth'], 3)
+        self.assertEqual(run['origin']['lineage'], 'first')
+
+    async def test_lineage_cap_counts_child_runs(self) -> None:
+        """The child runs of ``run_workflow`` steps count in the lineage
+        cap."""
+        await self._activate()
+        workflow = await self.definitions.get(self.org, self.slug)
+        assert workflow is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO workflow_runtime.runs (id, organization_id,'
+                ' workflow_id, version, trigger_node_id, origin_kind,'
+                ' origin_id, origin, activated_by, status) SELECT'
+                " gen_random_uuid(), %s, %s, 1, 'start', 'workflow',"
+                " gen_random_uuid()::text, %s, 'ops@example.com',"
+                " 'succeeded' FROM generate_series(1, %s)",
+                (
+                    self.org,
+                    workflow['id'],
+                    pg_json.Jsonb({'kind': 'workflow', 'lineage': 'first'}),
+                    ticket_trigger.MAX_LINEAGE_RUNS,
+                ),
+            )
+        task = _task(
+            organization_id=self.org,
+            origin_kind='workflow',
+            origin={'kind': 'workflow', 'depth': 1, 'lineage': 'first'},
+        )
+        await self._trigger(task)
+        found = await self._runs()
+        self.assertEqual(
+            [r['origin_kind'] for r in found],
+            ['workflow'] * ticket_trigger.MAX_LINEAGE_RUNS,
+        )

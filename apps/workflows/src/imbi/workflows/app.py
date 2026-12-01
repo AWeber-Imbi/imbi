@@ -66,10 +66,11 @@ async def engine_lifespan() -> abc.AsyncGenerator[engine.Engine]:
                 max_seconds=config.script_max_seconds,
             ) as scripts,
         ):
+            runs = store.Store(pool, worker_id)
             steps = executors.Executors(
-                executors.Api(client, config), db, config, scripts
+                executors.Api(client, config), db, config, runs, scripts
             )
-            runner = engine.Engine(store.Store(pool, worker_id), steps, config)
+            runner = engine.Engine(runs, steps, config)
             reconciler = bindings.Reconciler(pool, client, steps, config)
             listener = asyncio.create_task(runner.listen(reconciler.notify))
             loop = asyncio.create_task(runner.run_forever(stop))

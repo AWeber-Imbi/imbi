@@ -555,6 +555,7 @@ class RegistryTestCase(unittest.TestCase):
                 'llm_call',
                 'condition',
                 'for_each',
+                'run_workflow',
             },
         )
         self.assertIsNone(described['model_decision']['ports'])
@@ -578,6 +579,27 @@ class RegistryTestCase(unittest.TestCase):
         )
         self.assertEqual(
             registry.STEP_TYPES['wait'].required_permissions({}), set()
+        )
+
+    def test_run_workflow_wait_takes_only_a_boolean(self) -> None:
+        """imbi-api's reconcile reads only JSON ``false`` as no wait."""
+        model = registry.STEP_TYPES['run_workflow'].params
+        for wait in ('false', 0):
+            with (
+                self.subTest(wait=wait),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                model.model_validate({'workflow': 'fix', 'wait': wait})
+
+    def test_run_workflow_params_name_their_target(self) -> None:
+        properties = registry.STEP_TYPES[
+            'run_workflow'
+        ].params.model_json_schema()['properties']
+        self.assertEqual(
+            properties['trigger']['x-imbi-manual-trigger'], 'workflow'
+        )
+        self.assertEqual(
+            properties['inputs']['x-imbi-manual-inputs'], 'workflow'
         )
 
     def test_ticket_step_permissions(self) -> None:

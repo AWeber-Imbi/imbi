@@ -7308,7 +7308,8 @@ export interface paths {
          *             permission that the steps of the version need.
          *         404: No such workflow or version.
          *         422: ``validation_failed``: the version has issues other than
-         *             advisory warnings.
+         *             advisory warnings, or a ``run_workflow`` step has a target
+         *             that the caller cannot start.
          */
         post: operations["activate_workflow_api_organizations__org_slug__workflows__slug__activate_post"];
         delete?: never;
@@ -7808,6 +7809,80 @@ export interface paths {
          *         409: The step is not an agent step.
          */
         post: operations["cancel_step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Run Workflow
+         * @description Start the child run of a running ``run_workflow`` step, or return
+         *     it. Engine only.
+         *
+         *     The target, its trigger, and the inputs come from the rendered
+         *     input of the step. The child run has the idempotency key
+         *     ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after
+         *     operator retry ``n`` reopened the step; a repeat returns that run
+         *     with no other check, even when the target or the lineage changed
+         *     since. The lookup waits for a request with the same key that is
+         *     writing its child run, and a refused start looks again, so a repeat
+         *     that overlaps that write gets its run, never a refusal.
+         *
+         *     The target's ``who`` is checked against the activator of the
+         *     parent run. A string that a template rendered for a ``number`` or
+         *     ``boolean`` input is converted when it parses as one.
+         *
+         *     A refused child run has ``detail.error`` and ``detail.retry``
+         *     (``False``).
+         *
+         *     Raises:
+         *         403: ``forbidden``: the activator does not pass ``who``.
+         *         404: No such workflow, run, or step; ``workflow_not_found``.
+         *         409: The step is not a ``run_workflow`` step;
+         *             ``step_not_running``, ``workflow_not_active``,
+         *             ``lineage_limit_reached``.
+         *         422: ``no_manual_trigger``, ``invalid_inputs``.
+         */
+        post: operations["step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Step Run Workflow
+         * @description Ask the engine to stop the child run of a ``run_workflow`` step.
+         *     Engine only.
+         *
+         *     A step with no child run, or with a closed one, is not an error. A
+         *     cancel that overlaps a request writing the child run waits for it
+         *     and cancels that run.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a ``run_workflow`` step.
+         */
+        post: operations["cancel_step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13638,14 +13713,16 @@ export interface components {
          *     ``ticket_state_changed`` or ``ticket_commented`` origin is a
          *     workflow run that a ticket change or comment started; it also has
          *     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
-         *     a finished deployment started; it also has ``deployment_id``.
+         *     a finished deployment started; it also has ``deployment_id``. A
+         *     ``workflow`` origin is a workflow run that a ``run_workflow`` step
+         *     of another run started; it also has ``parent_run_id``.
          */
         AgentTaskOrigin: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "deployment_recorded" | "service_account";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "deployment_recorded" | "service_account" | "workflow";
             /** User */
             user?: string | null;
         } & {
@@ -14308,7 +14385,7 @@ export interface components {
             origin_id: string;
             /**
              * Origin
-             * @description The scheduler task id, the webhook id and delivery id, or the person.
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
              */
             origin: {
                 [key: string]: unknown;
@@ -15032,6 +15109,16 @@ export interface components {
             headers: {
                 [key: string]: string[];
             };
+        };
+        /**
+         * ChildRun
+         * @description The run that a ``run_workflow`` step started.
+         */
+        ChildRun: {
+            /** Workflow */
+            workflow: string;
+            /** Run Id */
+            run_id: string;
         };
         /** ChildTaskCreate */
         ChildTaskCreate: {
@@ -19436,7 +19523,7 @@ export interface components {
             origin_id: string;
             /**
              * Origin
-             * @description The scheduler task id, the webhook id and delivery id, or the person.
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
              */
             origin: {
                 [key: string]: unknown;
@@ -22732,7 +22819,7 @@ export interface components {
             origin_id: string;
             /**
              * Origin
-             * @description The scheduler task id, the webhook id and delivery id, or the person.
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
              */
             origin: {
                 [key: string]: unknown;
@@ -22826,7 +22913,7 @@ export interface components {
             origin_id: string;
             /**
              * Origin
-             * @description The scheduler task id, the webhook id and delivery id, or the person.
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
              */
             origin: {
                 [key: string]: unknown;
@@ -24362,6 +24449,24 @@ export interface components {
             };
         };
         /**
+         * StepChildRun
+         * @description The child run of a ``run_workflow`` step.
+         */
+        StepChildRun: {
+            /** Workflow */
+            workflow: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
+        };
+        /**
          * StepResult
          * @description What one call of a plugin step returns.
          */
@@ -24429,6 +24534,8 @@ export interface components {
             started_at: string | null;
             /** Finished At */
             finished_at: string | null;
+            /** @description The run that a ``run_workflow`` step started, from its state while it waits and its output after. ``None`` for other steps, and before the step starts a run. */
+            child_run?: components["schemas"]["ChildRun"] | null;
         };
         /**
          * StepRunRequest
@@ -39037,6 +39144,72 @@ export interface operations {
         };
     };
     cancel_step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepChildRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_cancel_post: {
         parameters: {
             query?: never;
             header?: never;

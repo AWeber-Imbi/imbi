@@ -1,3 +1,5 @@
+import { agentsPath } from '@/components/agents/agentsNav'
+
 import { portsOf, type StepTypes } from './graph'
 import type {
   OrgRun,
@@ -64,6 +66,13 @@ export interface WorkflowFailures {
   topCount: number
   /** Runs that were not skipped. */
   total: number
+}
+
+export function childRunPath(step: Pick<StepRun, 'child_run'>): null | string {
+  const child = step.child_run
+  return child
+    ? agentsPath('workflows', child.workflow, 'runs', child.run_id)
+    : null
 }
 
 /** The id of the earlier run that a skipped run repeats. */
@@ -149,11 +158,15 @@ export const isFailed = (status: RunStatus) =>
 export const isOpen = (status: RunStatus) =>
   status === 'queued' || status === 'running'
 
-/** The first manual trigger and the inputs that a run of it needs. */
+/** The manual trigger with node id `id`, else the first one, and the
+ * inputs that a run of it needs. */
 export function manualTrigger(
   graph: WorkflowGraph,
+  id?: null | string,
 ): null | { id: string; inputs: ManualInput[] } {
-  const node = graph.nodes.find((n) => n.type === 'manual')
+  const node = graph.nodes.find(
+    (n) => n.type === 'manual' && (!id || n.id === id),
+  )
   if (!node) return null
   const inputs = Array.isArray(node.params.inputs)
     ? (node.params.inputs as Partial<ManualInput>[])
@@ -180,7 +193,22 @@ export function originLabel(run: {
   }
   if (run.origin_kind === 'schedule') return 'Scheduled run'
   if (run.origin_kind === 'webhook') return 'Webhook run'
+  if (run.origin_kind === 'workflow') {
+    return `Started by workflow ${String(run.origin.parent_workflow ?? run.origin_id)}`
+  }
   return run.origin_kind
+}
+
+export function parentRunPath(run: {
+  origin: Record<string, unknown>
+  origin_kind: string
+}): null | string {
+  const { parent_run_id: runId, parent_workflow: slug } = run.origin
+  return run.origin_kind === 'workflow' &&
+    typeof slug === 'string' &&
+    typeof runId === 'string'
+    ? agentsPath('workflows', slug, 'runs', runId)
+    : null
 }
 
 /** The step results of a run, by node id. */

@@ -22,6 +22,8 @@ export interface JsonSchema {
   type?: string
   'x-imbi-choices'?: boolean
   'x-imbi-depends-on'?: string[]
+  'x-imbi-manual-inputs'?: string
+  'x-imbi-manual-trigger'?: string
   'x-imbi-plugin'?: string
   'x-imbi-source'?: string
 }

@@ -127,6 +127,7 @@ The full list is in [Configuration](../api/configuration.md).
 | `IMBI_WORKFLOWS_LEASE_SECONDS` | `300` | How long a claim lasts. It must be more than 30 |
 | `IMBI_WORKFLOWS_DEPLOY_POLL_SECONDS` | `15` | Seconds between checks of a deployment |
 | `IMBI_WORKFLOWS_AGENT_POLL_SECONDS` | `30` | Seconds between checks of an agent task |
+| `IMBI_WORKFLOWS_RUN_WORKFLOW_POLL_SECONDS` | `15` | Seconds between checks of a child run |
 | `IMBI_WORKFLOWS_RECONCILE_INTERVAL` | `300` | Seconds between passes of the trigger reconciler |
 
 The engine also needs `POSTGRES_URL`, `IMBI_AUTH_JWT_SECRET`, and

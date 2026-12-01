@@ -6,6 +6,7 @@ import {
   Rocket,
   Timer,
   Webhook,
+  Workflow,
 } from 'lucide-react'
 
 import type { TicketEvent, TicketListItem, TicketStatus } from '@/types'
@@ -103,6 +104,7 @@ export const TRIGGERS = {
   ticket_commented: { icon: MessageSquare, label: 'Ticket commented' },
   ticket_state_changed: { icon: CircleCheck, label: 'Ticket state changed' },
   webhook: { icon: Webhook, label: 'Webhook' },
+  workflow: { icon: Workflow, label: 'Workflow' },
 } as const
 
 const OUTCOME_LABELS: Record<string, string> = {

@@ -58,6 +58,12 @@ COMMENT_KIND = ticket_commented.TYPE
 #: in the depth and the lineage of a chain.
 KINDS = frozenset({KIND, COMMENT_KIND})
 
+#: The origin kinds whose origin records a depth and a lineage: the
+#: runs that tickets start, and the child runs of ``run_workflow``
+#: steps. A ticket that an agent step of a child run makes
+#: carries the child run's origin, so its chain goes on from there.
+CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND}
+
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5
 
@@ -208,7 +214,7 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
 def _lineage(root: store.Row) -> str:
     """Return the lineage of the runs that a ticket of the chain of
     ``root`` starts."""
-    if root['origin_kind'] in KINDS:
+    if root['origin_kind'] in CHAINED_KINDS:
         origin: dict[str, typing.Any] = root['origin'] or {}
         return str(origin.get('lineage') or root['id'])
     return str(root['id'])
@@ -219,7 +225,7 @@ def _depth(root: store.Row | None) -> int:
     starts. A missing root counts as the deepest chain."""
     if root is None:
         return MAX_DEPTH + 1
-    if root['origin_kind'] not in KINDS:
+    if root['origin_kind'] not in CHAINED_KINDS:
         return 1
     origin: dict[str, typing.Any] = root['origin'] or {}
     return int(origin.get('depth', 0)) + 1

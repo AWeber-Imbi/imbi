@@ -28,12 +28,14 @@ import { cn } from '@/lib/utils'
 import { JsonBlock } from './JsonBlock'
 import { StatusBadge } from './RunPanel'
 import {
+  childRunPath,
   durationMs,
   failureReason,
   formatDuration,
   isFailed,
   isOpen,
   originLabel,
+  parentRunPath,
   stepNodeId,
   workflowFailures,
 } from './runs'
@@ -103,6 +105,7 @@ export function RunDetail({
   const failed = lastFailed(detail.steps)
   const output = agentOutput(failed)
   const lines = stepLines(detail, version.data?.graph.nodes ?? [], types)
+  const parent = parentRunPath(detail)
 
   return (
     <div className="flex flex-col gap-5 p-8">
@@ -129,7 +132,13 @@ export function RunDetail({
             <Badge variant="neutral">v{detail.version}</Badge>
           </div>
           <div className="text-secondary flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
-            <span>{originLabel(detail)}</span>
+            {parent ? (
+              <Link className="text-action hover:underline" to={parent}>
+                {originLabel(detail)}
+              </Link>
+            ) : (
+              <span>{originLabel(detail)}</span>
+            )}
             <span>Started {formatDateTime(detail.created_at)}</span>
             {detail.closed_at && (
               <span>
@@ -513,6 +522,7 @@ function StepRow({
   const { step } = line
   const [open, setOpen] = useState(step?.status === 'failed')
   const output = agentOutput(step)
+  const child = step && childRunPath(step)
   const meta = [
     types[line.type]?.label ?? line.type,
     step && `attempt ${step.attempt}`,
@@ -541,6 +551,11 @@ function StepRow({
             {line.title}
           </span>
           <span className="text-tertiary truncate text-xs">{meta}</span>
+          {child && (
+            <Link className="text-action text-xs hover:underline" to={child}>
+              Open the run it started
+            </Link>
+          )}
         </div>
         <span
           className={cn(
