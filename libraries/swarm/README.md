@@ -96,16 +96,35 @@ body.
 
 - A `shell` action does not put `{{ }}` values into the command text.
   Each value goes into an environment variable for that command
-  (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...), and the command gets
-  `"${IMBI_SWARM_<n>}"` in its place. The shell does not parse the
-  value, so `$(...)`, backticks, and `;` in a value do not run. This is
-  correct with no quotes, inside `"..."`, and inside
-  `bash -c '... {{ v }} ...'` (the inner shell reads the variable).
-  Inside plain single quotes with no inner shell, for example
-  `echo '{{ name }}'`, the command shows the literal text
-  `"${IMBI_SWARM_0}"`. Move the placeholder out of the single quotes,
-  or use `{{ value | raw }}` to insert the plain value. File templates
-  and prompts do not change.
+  (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...). The engine reads the quote
+  state of the command at each placeholder and puts a reference to the
+  variable there:
+
+  | Placeholder is                     | Command gets           |
+  |------------------------------------|------------------------|
+  | outside quotes                     | `"${IMBI_SWARM_<n>}"`  |
+  | inside `"..."`                     | `${IMBI_SWARM_<n>}`    |
+  | inside `'...'`                     | `${IMBI_SWARM_<n>}`    |
+  | inside `"..."` that follows `-c`   | refused (error)        |
+
+  Protected: outside quotes and inside `"..."`, the value is one shell
+  word. `$(...)`, backticks, `;`, spaces, and `*` in the value do not
+  run, split, or expand. Inside `bash -c '... {{ v }} ...'`, the inner
+  shell reads the variable, so `$(...)` and backticks do not run.
+
+  Not protected:
+  - Inside `'...'` the inner shell gets `${IMBI_SWARM_<n>}` with no
+    quotes, so it splits the value on spaces and expands `*`. Write
+    `bash -c 'cmd "{{ v }}"'` to keep the value one word.
+  - Inside `'...'` with no inner shell, for example `echo '{{ v }}'`,
+    the command shows the literal text `${IMBI_SWARM_0}`.
+  - `{{ value | raw }}` inserts the plain value. The shell parses it.
+  - A program that runs its arguments as code (`eval`, `sh -c "$1"`,
+    `ssh host cmd`) gets the value as code.
+  - The scan knows only `'`, `"`, and `\`. It does not know `$'...'`,
+    heredocs, comments, or quotes inside `$(...)`.
+
+  File templates and prompts do not change.
 
 ## Not available
 
