@@ -900,13 +900,69 @@ class HandOffMessageTests(HandOffTestCase):
         waiting = await self.waiting()
         assert waiting is not None
         self.assertEqual(waiting['recipient'], self.member)
+        # Held until the lease ends.
         self.assertEqual(
             await handoffs.deliver(
                 self.store, now=later + handoffs.POLL_SECONDS
             ),
+            0,
+        )
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.LEASE_SECONDS
+            ),
             1,
         )
         self.assertEqual(len(await self.sent()), 1)
+        self.assertIsNone(await self.waiting())
+
+    async def take(self, now: float) -> list[bytes]:
+        """Take the due handoffs as a poll that stops before it sends
+        them."""
+        client: typing.Any = self.valkey
+        taken: list[bytes] = await client.eval(
+            handoffs._TAKE,  # pyright: ignore[reportPrivateUsage]
+            2,
+            self.due_key,
+            self.entries_key,
+            now,
+            10,
+            now + handoffs.LEASE_SECONDS,
+        )
+        return taken
+
+    async def test_handoff_of_a_stopped_poll_is_sent_later(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(len(await self.take(later)), 1)
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.LEASE_SECONDS
+            ),
+            1,
+        )
+        self.assertEqual(len(await self.sent()), 1)
+
+    async def test_change_while_taken_is_kept(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        (raw,) = await self.take(later)
+        other = f'other-{self.org}@example.com'
+        await self.store.hand_off(
+            self.org,
+            'T-1',
+            tickets.HandOff('person', other),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        await handoffs._done(  # pyright: ignore[reportPrivateUsage]
+            self.valkey, orjson.loads(raw), raw
+        )
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], other)
 
     def test_change_reads_each_kind_of_event(self) -> None:
         def event(kind: str, payload: dict[str, typing.Any]) -> typing.Any:

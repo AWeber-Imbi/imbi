@@ -684,9 +684,13 @@ When the person has no thread for the ticket yet, the message starts one,
 with the ticket block. A reply of the person in the thread becomes a
 comment on the ticket.
 
-Imbi keeps the thread in Valkey. When it cannot (Valkey fails), the
-message is still sent, but a reply to it goes to the assistant and is
-not a comment, and the next message for the ticket starts a new thread.
+Imbi keeps the thread in Valkey. When it cannot (Valkey fails when the
+message is sent), the message is still sent, but a reply to it goes to
+the assistant and is not a comment, and the next message for the ticket
+starts a new thread. When Valkey fails later, as a reply comes in, the
+bot answers "Imbi is not available. Try again." in the thread and does
+not pass the reply to the assistant, because the thread can be a
+ticket's.
 
 The direct messages need the `users:read.email` and `im:write` scopes,
 which the bot already has for ticket requests.

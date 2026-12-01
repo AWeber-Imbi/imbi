@@ -47,6 +47,10 @@ SEQ_PREFIX = 'imbi:ticket-handoffs:seq'
 _SEQ_TTL = 86400
 #: The most handoffs that one poll takes.
 _BATCH = 100
+#: Seconds that a taken handoff is held for the poll that took it.
+#: When it is not sent by then (the add failed, or the pod stopped), the
+#: next poll takes it again.
+LEASE_SECONDS = 60
 
 #: Keep or drop the waiting handoff of a ticket, unless a later change
 #: of the ticket (a higher event ``seq``) was scheduled already. The
@@ -66,30 +70,33 @@ end
 return 1
 """
 
-#: Put back a handoff that could not be sent, unless the ticket has a
-#: newer waiting handoff or a later change.
-_RESTORE = """
-local last = tonumber(redis.call('GET', KEYS[3]) or '0')
-if last > tonumber(ARGV[2]) then return 0 end
-if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 0 end
-redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
-redis.call('ZADD', KEYS[1], tonumber(ARGV[4]), ARGV[1])
-return 1
-"""
-
 #: Take the handoffs that are due, atomically, so that two imbi-api
-#: instances never take the same one.
+#: instances never take the same one. A taken handoff stays until
+#: :data:`_DONE` removes it; its due time moves to the end of the lease
+#: (``ARGV[3]``), so another poll takes it only when the lease ends.
 _TAKE = """
 local due = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1],
                        'LIMIT', 0, tonumber(ARGV[2]))
 local taken = {}
 for _, id in ipairs(due) do
-  redis.call('ZREM', KEYS[1], id)
   local value = redis.call('HGET', KEYS[2], id)
-  redis.call('HDEL', KEYS[2], id)
-  if value then table.insert(taken, value) end
+  if value then
+    redis.call('ZADD', KEYS[1], tonumber(ARGV[3]), id)
+    table.insert(taken, value)
+  else
+    redis.call('ZREM', KEYS[1], id)
+  end
 end
 return taken
+"""
+
+#: Remove a handoff that was sent or dropped, unless a later change of
+#: the ticket replaced it while it was taken.
+_DONE = """
+if redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[2] then return 0 end
+redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[2], ARGV[1])
+return 1
 """
 
 
@@ -186,11 +193,13 @@ async def deliver(
     """Add each handoff that is due to the stream; return the number.
 
     A handoff is dropped when its ticket is closed or has another
-    assignee now.
+    assignee now. One that fails stays, and is taken again when its
+    lease (:data:`LEASE_SECONDS`) ends.
     """
     client: typing.Any = valkey.get_client()
+    now = now or time.time()
     taken: list[bytes] = await client.eval(
-        _TAKE, 2, DUE_KEY, ENTRIES_KEY, now or time.time(), _BATCH
+        _TAKE, 2, DUE_KEY, ENTRIES_KEY, now, _BATCH, now + LEASE_SECONDS
     )
     sent = 0
     for raw in taken:
@@ -201,7 +210,8 @@ async def deliver(
             LOGGER.exception(
                 'Could not announce the handoff of %s', value['short_id']
             )
-            await _restore(client, raw, value, now)
+            continue
+        await _done(client, value, raw)
     return sent
 
 
@@ -227,29 +237,20 @@ async def _send(
     return 1
 
 
-async def _restore(
-    client: typing.Any, raw: bytes, value: Row, now: float | None
-) -> None:
-    """Put a handoff that failed back, to send at the next poll.
+async def _done(client: typing.Any, value: Row, raw: bytes) -> None:
+    """Remove a handoff that was sent or dropped.
 
-    ponytail: a pod that stops between the take and the add loses the
-    handoff; the ticket keeps its assignee.
+    When this fails, the handoff is taken again when its lease ends and
+    the person can get the message twice.
     """
-    ticket_id = value['ticket_id']
     try:
         await client.eval(
-            _RESTORE,
-            3,
-            DUE_KEY,
-            ENTRIES_KEY,
-            f'{SEQ_PREFIX}:{ticket_id}',
-            ticket_id,
-            value.get('seq', 0),
-            raw,
-            (now or time.time()) + POLL_SECONDS,
+            _DONE, 2, DUE_KEY, ENTRIES_KEY, value['ticket_id'], raw
         )
     except Exception:
-        LOGGER.exception('Could not keep the handoff of %s', value['short_id'])
+        LOGGER.exception(
+            'Could not remove the handoff of %s', value['short_id']
+        )
 
 
 async def run(store: ticket_store.TicketStore, *, stop: asyncio.Event) -> None:

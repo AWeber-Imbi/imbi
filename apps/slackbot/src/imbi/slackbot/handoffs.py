@@ -99,14 +99,35 @@ async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
 async def _post(
     slack: SlackClient, channel: str, thread_ts: str | None, text: str
 ) -> list[str]:
-    """Post ``text``; a rate limit sent nothing, so it is
-    :class:`NotSent`."""
-    try:
-        return await render.post_markdown(slack, channel, thread_ts, text)
-    except errors.SlackApiError as err:
-        if _rate_limited(err):
-            raise NotSent(str(err)) from err
-        raise
+    """Post ``text`` in parts, as :func:`render.post_markdown` does, and
+    return the ``ts`` of each message.
+
+    The client retries a request that Slack rejects with HTTP 429. A
+    rate limit that is left on the first part sent nothing, so it is
+    :class:`NotSent`. On a later part it is raised as it is: the earlier
+    parts are sent, and trying the entry again would repeat them.
+    """
+    timestamps: list[str] = []
+    for index, part in enumerate(render.split_markdown(text)):
+        try:
+            if len(part) > render.MARKDOWN_LIMIT:
+                await slack.files_upload_v2(
+                    channel=channel,
+                    thread_ts=thread_ts,
+                    content=part,
+                    filename='response.md',
+                    title='Response',
+                )
+                continue
+            response = await slack.chat_postMessage(
+                channel=channel, thread_ts=thread_ts, markdown_text=part
+            )
+        except errors.SlackApiError as err:
+            if index == 0 and _rate_limited(err):
+                raise NotSent(str(err)) from err
+            raise
+        timestamps.append(response['ts'])
+    return timestamps
 
 
 async def _keep(

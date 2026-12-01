@@ -172,6 +172,29 @@ class PostTests(HandOffTestCase):
         with self.assertRaises(handoffs.NotSent):
             await handoffs.post(self.slack, entry(), 'acme')
 
+    async def test_rate_limit_after_a_sent_part_is_raised(self) -> None:
+        """A retry of the entry would repeat the part that was sent."""
+        post = self.slack.chat_postMessage
+        uploads: list[dict[str, typing.Any]] = []
+
+        async def limited_later(**kw: typing.Any) -> Resp:
+            if self.slack.posts:
+                raise errors.SlackApiError(
+                    'ratelimited', {'ok': False, 'error': 'ratelimited'}
+                )
+            return await post(**kw)
+
+        async def upload(**kw: typing.Any) -> None:
+            uploads.append(kw)
+
+        self.slack.chat_postMessage = limited_later
+        self.slack.files_upload_v2 = upload
+        note = '\n'.join(['word ' * 20] * 150)
+        with self.assertRaises(errors.SlackApiError):
+            await handoffs.post(self.slack, entry(note=note), 'acme')
+        self.assertEqual(1, len(self.slack.posts))
+        self.assertEqual(1, len(uploads))
+
     async def test_lookup_timeout_is_not_sent(self) -> None:
         async def timeout(**_kw: typing.Any) -> None:
             raise TimeoutError
