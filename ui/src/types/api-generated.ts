@@ -7880,11 +7880,15 @@ export interface paths {
         put?: never;
         /**
          * Cancel Step Agent Task
-         * @description Cancel the task of an agent step, when it is open. Engine only.
+         * @description Cancel the task of an agent step and its open descendants.
+         *     Engine only.
          *
          *     The engine calls this when it closes a run whose agent step is
-         *     running. A step with no task, or with a closed task, is not an
-         *     error.
+         *     running. The child tickets that the task made run in their own
+         *     sessions, so they are cancelled too, or they go on (and open pull
+         *     requests) after the run is cancelled. A step with no task, or with
+         *     a closed task, is not an error; the open descendants of a closed
+         *     task are still cancelled.
          *
          *     Raises:
          *         404: No such workflow, run, or step.
