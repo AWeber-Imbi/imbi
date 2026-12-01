@@ -151,6 +151,23 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
    reinstall the app. Deploy imbi-api before imbi-slackbot. imbi-api
    adds the `tickets.slack_channel_id` column at startup.
+9. The analytics data of a deleted organization (its ClickHouse rows,
+   the `operations_log`, `email_audit`, and `secret_audit_events`
+   audit rows included) is now deleted
+   `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
+   organization delete, by the new **Purge Deleted Organizations**
+   (`org-purge`) maintenance operation. Run `imbi-api
+   setup-permissions` after you deploy imbi-api: it adds the
+   `admin:maintenance:org-purge` permission and gives it to the
+   `imbi-scheduler` role. The new `org-purge` system task of
+   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
+   also purges each organization deleted before this release more
+   than the grace period ago. The purge finds rows by organization ID
+   only. It does not delete a row with no organization ID, so run step
+   4 and **Backfill Organization IDs to Document Analytics**
+   (`document-clickhouse-org-backfill`) before you delete an
+   organization. `organizations.deleted` gets the `purged_at` column at
+   the start of imbi-api.
 
 ## 2.68.0
 

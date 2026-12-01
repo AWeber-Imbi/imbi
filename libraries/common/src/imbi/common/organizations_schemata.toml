@@ -7,6 +7,9 @@ name = "deleted"
 [tables.columns]
 organization_id = "TEXT NOT NULL"
 deleted_at = "TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+# When the org-purge maintenance operation deleted the ClickHouse rows
+# of the organization (imbi.api.org_purge). The row stays.
+purged_at = "TIMESTAMPTZ"
 
 [tables.primary_key]
 columns = ["organization_id"]

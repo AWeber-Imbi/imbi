@@ -23,6 +23,7 @@ is the first page that the Admin menu opens.
 | `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
+| `admin:maintenance:org-purge` | Start the org-purge maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | `admin` |
@@ -69,6 +70,7 @@ The page has two tabs: **Operations** and **Activity**.
 | **Sync CVE Catalog** | `cve-sync` | Import the CVE List (CVEProject/cvelistV5) into the CVE catalog that advisories read severity and descriptions from. Only records that changed since the last import are written. The first run imports every record and needs about 1.5 GB of temporary disk. The scheduler runs this daily at 01:30 UTC. |
 | **Prune AI Model Calls** | `ai-model-calls-prune` | Delete the records of AI model calls (prompt runs and workflow LLM Call steps) and of decision spend older than 90 days. The scheduler runs this daily at 02:30 UTC. |
 | **Prune Plugin Step Calls** | `plugin-step-calls-prune` | Delete the records of plugin workflow step calls older than 90 days. The records of a workflow run that is still open stay until the run closes. The scheduler runs this daily at 02:45 UTC. |
+| **Purge Deleted Organizations** | `org-purge` | Delete the analytics data (ClickHouse rows, audit rows included) of each organization deleted more than IMBI_ORGANIZATION_PURGE_GRACE_DAYS days ago (default 30). It finds rows by organization ID only, so a row with no organization ID stays. An organization stays due until a run finds no rows of it, so rows that arrive late go on the next run. A row that arrives after the run that finds no rows stays. Safe to re-run. The scheduler runs this daily at 03:15 UTC. |
 | **Link MCP Servers to an Organization** | `mcp-server-org-backfill` | Link each MCP server that has no organization (one made before MCP servers had an organization) to the organization, when the install has exactly one. With more than one organization it links none and logs each server. Run it one time after the upgrade. Safe to re-run. |
 | **Link Prompts to their Organization** | `prompt-org-backfill` | Link each agent and workflow prompt that has no organization (one made before prompts had an organization). A prompt named <org>.<rest> goes to that organization; an older agent prompt goes to the organization of the agents that use it. It logs each prompt it cannot place. Run it one time after the upgrade. Safe to re-run. |
 | **Put Assistant Conversations in an Organization** | `conversation-org-backfill` | Put each assistant conversation that has no organization in its owner's organization: the only one, else the first by slug. A conversation of a user in no organization stays without one and is logged. Run it one time after the upgrade. Safe to re-run. |
@@ -83,8 +85,9 @@ The page has two tabs: **Operations** and **Activity**.
 
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
-**Prune Plugin Step Calls**, **Close Out Stuck Deployments**, and
-**Classify Recent Commits for Drift** on a schedule, as system jobs
+**Prune Plugin Step Calls**, **Purge Deleted Organizations**, **Close
+Out Stuck Deployments**, and **Classify Recent Commits for Drift** on a
+schedule, as system jobs
 (see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).
 
@@ -131,6 +134,7 @@ for that one operation. The `imbi-scheduler` role has only
 `admin:maintenance:marketplace-sync`, `admin:maintenance:cve-sync`,
 `admin:maintenance:ai-model-calls-prune`,
 `admin:maintenance:plugin-step-calls-prune`,
+`admin:maintenance:org-purge`,
 `admin:maintenance:deployment-sweep`, and
 `admin:maintenance:drift-classify`, for its system jobs. To run
 another operation on a schedule, an administrator makes a scheduled job

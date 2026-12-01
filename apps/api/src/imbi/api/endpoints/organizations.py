@@ -1023,6 +1023,16 @@ async def delete_organization(
     Its memberships, agent tasks, workflow runs, plugin step calls,
     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
     prompts, secret grants, and settled secret resolutions go with it.
+    Its ClickHouse rows stay for ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``;
+    then the ``org-purge`` maintenance operation deletes them. It
+    deletes only rows that have the organization ID, in the tables of
+    ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
+    with no organization ID, and a table with no organization column
+    (``document_versions``, the release components,
+    ``scheduler_runs``), stay. One exception: in
+    ``score_latest_org_data`` it deletes all rows of each project whose
+    latest score is of the organization, also the aggregate states of
+    that project for other or empty organization IDs.
 
     Parameters:
         slug: Organization slug to delete.
