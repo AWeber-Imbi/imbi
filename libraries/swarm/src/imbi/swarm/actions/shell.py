@@ -19,12 +19,13 @@ choice is intentional but carries security implications:
    - Store workflows in version control with code review requirements
    - Never dynamically generate workflow files from untrusted user input
    - Each `{{ }}` value goes into an environment variable for the
-     command (`IMBI_SWARM_<n>`). The command gets `"${IMBI_SWARM_<n>}"`
-     in place of the value, so the shell does not parse the value.
-     The `raw` filter (`{{ value | raw }}`) inserts the plain value.
-   - Inside plain single quotes with no inner shell, the literal text
-     `"${IMBI_SWARM_<n>}"` stays in the command. Use `raw` or move the
-     placeholder out of the single quotes.
+     command (`IMBI_SWARM_<n>`). The command gets a reference to that
+     variable, quoted for the place where it is: `"${IMBI_SWARM_<n>}"`
+     outside quotes, `${IMBI_SWARM_<n>}` inside quotes. The shell does
+     not parse the value. See the package README for the limits.
+   - A value inside double quotes after `-c` is refused, because the
+     outer shell puts it into the inner script. Use single quotes.
+   - The `raw` filter (`{{ value | raw }}`) inserts the plain value.
 
 3. **Safe Usage Patterns**:
    - Use explicit paths: `/usr/bin/ls` instead of `ls`
@@ -52,6 +53,8 @@ shell commands when possible.
 
 import asyncio
 import os
+import re
+import secrets
 import subprocess
 import typing
 
@@ -230,13 +233,14 @@ class ShellAction(mixins.WorkflowLoggerMixin):
 
         """
         env_vars: dict[str, str] = {}
+        prefix = f'IMBISWARM{secrets.token_hex(16)}_'
 
         def finalize(value: typing.Any) -> str:
             if isinstance(value, _Raw):
                 return str(value)
-            name = f'IMBI_SWARM_{len(env_vars)}'
-            env_vars[name] = str(value)
-            return f'"${{{name}}}"'
+            index = len(env_vars)
+            env_vars[f'IMBI_SWARM_{index}'] = str(value)
+            return f'{prefix}{index}_'
 
         if prompts.has_template_syntax(action.command):
             self.logger.debug(
@@ -252,5 +256,59 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 filters={'raw': _Raw},
                 **context.model_dump(),
             )
-            return command, env_vars
+            return _replace_markers(command, prefix), env_vars
         return action.command, env_vars
+
+
+_INNER_SHELL = re.compile(r'(?:^|\s)-[A-Za-z]*c\s*$')
+
+
+def _replace_markers(command: str, prefix: str) -> str:
+    """Replace each value marker with a reference to its variable.
+
+    Scan the command from left to right and keep the shell quote state.
+    Outside quotes, a marker becomes ``"${IMBI_SWARM_<n>}"``. Inside
+    double or single quotes, it becomes ``${IMBI_SWARM_<n>}``.
+
+    Raises:
+        ValueError: If a marker is inside double quotes that follow
+            ``-c``, because the outer shell then puts the value into the
+            inner script
+
+    """
+    marker = re.compile(re.escape(prefix) + r'(\d+)_')
+    out: list[str] = []
+    quote: str | None = None
+    inner_script = False
+    i = 0
+    while i < len(command):
+        match = marker.match(command, i)
+        if match:
+            ref = f'${{IMBI_SWARM_{match.group(1)}}}'
+            if quote is None:
+                ref = f'"{ref}"'
+            elif quote == '"' and inner_script:
+                raise ValueError(
+                    'A {{ }} value is inside double quotes after -c. '
+                    'The outer shell puts the value into the inner '
+                    'script. Use single quotes for the inner script: '
+                    "bash -c '... {{ value }} ...'"
+                )
+            out.append(ref)
+            i = match.end()
+            continue
+        char = command[i]
+        if char == '\\' and quote != "'" and not marker.match(command, i + 1):
+            out.append(command[i : i + 2])
+            i += 2
+            continue
+        if quote is None and char in '"\'':
+            quote = char
+            inner_script = char == '"' and bool(
+                _INNER_SHELL.search(command, 0, i)
+            )
+        elif char == quote:
+            quote = None
+        out.append(char)
+        i += 1
+    return ''.join(out)
