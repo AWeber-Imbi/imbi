@@ -427,7 +427,10 @@ def _build_app(bot_token: str) -> AsyncApp:
     ) -> None:
         # In a code channel each message is a reply to the ticket; the
         # message handler writes it.
-        if await code_channels.ticket_of(event.get('channel') or ''):
+        channel = event.get('channel') or ''
+        if await code_channels.ticket_of(
+            channel
+        ) and await code_channels.is_code_channel(client, channel):
             return
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id

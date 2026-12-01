@@ -48,6 +48,7 @@ EVENTS = frozenset(
         'link.added',
         'link.removed',
         'slack_channel.connected',
+        'slack_channel.disconnected',
     }
 )
 
@@ -111,13 +112,20 @@ def _shown(ticket: Row, events: list[Row]) -> list[Row]:
 async def publish(ticket: Row, events: list[Row]) -> None:
     """Add the events of ``ticket`` that its code channel gets to the
     stream. Nothing happens for a ticket without a code channel."""
+    try:
+        await _drop(valkey.get_client(), ticket, events)
+    except RuntimeError:
+        return  # Valkey is not set up
+    except Exception:
+        LOGGER.exception(
+            'Could not drop the code channel of %s', ticket['short_id']
+        )
     if not ticket.get('slack_channel_id'):
         return
     shown = _shown(ticket, events)
     if not shown:
         return
     try:
-        await _map(valkey.get_client(), ticket, shown)
         await valkey.get_client().xadd(
             valkey.TICKET_CONVERSATIONS_STREAM,
             {
@@ -143,37 +151,53 @@ async def publish(ticket: Row, events: list[Row]) -> None:
         )
 
 
-async def _map(client: typing.Any, ticket: Row, events: list[Row]) -> None:
-    """Keep the ticket of the channel when it is connected, and drop it
-    when the ticket closes."""
-    channel = ticket['slack_channel_id']
+async def connect(ticket: Row) -> None:
+    """Keep the ticket of its code channel in Valkey, so that a message
+    in the channel is a reply to the ticket. The connect request calls
+    it each time, so a repeat repairs a lost key.
+
+    Raises:
+        RuntimeError: Valkey is not set up.
+
+    """
+    await slack_threads.put_channel(
+        valkey.get_client(),
+        ticket['slack_channel_id'],
+        slack_threads.TicketChannel(
+            ticket_id=str(ticket['id']),
+            short_id=ticket['short_id'],
+            org_id=ticket['organization_id'],
+        ),
+    )
+
+
+async def _drop(client: typing.Any, ticket: Row, events: list[Row]) -> None:
+    """Drop the ticket of the channel when the ticket closes or the
+    channel is disconnected."""
     for event in events:
-        if event['type'] == 'slack_channel.connected':
-            await slack_threads.put_channel(
-                client,
-                channel,
-                slack_threads.TicketChannel(
-                    ticket_id=str(ticket['id']),
-                    short_id=ticket['short_id'],
-                    org_id=ticket['organization_id'],
-                ),
+        if event['type'] == 'slack_channel.disconnected':
+            await slack_threads.drop_channel(
+                client, event['payload']['channel_id']
             )
         elif (
             event['type'] == 'state.changed'
             and event['payload'].get('to') == 'closed'
+            and ticket.get('slack_channel_id')
         ):
-            await slack_threads.drop_channel(client, channel)
+            await slack_threads.drop_channel(
+                client, ticket['slack_channel_id']
+            )
 
 
 async def start(org_slug: str, short_id: str, email: str) -> bool:
     """Ask the slackbot of the workspace of ``org_slug`` to make the code
     channel of a ticket for the person ``email``. Return ``False`` when
-    Valkey is not set up."""
+    the entry was not added."""
     try:
         client = valkey.get_client()
     except RuntimeError:
         return False
-    await announce.publish(
+    return await announce.publish(
         client,
         {
             'code_channel': True,
@@ -182,4 +206,3 @@ async def start(org_slug: str, short_id: str, email: str) -> bool:
             'email': email,
         },
     )
-    return True

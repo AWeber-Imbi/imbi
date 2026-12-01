@@ -2350,6 +2350,29 @@ class TicketStore:
             raise SlackChannelSet(short_id) from err
         return write.task
 
+    async def clear_slack_channel(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> Row:
+        """Disconnect the Slack code channel of the task and write
+        ``slack_channel.disconnected``. A task with no channel changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            channel = write.task['slack_channel_id']
+            if channel:
+                await write.event(
+                    'slack_channel.disconnected',
+                    {'channel_id': channel},
+                    actor,
+                )
+                await write.update({'slack_channel_id': None})
+        return write.task
+
     async def set_priority(
         self,
         organization_id: str,

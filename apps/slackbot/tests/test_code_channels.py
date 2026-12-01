@@ -272,6 +272,13 @@ class PostTests(ValkeyTestCase):
         )
         self.assertEqual(slack.names()[-1], 'chat.postMessage')
 
+    async def test_a_rate_limit_before_a_post_is_tried_again(self) -> None:
+        slack = FakeSlack({'chat.postMessage': 'ratelimited'})
+        with self.assertRaises(code_channels.streams.Retry):
+            await code_channels.post(
+                slack, entry(event('turn', payload={'body': 'x'}))
+            )
+
     async def test_another_organization_is_skipped(self) -> None:
         slack = FakeSlack()
         await code_channels.post(
@@ -384,6 +391,26 @@ class CreateTests(ValkeyTestCase):
         ):
             await code_channels.create(slack, USER, 'U1', 'T-7')
         self.assertEqual(slack.calls, [])
+
+    async def test_a_refused_connect_archives_the_channel(self) -> None:
+        def refuse(request: httpx.Request) -> httpx.Response:
+            if request.url.path == '/users/me':
+                return httpx.Response(200, json=self.me)
+            if request.method == 'PUT':
+                return httpx.Response(409, json={'detail': 'closed'})
+            return httpx.Response(200, json=self.ticket)
+
+        transport = httpx.MockTransport(refuse)
+        identity.api_client.side_effect = lambda _user: httpx.AsyncClient(
+            transport=transport, base_url='http://api'
+        )
+        slack = FakeSlack()
+        with self.assertRaises(code_channels.CreateError):
+            await code_channels.create(slack, USER, 'U1', 'T-7')
+        self.assertEqual(
+            slack.calls[-1],
+            ('agents.conversations.archive', {'channel_id': 'C9'}),
+        )
 
     async def test_a_slack_refusal_is_a_create_error(self) -> None:
         slack = FakeSlack({'agents.conversations.create': 'name_taken'})

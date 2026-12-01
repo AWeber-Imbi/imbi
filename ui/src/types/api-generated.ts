@@ -6717,10 +6717,23 @@ export interface paths {
          *             is not a member of the org.
          *         404: No such task.
          *         409: The task is closed, or it has a different code channel.
+         *         503: The channel is set, but its Valkey key was not written; a
+         *             repeat writes it.
          */
         put: operations["set_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_put"];
         post?: never;
-        delete?: never;
+        /**
+         * Clear Ticket Slack Channel
+         * @description Disconnect the Slack code channel of a ticket, for example a
+         *     channel that is not a Slack code channel. Then a new one can be
+         *     connected. The Slack channel stays.
+         *
+         *     Raises:
+         *         403: The caller has no ``ticket:manage``.
+         *         404: No such task.
+         *         409: The task is closed.
+         */
+        delete: operations["clear_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -37489,6 +37502,38 @@ export interface operations {
                 "application/json": components["schemas"]["TicketSlackChannel"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

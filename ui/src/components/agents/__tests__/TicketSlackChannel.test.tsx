@@ -28,9 +28,8 @@ describe('TicketSlackChannel', () => {
     expect(
       await screen.findByText('Check Slack for the channel.'),
     ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Start in Slack' }),
-    ).toBeDisabled()
+    // A failed channel in Slack can be asked for again.
+    expect(screen.getByRole('button', { name: 'Start in Slack' })).toBeEnabled()
   })
 
   it('opens the channel of a ticket that has one', () => {

@@ -283,6 +283,14 @@ async def _post_to_code_channel(
     try:
         if not await code_channels.is_code_channel(slack, channel):
             return False
+    except (errors.SlackApiError, OSError, TimeoutError) as err:
+        if handoffs.passing(err):
+            raise _Retry(f'code channel lookup failed: {err}') from err
+        if not (isinstance(err, errors.SlackApiError) and handoffs.gone(err)):
+            raise
+        code_channels.forget(channel)
+        return False
+    try:
         await _post_form(slack, runtime, entry, channel)
     except errors.SlackApiError as err:
         if not handoffs.gone(err):

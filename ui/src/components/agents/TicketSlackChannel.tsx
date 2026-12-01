@@ -39,7 +39,7 @@ export function TicketSlackChannel({
     <>
       <Button
         aria-label="Start in Slack"
-        disabled={start.isPending || start.isSuccess}
+        disabled={start.isPending}
         onClick={() => start.mutate(undefined)}
         size="sm"
         title="Start in Slack"

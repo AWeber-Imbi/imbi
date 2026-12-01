@@ -308,6 +308,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'DELETE /organizations/{org_slug}/tickets/{short_id}/links',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/projects/{project_id}',
         'DELETE /organizations/{org_slug}/tickets/{short_id}/requires/{prerequisite}',
+        'DELETE /organizations/{org_slug}/tickets/{short_id}/slack-channel',
         'PATCH /organizations/{org_slug}/tickets/{short_id}',
         'POST /organizations/{org_slug}/tickets/',
         'POST /organizations/{org_slug}/tickets/subject',

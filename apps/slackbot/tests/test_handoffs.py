@@ -453,7 +453,9 @@ class ReplyTests(HandOffTestCase):
             (500, 'did not take'),
         ):
             self.slack.posts.clear()
-            self.response = httpx.Response(status, json={'detail': 'no'})
+            self.response = httpx.Response(
+                status, json={'detail': "Task 'T-7' is closed"}
+            )
             self.assertTrue(await self.reply())
             (post,) = self.slack.posts
             self.assertEqual('1600000000.000001', post['thread_ts'])

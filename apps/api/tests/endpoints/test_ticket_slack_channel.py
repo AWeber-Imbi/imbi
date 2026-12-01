@@ -66,6 +66,29 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         response = await self.connect()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual((await self.task_row())['last_seq'], last_seq)
+        # A repeat writes the Valkey key again, to repair a lost one.
+        self.assertEqual(self.valkey.set.await_count, 2)
+
+    async def test_a_failed_key_write_is_503(self) -> None:
+        self.valkey.set.side_effect = ConnectionError
+        response = await self.connect()
+        self.assertEqual(response.status_code, 503, response.text)
+
+    async def test_clear_disconnects_the_channel(self) -> None:
+        await self.connect()
+        response = await self.as_user('DELETE', 'T-1/slack-channel')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['slack_channel_id'])
+        self.valkey.delete.assert_awaited_once_with(
+            'imbi:ticket-threads:channel:C0456'
+        )
+        response = await self.connect({'channel_id': 'C0789'})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_start_when_the_add_fails_is_503(self) -> None:
+        self.valkey.xadd.side_effect = ConnectionError
+        response = await self.as_user('POST', 'T-1/slack-channel/start')
+        self.assertEqual(response.status_code, 503, response.text)
 
     async def test_a_different_channel_is_a_conflict(self) -> None:
         await self.connect()

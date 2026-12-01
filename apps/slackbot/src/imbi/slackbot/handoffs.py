@@ -61,6 +61,20 @@ def _rate_limited(err: errors.SlackApiError) -> bool:
     )
 
 
+def passing(err: BaseException) -> bool:
+    """Whether ``err`` is a failure that can pass: a rate limit, a
+    Slack server error, or a network error. Then a request that sent
+    nothing can be tried again."""
+    if isinstance(err, (OSError, TimeoutError)):
+        return True
+    if not isinstance(err, errors.SlackApiError):
+        return False
+    response: typing.Any = typing.cast(typing.Any, err).response
+    return _rate_limited(err) or getattr(response, 'status_code', 200) >= (
+        _HTTP_SERVER_ERROR
+    )
+
+
 def gone(err: errors.SlackApiError) -> bool:
     response: typing.Any = err.response
     return response.get('error') in _GONE
@@ -291,7 +305,12 @@ def _refusal(response: httpx.Response, action: str, short_id: str) -> str:
     if response.status_code == 403:
         return f'You need the ticket:manage permission for {short_id}.'
     if response.status_code in (404, 409):
-        return f'{short_id} is closed or gone. Use Imbi.'
+        # The reason of a refusal: closed, a cancel that is not done
+        # yet, or a person ticket.
+        detail: typing.Any = identity.response_detail(response)
+        if isinstance(detail, dict):
+            detail = typing.cast('Entry', detail).get('message')
+        return f'{detail or f"{short_id} is closed or gone"}. Use Imbi.'
     LOGGER.warning(
         '%s of %s failed: %s %s',
         action,

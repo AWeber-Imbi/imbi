@@ -3408,16 +3408,56 @@ async def set_ticket_slack_channel(
             is not a member of the org.
         404: No such task.
         409: The task is closed, or it has a different code channel.
+        503: The channel is set, but its Valkey key was not written; a
+            repeat writes it.
 
     """
     _ = auth.require_user  # raises 403 for a caller that is not a person
     try:
         with write_errors(short_id):
-            return await store.set_slack_channel(
+            task = await store.set_slack_channel(
                 org_id, short_id.upper(), data.channel_id, _actor(auth)
             )
     except tickets.SlackChannelSet as e:
         raise _slack_channel_set(short_id) from e
+    try:
+        await code_channel.connect(task)
+    except Exception as e:
+        LOGGER.exception('Could not keep the code channel of %s', short_id)
+        raise fastapi.HTTPException(
+            status_code=503,
+            detail='The channel is set, but replies cannot reach it yet. '
+            'Try again.',
+        ) from e
+    return task
+
+
+@tickets_router.delete(
+    '/{short_id}/slack-channel', response_model=AgentTaskResponse
+)
+async def clear_ticket_slack_channel(
+    org_id: OrgId,
+    short_id: str,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, typing.Any]:
+    """Disconnect the Slack code channel of a ticket, for example a
+    channel that is not a Slack code channel. Then a new one can be
+    connected. The Slack channel stays.
+
+    Raises:
+        403: The caller has no ``ticket:manage``.
+        404: No such task.
+        409: The task is closed.
+
+    """
+    with write_errors(short_id):
+        return await store.clear_slack_channel(
+            org_id, short_id.upper(), _actor(auth)
+        )
 
 
 def _slack_channel_set(short_id: str) -> fastapi.HTTPException:

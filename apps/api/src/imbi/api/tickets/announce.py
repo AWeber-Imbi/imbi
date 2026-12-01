@@ -95,11 +95,11 @@ async def publish_closed(short_id: str, events: list[Row]) -> None:
         await publish(client, value)
 
 
-async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> None:
-    """Add ``value`` to the stream. Best effort: when it fails, the
-    request is still in the UI."""
+async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> bool:
+    """Add ``value`` to the stream; return whether it was added. Best
+    effort: when it fails, the request is still in the UI."""
     if client is None:
-        return
+        return False
     try:
         await client.xadd(
             valkey.TICKET_REQUESTS_STREAM,
@@ -113,3 +113,5 @@ async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> None:
             value.get('request_id'),
             value['short_id'],
         )
+        return False
+    return True

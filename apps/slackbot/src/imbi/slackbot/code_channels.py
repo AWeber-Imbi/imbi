@@ -138,11 +138,20 @@ async def create(
                 f'Slack did not make the channel: {_error(err)}'
             ) from err
         channel = str(made['channel_id'])
-        await _invite(slack, channel, slack_user_id)
-        await _api(
-            client.put(f'{path}/slack-channel', json={'channel_id': channel}),
-            short_id,
-        )
+        try:
+            await _invite(slack, channel, slack_user_id)
+            await _api(
+                client.put(
+                    f'{path}/slack-channel', json={'channel_id': channel}
+                ),
+                short_id,
+            )
+        except CreateError:
+            # Do not leave a channel that no ticket uses.
+            await _optional(
+                slack, 'agents.conversations.archive', {'channel_id': channel}
+            )
+            raise
     return channel
 
 
@@ -269,6 +278,7 @@ async def post(slack: SlackClient, entry: Entry) -> None:
         return
     channel = entry['channel_id']
     status: str | None = None
+    posted = False
     # ponytail: entries post one by one, so a slow channel delays the
     # others; post each channel in its own task if that matters.
     try:
@@ -284,6 +294,7 @@ async def post(slack: SlackClient, entry: Entry) -> None:
             text = await _text(entry, event)
             if text:
                 await render.post_markdown(slack, channel, None, text)
+                posted = True
             status = _STATUS.get(event['type']) or status
             if event['type'] == 'link.added':
                 await _pr_view(slack, channel, event['payload'])
@@ -297,11 +308,15 @@ async def post(slack: SlackClient, entry: Entry) -> None:
             await _set_status(slack, channel, status)
         if any(e['type'] in _CONTEXT_EVENTS for e in events):
             await _context_bar(slack, entry)
-    except errors.SlackApiError as err:
-        if not handoffs.gone(err):
-            raise
-        forget(channel)
-        LOGGER.info('The code channel of %s is gone', entry['short_id'])
+    except (errors.SlackApiError, OSError, TimeoutError) as err:
+        if isinstance(err, errors.SlackApiError) and handoffs.gone(err):
+            forget(channel)
+            LOGGER.info('The code channel of %s is gone', entry['short_id'])
+            return
+        # A retry after a post would post it again.
+        if not posted and handoffs.passing(err):
+            raise streams.Retry(f'{entry["short_id"]}: {err}') from err
+        raise
 
 
 async def _set_status(slack: SlackClient, channel: str, status: str) -> None:
@@ -367,7 +382,11 @@ async def _optional(slack: SlackClient, method: str, body: Entry) -> None:
 
 
 async def _close(slack: SlackClient, channel: str) -> None:
-    await _set_status(slack, channel, 'closed')
+    await _optional(
+        slack,
+        'agents.sessions.setStatus',
+        {'channel_id': channel, 'status': 'closed'},
+    )
     try:
         await slack.api_call(
             'agents.conversations.archive', json={'channel_id': channel}
@@ -460,7 +479,16 @@ async def _act(
     as a message that only they see. Return ``False`` when the channel is
     not a code channel."""
     ticket = await ticket_of(event['channel'])
-    if ticket is None or not await is_code_channel(slack, event['channel']):
+    if ticket is None:
+        return False
+    try:
+        if not await is_code_channel(slack, event['channel']):
+            return False
+    except errors.SlackApiError as err:
+        if handoffs.gone(err):
+            forget(event['channel'])
+        else:
+            LOGGER.warning('Could not read %s: %s', event['channel'], err)
         return False
     error = await handoffs.act(
         slack, event['user'], ticket.org_id, ticket.short_id, action, body
