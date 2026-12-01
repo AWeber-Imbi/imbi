@@ -38,6 +38,9 @@ type Entry = dict[str, typing.Any]
 LOGGER = logging.getLogger(__name__)
 
 GROUP = 'imbi-slackbot-code-channels'
+#: A connect that imbi-api refused for sure: nothing was connected.
+#: ``None`` is an invite that failed before the connect.
+_REFUSED = frozenset({None, 403, 404, 409, 422})
 #: The longest channel name that Slack takes.
 _NAME_LENGTH = 80
 _NOT_NAME = re.compile(r'[^a-z0-9]+')
@@ -75,7 +78,13 @@ _CHANGES = {
 
 
 class CreateError(Exception):
-    """The code channel was not made. The message tells the person why."""
+    """The code channel was not made. The message tells the person why.
+    ``status`` is the HTTP status of an imbi-api refusal; ``None`` when
+    imbi-api was not called or did not answer."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def channel_name(short_id: str, title: str) -> str:
@@ -146,11 +155,15 @@ async def create(
                 ),
                 short_id,
             )
-        except CreateError:
-            # Do not leave a channel that no ticket uses.
-            await _optional(
-                slack, 'agents.conversations.archive', {'channel_id': channel}
-            )
+        except CreateError as err:
+            # Do not leave a channel that no ticket uses. On a 5xx or no
+            # answer the ticket can have the channel already: keep it.
+            if err.status in _REFUSED:
+                await _optional(
+                    slack,
+                    'agents.conversations.archive',
+                    {'channel_id': channel},
+                )
             raise
     return channel
 
@@ -227,17 +240,16 @@ async def _api(request: abc.Awaitable[httpx.Response], short_id: str) -> Entry:
         response = await request
     except httpx.HTTPError as err:
         raise CreateError(handoffs.UNAVAILABLE) from err
-    if response.status_code == 403:
-        raise CreateError(f'You cannot change {short_id}.')
-    if response.status_code == 404:
-        raise CreateError(f'There is no ticket {short_id}.')
+    status = response.status_code
+    if status == 403:
+        raise CreateError(f'You cannot change {short_id}.', status)
+    if status == 404:
+        raise CreateError(f'There is no ticket {short_id}.', status)
     if not response.is_success:
         detail: typing.Any = identity.response_detail(response)
         if isinstance(detail, dict):
             detail = typing.cast(Entry, detail).get('message')
-        raise CreateError(
-            str(detail or f'Imbi refused: {response.status_code}')
-        )
+        raise CreateError(str(detail or f'Imbi refused: {status}'), status)
     return typing.cast(Entry, response.json())
 
 
@@ -293,6 +305,9 @@ async def post(slack: SlackClient, entry: Entry) -> None:
         for event in events:
             text = await _text(entry, event)
             if text:
+                # A long text posts as several messages; after a failed
+                # later part a retry would repeat the first ones.
+                posted = posted or len(render.split_markdown(text)) > 1
                 await render.post_markdown(slack, channel, None, text)
                 posted = True
             status = _STATUS.get(event['type']) or status
@@ -494,6 +509,12 @@ async def _act(
         slack, event['user'], ticket.org_id, ticket.short_id, action, body
     )
     if error:
+        if 'not the code channel' in error:
+            # The route outlived a disconnect: drop it.
+            # ponytail: matches the API's text; a code if it changes.
+            await slack_threads.drop_channel(
+                valkey.get_client(), event['channel']
+            )
         await slack.chat_postEphemeral(
             channel=event['channel'], user=event['user'], text=error
         )

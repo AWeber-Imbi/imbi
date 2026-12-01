@@ -412,6 +412,23 @@ class CreateTests(ValkeyTestCase):
             ('agents.conversations.archive', {'channel_id': 'C9'}),
         )
 
+    async def test_an_unanswered_connect_keeps_the_channel(self) -> None:
+        def unavailable(request: httpx.Request) -> httpx.Response:
+            if request.url.path == '/users/me':
+                return httpx.Response(200, json=self.me)
+            if request.method == 'PUT':
+                return httpx.Response(503, json={'detail': 'later'})
+            return httpx.Response(200, json=self.ticket)
+
+        transport = httpx.MockTransport(unavailable)
+        identity.api_client.side_effect = lambda _user: httpx.AsyncClient(
+            transport=transport, base_url='http://api'
+        )
+        slack = FakeSlack()
+        with self.assertRaises(code_channels.CreateError):
+            await code_channels.create(slack, USER, 'U1', 'T-7')
+        self.assertNotIn('agents.conversations.archive', slack.names())
+
     async def test_a_slack_refusal_is_a_create_error(self) -> None:
         slack = FakeSlack({'agents.conversations.create': 'name_taken'})
         with self.assertRaisesRegex(code_channels.CreateError, 'name_taken'):
@@ -441,9 +458,11 @@ class InboundTests(ValkeyTestCase):
         self.requests: list[httpx.Request] = []
         self.status = 200
 
+        self.detail: typing.Any = None
+
         def handler(request: httpx.Request) -> httpx.Response:
             self.requests.append(request)
-            return httpx.Response(self.status)
+            return httpx.Response(self.status, json={'detail': self.detail})
 
         transport = httpx.MockTransport(handler)
         for patcher in (
@@ -504,6 +523,17 @@ class InboundTests(ValkeyTestCase):
                     },
                 )
             ],
+        )
+
+    async def test_a_stale_route_is_dropped(self) -> None:
+        self.status = 409
+        self.detail = {
+            'error': 'slack_channel_not_connected',
+            'message': 'This Slack channel is not the code channel of T-7',
+        }
+        await code_channels.reply(self.slack, self.message())
+        self.assertIsNone(
+            await code_channels.slack_threads.find_channel(self.valkey, 'C9')
         )
 
     async def test_stop_pauses(self) -> None:

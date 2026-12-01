@@ -702,6 +702,10 @@ class SlackChannelSet(ValueError):
     """The ticket has a different Slack code channel already."""
 
 
+class SlackChannelNotConnected(ValueError):
+    """The Slack channel is not the code channel of the ticket."""
+
+
 class ChainPinned(ValueError):
     """A runner holds the chain of the ticket (ADR 0022): it is
     ``running``, ``fencing``, or ``stuck``."""
@@ -2263,6 +2267,8 @@ class TicketStore:
                 ``comment_key``.
             CancelPending: ``hold`` and a cancel waits for the harness.
             WrongAssigneeKind: ``hold`` on a person ticket.
+            SlackChannelNotConnected: ``slack_channel_id`` is not the
+                code channel of the ticket.
 
         """
         async with self._write(
@@ -2280,6 +2286,10 @@ class TicketStore:
                     raise TaskClosed(short_id)
                 payload['comment_key'] = comment_key
             if slack_channel_id:
+                # A reply from a channel that is not the ticket's code
+                # channel now (a stale route after a disconnect).
+                if write.task['slack_channel_id'] != slack_channel_id:
+                    raise SlackChannelNotConnected(short_id)
                 payload['slack_channel_id'] = slack_channel_id
             turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':

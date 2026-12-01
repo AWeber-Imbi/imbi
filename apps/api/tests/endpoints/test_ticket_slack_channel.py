@@ -145,6 +145,18 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         (request,) = self.entries(valkey.TICKET_REQUESTS_STREAM)
         self.assertEqual(request['code_channel_id'], 'C0456')
 
+    async def test_a_reply_from_another_channel_is_refused(self) -> None:
+        await self.connect()
+        response = await self.as_user(
+            'POST',
+            'T-1/reply',
+            json={'body': 'Hi.', 'slack_channel_id': 'C0999'},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'slack_channel_not_connected'
+        )
+
     async def test_no_channel_no_entry(self) -> None:
         await self.as_user('POST', 'T-1/reply', json={'body': 'Hello.'})
         self.assertEqual(self.entries(), [])

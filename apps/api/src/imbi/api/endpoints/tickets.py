@@ -3384,6 +3384,11 @@ async def reply_agent_task(
         ) from e
     except tickets.WrongAssigneeKind as e:
         raise _person_ticket(short_id) from e
+    except tickets.SlackChannelNotConnected as e:
+        raise _conflict(
+            'slack_channel_not_connected',
+            f'This Slack channel is not the code channel of {short_id}',
+        ) from e
 
 
 @tickets_router.put(
