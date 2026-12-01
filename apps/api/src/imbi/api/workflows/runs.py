@@ -514,9 +514,9 @@ class RunStore:
         step that started it reached a terminal status, or it is the
         child run of an earlier attempt of the step: an operator retry
         gives the step a new key. Only a step that waits (``wait`` is
-        not ``false`` in its input) has orphans. A parent whose step
-        rows are gone (archived) is closed already, and it is not known
-        whether its step waited, so its child runs are left alone. A
+        not ``false`` in its input) has orphans. :meth:`archive` keeps
+        the step rows of a parent while a child run that it waits on is
+        open, so a parent whose step rows are gone has no orphans. A
         child run that waits for a cancel already is left out.
         """
         return await self._all(
@@ -557,9 +557,12 @@ class RunStore:
         Do this only after ClickHouse has every seq up to ``last_seq``
         and the terminal summary row. Return ``False`` and change nothing
         when the run is open, is archived, has events after
-        ``last_seq``, failed less than :data:`FAILED_RUN_HOLD` ago, or
+        ``last_seq``, failed less than :data:`FAILED_RUN_HOLD` ago,
         failed with ``outcome_unknown`` and has a side effect with no
-        response.
+        response, or has an open child run that a ``run_workflow`` step
+        waits on. The step row of that child run must stay until the
+        child run closes, so the sweep can still cancel it
+        (:meth:`orphan_child_runs`).
         """
         async with self._pool.connection() as conn, conn.transaction():
             # A run that an unknown outcome failed keeps its step rows
@@ -575,7 +578,14 @@ class RunStore:
                 ' OR NOT EXISTS (SELECT 1 FROM workflow_runtime.side_effects'
                 " WHERE response IS NULL AND CASE WHEN key LIKE '[%%'"
                 ' THEN key::jsonb ->> 0 = %s'
-                ' AND left(key::jsonb ->> 2, 36) = %s END))',
+                ' AND left(key::jsonb ->> 2, 36) = %s END))'
+                ' AND NOT EXISTS (SELECT 1 FROM workflow_runtime.runs AS c'
+                ' JOIN workflow_runtime.step_runs AS s ON s.run_id = %s'
+                " AND s.node_id = c.origin->>'parent_node_id'"
+                " WHERE c.origin_kind = 'workflow'"
+                ' AND c.organization_id = runs.organization_id'
+                ' AND c.origin_id = %s AND NOT (c.status = ANY(%s))'
+                " AND s.input->'wait' IS DISTINCT FROM 'false'::jsonb)",
                 (
                     run_id,
                     list(runtime.CLOSED),
@@ -583,6 +593,9 @@ class RunStore:
                     FAILED_RUN_HOLD,
                     ENGINE_PRINCIPAL,
                     str(run_id),
+                    run_id,
+                    str(run_id),
+                    list(runtime.CLOSED),
                 ),
             )
             if not cur.rowcount:

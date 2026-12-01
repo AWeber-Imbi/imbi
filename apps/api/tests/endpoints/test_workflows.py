@@ -1834,6 +1834,11 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
         )
         self._assert_issue(response, 'invalid_inputs')
 
+    async def test_inputs_that_are_not_a_mapping_are_invalid(self) -> None:
+        target = await self._target()
+        response = await self._activate_parent(workflow=target, inputs=1)
+        self._assert_issue(response, 'invalid_param')
+
     async def _other_team_target(self) -> str:
         """Return an active target of a team the caller is not in."""
         self.user.is_admin = True

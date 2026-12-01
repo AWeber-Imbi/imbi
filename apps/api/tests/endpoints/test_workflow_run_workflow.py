@@ -814,6 +814,42 @@ class OrphanChildRunTestCase(EngineRunWorkflowTestCase):
         )
         self.assertFalse(await self._swept())
 
+    async def _archive_closed_parent(self) -> bool:
+        await self._sql(
+            "UPDATE workflow_runtime.runs SET status = 'cancelled'"
+            ' WHERE id = %s',
+            self.run_id,
+        )
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT last_seq FROM workflow_runtime.runs WHERE id = %s',
+                (self.run_id,),
+            )
+            row = await cursor.fetchone()
+        assert row is not None
+        return await self.runs.archive(uuid.UUID(self.run_id), row[0])
+
+    async def test_open_waited_child_holds_the_parent_archive(self) -> None:
+        await self._start({'workflow': self.target, 'inputs': GOOD_INPUTS})
+        self.assertFalse(await self._archive_closed_parent())
+        self.assertTrue(await self._swept())
+        child = await self._child()
+        assert child is not None
+        await self._sql(
+            "UPDATE workflow_runtime.runs SET status = 'cancelled'"
+            ' WHERE id = %s',
+            child['id'],
+        )
+        self.assertTrue(await self._archive_closed_parent())
+
+    async def test_child_without_wait_does_not_hold_the_archive(
+        self,
+    ) -> None:
+        await self._start(
+            {'workflow': self.target, 'inputs': GOOD_INPUTS, 'wait': False}
+        )
+        self.assertTrue(await self._archive_closed_parent())
+
     async def test_child_of_an_earlier_attempt_is_cancelled(self) -> None:
         await self._start({'workflow': self.target, 'inputs': GOOD_INPUTS})
         await self._sql(

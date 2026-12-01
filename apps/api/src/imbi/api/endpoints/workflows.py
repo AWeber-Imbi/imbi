@@ -530,8 +530,16 @@ async def _run_workflow_problem(
     auth: permissions.AuthContext,
 ) -> tuple[str, str] | None:
     """Return the code and message of what is wrong with the target of
-    a ``run_workflow`` step, or ``None``."""
-    target_slug = str(node.params.get('workflow') or '')
+    a ``run_workflow`` step, or ``None``.
+
+    Return ``None`` for a step whose params are not valid: validation
+    already reports them as an issue of the step.
+    """
+    try:
+        params = run_workflow_step.Params.model_validate(node.params)
+    except pydantic.ValidationError:
+        return None
+    target_slug = params.workflow
     if target_slug == slug:
         return 'workflow_is_self', 'A workflow cannot start itself'
     target = await store.get(org_id, target_slug)
@@ -545,7 +553,7 @@ async def _run_workflow_problem(
     try:
         trigger = manual.manual_trigger(
             wf.Graph.model_validate(target['active_graph']),
-            node.params.get('trigger'),
+            params.trigger,
         )
         await manual.check_who(
             db,
@@ -557,12 +565,11 @@ async def _run_workflow_problem(
     except manual.Refused as error:
         return error.code, f'Workflow {target_slug!r}: {error}'
     declared = {str(i['name']) for i in trigger.params.get('inputs', [])}
-    inputs: dict[str, typing.Any] = node.params.get('inputs') or {}
-    if declared != set(inputs):
+    if declared != set(params.inputs):
         return (
             'invalid_inputs',
             f'Workflow {target_slug!r} takes the inputs '
-            f'{sorted(declared)}, not {sorted(inputs)}',
+            f'{sorted(declared)}, not {sorted(params.inputs)}',
         )
     return None
 
