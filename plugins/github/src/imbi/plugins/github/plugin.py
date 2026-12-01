@@ -126,6 +126,19 @@ _OPTIONS: list[PluginOption] = [
         required=False,
         default=10,
     ),
+    PluginOption(
+        name='set_homepage',
+        label='Set repository homepage',
+        description=(
+            "Set each repository's homepage to the project's Imbi page "
+            'when the repository is created or updated.  Turn off to '
+            'leave the homepage as it is on GitHub.  The project doctor '
+            'skips its homepage check when this is off.'
+        ),
+        type='boolean',
+        required=False,
+        default=True,
+    ),
 ]
 
 # The single credential store for the Integration. Every capability of

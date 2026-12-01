@@ -117,6 +117,11 @@ def _normalize_description(value: str | None) -> str | None:
     return candidate.rstrip() + _DESCRIPTION_ELLIPSIS
 
 
+def sets_homepage(integration_options: dict[str, typing.Any]) -> bool:
+    """Return the ``set_homepage`` integration option (default on)."""
+    return bool(integration_options.get('set_homepage', True))
+
+
 def _error_detail(response: httpx.Response) -> str:
     """Flatten a GitHub error body into one operator-facing string.
 
@@ -360,7 +365,11 @@ class GitHubLifecycle(LifecycleCapability):
                 current_repo,
                 name=ctx.project_slug,
                 description=ctx.project_description,
-                homepage=ctx.project_ui_url,
+                homepage=(
+                    ctx.project_ui_url
+                    if sets_homepage(ctx.integration_options)
+                    else None
+                ),
             )
             new_repo = str(patched.get('name') or current_repo)
             # Record on every success, not only on a rename.  Recording
@@ -837,21 +846,20 @@ class GitHubLifecycle(LifecycleCapability):
         ctx: PluginContext,
     ) -> dict[str, typing.Any]:
         visibility = self._resolve_visibility(ctx)
-        resp = await client.post(
-            f'/orgs/{org}/repos',
-            json={
-                'name': ctx.project_slug,
-                'description': _normalize_description(ctx.project_description)
-                or '',
-                'homepage': ctx.project_ui_url or '',
-                # ``visibility`` is authoritative where it's supported;
-                # ``private`` rides along so a host that only honors the
-                # older field degrades to private instead of silently
-                # creating a public repo.
-                'visibility': visibility,
-                'private': visibility != 'public',
-            },
-        )
+        payload: dict[str, typing.Any] = {
+            'name': ctx.project_slug,
+            'description': _normalize_description(ctx.project_description)
+            or '',
+            # ``visibility`` is authoritative where it's supported;
+            # ``private`` rides along so a host that only honors the
+            # older field degrades to private instead of silently
+            # creating a public repo.
+            'visibility': visibility,
+            'private': visibility != 'public',
+        }
+        if sets_homepage(ctx.integration_options):
+            payload['homepage'] = ctx.project_ui_url or ''
+        resp = await client.post(f'/orgs/{org}/repos', json=payload)
         if resp.status_code == 422:
             # 422 covers every validation failure, "name already exists"
             # among them -- so ask about this exact repo instead of
