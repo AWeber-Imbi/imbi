@@ -2,6 +2,7 @@ import typing
 from unittest import mock
 
 import httpx
+import orjson
 from slack_sdk import errors
 
 from apps.slackbot.tests import helpers
@@ -62,6 +63,12 @@ class FakeValkey:
 
     async def delete(self, key):
         self.values.pop(key, None)
+
+    async def eval(self, script, numkeys, key, ticket_id):
+        # The compare-and-delete of slack_threads.drop_channel.
+        raw = self.values.get(key)
+        if raw and orjson.loads(raw)['ticket_id'] == ticket_id:
+            del self.values[key]
 
     async def get(self, key):
         return self.values.get(key)
@@ -534,6 +541,33 @@ class InboundTests(ValkeyTestCase):
         await code_channels.reply(self.slack, self.message())
         self.assertIsNone(
             await code_channels.slack_threads.find_channel(self.valkey, 'C9')
+        )
+
+    async def test_the_route_of_a_newer_ticket_stays(self) -> None:
+        self.status = 409
+        self.detail = {
+            'message': 'This Slack channel is not the code channel of T-7'
+        }
+        newer = code_channels.slack_threads.TicketChannel(
+            'id-8', 'T-8', 'org-1'
+        )
+
+        async def refuse_after_reconnect(*_args: typing.Any) -> str:
+            # T-8 takes the channel between the lookup and the cleanup.
+            await code_channels.slack_threads.put_channel(
+                self.valkey, 'C9', newer
+            )
+            return (
+                'This Slack channel is not the code channel of T-7. Use Imbi.'
+            )
+
+        with mock.patch.object(
+            code_channels.handoffs, 'act', side_effect=refuse_after_reconnect
+        ):
+            await code_channels.reply(self.slack, self.message())
+        self.assertEqual(
+            await code_channels.slack_threads.find_channel(self.valkey, 'C9'),
+            newer,
         )
 
     async def test_stop_pauses(self) -> None:

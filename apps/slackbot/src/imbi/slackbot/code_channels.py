@@ -513,7 +513,7 @@ async def _act(
             # The route outlived a disconnect: drop it.
             # ponytail: matches the API's text; a code if it changes.
             await slack_threads.drop_channel(
-                valkey.get_client(), event['channel']
+                valkey.get_client(), event['channel'], ticket.ticket_id
             )
         await slack.chat_postEphemeral(
             channel=event['channel'], user=event['user'], text=error

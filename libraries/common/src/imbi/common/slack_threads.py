@@ -146,8 +146,27 @@ async def put_channel(
     )
 
 
-async def drop_channel(client: typing.Any, channel: str) -> None:
-    await client.delete(_channel_key(channel))
+#: Delete the key of a channel only when it still names the ticket
+#: ``ARGV[1]``, so that a cleanup does not drop the route of a ticket
+#: that took the channel since.
+_DROP_IF = """
+local raw = redis.call('GET', KEYS[1])
+if raw and cjson.decode(raw)['ticket_id'] == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+async def drop_channel(
+    client: typing.Any, channel: str, ticket_id: str | None = None
+) -> None:
+    """Drop the ticket of ``channel``; with ``ticket_id``, only when the
+    key still names that ticket."""
+    if ticket_id is None:
+        await client.delete(_channel_key(channel))
+    else:
+        await client.eval(_DROP_IF, 1, _channel_key(channel), ticket_id)
 
 
 async def find_channel(
