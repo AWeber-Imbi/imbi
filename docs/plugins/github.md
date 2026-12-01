@@ -47,6 +47,7 @@ and the listing was complete, and it logs each pull request it removes.
 | `host` | Host | (empty) | The tenant host for `ghec`, for example `tenant.ghe.com`, or the appliance host name for `ghes`. Not used for `github` |
 | `mainline_branches` | Mainline branches (space-separated) | `main master` | Branches that your repositories deploy from. Deployment resync does not look for a GitHub release for a deployment of one of these branches. Commas or spaces separate the names |
 | `active_scan_limit` | Active deployment scan limit | `10` | How many deployments for each environment the active-state scan reads, newest first. The maximum is 100 |
+| `set_homepage` | Set repository homepage | `true` | Set the repository homepage to the project's Imbi page when the lifecycle capability creates or updates the repository. When `false`, the homepage stays as it is on GitHub and the project doctor does not check it |
 
 ### Identity capability options
 

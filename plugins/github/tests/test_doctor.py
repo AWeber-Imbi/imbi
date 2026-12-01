@@ -370,6 +370,44 @@ class AnalyzeTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(item.remediation.id, _REPAIR_HOMEPAGE)
 
     @respx.mock
+    async def test_homepage_check_skipped_when_disabled(self) -> None:
+        respx.get(_CANONICAL).mock(
+            return_value=httpx.Response(
+                200, json={**_REPO_PAYLOAD, 'homepage': 'https://example.com'}
+            )
+        )
+        results = await GitHubDoctor().analyze(
+            _ctx(
+                options={
+                    'flavor': 'ghec',
+                    'host': _HOST,
+                    'set_homepage': False,
+                }
+            ),
+            _CREDS,
+        )
+        self.assertNotIn('homepage-url-match', _by_slug(results))
+
+    @respx.mock
+    async def test_homepage_unavailable_item_skipped_when_disabled(
+        self,
+    ) -> None:
+        respx.get(_CANONICAL).mock(return_value=httpx.Response(500))
+        results = await GitHubDoctor().analyze(
+            _ctx(
+                options={
+                    'flavor': 'ghec',
+                    'host': _HOST,
+                    'set_homepage': False,
+                }
+            ),
+            _CREDS,
+        )
+        by = _by_slug(results)
+        self.assertIn('identifier-match', by)
+        self.assertNotIn('homepage-url-match', by)
+
+    @respx.mock
     async def test_homepage_unverifiable_without_ui_url(self) -> None:
         # No IMBI_UI_URL on the API: nothing to compare against, and no
         # repair is offered because there is nothing to write.
@@ -712,6 +750,28 @@ class RemediateTestCase(unittest.IsolatedAsyncioTestCase):
             _ctx(connections=[]), _CREDS, _REPAIR_HOMEPAGE
         )
         self.assertEqual(result.status, 'failed')
+
+    @respx.mock
+    async def test_homepage_repair_disabled_failed(self) -> None:
+        respx.get(_CANONICAL).mock(
+            return_value=httpx.Response(
+                200, json={**_REPO_PAYLOAD, 'homepage': ''}
+            )
+        )
+        patch = respx.patch(_PATCH_URL)
+        result = await GitHubDoctor().remediate(
+            _ctx(
+                options={
+                    'flavor': 'ghec',
+                    'host': _HOST,
+                    'set_homepage': False,
+                }
+            ),
+            _CREDS,
+            _REPAIR_HOMEPAGE,
+        )
+        self.assertEqual(result.status, 'failed')
+        self.assertFalse(patch.called)
 
     @respx.mock
     async def test_homepage_repair_without_ui_url_failed(self) -> None:

@@ -42,6 +42,7 @@ from imbi.plugins.github._repos import derive_owner_repo_from_links
 from imbi.plugins.github.commits import (
     _resolve_bearer,  # pyright: ignore[reportPrivateUsage]
 )
+from imbi.plugins.github.lifecycle import sets_homepage
 
 LOGGER = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ class GitHubDoctor(AnalysisCapability):
                 )
             )
             # Without a URL we cannot run any body-dependent checks.
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         # Step 4: fetch the repo.
@@ -298,7 +299,7 @@ class GitHubDoctor(AnalysisCapability):
                     f'Transport error fetching {fetch_url!r}: {exc}',
                 )
             )
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         if resp.status_code in (401, 403):
@@ -324,7 +325,7 @@ class GitHubDoctor(AnalysisCapability):
                     f'HTTP {resp.status_code} from {fetch_url!r}. {hint}',
                 )
             )
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         if resp.status_code == 404:
@@ -337,7 +338,7 @@ class GitHubDoctor(AnalysisCapability):
                     'The repository may have been deleted or moved.',
                 )
             )
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         if not resp.is_success:
@@ -349,7 +350,7 @@ class GitHubDoctor(AnalysisCapability):
                     f'Unexpected HTTP {resp.status_code} from {fetch_url!r}.',
                 )
             )
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         body = _json_object(resp)
@@ -363,7 +364,7 @@ class GitHubDoctor(AnalysisCapability):
                     f'from {fetch_url!r}.',
                 )
             )
-            results.extend(_body_unavailable_items())
+            results.extend(_body_unavailable_items(ctx))
             return results
 
         results.append(
@@ -561,7 +562,8 @@ class GitHubDoctor(AnalysisCapability):
                 )
             )
 
-        results.append(_homepage_item(ctx, body))
+        if sets_homepage(ctx.integration_options):
+            results.append(_homepage_item(ctx, body))
 
         return results
 
@@ -748,9 +750,9 @@ def _verified_item(
     )
 
 
-def _body_unavailable_items() -> list[AnalysisResultItem]:
+def _body_unavailable_items(ctx: PluginContext) -> list[AnalysisResultItem]:
     """Return warn items for body-dependent checks when the fetch fails."""
-    return [
+    items = [
         _item(
             'identifier-type',
             'Identifier type',
@@ -781,13 +783,18 @@ def _body_unavailable_items() -> list[AnalysisResultItem]:
             'warn',
             'Cannot verify github-repository link: repository fetch failed.',
         ),
-        _item(
-            'homepage-url-match',
-            'Homepage URL match',
-            'warn',
-            'Cannot verify the repository homepage: repository fetch failed.',
-        ),
     ]
+    if sets_homepage(ctx.integration_options):
+        items.append(
+            _item(
+                'homepage-url-match',
+                'Homepage URL match',
+                'warn',
+                'Cannot verify the repository homepage: repository fetch '
+                'failed.',
+            )
+        )
+    return items
 
 
 def _repo_homepage(body: dict[str, typing.Any]) -> str:
@@ -865,6 +872,14 @@ async def _repair_homepage(
     fetched repository, so ``full_name`` reflects any rename or
     transfer.  Idempotent: ``noop`` when GitHub already matches.
     """
+    if not sets_homepage(ctx.integration_options):
+        return RemediationResult(
+            status='failed',
+            message=(
+                'The GitHub integration has set_homepage turned off, so '
+                'the repository homepage is not managed by Imbi.'
+            ),
+        )
     expected = ctx.project_ui_url
     if expected is None:
         return RemediationResult(
