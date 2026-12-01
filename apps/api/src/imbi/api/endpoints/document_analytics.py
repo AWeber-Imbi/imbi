@@ -281,7 +281,7 @@ async def record_read_events(
             _document_reads.finalize_sessions,
             sorted(set(finalize)),
             _document_reads.SessionScope(
-                org_slug, org_id, document_id, auth.principal_name
+                org_id, document_id, auth.principal_name
             ),
         )
     return fastapi.Response(status_code=202)
@@ -369,7 +369,6 @@ async def get_document_analytics(
     author = meta.created_by
 
     params: dict[str, typing.Any] = {
-        'org_slug': org_slug,
         'org_id': org_id,
         'document_id': document_id,
         'surface': surface,
@@ -530,7 +529,6 @@ async def list_document_readers(
         )
 
     params: dict[str, typing.Any] = {
-        'org_slug': org_slug,
         'org_id': org_id,
         'document_id': document_id,
         'surface': surface,
@@ -640,7 +638,7 @@ async def get_org_document_analytics(
         # reports is the ones ClickHouse has never heard of.
         titles, read_ids = await asyncio.gather(
             _org_document_titles(db, org_slug),
-            _read_document_ids(org_slug, org_id, surface),
+            _read_document_ids(org_id, surface),
         )
         never = [
             DocumentReadSummary(document_id=doc_id, title=title)
@@ -654,7 +652,6 @@ async def get_org_document_analytics(
     filters = _document_reads.ORG_FILTER + _surface_filter(surface)
     having = ''
     params: dict[str, typing.Any] = {
-        'org_slug': org_slug,
         'org_id': org_id,
         'surface': surface,
         'row_limit': limit,
@@ -765,23 +762,21 @@ WHERE {org_filter} AND is_view = 1
 """
 
 
-async def _read_document_ids(
-    org_slug: str, org_id: str, surface: str
-) -> set[str]:
+async def _read_document_ids(org_id: str, surface: str) -> set[str]:
     """Ids of documents with at least one view, for ``never-read``."""
-    # The only interpolated values are module literals; ``org_slug``,
-    # ``org_id``, and ``surface`` reach ClickHouse as bound parameters,
-    # never as interpolated text.
+    # The only interpolated values are module literals; ``org_id`` and
+    # ``surface`` reach ClickHouse as bound parameters, never as
+    # interpolated text.
     sql = _READ_DOCUMENT_IDS_SQL.format(
         org_filter=_document_reads.ORG_FILTER,
         surface_filter=_surface_filter(surface),
     )
     try:
         rows = await clickhouse.query(
-            sql, {'org_slug': org_slug, 'org_id': org_id, 'surface': surface}
+            sql, {'org_id': org_id, 'surface': surface}
         )
     except Exception:
-        LOGGER.exception('failed to list read documents for %s', org_slug)
+        LOGGER.exception('failed to list read documents for %s', org_id)
         raise fastapi.HTTPException(
             status_code=503, detail='Analytics store unavailable'
         ) from None

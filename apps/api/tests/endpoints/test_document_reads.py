@@ -110,7 +110,7 @@ class FinalizeScopeTestCase(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(_document_reads.clickhouse, 'query', query):
             await _document_reads.finalize_sessions(
                 ['s-1'],
-                _document_reads.SessionScope('org', 'org-1', 'doc', 'me'),
+                _document_reads.SessionScope('org-1', 'doc', 'me'),
             )
             await _document_reads.finalize_sessions(['s-1'])
         scoped, unscoped = query.await_args_list
@@ -119,7 +119,6 @@ class FinalizeScopeTestCase(unittest.IsolatedAsyncioTestCase):
             scoped.args[1],
             {
                 'session_ids': ['s-1'],
-                'org_slug': 'org',
                 'org_id': 'org-1',
                 'document_id': 'doc',
                 'principal': 'me',
@@ -249,7 +248,7 @@ class ReadEventIngestTestCase(support.SharedAppTestCase):
         self.finalize.assert_awaited_once_with(
             ['session-1'],
             _document_reads.SessionScope(
-                'engineering', 'org-1', 'document-1', 'reader@example.com'
+                'org-1', 'document-1', 'reader@example.com'
             ),
         )
 

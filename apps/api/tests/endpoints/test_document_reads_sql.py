@@ -60,7 +60,6 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
             _document_reads._SCOPED_SESSION_AGGREGATE_SQL,
             {
                 'session_ids': ['no-such-session'],
-                'org_slug': 'no-such-org',
                 'org_id': 'no-such-org-id',
                 'document_id': 'no-such-document',
                 'principal': 'nobody@example.com',
@@ -85,7 +84,6 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
         production rather than passing against a mock.
         """
         params = {
-            'org_slug': 'no-such-org',
             'org_id': 'no-such-org-id',
             'document_id': 'no-such-document',
             'surface': 'web',
@@ -139,7 +137,6 @@ class ReadAnalyticsSqlTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_org_analytics_sql_is_valid(self) -> None:
         """The org report's statements analyze and run, every mode."""
         params = {
-            'org_slug': 'no-such-org',
             'org_id': 'no-such-org-id',
             'surface': 'web',
             'row_limit': 25,
@@ -281,8 +278,8 @@ def _session(
 
 
 class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
-    """Rows are read by ``org_id``, and by ``org_slug`` when they have
-    none, and the backfill fills ``org_id`` in."""
+    """Rows are read by ``org_id`` only, and the backfill fills
+    ``org_id`` in on rows written before it existed."""
 
     async def asyncSetUp(self) -> None:
         self._previous = client.Clickhouse._instance
@@ -297,13 +294,13 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         await clickhouse.aclose()
         client.Clickhouse._instance = self._previous
 
-    async def test_reads_old_rows_by_slug(self) -> None:
+    async def test_reads_by_org_id_only(self) -> None:
         with support.sink_to_clickhouse():
             await iggy.publish(
                 'document_read_sessions',
                 'documents',
                 [
-                    # Written before the column: no org_id, the slug.
+                    # Not backfilled: no org_id, so not read by the slug.
                     _session(self.slug, '', 'old'),
                     # Written after the org was renamed.
                     _session('renamed', self.org_id, 'new'),
@@ -311,10 +308,8 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
                     _session(self.slug, 'other-org', 'foreign'),
                 ],
             )
-        read = await document_analytics._read_document_ids(
-            self.slug, self.org_id, 'web'
-        )
-        self.assertEqual({'old', 'new'}, read)
+        read = await document_analytics._read_document_ids(self.org_id, 'web')
+        self.assertEqual({'new'}, read)
 
     async def test_backfill_fills_org_id(self) -> None:
         await graph.initialize()
@@ -392,7 +387,7 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(8000, int(rows[0]['engaged_ms']))
 
     async def test_legacy_row_and_rename_in_one_session(self) -> None:
-        """A legacy row with the old slug counts in both aggregates."""
+        """A legacy row with no org_id counts in both aggregates."""
         now = datetime.datetime.now(datetime.UTC)
         session_id = f'org-test-{uuid.uuid4()}'
         with support.sink_to_clickhouse():
@@ -426,7 +421,6 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
                 ],
             )
         scope = {
-            'org_slug': 'renamed',
             'org_id': self.org_id,
             'document_id': 'doc',
             'principal': 'nobody@example.com',
@@ -443,7 +437,7 @@ class OrgIdTestCase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.org_id, rows[0]['org_id'])
                 self.assertEqual(8000, int(rows[0]['engaged_ms']))
         # Another organization does not finalize the session.
-        other = {**scope, 'org_slug': 'other', 'org_id': 'other-org'}
+        other = {**scope, 'org_id': 'other-org'}
         self.assertEqual(
             [],
             await clickhouse.query(
