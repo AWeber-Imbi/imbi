@@ -7724,8 +7724,8 @@ export interface paths {
          *     operator retry ``n`` reopened the step; a repeat returns that run
          *     with no other check, even when the target or the lineage changed
          *     since. The lookup waits for a request with the same key that is
-         *     writing its child run, so a repeat that overlaps that write gets
-         *     its run, never a refusal.
+         *     writing its child run, and a refused start looks again, so a repeat
+         *     that overlaps that write gets its run, never a refusal.
          *
          *     The target's ``who`` is checked against the activator of the
          *     parent run. A string that a template rendered for a ``number`` or
