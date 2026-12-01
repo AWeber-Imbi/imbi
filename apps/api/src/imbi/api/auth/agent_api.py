@@ -19,8 +19,8 @@ route and refuses it:
   (:mod:`imbi.api.auth.agent_api_routes`) or refused above; a test
   fails on an unclassified route, so a new route needs a decision;
 - for an organization that is not the token's: the ``org_slug`` (or,
-  on the organization routes, ``slug``) path parameter, or an ``org``
-  query parameter, must be the token's ``org_slug`` claim. A
+  on the organization routes, ``slug``) path parameter must be the
+  token's ``org_slug`` claim. A
   ``project_id`` path parameter must name a project of that
   organization (404 otherwise): some project routes do not check that
   the project is in the path's organization. An allowed route with no
@@ -98,16 +98,6 @@ GLOBAL_SAFE: dict[str, str] = {
     'GET /status': 'service status',
     'GET /users/me': 'the caller itself',
     'GET /users/me/permissions': 'the caller itself',
-    'GET /scores/history-by-team': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/history-feed': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/monthly-improvement': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/rollup': 'the required org query parameter is checked',
 }
 
 _PROJECT_IN_ORG: typing.LiteralString = """
@@ -216,15 +206,14 @@ async def _require_org(
     org_slug: str,
     error: str,
 ) -> None:
-    """The path and ``org`` query organization must be ``org_slug``,
-    and a path project must be in it."""
+    """The path organization must be ``org_slug``, and a path project
+    must be in it."""
     params = request.path_params
     for slug in (
         params.get('org_slug'),
         params.get('slug')
         if module == 'imbi.api.endpoints.organizations'
         else None,
-        request.query_params.get('org'),
     ):
         if slug is not None and slug != org_slug:
             raise _forbidden(

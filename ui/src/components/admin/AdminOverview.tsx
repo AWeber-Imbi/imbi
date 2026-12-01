@@ -3,7 +3,7 @@
 // Recreates the chosen design from the Admin Dashboard handoff inside the
 // real admin shell. All data is live: 7-day activity metrics via
 // /admin/dashboard/metrics, project scores, the 30-day score trend via
-// /scores/history-by-team, and datastore/service health via
+// /organizations/{org}/scores/history-by-team, and datastore/service health via
 // /admin/dashboard/status.
 
 import { useMemo } from 'react'
@@ -76,7 +76,8 @@ interface ScoreBand {
   tone: 'critical' | 'danger' | 'success' | 'warning'
 }
 
-// Collapse the per-team daily score series (from /scores/history-by-team)
+// Collapse the per-team daily score series (from
+// /organizations/{org}/scores/history-by-team)
 // into a single trend line: for each day bucket, average every team's
 // latest-known daily score (carried forward over days a team didn't
 // change). The result is then emitted as a continuous daily series from

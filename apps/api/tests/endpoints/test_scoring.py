@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from apps.api.tests import support
 from imbi.api import models
 from imbi.api import scoring as scoring_di
+from imbi.api.auth import organizations as org_auth
 from imbi.common import graph
 
 
@@ -151,7 +152,8 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/rollup', params={'org': 'acme', 'dimension': 'team'}
+                '/organizations/acme/scores/rollup',
+                params={'dimension': 'team'},
             )
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -159,11 +161,15 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body[0]['key'], 'platform')
         self.assertAlmostEqual(body[0]['avg_score'], 85.0)
         self.assertEqual(body[0]['latest_score'], 90.0)
+        # The organization in the path scopes the project lookup.
+        self.assertEqual(
+            self.mock_db.execute.await_args.args[1], {'org': 'acme'}
+        )
 
     def test_rollup_empty_when_no_projects(self) -> None:
         self.mock_db.execute = mock.AsyncMock(return_value=[])
         response = self.client.get(
-            '/scores/rollup', params={'org': 'acme', 'dimension': 'team'}
+            '/organizations/acme/scores/rollup', params={'dimension': 'team'}
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), [])
@@ -422,9 +428,8 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/monthly-improvement',
+                '/organizations/acme/scores/monthly-improvement',
                 params={
-                    'org': 'acme',
                     'year': 2026,
                     'month': 4,
                     'dimension': 'team',
@@ -454,9 +459,8 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
     def test_monthly_improvement_empty_when_no_projects(self) -> None:
         self.mock_db.execute = mock.AsyncMock(return_value=[])
         response = self.client.get(
-            '/scores/monthly-improvement',
+            '/organizations/acme/scores/monthly-improvement',
             params={
-                'org': 'acme',
                 'year': 2026,
                 'month': 4,
                 'dimension': 'team',
@@ -468,17 +472,40 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
     def test_history_by_team_empty_when_no_projects(self) -> None:
         self.mock_db.execute = mock.AsyncMock(return_value=[])
         response = self.client.get(
-            '/scores/history-by-team', params={'org': 'acme'}
+            '/organizations/acme/scores/history-by-team'
         )
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['granularity'], 'day')
         self.assertEqual(body['teams'], [])
 
-    def test_history_by_team_requires_org(self) -> None:
-        self.mock_db.execute = mock.AsyncMock(return_value=[])
-        response = self.client.get('/scores/history-by-team')
-        self.assertEqual(response.status_code, 422, response.text)
+    def test_org_scores_refuse_non_member(self) -> None:
+        del self.test_app.dependency_overrides[org_auth.member_org_id]
+        self.mock_db.execute = mock.AsyncMock(
+            return_value=[{'id': 'org-1', 'member': False}]
+        )
+        for route in (
+            'rollup',
+            'monthly-improvement?year=2026&month=4',
+            'history-by-team',
+            'history-feed',
+        ):
+            with (
+                self.subTest(route=route),
+                mock.patch(
+                    'imbi.api.endpoints.scoring.clickhouse.query',
+                    mock.AsyncMock(return_value=[]),
+                ) as query,
+            ):
+                response = self.client.get(
+                    f'/organizations/acme/scores/{route}'
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertEqual(
+                    response.json()['detail']['error'],
+                    'organization_forbidden',
+                )
+                query.assert_not_awaited()
 
     def test_history_by_team_returns_aggregated_series(self) -> None:
         self.mock_db.execute = mock.AsyncMock(
@@ -516,7 +543,7 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/history-by-team', params={'org': 'acme'}
+                '/organizations/acme/scores/history-by-team'
             )
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -542,9 +569,8 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/history-by-team',
+                '/organizations/acme/scores/history-by-team',
                 params={
-                    'org': 'acme',
                     'granularity': 'hour',
                     'from': '2026-01-01T00:00:00',
                     'to': '2026-04-01T00:00:00',
@@ -557,16 +583,9 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
 
     def test_history_feed_empty_when_no_projects(self) -> None:
         self.mock_db.execute = mock.AsyncMock(return_value=[])
-        response = self.client.get(
-            '/scores/history-feed', params={'org': 'acme'}
-        )
+        response = self.client.get('/organizations/acme/scores/history-feed')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), [])
-
-    def test_history_feed_requires_org(self) -> None:
-        self.mock_db.execute = mock.AsyncMock(return_value=[])
-        response = self.client.get('/scores/history-feed')
-        self.assertEqual(response.status_code, 422, response.text)
 
     def test_history_feed_returns_events(self) -> None:
         self.mock_db.execute = mock.AsyncMock(
@@ -598,7 +617,7 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/history-feed', params={'org': 'acme'}
+                '/organizations/acme/scores/history-feed'
             )
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
@@ -631,9 +650,8 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/history-feed',
+                '/organizations/acme/scores/history-feed',
                 params={
-                    'org': 'acme',
                     'from': '2026-01-01T00:00:00',
                     'to': '2026-04-01T00:00:00',
                     'limit': 50,
@@ -672,7 +690,7 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
             ),
         ):
             response = self.client.get(
-                '/scores/history-feed', params={'org': 'acme'}
+                '/organizations/acme/scores/history-feed'
             )
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
