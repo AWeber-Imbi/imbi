@@ -7613,7 +7613,9 @@ export interface paths {
          *     sessions, so they are cancelled too, or they go on (and open pull
          *     requests) after the run is cancelled. A step with no task, or with
          *     a closed task, is not an error; the open descendants of a closed
-         *     task are still cancelled.
+         *     task are still cancelled. A descendant that another run's agent
+         *     step made (``parent_ticket``), and its subtree, is skipped: that
+         *     run owns it (see :meth:`tickets.TicketStore.cancel_tree`).
          *
          *     Raises:
          *         404: No such workflow, run, or step.
