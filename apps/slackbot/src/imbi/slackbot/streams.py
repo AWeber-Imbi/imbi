@@ -54,11 +54,13 @@ async def consume(
     ``handle`` until the task is cancelled. ``setup`` creates the
     group. An entry is acked after ``handle``, also when it fails,
     except on :class:`Retry`."""
-    client = valkey.get_client()
     consumer = socket.gethostname()
     ready = False
     while True:
         try:
+            # Inside the loop, so that the consumer starts when Valkey
+            # is not ready yet.
+            client = valkey.get_client()
             if not ready:
                 await setup(client, group)
                 ready = True

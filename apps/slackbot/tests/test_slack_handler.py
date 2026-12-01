@@ -295,6 +295,11 @@ class InitializeTests(helpers.TestCase):
                         'ticket_of',
                         new=mock.AsyncMock(return_value=('acme', 'T-1')),
                     ),
+                    mock.patch.object(
+                        slack_handler.code_channels,
+                        'is_code_channel',
+                        new=mock.AsyncMock(return_value=True),
+                    ),
                 ):
                     await app.handlers['message'](said, client)
                     await app.handlers['app_mention'](said, client)
