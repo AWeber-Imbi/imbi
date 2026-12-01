@@ -838,7 +838,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertIn('Project: proj', prompt)
         self.assertIn('aaa..bbb', prompt)
         self.assertTrue(call.kwargs['cache_system_prompt'])
-        self.assertIn('Imbi tickets: T-', call.kwargs['system'])
+        self.assertIn('Imbi tickets: a whole key', call.kwargs['system'])
 
     def test_draft_release_notes_unknown_base_is_422(self) -> None:
         """A base tag the source host lacks is the caller's error."""
@@ -2796,7 +2796,9 @@ class ReleaseNotesSystemTestCase(unittest.TestCase):
 
     def test_the_jira_rule_excludes_imbi_tickets(self) -> None:
         system = project_deployments._release_notes_system('acme')
-        self.assertIn('every other [A-Z]+-\\d+ (never T-\\d+)', system)
+        self.assertIn('every other whole [A-Z]+-\\d+ key', system)
+        self.assertIn('never a\n  standalone T-\\d+', system)
+        self.assertIn('such as ANT-42, is a Jira', system)
         self.assertIn('https://aweber.atlassian.net/browse/', system)
 
 
