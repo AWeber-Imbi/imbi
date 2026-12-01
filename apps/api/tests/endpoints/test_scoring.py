@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from apps.api.tests import support
 from imbi.api import models
 from imbi.api import scoring as scoring_di
+from imbi.api.auth import organizations as org_auth
 from imbi.common import graph
 
 
@@ -479,8 +480,6 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(body['teams'], [])
 
     def test_org_scores_refuse_non_member(self) -> None:
-        from imbi.api.auth import organizations as org_auth
-
         del self.test_app.dependency_overrides[org_auth.member_org_id]
         self.mock_db.execute = mock.AsyncMock(
             return_value=[{'id': 'org-1', 'member': False}]

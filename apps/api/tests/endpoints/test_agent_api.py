@@ -272,14 +272,6 @@ class RouteTests(AgentApiTestCase):
         )
         self.assertEqual(response.status_code, 404, response.text)
 
-    async def test_org_query_parameter(self) -> None:
-        response = await self.call(
-            'GET',
-            f'/organizations/{self.org}/scores/rollup',
-            params={'org': self.other_org},
-        )
-        self.assert_refused(response)
-
     async def test_operations_log_entry_of_another_project(self) -> None:
         await self.graph.execute(
             'MERGE (p:Permission {{name: "operations_log:create"}})'

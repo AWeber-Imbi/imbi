@@ -76,7 +76,8 @@ interface ScoreBand {
   tone: 'critical' | 'danger' | 'success' | 'warning'
 }
 
-// Collapse the per-team daily score series (from /scores/history-by-team)
+// Collapse the per-team daily score series (from
+// /organizations/{org}/scores/history-by-team)
 // into a single trend line: for each day bucket, average every team's
 // latest-known daily score (carried forward over days a team didn't
 // change). The result is then emitted as a continuous daily series from
