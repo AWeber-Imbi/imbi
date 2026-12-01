@@ -618,6 +618,22 @@ Lets a prompt belong to an organization, so that an organization can override an
 
 ---
 
+#### [ADR 0036: Agent Memory](adr/0036-agent-memory.md)
+
+*Date: 2026-12-01 | Status: Proposed*
+
+Lets agents, workflows, and people keep knowledge about a person, project, team, or organization between sessions, as a folder of markdown files for each subject that people can see, edit, and revert.
+
+**Key Decisions:**
+
+- A memory is a folder for one subject (`people/<email>/`, `projects/<slug>/`, `teams/<slug>/`, `org/`, or an agent's own `agents/<agent>/`) with one markdown file for each topic and an `index.md` that Imbi builds
+- The path decides who can edit: only the person (or an agent relaying their words) edits `preferences.md`; every edit is a revision with its author, source, and trust; no confirmation step and no size limits
+- A session gets the indexes of its ticket's people, projects, team, and organization and each person's preferences; agents read and edit other files with a `memory` tool whose commands follow Anthropic's memory tool
+- Workflow steps, a Slack bot assistant tool, a Memory tab on every subject's page, and `memory:*` permissions; agents opt in per definition
+- PostgreSQL files and revisions tables, with chunks in `public.embeddings` for search
+
+---
+
 ## ADR Format
 
 Our ADRs follow this structure:
