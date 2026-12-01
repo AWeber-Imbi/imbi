@@ -231,6 +231,7 @@ class StatsTests(_Base):
             [
                 [{'id': 'u1'}],
                 [{'conn_subjects': [], 'oauth_subjects': []}],
+                [],  # _projects_touched -> _org_project_ids
                 [],  # _projects_touched -> graph
             ]
         )
@@ -263,6 +264,7 @@ class StatsTests(_Base):
             [
                 [{'id': 'u1'}],
                 [{'conn_subjects': [], 'oauth_subjects': []}],
+                [],
                 [],
             ]
         )

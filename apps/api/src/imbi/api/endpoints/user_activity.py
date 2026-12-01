@@ -193,12 +193,12 @@ async def _resolve_user_subjects(db: graph.Graph, email: str) -> list[str]:
     return sorted(subjects)
 
 
+# ponytail: this exists only because ``events`` has no organization
+# column. Delete it and filter on that column when audit item 28 lands.
+# Unlike ``component_facts.org_project_ids``, it keeps archived
+# projects, because activity is history.
 async def _org_project_ids(db: graph.Graph, org_ids: list[str]) -> list[str]:
-    """Return the ids of the projects in ``org_ids``.
-
-    The ``events`` table has no organization column, thus the events
-    legs filter on these project ids.
-    """
+    """Return the ids of the projects in ``org_ids``."""
     if not org_ids:
         return []
     rows = await db.execute(
@@ -270,14 +270,16 @@ async def _opslog_buckets(
 
 
 async def _events_buckets(
+    db: graph.Graph,
     *,
     subjects: list[str],
-    project_ids: list[str],
+    org_ids: list[str],
     since: datetime.datetime,
     until: datetime.datetime,
     tz: str,
 ) -> dict[datetime.date, int]:
-    if not subjects or not project_ids:
+    project_ids = await _org_project_ids(db, org_ids) if subjects else []
+    if not project_ids:
         return {}
     sql: str = (
         'SELECT toDate(toStartOfDay(recorded_at, {tz:String})) AS d, '
@@ -390,14 +392,14 @@ async def get_user_contributions(
     subjects, org_ids = await asyncio.gather(
         _resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
-    project_ids = await _org_project_ids(db, org_ids) if subjects else []
     legs = await asyncio.gather(
         _opslog_buckets(
             email=email, org_ids=org_ids, since=start, until=end, tz=tz
         ),
         _events_buckets(
+            db,
             subjects=subjects,
-            project_ids=project_ids,
+            org_ids=org_ids,
             since=start,
             until=end,
             tz=tz,
@@ -477,27 +479,16 @@ async def _projects_touched(
     since: datetime.datetime,
     until: datetime.datetime,
 ) -> int:
-    """Distinct project_ids the user touched across all activity sources."""
-    project_ids: set[str] = set()
+    """Distinct project_ids the user touched across all activity sources.
 
-    opslog_rows = await clickhouse.query(
-        'SELECT DISTINCT project_id FROM operations_log FINAL '
-        'WHERE is_deleted = 0 '
-        '  AND performed_by = {email:String} '
-        '  AND organization_id IN {org_ids:Array(String)} '
-        '  AND occurred_at >= {since:DateTime64(3)} '
-        '  AND occurred_at <  {until:DateTime64(3)}',
-        {'email': email, 'org_ids': org_ids, 'since': since, 'until': until},
-    )
-    for row in opslog_rows:
-        pid = row.get('project_id')
-        if pid:
-            project_ids.add(str(pid))
+    The graph query matches releases of any project, thus its ids are
+    kept only when the project is in ``org_ids``.
+    """
 
-    project_ids_in_org = (
-        await _org_project_ids(db, org_ids) if subjects else []
-    )
-    if project_ids_in_org:
+    async def org_projects_and_events() -> tuple[set[str], list[typing.Any]]:
+        org_projects = await _org_project_ids(db, org_ids)
+        if not subjects or not org_projects:
+            return set(org_projects), []
         events_rows = await clickhouse.query(
             'SELECT DISTINCT project_id FROM events '
             'WHERE attributed_to IN {subjects:Array(String)} '
@@ -506,44 +497,67 @@ async def _projects_touched(
             '  AND recorded_at <  {until:DateTime64(3)}',
             {
                 'subjects': subjects,
-                'project_ids': project_ids_in_org,
+                'project_ids': org_projects,
                 'since': since,
                 'until': until,
             },
         )
-        for row in events_rows:
-            pid = row.get('project_id')
-            if pid:
-                project_ids.add(str(pid))
+        return set(org_projects), events_rows
 
-    graph_rows = await db.execute(
-        """
-        MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(po:Organization)
-        WHERE po.id IN {org_ids}
-        OPTIONAL MATCH (p)<-[:ATTACHED_TO]-(n:Document)
-              -[:BELONGS_TO]->(o:Organization)
-        WHERE o.id IN {org_ids}
-          AND (n.created_by = {email} OR n.updated_by = {email})
-          AND n.created_at >= {since}
-          AND n.created_at <  {until}
-        WITH p, count(n) AS document_count
-        OPTIONAL MATCH (p)-[:HAS_RELEASE]->(r:Release {{created_by: {email}}})
-        WHERE r.created_at >= {since} AND r.created_at < {until}
-        WITH p, document_count, count(r) AS release_count
-        WHERE document_count + release_count > 0
-        RETURN DISTINCT p.id AS project_id
-        """,
-        {
-            'email': email,
-            'org_ids': org_ids,
-            'since': since.isoformat(),
-            'until': until.isoformat(),
-        },
-        ['project_id'],
+    (
+        opslog_rows,
+        (org_projects, events_rows),
+        graph_rows,
+    ) = await asyncio.gather(
+        clickhouse.query(
+            'SELECT DISTINCT project_id FROM operations_log FINAL '
+            'WHERE is_deleted = 0 '
+            '  AND performed_by = {email:String} '
+            '  AND organization_id IN {org_ids:Array(String)} '
+            '  AND occurred_at >= {since:DateTime64(3)} '
+            '  AND occurred_at <  {until:DateTime64(3)}',
+            {
+                'email': email,
+                'org_ids': org_ids,
+                'since': since,
+                'until': until,
+            },
+        ),
+        org_projects_and_events(),
+        db.execute(
+            """
+            MATCH (p:Project)
+            OPTIONAL MATCH (p)<-[:ATTACHED_TO]-(n:Document)
+                  -[:BELONGS_TO]->(o:Organization)
+            WHERE o.id IN {org_ids}
+              AND (n.created_by = {email} OR n.updated_by = {email})
+              AND n.created_at >= {since}
+              AND n.created_at <  {until}
+            WITH p, count(n) AS document_count
+            OPTIONAL MATCH (p)-[:HAS_RELEASE]->
+                  (r:Release {{created_by: {email}}})
+            WHERE r.created_at >= {since} AND r.created_at < {until}
+            WITH p, document_count, count(r) AS release_count
+            WHERE document_count + release_count > 0
+            RETURN DISTINCT p.id AS project_id
+            """,
+            {
+                'email': email,
+                'org_ids': org_ids,
+                'since': since.isoformat(),
+                'until': until.isoformat(),
+            },
+            ['project_id'],
+        ),
     )
+    project_ids = {
+        str(row['project_id'])
+        for row in [*opslog_rows, *events_rows]
+        if row.get('project_id')
+    }
     for row in graph_rows:
         pid = graph.parse_agtype(row.get('project_id'))
-        if pid:
+        if pid and str(pid) in org_projects:
             project_ids.add(str(pid))
 
     return len(project_ids)
@@ -773,13 +787,15 @@ async def _opslog_activity(
 
 
 async def _events_activity(
+    db: graph.Graph,
     *,
     subjects: list[str],
-    project_ids: list[str],
+    org_ids: list[str],
     before: datetime.datetime,
     limit: int,
 ) -> list[ActivityRecord]:
-    if not subjects or not project_ids:
+    project_ids = await _org_project_ids(db, org_ids) if subjects else []
+    if not project_ids:
         return []
     sql: str = (
         'SELECT id, recorded_at, type, integration, '
@@ -1032,15 +1048,15 @@ async def get_user_activity(
     subjects, org_ids = await asyncio.gather(
         _resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
-    project_ids = await _org_project_ids(db, org_ids) if subjects else []
     per_source = limit + 1
     legs = await asyncio.gather(
         _opslog_activity(
             email=email, org_ids=org_ids, before=before, limit=per_source
         ),
         _events_activity(
+            db,
             subjects=subjects,
-            project_ids=project_ids,
+            org_ids=org_ids,
             before=before,
             limit=per_source,
         ),
