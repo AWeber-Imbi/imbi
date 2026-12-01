@@ -139,12 +139,21 @@ async def get_run(
     and no owner left to check.
     """
     run, task, organization_id = await _load_with_task(tasks, run_id, scope)
-    auth = scope.require(dependencies.READ, organization_id)
-    if task is not None:
-        dependencies.authorize(auth, task)
-    elif not dependencies.is_admin(auth):
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'No such run: {run_id}'
+    if task is None:
+        # 404, not 403, so that the route does not show that the run
+        # exists.
+        if not (
+            scope.has(dependencies.READ, organization_id)
+            and dependencies.is_admin(
+                scope.require(dependencies.READ, organization_id)
+            )
+        ):
+            raise fastapi.HTTPException(
+                status_code=404, detail=f'No such run: {run_id}'
+            )
+    else:
+        dependencies.authorize(
+            scope.require(dependencies.READ, organization_id), task
         )
     return run
 

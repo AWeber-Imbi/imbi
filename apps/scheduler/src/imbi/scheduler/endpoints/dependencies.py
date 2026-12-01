@@ -148,22 +148,29 @@ class Scope:
             403: The caller does not have `permission` there.
 
         """
-        if self.everything:
-            return self.auth
-        narrowed = self.auth.model_copy(
-            update={
-                'permissions': self.grants.get(organization_id or '', set())
-            }
-        )
-        if not (
-            narrowed.is_admin
-            or permissions.holds(permission, narrowed.permissions)
-        ):
+        if not self.has(permission, organization_id):
             raise fastapi.HTTPException(
                 status_code=403,
                 detail=f'{permission} is required in the organization',
             )
-        return narrowed
+        if self.everything:
+            return self.auth
+        return self.auth.model_copy(
+            update={
+                'permissions': self.grants.get(organization_id or '', set())
+            }
+        )
+
+    def has(self, permission: str, organization_id: str | None) -> bool:
+        """Return whether the caller has `permission` in
+        `organization_id` (see :meth:`require`)."""
+        return (
+            self.everything
+            or self.auth.is_admin
+            or permissions.holds(
+                permission, self.grants.get(organization_id or '', set())
+            )
+        )
 
     async def resolve(self, slug: str | None) -> str | None:
         """Return the ID of the organization `slug` for a new or moved
@@ -217,8 +224,12 @@ async def scope(
     organization works only in it, also the token of a platform admin.
     """
     account = auth.service_account.slug if auth.service_account else None
-    if auth.organization_slug is None and (
-        auth.is_admin or account in permissions.INTERNAL_ACCOUNTABLE
+    # A delegated request (`on_behalf_of`) takes the limits of the
+    # accountable principal, so it never sees everything.
+    if (
+        auth.organization_slug is None
+        and auth.on_behalf_of is None
+        and (auth.is_admin or account in permissions.INTERNAL_ACCOUNTABLE)
     ):
         return Scope(auth, everything=True, db=db)
     organizations = await permissions.member_organizations(

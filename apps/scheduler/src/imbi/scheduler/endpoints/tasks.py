@@ -226,16 +226,17 @@ async def patch_task(
     # `scheduled_task:write` could otherwise patch `/kind` to `system` and
     # take a task creation would never have let them make. Deliberately not
     # a readonly path, so an admin can still promote one.
-    organization_id = task.organization_id
+    organization_id, needed = task.organization_id, dependencies.WRITE
     if updated.organization_slug != task.organization_slug:
         # A patch that moves the task to a different organization needs
         # the membership and the permission there that creation needs.
         organization_id = await scope.resolve(updated.organization_slug)
+        needed = dependencies.CREATE
         updated = updated.model_copy(
             update={'organization_id': organization_id}
         )
     dependencies.authorize_system_kind(
-        scope.require(dependencies.WRITE, organization_id), updated.kind
+        scope.require(needed, organization_id), updated.kind
     )
     # The same predicate ``Tasks.create`` and fire time use, so a patch cannot
     # put a task into a state creation would have refused.

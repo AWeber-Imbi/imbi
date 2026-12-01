@@ -1273,6 +1273,35 @@ class PerOrganizationPermissionTests(EndpointTestCase):
         )
         self.assertEqual(403, response.status_code)
 
+    async def test_a_move_needs_create_not_only_write(self) -> None:
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': set(ALL_PERMISSIONS),
+                'org-aweber': {dependencies.READ, dependencies.WRITE},
+            },
+        )
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(403, response.status_code)
+        self.assertIn(dependencies.CREATE, response.json()['detail'])
+
+    async def test_a_run_of_a_deleted_task_without_read_is_404(self) -> None:
+        # Admin without read in the organization of the run: 404, not 403,
+        # so that the route does not show that the run exists.
+        task = await self.given_task(organization='aweber', created_by=OTHER)
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        self.assertTrue(await self.tasks.delete(task.slug))
+        self.in_scope(MEMBER_ORGS, grants={'org-aweber': {dependencies.ADMIN}})
+        response = await self.client.get(f'/api/runs/{run.run_id}')
+        self.assertEqual(404, response.status_code)
+
     async def test_an_organization_with_no_read_is_hidden(self) -> None:
         await self.given_task(slug='mine')
         await self.given_task(slug='unreadable', organization='other')
@@ -1429,3 +1458,28 @@ class ScopeTests(helpers.TestCase):
         with self.assertRaises(fastapi.HTTPException) as caught:
             scope.require(dependencies.CREATE, self.b)
         self.assertEqual(403, caught.exception.status_code)
+
+    async def test_a_delegated_internal_request_gets_the_accountable_orgs(
+        self,
+    ) -> None:
+        # imbi-workflows sees everything, but not on behalf of a user:
+        # then only the organizations of the user (a) count.
+        await self.db.execute(
+            'MATCH (a:Organization {{id: {a}}})'
+            ' MERGE (s:ServiceAccount {{slug: {slug}}})'
+            ' CREATE (s)-[:MEMBER_OF]->(a)'
+            ' RETURN 1 AS ok',
+            {'a': self.a, 'slug': permissions.WORKFLOWS_ACCOUNT},
+            ['ok'],
+        )
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=permissions.WORKFLOWS_ACCOUNT,
+                display_name='Imbi Workflows',
+            ),
+            auth_method='client_credentials',
+            on_behalf_of=('User', 'email', self.email),
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertFalse(scope.everything)
+        self.assertEqual({self.a: self.a}, scope.organizations)
