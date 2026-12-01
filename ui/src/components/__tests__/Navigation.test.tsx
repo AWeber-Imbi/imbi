@@ -45,6 +45,12 @@ describe('Navigation', () => {
     expect(screen.queryByText('Prompts')).not.toBeInTheDocument()
   })
 
+  it('hides the organization picker when there is only one org', async () => {
+    const { Navigation } = await import('../Navigation')
+    render(<Navigation />)
+    expect(screen.queryByText('Acme')).not.toBeInTheDocument()
+  })
+
   it('shows the Agents menu to a runner reader without agent:read', async () => {
     auth.user = {
       ...auth.user,
