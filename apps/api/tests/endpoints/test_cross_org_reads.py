@@ -23,6 +23,9 @@ from imbi.api.endpoints import plugin_edges
 from imbi.common import graph
 
 STAMP = '2026-10-15T00:00:00+00:00'
+# A fixed window that contains STAMP, so the default rolling window
+# does not make the tests fail as time goes by.
+WINDOW = 'since=2026-10-01T00:00:00Z&until=2026-11-01T00:00:00Z'
 
 
 class CrossOrgTestCase(test_agent_tasks.AgentTaskTestCase):
@@ -479,7 +482,9 @@ class UserActivityTests(CrossOrgTestCase):
             self.assertNotIn(self.foreign_project, project_ids)
 
     async def test_contributions(self) -> None:
-        response = await self.get(f'/users/{self.email}/contributions')
+        response = await self.get(
+            f'/users/{self.email}/contributions?{WINDOW}'
+        )
         self.assertEqual(response.status_code, 200, response.text)
         sources: dict[str, int] = {}
         for bucket in response.json()['buckets']:
@@ -491,7 +496,7 @@ class UserActivityTests(CrossOrgTestCase):
             self.assertNotIn(self.foreign_project, project_ids)
 
     async def test_projects_touched(self) -> None:
-        response = await self.get(f'/users/{self.email}/stats')
+        response = await self.get(f'/users/{self.email}/stats?{WINDOW}')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(1, response.json()['projects_touched'])
         self.assertTrue(self.events_project_ids())
