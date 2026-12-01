@@ -436,7 +436,7 @@ class Executors:
         except condition.EvaluationError as error:
             raise StepError(error.code, retry=False) from error
         return Outcome(
-            output=output.model_dump(), port=0 if output.result else 1
+            output=output.model_dump(), port=condition.port(params, output)
         )
 
     async def _model_decision(self, call: Call) -> Outcome:

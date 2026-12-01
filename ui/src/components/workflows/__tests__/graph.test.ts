@@ -10,14 +10,14 @@ import {
   outPoint,
   placeNew,
   portsOf,
-  removeBranch,
   removeNode,
+  replacePorts,
   toCanvas,
   uniqueKey,
   zoomAt,
 } from '../graph'
 import type { WorkflowGraph } from '../types'
-import { node, SCRIPT, STEP_TYPES, TYPES } from './fixtures'
+import { CONDITION, node, SCRIPT, STEP_TYPES, TYPES } from './fixtures'
 
 const [manual, wait, decision] = STEP_TYPES
 
@@ -110,30 +110,59 @@ describe('connections', () => {
   })
 })
 
-describe('removeBranch', () => {
-  it('drops the branch edges and moves higher ports down', () => {
-    const graph: WorkflowGraph = {
-      edges: [
-        { port: 0, source: 'm', target: 'a' },
-        { port: 1, source: 'm', target: 'b' },
-        { port: 2, source: 'm', target: 'c' },
-        { port: 2, source: 'x', target: 'c' },
-      ],
-      nodes: [
-        node({
-          id: 'm',
-          params: { branches: ['Roll back', 'Fix forward', 'Ask'] },
-          type: 'model_decision',
-        }),
-      ],
-    }
-    const next = removeBranch(graph, 'm', 1)
-    expect(next.nodes[0].params.branches).toEqual(['Roll back', 'Ask'])
+describe('replacePorts', () => {
+  const graph: WorkflowGraph = {
+    edges: [
+      { port: 0, source: 'm', target: 'a' },
+      { port: 1, source: 'm', target: 'b' },
+      { port: 2, source: 'm', target: 'c' },
+      { port: 1, source: 'x', target: 'c' },
+    ],
+    nodes: [
+      node({ id: 'm', params: { branches: ['A', 'B', 'C'] } }),
+      node({ id: 'x', params: { branches: ['A', 'B'] } }),
+    ],
+  }
+
+  it('sets the params of the node', () => {
+    const next = replacePorts(graph, 'm', { branches: ['C'] }, [0, 1, 2])
+    expect(next.nodes.map((saved) => saved.params)).toEqual([
+      { branches: ['C'] },
+      { branches: ['A', 'B'] },
+    ])
+  })
+
+  it('moves the edges of the node to their new ports', () => {
+    const next = replacePorts(graph, 'm', {}, [2, 0, 1])
+    expect(next.edges).toEqual([
+      { port: 2, source: 'm', target: 'a' },
+      { port: 0, source: 'm', target: 'b' },
+      { port: 1, source: 'm', target: 'c' },
+      { port: 1, source: 'x', target: 'c' },
+    ])
+  })
+
+  it('drops the edges of a port mapped to null', () => {
+    const next = replacePorts(graph, 'm', {}, [0, null, 2])
     expect(next.edges).toEqual([
       { port: 0, source: 'm', target: 'a' },
-      { port: 1, source: 'm', target: 'c' },
-      { port: 2, source: 'x', target: 'c' },
+      { port: 2, source: 'm', target: 'c' },
+      { port: 1, source: 'x', target: 'c' },
     ])
+  })
+
+  it('drops the edges of a port the mapping does not reach', () => {
+    const next = replacePorts(graph, 'm', {}, [0, 1])
+    expect(next.edges).toEqual([
+      { port: 0, source: 'm', target: 'a' },
+      { port: 1, source: 'm', target: 'b' },
+      { port: 1, source: 'x', target: 'c' },
+    ])
+  })
+
+  it('leaves the edges of other nodes alone', () => {
+    const next = replacePorts(graph, 'm', {}, [null, null, null])
+    expect(next.edges).toEqual([{ port: 1, source: 'x', target: 'c' }])
   })
 })
 
@@ -197,5 +226,25 @@ describe('script steps', () => {
   it('have one output port per branch', () => {
     const n = node({ params: { branches: ['low', 'high'] }, type: 'script' })
     expect(portsOf(n, { script: SCRIPT })).toEqual(['low', 'high'])
+  })
+})
+
+describe('condition ports', () => {
+  const types = { condition: CONDITION }
+
+  it('are True and False for a node without a mode', () => {
+    const condition = node({ params: { conditions: [] }, type: 'condition' })
+    expect(portsOf(condition, types)).toEqual(['True', 'False'])
+  })
+
+  it('are the case names and No match in case mode', () => {
+    const condition = node({
+      params: {
+        cases: [{ conditions: [], label: 'Red', match: 'all' }],
+        mode: 'case',
+      },
+      type: 'condition',
+    })
+    expect(portsOf(condition, types)).toEqual(['Red', 'No match'])
   })
 })

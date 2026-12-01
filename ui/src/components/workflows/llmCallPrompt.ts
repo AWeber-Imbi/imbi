@@ -6,9 +6,9 @@ import {
   resolvePrompt,
   updateWorkflow,
 } from '@/api/endpoints'
+import { isRecord } from '@/lib/json'
 import type { PromptVersion, PromptVersionCreate } from '@/types'
 
-import { isRecord } from './schemaFields'
 import type {
   Workflow,
   WorkflowDraft,

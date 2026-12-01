@@ -46,9 +46,9 @@ import {
   fitView,
   placeNew,
   type Point,
-  removeBranch,
   removeEdge,
   removeNode,
+  replacePorts,
   type StepTypes,
   toCanvas,
   updateNode,
@@ -421,7 +421,7 @@ export function WorkflowEditor({
           : {
               agent,
               text:
-                paramSummary(node.params) ||
+                paramSummary(node.params, node.type) ||
                 types[node.type]?.description ||
                 '',
               tone: 'normal',
@@ -670,25 +670,15 @@ export function WorkflowEditor({
                   if (edited) setPrompts((p) => ({ ...p, [copy.id]: edited }))
                   setSelection({ id: copy.id, kind: 'node' })
                 }}
+                onPortsChange={(params, mapping) =>
+                  updateGraph((current) =>
+                    replacePorts(current, selectedNode.id, params, mapping),
+                  )
+                }
                 onPromptChange={(prompt) => {
                   setPrompts((p) => ({ ...p, [selectedNode.id]: prompt }))
                   markDirty()
                 }}
-                onRemoveItem={(name, index) =>
-                  updateGraph((g) =>
-                    name === 'branches' &&
-                    types[selectedNode.type]?.ports === null
-                      ? removeBranch(g, selectedNode.id, index)
-                      : updateNode(g, selectedNode.id, {
-                          params: {
-                            ...selectedNode.params,
-                            [name]: (
-                              selectedNode.params[name] as unknown[]
-                            ).filter((_, i) => i !== index),
-                          },
-                        }),
-                  )
-                }
                 onTab={setInspectorTab}
                 orgSlug={orgSlug}
                 prompt={nodePrompt(prompts, selectedNode.id)}

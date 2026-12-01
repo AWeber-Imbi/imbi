@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import { isIdOrReference, paramFields, paramSummary } from '../schemaFields'
+import {
+  isIdOrReference,
+  isShown,
+  paramFields,
+  paramSummary,
+} from '../schemaFields'
 import { CONDITION, RUN_WORKFLOW, SCRIPT } from './fixtures'
 
 describe('paramFields for the script step', () => {
@@ -278,35 +283,78 @@ describe('paramFields for the slack step', () => {
 })
 
 describe('paramFields for the condition step', () => {
+  const OPERATORS = [
+    { label: 'equals', value: 'equals' },
+    { label: 'is greater than', value: 'greater_than' },
+    { label: 'is empty', value: 'is_empty' },
+  ]
+  const fields = paramFields(CONDITION.params_schema, [], 'condition')
+  const field = (name: string) =>
+    fields.find((candidate) => candidate.name === name)
+
   it('builds condition rows with readable operators', () => {
-    expect(paramFields(CONDITION.params_schema)).toEqual([
-      {
-        kind: 'conditions',
-        label: 'Conditions',
-        name: 'conditions',
-        options: [
-          { label: 'equals', value: 'equals' },
-          { label: 'is greater than', value: 'greater_than' },
-          { label: 'is empty', value: 'is_empty' },
-        ],
-        required: true,
-      },
-      {
-        kind: 'boolean',
-        label: 'Ignore case',
-        name: 'ignore_case',
-        required: false,
-      },
-      {
-        kind: 'select',
-        label: 'Match',
-        name: 'match',
-        options: [
-          { label: 'All', value: 'all' },
-          { label: 'Any', value: 'any' },
-        ],
-        required: false,
-      },
+    expect(field('conditions')).toMatchObject({
+      kind: 'conditions',
+      options: OPERATORS,
+    })
+  })
+
+  it('builds cases with the same operators', () => {
+    expect(field('cases')).toMatchObject({ kind: 'cases', options: OPERATORS })
+  })
+
+  it('picks the mode with the condition mode control', () => {
+    expect(field('mode')).toMatchObject({
+      kind: 'conditionMode',
+      options: [
+        { label: 'Boolean', value: 'boolean' },
+        { label: 'Case', value: 'case' },
+      ],
+    })
+  })
+
+  it('leaves match to the conditions field', () => {
+    expect(field('match')).toBeUndefined()
+  })
+})
+
+describe('paramFields for another step with the same params', () => {
+  const fields = paramFields(CONDITION.params_schema, [], 'plugin.step')
+  const field = (name: string) =>
+    fields.find((candidate) => candidate.name === name)
+
+  it('keeps match as a field', () => {
+    expect(field('match')).toMatchObject({ kind: 'select' })
+  })
+
+  it('picks the mode with a plain select', () => {
+    expect(field('mode')).toMatchObject({ kind: 'select' })
+  })
+})
+
+describe('isShown', () => {
+  const fields = paramFields(CONDITION.params_schema, [], 'condition')
+  const shown = (params: Record<string, unknown>) =>
+    fields.filter((field) => isShown(field, params)).map((field) => field.name)
+
+  it('shows the fields of the mode in the params', () => {
+    expect(shown({ mode: 'case' })).toEqual(['mode', 'cases', 'ignore_case'])
+    expect(shown({ mode: 'boolean' })).toEqual([
+      'mode',
+      'conditions',
+      'ignore_case',
+    ])
+  })
+
+  it('takes the schema default for a missing mode', () => {
+    expect(shown({})).toEqual(['mode', 'conditions', 'ignore_case'])
+  })
+
+  it('takes the schema default for a mode outside the enum', () => {
+    expect(shown({ mode: 'switch' })).toEqual([
+      'mode',
+      'conditions',
+      'ignore_case',
     ])
   })
 })
@@ -367,6 +415,26 @@ describe('paramSummary', () => {
     expect(paramSummary({ conditions: [{}] })).toBe('1 condition')
     expect(paramSummary({ branches: ['Yes'] })).toBe('1 branch')
     expect(paramSummary({ output_fields: [{}] })).toBe('1 output field')
+  })
+
+  it('counts the conditions of a boolean condition step', () => {
+    expect(
+      paramSummary(
+        {
+          conditions: [{}, {}],
+          ignore_case: true,
+          match: 'any',
+          mode: 'boolean',
+        },
+        'condition',
+      ),
+    ).toBe('2 conditions')
+  })
+
+  it('counts the cases of a case condition step', () => {
+    expect(
+      paramSummary({ cases: [{}, {}, {}], mode: 'case' }, 'condition'),
+    ).toBe('3 cases')
   })
 })
 
@@ -459,7 +527,8 @@ describe('isIdOrReference', () => {
 
 describe('paramFields for the run workflow step', () => {
   const fields = paramFields(RUN_WORKFLOW.params_schema)
-  const field = (name: string) => fields.find((f) => f.name === name)
+  const field = (name: string) =>
+    fields.find((candidate) => candidate.name === name)
 
   it('picks the target from the workflows', () => {
     expect(field('workflow')).toMatchObject({

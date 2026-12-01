@@ -18,7 +18,7 @@ import {
   SCALAR_TYPES,
   STRING_FORMATS,
 } from './outputFields'
-import { SelectField } from './ParamsForm'
+import { SelectField } from './SelectField'
 
 const MAX_FIELDS = 50
 const ANY_TEXT = 'any'

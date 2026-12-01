@@ -1,3 +1,4 @@
+import { conditionPorts } from './conditions'
 import type {
   JsonSchema,
   StepType,
@@ -235,32 +236,13 @@ export function placeNew(
 /** The output port labels of a node. `[""]` is one unnamed port, also
  * for a type with ports from `params.branches` and no branches. */
 export function portsOf(node: WorkflowNode, types: StepTypes): string[] {
+  if (node.type === 'condition') return conditionPorts(node.params)
   const type = types[node.type]
   if (!type) return ['']
   if (type.ports !== null) return type.ports
   const branches = node.params.branches
   const ports = Array.isArray(branches) ? branches.map(String) : []
   return ports.length > 0 ? ports : ['']
-}
-
-/** Remove branch `index`: drop its edges and move higher ports down one. */
-export function removeBranch(
-  graph: WorkflowGraph,
-  id: string,
-  index: number,
-): WorkflowGraph {
-  return {
-    edges: graph.edges
-      .filter((e) => !(e.source === id && e.port === index))
-      .map((e) =>
-        e.source === id && e.port > index ? { ...e, port: e.port - 1 } : e,
-      ),
-    nodes: graph.nodes.map((n) => {
-      if (n.id !== id || !Array.isArray(n.params.branches)) return n
-      const branches = n.params.branches.filter((_, i) => i !== index)
-      return { ...n, params: { ...n.params, branches } }
-    }),
-  }
 }
 
 export function removeEdge(graph: WorkflowGraph, index: number): WorkflowGraph {
@@ -272,6 +254,27 @@ export function removeNode(graph: WorkflowGraph, id: string): WorkflowGraph {
   return {
     edges: graph.edges.filter((e) => e.source !== id && e.target !== id),
     nodes: graph.nodes.filter((n) => n.id !== id),
+  }
+}
+
+/** Set a node's params and move its edges: `mapping[port]` is the new
+ * port; `null`, or no entry, drops the edges. */
+export function replacePorts(
+  graph: WorkflowGraph,
+  nodeId: string,
+  params: Record<string, unknown>,
+  mapping: (null | number)[],
+): WorkflowGraph {
+  return {
+    ...graph,
+    edges: graph.edges.flatMap((edge) => {
+      if (edge.source !== nodeId) return [edge]
+      const port = mapping[edge.port]
+      return typeof port === 'number' ? [{ ...edge, port }] : []
+    }),
+    nodes: graph.nodes.map((node) =>
+      node.id === nodeId ? { ...node, params } : node,
+    ),
   }
 }
 

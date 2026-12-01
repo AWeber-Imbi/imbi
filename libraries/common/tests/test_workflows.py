@@ -160,6 +160,30 @@ class ValidationTestCase(unittest.TestCase):
         )
         self.assertIn('port_out_of_range', _codes(issues))
 
+    def test_case_mode_has_a_port_per_case_and_no_match(self) -> None:
+        row = {'a': 'a', 'operator': 'equals', 'b': 'a'}
+        nodes = [
+            _node('start', 'manual'),
+            _node(
+                'check',
+                'condition',
+                {
+                    'mode': 'case',
+                    'cases': [
+                        {'conditions': [row]},
+                        {'conditions': [row]},
+                    ],
+                },
+            ),
+            _node('a', 'wait', {'duration': '1m'}),
+        ]
+        for port, expected in ((2, set()), (3, {'port_out_of_range'})):
+            with self.subTest(port=port):
+                issues = _check(
+                    nodes, [('start', 0, 'check'), ('check', port, 'a')]
+                )
+                self.assertEqual(_codes(issues), expected)
+
     def test_duplicate_key(self) -> None:
         second = _node('b', 'wait', {'duration': '1m'})
         second['key'] = 'a'

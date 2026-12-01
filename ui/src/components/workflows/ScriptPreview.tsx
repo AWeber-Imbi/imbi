@@ -8,10 +8,10 @@ import { Button } from '@/components/ui/button'
 import { FormField } from '@/components/ui/form-field'
 import { Textarea } from '@/components/ui/textarea'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { KEPT_AS_TEXT, parseJson } from '@/lib/json'
+import { isRecord, KEPT_AS_TEXT, parseJson } from '@/lib/json'
 
 import { JsonBlock } from './JsonBlock'
-import { hasTemplate, isRecord } from './schemaFields'
+import { hasTemplate } from './schemaFields'
 import type { ScriptPreviewRequest, WorkflowNode } from './types'
 
 /**

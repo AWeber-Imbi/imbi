@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { fireEvent, render, screen } from '@/test/utils'
 
+import { ConditionGroup, type ConditionGroupValue } from '../ConditionGroup'
 import type { Condition } from '../conditions'
-import { ConditionsField } from '../ConditionsField'
 import type { ReferenceGroup } from '../references'
 
 const OPERATORS = [
@@ -23,12 +23,18 @@ const GROUPS: ReferenceGroup[] = [
   },
 ]
 
-function renderField(initial: Condition[] = []) {
+function renderField(
+  initial: Condition[] = [],
+  match: ConditionGroupValue['match'] = 'all',
+) {
   const onChange = vi.fn()
   function Harness() {
-    const [value, setValue] = useState(initial)
+    const [value, setValue] = useState<ConditionGroupValue>({
+      conditions: initial,
+      match,
+    })
     return (
-      <ConditionsField
+      <ConditionGroup
         id="conditions"
         label="Conditions"
         onChange={(next) => {
@@ -45,22 +51,26 @@ function renderField(initial: Condition[] = []) {
   return onChange
 }
 
-describe('ConditionsField', () => {
+describe('ConditionGroup', () => {
   it('adds a row and edits both sides', () => {
     const onChange = renderField()
     fireEvent.click(screen.getByRole('button', { name: 'Add condition' }))
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: '', b: '', operator: 'equals' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: '', b: '', operator: 'equals' }],
+      match: 'all',
+    })
     fireEvent.change(screen.getByLabelText('Condition 1 value'), {
       target: { value: '{{ trigger.env }}' },
     })
     fireEvent.change(screen.getByLabelText('Condition 1 compared value'), {
       target: { value: 'production' },
     })
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: '{{ trigger.env }}', b: 'production', operator: 'equals' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [
+        { a: '{{ trigger.env }}', b: 'production', operator: 'equals' },
+      ],
+      match: 'all',
+    })
   })
 
   it('keeps the type of a value that is not text', () => {
@@ -71,9 +81,10 @@ describe('ConditionsField', () => {
     fireEvent.change(screen.getByLabelText('Condition 1 compared value'), {
       target: { value: '5' },
     })
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: ['abc', 'd'], b: '5', operator: 'contains' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: ['abc', 'd'], b: '5', operator: 'contains' }],
+      match: 'all',
+    })
   })
 
   it('parses a non-text value again after an invalid edit', () => {
@@ -81,13 +92,15 @@ describe('ConditionsField', () => {
     const input = screen.getByLabelText('Condition 1 value')
     fireEvent.change(input, { target: { value: '' } })
     fireEvent.change(input, { target: { value: '["abc",' } })
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: '["abc",', b: 'a', operator: 'contains' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: '["abc",', b: 'a', operator: 'contains' }],
+      match: 'all',
+    })
     fireEvent.change(input, { target: { value: '["abc", "d"]' } })
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: ['abc', 'd'], b: 'a', operator: 'contains' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: ['abc', 'd'], b: 'a', operator: 'contains' }],
+      match: 'all',
+    })
   })
 
   it('keeps each row parsing as it did after a row is removed', () => {
@@ -99,18 +112,20 @@ describe('ConditionsField', () => {
     fireEvent.change(screen.getByLabelText('Condition 1 value'), {
       target: { value: '[1]' },
     })
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: '[1]', b: 'y', operator: 'equals' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: '[1]', b: 'y', operator: 'equals' }],
+      match: 'all',
+    })
   })
 
   it('hides b for an empty check', async () => {
     const onChange = renderField([{ a: 'x', b: 'y', operator: 'equals' }])
     fireEvent.click(screen.getByLabelText('Condition 1 operator'))
     fireEvent.click(await screen.findByRole('option', { name: 'is empty' }))
-    expect(onChange).toHaveBeenLastCalledWith([
-      { a: 'x', operator: 'is_empty' },
-    ])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: 'x', operator: 'is_empty' }],
+      match: 'all',
+    })
     expect(
       screen.queryByLabelText('Condition 1 compared value'),
     ).not.toBeInTheDocument()
@@ -122,7 +137,10 @@ describe('ConditionsField', () => {
       { a: '', operator: 'is_empty' },
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Remove condition 1' }))
-    expect(onChange).toHaveBeenLastCalledWith([{ a: '', operator: 'is_empty' }])
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: '', operator: 'is_empty' }],
+      match: 'all',
+    })
   })
 
   it('outlines a row whose reference does not fit the operator', () => {
@@ -135,6 +153,33 @@ describe('ConditionsField', () => {
     )
     expect(warning.parentElement).toHaveClass('border-danger')
     expect(screen.getAllByText(/needs/)).toHaveLength(1)
+  })
+
+  it('switches the group to match any condition', () => {
+    const onChange = renderField([{ a: 'x', b: 'y', operator: 'equals' }])
+    fireEvent.click(screen.getByRole('radio', { name: 'Any' }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: 'x', b: 'y', operator: 'equals' }],
+      match: 'any',
+    })
+    expect(screen.getByRole('radio', { name: 'Any' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+  })
+
+  it('keeps matching any condition when a condition changes', () => {
+    const onChange = renderField(
+      [{ a: 'x', b: 'y', operator: 'equals' }],
+      'any',
+    )
+    fireEvent.change(screen.getByLabelText('Condition 1 compared value'), {
+      target: { value: 'z' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith({
+      conditions: [{ a: 'x', b: 'z', operator: 'equals' }],
+      match: 'any',
+    })
   })
 
   it('stops at ten rows', () => {

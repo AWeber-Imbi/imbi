@@ -16,6 +16,7 @@ export interface JsonSchema {
   description?: string
   enum?: unknown[]
   items?: JsonSchema
+  maxLength?: number
   properties?: Record<string, JsonSchema>
   required?: string[]
   title?: string
@@ -25,6 +26,7 @@ export interface JsonSchema {
   'x-imbi-manual-inputs'?: string
   'x-imbi-manual-trigger'?: string
   'x-imbi-plugin'?: string
+  'x-imbi-shown-when'?: Record<string, unknown>
   'x-imbi-source'?: string
 }
 export type OrgRun = Schemas['OrgRun']

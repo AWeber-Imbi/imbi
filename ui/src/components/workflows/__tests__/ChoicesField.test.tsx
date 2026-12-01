@@ -32,9 +32,11 @@ function renderChoices(
       fields={[field]}
       idPrefix="node"
       onChange={onChange}
-      onRemoveItem={vi.fn()}
+      onPortsChange={vi.fn()}
       orgSlug="acme"
+      outgoingPorts={[]}
       params={params}
+      portsFromBranches={false}
       references={[]}
       webhookProject={false}
     />,

@@ -148,9 +148,11 @@ function renderStep(
           setParams((current) => ({ ...current, ...patch }))
           onChange(patch)
         }}
-        onRemoveItem={vi.fn()}
+        onPortsChange={vi.fn()}
         orgSlug="acme"
+        outgoingPorts={[]}
         params={params}
+        portsFromBranches={false}
         references={references}
         webhookProject={false}
         workflowSlug="triage"

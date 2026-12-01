@@ -2,6 +2,11 @@
 export const KEPT_AS_TEXT =
   'Integers outside the JavaScript safe-integer range are sent as text, because a number would round them'
 
+/** A JSON object: not null, not a list. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /**
  * Parse JSON, but keep each integer outside the safe-integer range
  * that a JavaScript number cannot hold exactly as its text, and call
