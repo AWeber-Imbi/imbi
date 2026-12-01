@@ -21,6 +21,8 @@ LOGGER = logging.getLogger(__name__)
 scoring_router = fastapi.APIRouter(tags=['Scoring'])
 #: Mounted under ``/organizations/{org_slug}/projects/{project_id}/score``.
 project_scoring_router = fastapi.APIRouter(tags=['Scoring'])
+#: Mounted under ``/organizations/{org_slug}/scores``.
+org_scores_router = fastapi.APIRouter(tags=['Scoring'])
 
 
 _GRANULARITY_EXPR = {
@@ -185,14 +187,14 @@ _DIMENSION_QUERY: dict[str, typing.LiteralString] = {
 }
 
 
-@scoring_router.get('/scores/rollup')
+@org_scores_router.get('/rollup')
 async def score_rollup(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('project:read')),
     ],
-    org: str,
+    org_slug: str,
     dimension: typing.Literal['team', 'project_type', 'organization'] = 'team',
 ) -> list[scoring_models.ScoreRollupRow]:
     """Return current-score rollup for *org*, grouped by *dimension*.
@@ -202,7 +204,9 @@ async def score_rollup(
     """
     # Fetch project → dimension key mapping from the graph
     dim_records = await db.execute(
-        _DIMENSION_QUERY[dimension], {'org': org}, ['project_id', 'dim_key']
+        _DIMENSION_QUERY[dimension],
+        {'org': org_slug},
+        ['project_id', 'dim_key'],
     )
     project_dim: dict[str, str] = {}
     for rec in dim_records:
@@ -258,14 +262,14 @@ async def score_rollup(
     return out
 
 
-@scoring_router.get('/scores/monthly-improvement')
+@org_scores_router.get('/monthly-improvement')
 async def score_monthly_improvement(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('project:read')),
     ],
-    org: str,
+    org_slug: str,
     year: int = fastapi.Query(ge=2020, le=2100),
     month: int = fastapi.Query(ge=1, le=12),
     dimension: typing.Literal['team', 'project_type', 'organization'] = 'team',
@@ -287,7 +291,9 @@ async def score_monthly_improvement(
         prev_start = datetime.datetime(year, month - 1, 1, tzinfo=datetime.UTC)
 
     dim_records = await db.execute(
-        _DIMENSION_QUERY[dimension], {'org': org}, ['project_id', 'dim_key']
+        _DIMENSION_QUERY[dimension],
+        {'org': org_slug},
+        ['project_id', 'dim_key'],
     )
     project_dim: dict[str, str] = {}
     for rec in dim_records:
@@ -368,14 +374,14 @@ async def score_monthly_improvement(
     return out
 
 
-@scoring_router.get('/scores/history-by-team')
+@org_scores_router.get('/history-by-team')
 async def score_history_by_team(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('project:read')),
     ],
-    org: str,
+    org_slug: str,
     granularity: typing.Literal['hour', 'day'] = 'day',
     from_: typing.Annotated[
         datetime.datetime | None, fastapi.Query(alias='from')
@@ -384,7 +390,7 @@ async def score_history_by_team(
 ) -> scoring_models.ScoreHistoryByTeamResponse:
     """Return avg score history per team for *org*, bucketed by granularity."""
     dim_records = await db.execute(
-        _DIMENSION_QUERY['team'], {'org': org}, ['project_id', 'dim_key']
+        _DIMENSION_QUERY['team'], {'org': org_slug}, ['project_id', 'dim_key']
     )
     project_team: dict[str, str] = {}
     for rec in dim_records:
@@ -441,14 +447,14 @@ async def score_history_by_team(
     )
 
 
-@scoring_router.get('/scores/history-feed')
+@org_scores_router.get('/history-feed')
 async def score_history_feed(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('project:read')),
     ],
-    org: str,
+    org_slug: str,
     from_: typing.Annotated[
         datetime.datetime | None, fastapi.Query(alias='from')
     ] = None,
@@ -461,7 +467,7 @@ async def score_history_feed(
         '-[:BELONGS_TO]->(:Organization {{slug: {org}}})'
         ' RETURN p.id AS project_id, p.name AS project_name,'
         ' t.slug AS team_slug',
-        {'org': org},
+        {'org': org_slug},
         ['project_id', 'project_name', 'team_slug'],
     )
     project_info: dict[str, tuple[str, str]] = {}

@@ -10036,6 +10036,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/scores/rollup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Score Rollup
+         * @description Return current-score rollup for *org*, grouped by *dimension*.
+         *
+         *     Uses ``score_latest`` (one row per project, current score only)
+         *     so projects with many history entries do not skew aggregates.
+         */
+        get: operations["score_rollup_api_organizations__org_slug__scores_rollup_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/scores/monthly-improvement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Score Monthly Improvement
+         * @description Return avg-score and improvement per dimension group for a month.
+         *
+         *     Improvement = avg(last project score in *selected* month)
+         *                 - avg(last project score in *previous* month).
+         *     Only projects scored in the selected month are counted.
+         */
+        get: operations["score_monthly_improvement_api_organizations__org_slug__scores_monthly_improvement_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/scores/history-by-team": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Score History By Team
+         * @description Return avg score history per team for *org*, bucketed by granularity.
+         */
+        get: operations["score_history_by_team_api_organizations__org_slug__scores_history_by_team_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/scores/history-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Score History Feed
+         * @description Return recent raw score change events for *org*'s projects.
+         */
+        get: operations["score_history_feed_api_organizations__org_slug__scores_history_feed_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/documents/{document_id}/editing": {
         parameters: {
             query?: never;
@@ -11241,93 +11328,6 @@ export interface paths {
          *     ``/targets`` replace operation.
          */
         patch: operations["update_policy_api_scoring_policies__slug__patch"];
-        trace?: never;
-    };
-    "/api/scores/rollup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Score Rollup
-         * @description Return current-score rollup for *org*, grouped by *dimension*.
-         *
-         *     Uses ``score_latest`` (one row per project, current score only)
-         *     so projects with many history entries do not skew aggregates.
-         */
-        get: operations["score_rollup_api_scores_rollup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/scores/monthly-improvement": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Score Monthly Improvement
-         * @description Return avg-score and improvement per dimension group for a month.
-         *
-         *     Improvement = avg(last project score in *selected* month)
-         *                 - avg(last project score in *previous* month).
-         *     Only projects scored in the selected month are counted.
-         */
-        get: operations["score_monthly_improvement_api_scores_monthly_improvement_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/scores/history-by-team": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Score History By Team
-         * @description Return avg score history per team for *org*, bucketed by granularity.
-         */
-        get: operations["score_history_by_team_api_scores_history_by_team_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/scores/history-feed": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Score History Feed
-         * @description Return recent raw score change events for *org*'s projects.
-         */
-        get: operations["score_history_feed_api_scores_history_feed_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/scoring/rescore": {
@@ -42536,6 +42536,144 @@ export interface operations {
             };
         };
     };
+    score_rollup_api_organizations__org_slug__scores_rollup_get: {
+        parameters: {
+            query?: {
+                dimension?: "team" | "project_type" | "organization";
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreRollupRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    score_monthly_improvement_api_organizations__org_slug__scores_monthly_improvement_get: {
+        parameters: {
+            query: {
+                year: number;
+                month: number;
+                dimension?: "team" | "project_type" | "organization";
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MonthlyImprovementRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    score_history_by_team_api_organizations__org_slug__scores_history_by_team_get: {
+        parameters: {
+            query?: {
+                granularity?: "hour" | "day";
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreHistoryByTeamResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    score_history_feed_api_organizations__org_slug__scores_history_feed_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GlobalScoreEvent"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_document_editors_api_organizations__org_slug__documents__document_id__editing_get: {
         parameters: {
             query?: never;
@@ -44444,140 +44582,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttributePolicy"] | components["schemas"]["PresencePolicy"] | components["schemas"]["LinkPresencePolicy"] | components["schemas"]["AgePolicy"] | components["schemas"]["AnalysisResultPolicy"] | components["schemas"]["DeploymentStatusPolicy"] | components["schemas"]["ConditionPolicy"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    score_rollup_api_scores_rollup_get: {
-        parameters: {
-            query: {
-                org: string;
-                dimension?: "team" | "project_type" | "organization";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreRollupRow"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    score_monthly_improvement_api_scores_monthly_improvement_get: {
-        parameters: {
-            query: {
-                org: string;
-                year: number;
-                month: number;
-                dimension?: "team" | "project_type" | "organization";
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MonthlyImprovementRow"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    score_history_by_team_api_scores_history_by_team_get: {
-        parameters: {
-            query: {
-                org: string;
-                granularity?: "hour" | "day";
-                from?: string | null;
-                to?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreHistoryByTeamResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    score_history_feed_api_scores_history_feed_get: {
-        parameters: {
-            query: {
-                org: string;
-                from?: string | null;
-                to?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalScoreEvent"][];
                 };
             };
             /** @description Validation Error */

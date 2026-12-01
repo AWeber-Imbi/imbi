@@ -115,6 +115,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    does not delete them. Rows queued in Iggy before the upgrade can
    arrive after this run, so when the ClickHouse sink consumers have
    no lag, run the operation again.
+5. The organization score reports moved to organization paths:
+   `GET /scores/rollup`, `/scores/monthly-improvement`,
+   `/scores/history-by-team`, and `/scores/history-feed` with
+   `?org=<slug>` are now `GET /organizations/<slug>/scores/rollup`,
+   `.../monthly-improvement`, `.../history-by-team`, and
+   `.../history-feed`. The new routes refuse a caller that is not a
+   member of the organization. The old paths return 404, so change
+   API clients of the old paths when you deploy imbi-api. The UI of
+   this release uses the new paths.
 
 ## 2.68.0
 

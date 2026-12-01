@@ -274,7 +274,9 @@ class RouteTests(AgentApiTestCase):
 
     async def test_org_query_parameter(self) -> None:
         response = await self.call(
-            'GET', '/scores/rollup', params={'org': self.other_org}
+            'GET',
+            f'/organizations/{self.org}/scores/rollup',
+            params={'org': self.other_org},
         )
         self.assert_refused(response)
 
@@ -453,7 +455,7 @@ class OrganizationTokenTests(AgentApiTestCase):
         )
         self.assert_refused(
             await self.call(
-                'GET', '/scores/rollup', params={'org': self.other_org}
+                'GET', f'/organizations/{self.other_org}/scores/rollup'
             )
         )
 

@@ -3,7 +3,7 @@
 // Recreates the chosen design from the Admin Dashboard handoff inside the
 // real admin shell. All data is live: 7-day activity metrics via
 // /admin/dashboard/metrics, project scores, the 30-day score trend via
-// /scores/history-by-team, and datastore/service health via
+// /organizations/{org}/scores/history-by-team, and datastore/service health via
 // /admin/dashboard/status.
 
 import { useMemo } from 'react'

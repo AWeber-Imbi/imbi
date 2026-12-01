@@ -81,7 +81,7 @@ from .release_periods import (
     release_periods_router,
 )
 from .releases import releases_router
-from .scoring import project_scoring_router
+from .scoring import org_scores_router, project_scoring_router
 from .search import search_router
 from .secret_broker import (
     audit_router as secret_audit_router,
@@ -416,6 +416,10 @@ org_router.include_router(
 org_router.include_router(
     project_scoring_router,
     prefix='/projects/{project_id}/score',
+)
+org_router.include_router(
+    org_scores_router,
+    prefix='/scores',
 )
 organizations_router.include_router(org_router)
 # The document presence router and all of the document analytics

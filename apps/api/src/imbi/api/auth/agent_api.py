@@ -98,16 +98,6 @@ GLOBAL_SAFE: dict[str, str] = {
     'GET /status': 'service status',
     'GET /users/me': 'the caller itself',
     'GET /users/me/permissions': 'the caller itself',
-    'GET /scores/history-by-team': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/history-feed': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/monthly-improvement': (
-        'the required org query parameter is checked'
-    ),
-    'GET /scores/rollup': 'the required org query parameter is checked',
 }
 
 _PROJECT_IN_ORG: typing.LiteralString = """
