@@ -3772,6 +3772,7 @@ class TicketStore:
         to: HandOff,
         *,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
         """Reopen a closed ticket (ADR 0028).
 
@@ -3800,6 +3801,7 @@ class TicketStore:
                 all started.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(
@@ -3808,6 +3810,8 @@ class TicketStore:
             task = write.task
             if roles_read is not None and (task['roles'] or {}) != roles_read:
                 raise RolesChanged(short_id)
+            if check is not None and not check(task):
+                raise TaskChanged(short_id)
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'

@@ -687,6 +687,58 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(body['error'], 'roles_changed')
         self.assertIs(body['handed_off'], False)
 
+    async def test_same_assignee_checks_the_locked_assignee(self) -> None:
+        task = await self.ticket(assignee=self.tester)
+        short_id = task['short_id']
+        real = self.tasks.hand_off
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer gives the ticket to someone else first.
+            await real(
+                self.org,
+                short_id,
+                tickets.HandOff('person', assignee=self.lead),
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off', racing):
+            response = await self.update(
+                {'ticket': short_id, 'hand_off': {'email': self.tester}}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.tester)
+        self.assertTrue(response.json()['handed_off'])
+
+    async def test_reopen_keeps_the_assignee_it_read(self) -> None:
+        task = await self.ticket(assignee=self.tester)
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        await self.tasks.set_person_status(
+            self.org, short_id, 'closed', actor, outcome='done_acted'
+        )
+        real = self.tasks.reopen
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer reopens for someone else and closes again.
+            await real(
+                self.org,
+                short_id,
+                'Again',
+                actor,
+                tickets.HandOff('person', assignee=self.lead),
+            )
+            await self.tasks.set_person_status(
+                self.org, short_id, 'closed', actor, outcome='done_acted'
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'reopen', racing):
+            response = await self.update({'ticket': short_id, 'reopen': True})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.get(short_id))['assignee'], self.lead)
+
     async def test_hand_off_email_then_owner(self) -> None:
         task = await self.ticket(assignee=self.lead)
         short_id = task['short_id']
@@ -838,6 +890,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         task = await self.get(short_id)
         self.assertEqual(task['status'], 'open')
         self.assertEqual(task['assignee'], self.tester)
+        self.assertTrue(response.json()['handed_off'])
         reopened = [
             e for e in await self.events(short_id) if e['type'] == 'reopened'
         ]

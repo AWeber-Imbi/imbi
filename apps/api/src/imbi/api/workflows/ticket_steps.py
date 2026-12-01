@@ -544,20 +544,21 @@ async def _apply(
     from_role = target is not None and target.from_role
     read: dict[str, str] = dict(progress.task['roles'] or {})
     if params.reopen and progress.task['status'] == 'closed':
-        to = (
-            target.to
-            if target
-            else await _keep(caller.db, caller.org_slug, progress.task)
-        )
+        kept = progress.task
         progress.task = await tasks.reopen(
             org_id,
             short_id,
             reason,
             actor,
-            to,
+            target.to
+            if target
+            else await _keep(caller.db, caller.org_slug, kept),
             roles_read=read if from_role else None,
+            # Keep the assignee that this step read, not a newer one.
+            check=None if target else _assignee_check(kept),
         )
         progress.changed = True
+        progress.handed_off = target is not None
     if plan.changes:
         before = progress.task
         progress.task = await tasks.set_fields(
@@ -581,13 +582,14 @@ async def _apply(
         progress.changed = True
     if target is None:
         return
-    if _same_assignee(progress.task, target.to):
-        if from_role:
-            # No hand-off write checks the role, so check it here.
-            await tasks.set_fields(
-                org_id, short_id, {}, actor, roles_read=plan.roles
-            )
-    else:
+    same = _same_assignee(progress.task, target.to)
+    if not same or (
+        target.to.assignee_kind == 'person'
+        and progress.task['status'] != 'closed'
+    ):
+        # A person target goes through the store also when it has the
+        # ticket: the role and the assignee are checked under the lock,
+        # and a hand-off to the assignee writes nothing.
         progress.task = await tasks.hand_off(
             org_id,
             short_id,
@@ -595,8 +597,17 @@ async def _apply(
             actor,
             roles_read=plan.roles if from_role else None,
         )
-        progress.changed = True
+        progress.changed |= not same
     progress.handed_off = True
+
+
+def _assignee_check(
+    task: dict[str, typing.Any],
+) -> abc.Callable[[dict[str, typing.Any]], bool]:
+    """Return a check that the locked row has the assignee of ``task``."""
+    keys = ('assignee_kind', 'assignee', 'agent_id')
+    read = tuple(task[k] for k in keys)
+    return lambda row: tuple(row[k] for k in keys) == read
 
 
 def _output(
