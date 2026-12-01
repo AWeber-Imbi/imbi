@@ -58,16 +58,6 @@ class FakePipeline:
     async def __aexit__(self, *_: typing.Any) -> None:
         pass
 
-    def hset(self, key, field, value):
-        self._calls.append(
-            lambda: self._valkey.hashes.setdefault(key, {}).update(
-                {field: value}
-            )
-        )
-
-    def expire(self, key, ttl):
-        self._calls.append(lambda: None)
-
     def set(self, key, value, ex=None):
         self._calls.append(lambda: self._valkey.values.update({key: value}))
 
@@ -78,14 +68,10 @@ class FakePipeline:
 
 class FakeValkey:
     def __init__(self) -> None:
-        self.hashes: dict[str, dict[str, bytes]] = {}
         self.values: dict[str, bytes] = {}
 
     def pipeline(self, transaction=True):
         return FakePipeline(self)
-
-    async def hget(self, key, field):
-        return self.hashes.get(key, {}).get(field)
 
     async def get(self, key):
         return self.values.get(key)
@@ -158,7 +144,10 @@ class PostTests(HandOffTestCase):
 
     async def test_next_hand_off_reuses_the_thread(self) -> None:
         await self.keep_thread()
-        self.valkey.values.clear()
+        # The reverse key expired; the message keeps it again.
+        del self.valkey.values[
+            f'{slack_threads.PREFIX}:dm:D-U1:1600000000.000001'
+        ]
         await handoffs.post(self.slack, entry(note=None), 'acme')
         (post,) = self.slack.posts
         self.assertEqual('1600000000.000001', post['thread_ts'])

@@ -22,7 +22,7 @@ class SlackThreadsTests(unittest.IsolatedAsyncioTestCase):
 
     async def _forget(self) -> None:
         await self.client.delete(
-            f'{slack_threads.PREFIX}:{self.ticket_id}',
+            f'{slack_threads.PREFIX}:{self.ticket_id}:ada@example.com',
             f'{slack_threads.PREFIX}:dm:D1:{self.ts}',
         )
 
@@ -54,5 +54,10 @@ class SlackThreadsTests(unittest.IsolatedAsyncioTestCase):
             ),
             await slack_threads.find(self.client, 'D1', self.ts),
         )
-        ttl = await self.client.ttl(f'{slack_threads.PREFIX}:{self.ticket_id}')
-        self.assertGreater(ttl, 0)
+        # The two keys of the thread expire together.
+        for key in (
+            f'{slack_threads.PREFIX}:{self.ticket_id}:ada@example.com',
+            f'{slack_threads.PREFIX}:dm:D1:{self.ts}',
+        ):
+            ttl = await self.client.ttl(key)
+            self.assertGreater(ttl, slack_threads.TTL - 60, key)

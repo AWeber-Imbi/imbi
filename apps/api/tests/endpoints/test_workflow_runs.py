@@ -1432,7 +1432,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
         short_id = await self._make_task(self.org, 'Fix it')
         task = await self.tasks.get(self.org, short_id)
         assert task is not None
-        key = f'{slack_threads.PREFIX}:{task["id"]}'
+        key = f'{slack_threads.PREFIX}:{task["id"]}:ada@example.com'
         thread_key = f'{slack_threads.PREFIX}:dm:D0123456789:1700000000.000100'
 
         async def forget() -> None:
@@ -1503,6 +1503,13 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                 'error': 'no_slack_user',
             },
         )
+        self.slack.chat_postMessage.assert_not_awaited()
+        # A repeat takes the same port, also when the person joined
+        # Slack since.
+        self._slack_user()
+        again = await self._post_to_user()
+        self.assertEqual(again.json()['error'], 'no_slack_user')
+        self.slack.users_lookupByEmail.assert_not_awaited()
         self.slack.chat_postMessage.assert_not_awaited()
 
     async def test_bot_user_gets_no_message(self) -> None:

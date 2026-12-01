@@ -8,14 +8,16 @@ The threads are kept in Valkey, which both imbi-api and the slackbot
 use, and not on the ticket row: the slackbot has no write path to the
 ticket store. Two keys hold each thread:
 
-- ``imbi:ticket-threads:<ticket id>`` is a hash of the threads of a
-  ticket by email, so a second message to the person goes in the same
+- ``imbi:ticket-threads:<ticket id>:<email>`` is the thread of a person
+  on a ticket, so a second message to the person goes in the same
   thread.
 - ``imbi:ticket-threads:dm:<channel>:<ts>`` names the ticket and the
   person of a thread, so the slackbot finds the ticket of a reply.
 
-Both keys expire :data:`TTL` after the last message that imbi-api or
-the slackbot posted in the thread. A lost key starts a new thread at the
+Both keys of a thread are written together and expire together,
+:data:`TTL` after the last message that imbi-api or the slackbot posted
+in it, so a thread that :func:`get` returns is one that :func:`find`
+knows. A lost key starts a new thread at the
 next message, and a reply in a thread with no key goes to the assistant
 as any other direct message.
 """
@@ -50,8 +52,8 @@ class TicketThread:
     org_id: str
 
 
-def _ticket_key(ticket_id: str) -> str:
-    return f'{PREFIX}:{ticket_id}'
+def _ticket_key(ticket_id: str, email: str) -> str:
+    return f'{PREFIX}:{ticket_id}:{email.lower()}'
 
 
 def _thread_key(channel: str, ts: str) -> str:
@@ -60,7 +62,7 @@ def _thread_key(channel: str, ts: str) -> str:
 
 async def get(client: typing.Any, ticket_id: str, email: str) -> Thread | None:
     """Return the thread of ``email`` on a ticket, or ``None``."""
-    raw = await client.hget(_ticket_key(ticket_id), email.lower())
+    raw = await client.get(_ticket_key(ticket_id, email))
     if not raw:
         return None
     value = orjson.loads(raw)
@@ -77,15 +79,13 @@ async def put(
     thread, so that a thread in use is kept."""
     email = ticket.email.lower()
     ticket_id = ticket.ticket_id
-    ticket_key = _ticket_key(ticket_id)
     thread_key = _thread_key(thread.channel, thread.ts)
     async with client.pipeline(transaction=True) as pipe:
-        pipe.hset(
-            ticket_key,
-            email,
+        pipe.set(
+            _ticket_key(ticket_id, email),
             orjson.dumps({'channel': thread.channel, 'ts': thread.ts}),
+            ex=TTL,
         )
-        pipe.expire(ticket_key, TTL)
         pipe.set(
             thread_key,
             orjson.dumps(

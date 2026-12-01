@@ -1808,9 +1808,15 @@ async def _send_step_slack_user(
     )
     channel = await _direct_channel(client, email)
     if channel is None:
-        return SlackResult(
-            channel='', error=slack_step.NO_SLACK_USER
-        ).model_dump()
+        # Recorded with the key, so a repeat takes the same port when
+        # the person joined Slack since.
+
+        async def no_user() -> dict[str, typing.Any]:
+            return SlackResult(
+                channel='', error=slack_step.NO_SLACK_USER
+            ).model_dump()
+
+        return await once(no_user)
     thread = await _ticket_thread(task, email) if task else None
     if thread is not None and thread.channel == channel:
         thread_ts: str | None = thread.ts
