@@ -18,11 +18,12 @@ choice is intentional but carries security implications:
    - Workflow TOML files should be treated as trusted code (like source code)
    - Store workflows in version control with code review requirements
    - Never dynamically generate workflow files from untrusted user input
-   - Jinja2 auto-escaping is disabled for command rendering (by design)
+   - Each `{{ }}` value is quoted with `shlex.quote`. Do not put quotes
+     around a value in the command. The `raw` filter
+     (`{{ value | raw }}`) lets a value through with no quotes.
 
 3. **Safe Usage Patterns**:
    - Use explicit paths: `/usr/bin/ls` instead of `ls`
-   - Quote variables in TOML: command = "ls '{{ directory }}'"
    - Validate inputs in condition checks before shell actions
 
 4. **Examples**:
@@ -32,13 +33,13 @@ choice is intentional but carries security implications:
    type = "shell"
    command = "rm -f .github/workflows/*.yml"
 
-   # SAFE: Template variable from trusted Imbi data
+   # SAFE: The value is quoted by the engine
    [[actions]]
    type = "shell"
-   command = "echo 'Processing {{ imbi_project.name }}'"
+   command = "echo Processing {{ imbi_project.name }}"
 
    # UNSAFE: Raw user input (avoid this pattern)
-   # command = "sh -c '{{ user_provided_script }}'"
+   # command = "sh -c {{ user_provided_script | raw }}"
    ```
 
 For maximum security, consider using `file` or `git` action types instead of
@@ -46,9 +47,24 @@ shell commands when possible.
 """
 
 import asyncio
+import shlex
 import subprocess
+import typing
 
 from imbi.swarm import mixins, models, prompts, utils
+
+
+class _Raw(str):
+    """A value that the ``raw`` filter marks to pass through unquoted."""
+
+    __slots__ = ()
+
+
+def _quote(value: typing.Any) -> str:
+    """Quote each ``{{ }}`` value for the shell, except ``raw`` values."""
+    if isinstance(value, _Raw):
+        return str(value)
+    return shlex.quote(str(value))
 
 
 class ShellAction(mixins.WorkflowLoggerMixin):
@@ -219,6 +235,10 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 action.command,
             )
             return prompts.render(
-                context, template=action.command, **context.model_dump()
+                context,
+                template=action.command,
+                finalize=_quote,
+                filters={'raw': _Raw},
+                **context.model_dump(),
             )
         return action.command

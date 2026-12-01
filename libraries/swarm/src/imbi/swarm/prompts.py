@@ -30,6 +30,9 @@ def render(
     context: models.WorkflowContext | None = None,
     source: models.ResourceUrl | pathlib.Path | str | None = None,
     template: str | None = None,
+    *,
+    finalize: typing.Callable[[typing.Any], typing.Any] | None = None,
+    filters: dict[str, typing.Callable[..., typing.Any]] | None = None,
     **kwargs: typing.Any,
 ) -> str:
     """Render a Jinja2 template with workflow context and variables.
@@ -38,6 +41,8 @@ def render(
         context: Workflow context for global variables and path resolution.
         source: Template source as URL, path, or string content.
         template: Template string to use instead of a source file.
+        finalize: Jinja2 finalize callable for each ``{{ }}`` value.
+        filters: Additional Jinja2 filters.
         **kwargs: Additional variables to pass to template rendering.
 
     Returns:
@@ -58,7 +63,9 @@ def render(
     env = jinja2.Environment(
         autoescape=False,  # noqa: S701
         undefined=jinja2.StrictUndefined,
+        finalize=finalize,
     )
+    env.filters.update(filters or {})
     if context:
         env.globals.update(
             {

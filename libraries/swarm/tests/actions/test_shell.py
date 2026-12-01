@@ -266,6 +266,27 @@ class ShellTestCase(base.AsyncTestCase):
         result = self.shell_executor._render_command(action, self.context)
         self.assertEqual(result, 'echo "Project: test-project"')
 
+    def test_render_command_quotes_values(self) -> None:
+        """Each inserted value is shell quoted unless marked raw."""
+        self.context.variables = {
+            'evil': 'x; $(rm -rf /)',
+            'repo': 'owner/repo',
+            'flags': '-l -a',
+        }
+        for command, expected in (
+            ('echo {{ evil }}', "echo 'x; $(rm -rf /)'"),
+            ('gh repo view {{ repo }}', 'gh repo view owner/repo'),
+            ('ls {{ flags | raw }}', 'ls -l -a'),
+        ):
+            with self.subTest(command=command):
+                action = models.WorkflowShellAction(
+                    name='test-action', command=command
+                )
+                self.assertEqual(
+                    self.shell_executor._render_command(action, self.context),
+                    expected,
+                )
+
     def test_render_command_template_error(self) -> None:
         """Test command rendering with template error."""
         command = 'echo "{{ nonexistent.field }}"'

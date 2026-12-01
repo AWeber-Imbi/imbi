@@ -92,6 +92,13 @@ body.
   `dry_run` outcome, a `patch` (`git diff --binary`), and a `diff_stat`
   of the commits since the clone.
 
+## Differences from the imbi-automations CLI
+
+- A `shell` action quotes each `{{ }}` value with `shlex.quote`. Do not
+  put quotes around a value in the command: `echo '{{ name }}'` breaks
+  when the value has a space. Use `{{ value | raw }}` to insert a value
+  with no quotes. File templates and prompts do not change.
+
 ## Not available
 
 - `docker build`, `pull`, and `push`: the runner has no Docker daemon.
