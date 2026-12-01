@@ -41,6 +41,9 @@ GROUP = 'imbi-slackbot-code-channels'
 #: The longest channel name that Slack takes.
 _NAME_LENGTH = 80
 _NOT_NAME = re.compile(r'[^a-z0-9]+')
+#: The channels that are (``True``) or are not Slack code channels. A
+#: channel never changes kind.
+_kinds: dict[str, bool] = {}
 
 #: The session status after each event type; the last one of an entry
 #: counts.
@@ -199,6 +202,13 @@ async def post(slack: SlackClient, entry: Entry) -> None:
     # ponytail: entries post one by one, so a slow channel delays the
     # others; post each channel in its own task if that matters.
     try:
+        if not await is_code_channel(slack, channel):
+            LOGGER.warning(
+                'Not posting %s to %s: not a code channel',
+                entry['short_id'],
+                channel,
+            )
+            return
         events: list[Entry] = entry['events']
         for event in events:
             text = await _text(entry, event)
@@ -270,6 +280,18 @@ def _turn(channel: str, event: Entry) -> str | None:
     return f'**{event["actor_id"]}**: {body}'
 
 
+async def is_code_channel(slack: SlackClient, channel: str) -> bool:
+    """Whether ``channel`` is a Slack code channel (an agent session
+    channel). A person can connect any channel id to a ticket, so the
+    bot posts to and takes replies from code channels only."""
+    if channel not in _kinds:
+        info = await slack.conversations_info(channel=channel)
+        properties: Entry = info['channel'].get('properties') or {}
+        record: Entry = properties.get('record_channel') or {}
+        _kinds[channel] = record.get('record_type') == 'agent_channel'
+    return _kinds[channel]
+
+
 async def ticket_of(channel: str) -> slack_threads.TicketChannel | None:
     """Return the ticket of the code channel ``channel``; ``None`` for
     another channel."""
@@ -302,7 +324,7 @@ async def _act(
     as a message that only they see. Return ``False`` when the channel is
     not a code channel."""
     ticket = await ticket_of(event['channel'])
-    if ticket is None:
+    if ticket is None or not await is_code_channel(slack, event['channel']):
         return False
     error = await handoffs.act(
         slack, event['user'], ticket.org_id, ticket.short_id, action, body

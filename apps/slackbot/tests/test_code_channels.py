@@ -29,6 +29,14 @@ class FakeSlack:
         self._call('chat.postMessage', kw)
         return {'ts': '1.0'}
 
+    async def conversations_info(self, channel):
+        kind = 'channel' if channel == 'C2' else 'agent_channel'
+        return {
+            'channel': {
+                'properties': {'record_channel': {'record_type': kind}}
+            }
+        }
+
     async def reactions_add(self, **kw):
         self._call('reactions.add', kw)
 
@@ -89,6 +97,7 @@ class ValkeyTestCase(helpers.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        code_channels._kinds.clear()
 
 
 class NameTests(helpers.TestCase):
@@ -196,6 +205,19 @@ class PostTests(ValkeyTestCase):
             slack.calls[0][1]['markdown_text'],
             '**[T-7](https://imbi.example.com/tickets/acme/T-7)** · Fix it',
         )
+
+    async def test_a_channel_that_is_not_a_code_channel_is_skipped(
+        self,
+    ) -> None:
+        slack = FakeSlack()
+        await code_channels.post(
+            slack,
+            {
+                **entry(event('turn', payload={'body': 'x'})),
+                'channel_id': 'C2',
+            },
+        )
+        self.assertEqual(slack.names(), [])
 
     async def test_another_organization_is_skipped(self) -> None:
         slack = FakeSlack()

@@ -2247,19 +2247,26 @@ class TicketStore:
         Raises:
             TaskNotFound: No such task.
             TaskClosed: The task is closed.
-            SlackChannelSet: The task has a different channel.
+            SlackChannelSet: The task has a different channel, or
+                another task has this channel.
 
         """
-        async with self._write(organization_id, short_id) as write:
-            existing = write.task['slack_channel_id']
-            if existing == channel_id:
-                return write.task
-            if existing:
-                raise SlackChannelSet(short_id)
-            await write.event(
-                'slack_channel.connected', {'channel_id': channel_id}, actor
-            )
-            await write.update({'slack_channel_id': channel_id})
+        try:
+            async with self._write(organization_id, short_id) as write:
+                existing = write.task['slack_channel_id']
+                if existing == channel_id:
+                    return write.task
+                if existing:
+                    raise SlackChannelSet(short_id)
+                await write.event(
+                    'slack_channel.connected',
+                    {'channel_id': channel_id},
+                    actor,
+                )
+                await write.update({'slack_channel_id': channel_id})
+        except psycopg.errors.UniqueViolation as err:
+            # Another ticket has the channel.
+            raise SlackChannelSet(short_id) from err
         return write.task
 
     async def set_priority(

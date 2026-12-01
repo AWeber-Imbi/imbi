@@ -596,6 +596,13 @@ name = "tickets_organization_id_key"
 columns = ["organization_id", "id"]
 unique = true
 
+# A Slack code channel is the channel of one ticket, so a person cannot
+# connect the channel of another ticket to theirs.
+[[tables.indexes]]
+name = "tickets_slack_channel_id_key"
+columns = ["slack_channel_id"]
+unique = true
+
 # One row per period in which a harness works a task. A session is a
 # tracking record, not an execution lease. An open session has no
 # `closed_at`.

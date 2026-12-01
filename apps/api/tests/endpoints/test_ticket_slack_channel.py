@@ -11,6 +11,7 @@ import httpx
 import orjson
 
 from apps.api.tests.endpoints import test_agent_task_actions
+from imbi.api import scoring
 from imbi.api.tickets import code_channel
 from imbi.common import valkey
 
@@ -71,6 +72,17 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         response = await self.connect({**CHANNEL, 'channel_id': 'C0789'})
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_the_channel_of_another_ticket_is_a_conflict(
+        self,
+    ) -> None:
+        await self.connect()
+        self.act_as_user()
+        created = await self.create_task(title='Other')
+        self.act_as(self.account)
+        self.assertEqual(created.status_code, 201, created.text)
+        response = await self.as_user('PUT', 'T-2/slack-channel', json=CHANNEL)
+        self.assertEqual(response.status_code, 409, response.text)
+
     async def test_connect_needs_a_person(self) -> None:
         response = await self.client.put(
             self.url('T-1/slack-channel'), json=CHANNEL
@@ -100,6 +112,15 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         (event,) = self.entries()[-1]['events']
         self.assertEqual(event['payload']['slack_channel_id'], 'C0456')
+
+    async def test_a_request_goes_to_the_code_channel(self) -> None:
+        await self.connect()
+        overrides = self.test_app.dependency_overrides
+        overrides[scoring._inject_optional_client] = lambda: self.valkey
+        self.addCleanup(overrides.pop, scoring._inject_optional_client)
+        await self.open_request(test_agent_task_actions.FEEDBACK)
+        (request,) = self.entries(valkey.TICKET_REQUESTS_STREAM)
+        self.assertEqual(request['code_channel_id'], 'C0456')
 
     async def test_no_channel_no_entry(self) -> None:
         await self.as_user('POST', 'T-1/reply', json={'body': 'Hello.'})

@@ -64,6 +64,16 @@ class FakeSlack:
             raise errors.SlackApiError('users_not_found', {})
         return Resp(user={'id': 'U1'})
 
+    async def conversations_info(self, channel):
+        if channel == 'C404':
+            raise errors.SlackApiError(
+                'channel_not_found', {'error': 'channel_not_found'}
+            )
+        kind = 'agent_channel' if channel == 'C7' else 'channel'
+        return Resp(
+            channel={'properties': {'record_channel': {'record_type': kind}}}
+        )
+
     async def conversations_open(self, users):
         return Resp(channel={'id': f'D-{users}'})
 
@@ -235,6 +245,7 @@ class FlowTestCase(helpers.TestCase):
         super().setUp()
         ticket_requests._channels.clear()
         ticket_requests._misses.clear()
+        ticket_requests.code_channels._kinds.clear()
         self.slack = FakeSlack()
         self.store = forms.MemoryFormStore()
         self.runtime = forms.Runtime(self.store, mock.AsyncMock())
@@ -264,6 +275,36 @@ class PostTests(FlowTestCase):
         self.assertEqual(
             'r-1', record.metadata['ticket_request']['request_id']
         )
+
+    async def test_code_channel_comes_first(self) -> None:
+        await ticket_requests.post(
+            self.slack,
+            self.runtime,
+            entry(slack_channel='#ops', code_channel_id='C7'),
+        )
+        self.assertEqual(['C7'], [p['channel'] for p in self.slack.posts])
+
+    async def test_a_gone_code_channel_goes_to_the_recipient(self) -> None:
+        await ticket_requests.post(
+            self.slack, self.runtime, entry(code_channel_id='C404')
+        )
+        self.assertEqual(['D-U1'], [p['channel'] for p in self.slack.posts])
+
+    async def test_a_channel_that_is_not_a_code_channel_is_skipped(
+        self,
+    ) -> None:
+        await ticket_requests.post(
+            self.slack, self.runtime, entry(code_channel_id='C1')
+        )
+        self.assertEqual(['D-U1'], [p['channel'] for p in self.slack.posts])
+
+    async def test_escalation_skips_the_code_channel(self) -> None:
+        await ticket_requests.post(
+            self.slack,
+            self.runtime,
+            entry(slack_channel='C9', code_channel_id='C7', escalation=True),
+        )
+        self.assertEqual(['C9'], [p['channel'] for p in self.slack.posts])
 
     async def test_earlier_entry_goes_to_the_owner(self) -> None:
         legacy = entry(owner='ada@example.com')

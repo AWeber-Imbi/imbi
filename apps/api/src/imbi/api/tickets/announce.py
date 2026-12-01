@@ -39,8 +39,10 @@ def entry(
     """Return the stream entry of ``request``.
 
     ``ticket`` has ``short_id``, ``title``, ``owner``, ``assignee_kind``
-    and ``assignee``. ``routing`` has ``org_slug``, ``agent_name`` and
-    ``slack_channel``. ``escalation`` sends the entry to the channel.
+    and ``assignee``, and ``slack_channel_id`` when the ticket has a
+    Slack code channel: the form goes there, not to the person.
+    ``routing`` has ``org_slug``, ``agent_name`` and ``slack_channel``.
+    ``escalation`` sends the entry to the channel.
     """
     return {
         **routing,
@@ -48,6 +50,11 @@ def entry(
         'short_id': ticket['short_id'],
         'ticket_title': ticket['title'],
         'recipient': recipient(ticket),
+        **(
+            {'code_channel_id': ticket['slack_channel_id']}
+            if ticket.get('slack_channel_id')
+            else {}
+        ),
         'request_id': str(request['id']),
         **{k: request[k] for k in FIELDS},
     }
