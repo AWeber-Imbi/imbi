@@ -2179,8 +2179,12 @@ class TicketStore:
         actor: Actor,
         *,
         hold: bool = False,
+        slack_channel_id: str | None = None,
     ) -> Row:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
+
+        ``slack_channel_id`` is the Slack code channel that the turn was
+        written in; it goes in the payload.
 
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
@@ -2193,7 +2197,10 @@ class TicketStore:
 
         """
         async with self._write(organization_id, short_id) as write:
-            turn = await write.event('turn', {'body': body}, actor)
+            payload: Row = {'body': body}
+            if slack_channel_id:
+                payload['slack_channel_id'] = slack_channel_id
+            turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
                 write.outbox |= await _write_comment_outbox(
                     write.conn, write.task, turn

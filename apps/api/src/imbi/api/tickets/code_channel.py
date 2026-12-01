@@ -23,7 +23,7 @@ import typing
 import orjson
 
 from imbi.api.tickets import announce
-from imbi.common import valkey
+from imbi.common import slack_threads, valkey
 
 LOGGER = logging.getLogger(__name__)
 
@@ -76,7 +76,9 @@ def _event(event: Row) -> Row:
     """Return the part of ``event`` that the slackbot uses."""
     payload: Row = event['payload'] or {}
     if event['type'] == 'turn':
-        payload = {'body': payload.get('body')}
+        payload = {
+            k: payload[k] for k in ('body', 'slack_channel_id') if k in payload
+        }
     elif event['type'] == 'tool.called':
         payload = {}
     return {
@@ -115,6 +117,7 @@ async def publish(ticket: Row, events: list[Row]) -> None:
     if not shown:
         return
     try:
+        await _map(valkey.get_client(), ticket, shown)
         await valkey.get_client().xadd(
             valkey.TICKET_CONVERSATIONS_STREAM,
             {
@@ -138,6 +141,28 @@ async def publish(ticket: Row, events: list[Row]) -> None:
             'Could not send the events of %s to its code channel',
             ticket['short_id'],
         )
+
+
+async def _map(client: typing.Any, ticket: Row, events: list[Row]) -> None:
+    """Keep the ticket of the channel when it is connected, and drop it
+    when the ticket closes."""
+    channel = ticket['slack_channel_id']
+    for event in events:
+        if event['type'] == 'slack_channel.connected':
+            await slack_threads.put_channel(
+                client,
+                channel,
+                slack_threads.TicketChannel(
+                    ticket_id=str(ticket['id']),
+                    short_id=ticket['short_id'],
+                    org_id=ticket['organization_id'],
+                ),
+            )
+        elif (
+            event['type'] == 'state.changed'
+            and event['payload'].get('to') == 'closed'
+        ):
+            await slack_threads.drop_channel(client, channel)
 
 
 async def start(org_slug: str, short_id: str, email: str) -> bool:

@@ -78,7 +78,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 1. Slack code channels of tickets: in the Slack app, turn on
    `features.code_channels`, add the `code_channels:manage`,
-   `channels:write.invites` and `groups:write.invites` bot scopes (see
+   `channels:write.invites` and `groups:write.invites` bot scopes and
+   the `message.groups` and `agent_session_stopped` bot events (see
    [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
    reinstall the app. Deploy imbi-api before imbi-slackbot. The
    `tickets.slack_channel_id` column is added at the start of imbi-api.

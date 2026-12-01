@@ -11,6 +11,10 @@ reads the stream, posts the turns and the changes to the channel, and
 sets the session status: ``processing`` while the agent works,
 ``suspended`` while it waits on a person, ``active`` between turns, and
 ``closed`` when the ticket closes. A closed ticket archives its channel.
+
+A message in the channel is a reply to the ticket (:func:`reply`), and
+the Stop button of the session pauses it (:func:`stopped`), each as the
+Slack user who did it.
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ import httpx
 from slack_sdk import errors
 from slackwright import render
 
-from imbi.common import valkey
+from imbi.common import slack_threads, valkey
 from imbi.slackbot import handoffs, identity, streams
 
 SlackClient = typing.Any
@@ -85,8 +89,9 @@ async def create(
     async with identity.api_client(user) as client:
         ticket = await _api(client.get(path), short_id)
         if ticket.get('slack_channel_id'):
-            await _invite(slack, ticket['slack_channel_id'], slack_user_id)
-            return str(ticket['slack_channel_id'])
+            channel = str(ticket['slack_channel_id'])
+            await _invite(slack, channel, slack_user_id)
+            return channel
         try:
             made = await slack.api_call(
                 'agents.conversations.create',
@@ -237,7 +242,7 @@ async def _text(entry: Entry, event: Entry) -> str | None:
     kind: str = event['type']
     p: Entry = event['payload']
     if kind == 'turn':
-        return _turn(event)
+        return _turn(entry['channel_id'], event)
     if kind == 'slack_channel.connected':
         org = await identity.workspace_org_slug() or ''
         return handoffs.heading(
@@ -255,8 +260,57 @@ async def _text(entry: Entry, event: Entry) -> str | None:
     return '_Reopened_' if kind == 'reopened' else None
 
 
-def _turn(event: Entry) -> str | None:
+def _turn(channel: str, event: Entry) -> str | None:
+    """A turn; ``None`` for a reply that was written in the channel."""
+    if event['payload'].get('slack_channel_id') == channel:
+        return None
     body = str(event['payload'].get('body') or '').strip()
     if not body or event['actor_kind'] != 'human':
         return body or None
     return f'**{event["actor_id"]}**: {body}'
+
+
+async def ticket_of(channel: str) -> slack_threads.TicketChannel | None:
+    """Return the ticket of the code channel ``channel``; ``None`` for
+    another channel."""
+    # ponytail: one Valkey GET for each channel message; cache in the
+    # process if that is too many.
+    return await slack_threads.find_channel(valkey.get_client(), channel)
+
+
+async def reply(slack: SlackClient, event: Entry) -> bool:
+    """Write the message ``event`` as a reply to the ticket of its code
+    channel, as its Slack user. Return ``False`` when the channel is not
+    a code channel."""
+    body = {
+        'body': event.get('text') or '',
+        'slack_channel_id': event['channel'],
+    }
+    return await _act(slack, event, 'reply', body)
+
+
+async def stopped(slack: SlackClient, event: Entry) -> None:
+    """Pause the ticket whose session the Slack user stopped."""
+    await _act(slack, event, 'pause', None)
+
+
+async def _act(
+    slack: SlackClient, event: Entry, action: str, body: Entry | None
+) -> bool:
+    """Do ``action`` on the ticket of the code channel of ``event`` as
+    its Slack user. A reply gets a check mark; a refusal goes to the user
+    as a message that only they see. Return ``False`` when the channel is
+    not a code channel."""
+    ticket = await ticket_of(event['channel'])
+    if ticket is None:
+        return False
+    error = await handoffs.act(
+        slack, event['user'], ticket.org_id, ticket.short_id, action, body
+    )
+    if error:
+        await slack.chat_postEphemeral(
+            channel=event['channel'], user=event['user'], text=error
+        )
+    elif event.get('ts'):
+        await handoffs.react(slack, event['channel'], event['ts'])
+    return True

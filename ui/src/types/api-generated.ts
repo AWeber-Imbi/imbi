@@ -13574,6 +13574,11 @@ export interface components {
              * @default false
              */
             hold: boolean;
+            /**
+             * Slack Channel Id
+             * @description The Slack code channel that the reply was written in, so that the slackbot does not post it there again.
+             */
+            slack_channel_id?: string | null;
         };
         /**
          * AgentTaskRequestResolve

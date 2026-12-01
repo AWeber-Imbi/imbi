@@ -14,6 +14,10 @@ ticket store. Two keys hold each thread:
 - ``imbi:ticket-threads:dm:<channel>:<ts>`` names the ticket and the
   person of a thread, so the slackbot finds the ticket of a reply.
 
+A third key, ``imbi:ticket-threads:channel:<channel>``, names the ticket
+of a Slack code channel (:func:`put_channel`), so that a message in the
+channel is a reply to the ticket.
+
 Both keys of a thread are written together and expire together,
 :data:`TTL` after the last message that imbi-api or the slackbot posted
 in it, so a thread that :func:`get` returns is one that :func:`find`
@@ -116,3 +120,39 @@ async def find(
         email=value['email'],
         org_id=value['org_id'],
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class TicketChannel:
+    """The ticket of a Slack code channel, and its organization."""
+
+    ticket_id: str
+    short_id: str
+    org_id: str
+
+
+def _channel_key(channel: str) -> str:
+    return f'{PREFIX}:channel:{channel}'
+
+
+async def put_channel(
+    client: typing.Any, channel: str, ticket: TicketChannel
+) -> None:
+    """Keep ``channel`` as the code channel of ``ticket``, so that a
+    message in it is a reply to the ticket. imbi-api writes it when the
+    channel is connected and drops it when the ticket closes."""
+    await client.set(
+        _channel_key(channel), orjson.dumps(dataclasses.asdict(ticket))
+    )
+
+
+async def drop_channel(client: typing.Any, channel: str) -> None:
+    await client.delete(_channel_key(channel))
+
+
+async def find_channel(
+    client: typing.Any, channel: str
+) -> TicketChannel | None:
+    """Return the ticket of the code channel ``channel``, or ``None``."""
+    raw = await client.get(_channel_key(channel))
+    return TicketChannel(**orjson.loads(raw)) if raw else None

@@ -29,6 +29,12 @@ class FakeSlack:
         self._call('chat.postMessage', kw)
         return {'ts': '1.0'}
 
+    async def reactions_add(self, **kw):
+        self._call('reactions.add', kw)
+
+    async def chat_postEphemeral(self, **kw):
+        self._call('chat.postEphemeral', kw)
+
     async def conversations_invite(self, **kw):
         self._call('conversations.invite', kw)
 
@@ -37,6 +43,20 @@ class FakeSlack:
 
     def names(self) -> list[str]:
         return [name for name, _ in self.calls]
+
+
+class FakeValkey:
+    def __init__(self) -> None:
+        self.values: dict[str, typing.Any] = {}
+
+    async def set(self, key, value):
+        self.values[key] = value
+
+    async def delete(self, key):
+        self.values.pop(key, None)
+
+    async def get(self, key):
+        return self.values.get(key)
 
 
 def event(type_: str, **kw: typing.Any) -> dict[str, typing.Any]:
@@ -60,6 +80,17 @@ def entry(*events: dict[str, typing.Any]) -> dict[str, typing.Any]:
     }
 
 
+class ValkeyTestCase(helpers.TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.valkey = FakeValkey()
+        patcher = mock.patch.object(
+            code_channels.valkey, 'get_client', return_value=self.valkey
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
 class NameTests(helpers.TestCase):
     def test_channel_name(self) -> None:
         self.assertEqual(
@@ -73,7 +104,7 @@ class NameTests(helpers.TestCase):
         self.assertFalse(name.endswith('-'))
 
 
-class PostTests(helpers.TestCase):
+class PostTests(ValkeyTestCase):
     def setUp(self) -> None:
         super().setUp()
         for patcher in (
@@ -181,7 +212,7 @@ class PostTests(helpers.TestCase):
         self.assertEqual(slack.names(), ['chat.postMessage'])
 
 
-class CreateTests(helpers.TestCase):
+class CreateTests(ValkeyTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.requests: list[httpx.Request] = []
@@ -260,3 +291,99 @@ class CreateTests(helpers.TestCase):
                 {'channel': 'U1', 'text': 'The code channel of T-7 is <#C9>.'},
             ),
         )
+
+
+class InboundTests(ValkeyTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.requests: list[httpx.Request] = []
+        self.status = 200
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.requests.append(request)
+            return httpx.Response(self.status)
+
+        transport = httpx.MockTransport(handler)
+        for patcher in (
+            mock.patch.object(
+                identity,
+                'api_client',
+                side_effect=lambda _user: httpx.AsyncClient(
+                    transport=transport, base_url='http://api'
+                ),
+            ),
+            mock.patch.object(
+                identity, 'resolve', new=mock.AsyncMock(return_value=USER)
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        await code_channels.slack_threads.put_channel(
+            self.valkey,
+            'C9',
+            code_channels.slack_threads.TicketChannel('id-7', 'T-7', 'org-1'),
+        )
+        self.slack = FakeSlack()
+
+    def message(self) -> dict[str, typing.Any]:
+        return {'channel': 'C9', 'user': 'U1', 'ts': '5.0', 'text': 'Go.'}
+
+    async def test_another_channel_is_not_a_reply(self) -> None:
+        self.assertFalse(
+            await code_channels.reply(
+                self.slack, {**self.message(), 'channel': 'C1'}
+            )
+        )
+        self.assertEqual(self.requests, [])
+
+    async def test_a_message_is_a_reply_as_the_user(self) -> None:
+        self.assertTrue(await code_channels.reply(self.slack, self.message()))
+        (request,) = self.requests
+        self.assertEqual(
+            request.url.path, '/organizations/acme/tickets/T-7/reply'
+        )
+        self.assertEqual(
+            request.read(), b'{"body":"Go.","slack_channel_id":"C9"}'
+        )
+        self.assertEqual(self.slack.names(), ['reactions.add'])
+
+    async def test_a_refusal_is_shown_to_the_user(self) -> None:
+        self.status = 409
+        await code_channels.reply(self.slack, self.message())
+        self.assertEqual(
+            self.slack.calls,
+            [
+                (
+                    'chat.postEphemeral',
+                    {
+                        'channel': 'C9',
+                        'user': 'U1',
+                        'text': 'T-7 is closed or gone. Use Imbi.',
+                    },
+                )
+            ],
+        )
+
+    async def test_stop_pauses(self) -> None:
+        await code_channels.stopped(
+            self.slack, {'channel': 'C9', 'user': 'U1'}
+        )
+        (request,) = self.requests
+        self.assertEqual(
+            request.url.path, '/organizations/acme/tickets/T-7/pause'
+        )
+
+    async def test_a_reply_from_the_channel_is_not_posted_again(self) -> None:
+        turn = event(
+            'turn',
+            actor_kind='human',
+            channel='slack',
+            payload={'body': 'Hi.', 'slack_channel_id': 'C1'},
+        )
+        with mock.patch.object(
+            identity,
+            'workspace_org_id',
+            new=mock.AsyncMock(return_value='org-1'),
+        ):
+            await code_channels.post(self.slack, entry(turn))
+        self.assertEqual(self.slack.calls, [])

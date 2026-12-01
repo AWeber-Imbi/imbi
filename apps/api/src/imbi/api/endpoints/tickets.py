@@ -771,6 +771,14 @@ class AgentTaskReply(pydantic.BaseModel):
         default=False,
         description='Also pause the task (Reply and hold).',
     )
+    slack_channel_id: str | None = pydantic.Field(
+        default=None,
+        pattern=r'^[CG][A-Z0-9]+$',
+        description=(
+            'The Slack code channel that the reply was written in, so '
+            'that the slackbot does not post it there again.'
+        ),
+    )
 
 
 class RelatedTask(pydantic.BaseModel):
@@ -3341,6 +3349,7 @@ async def reply_agent_task(
             data.body,
             _actor(auth),
             hold=data.hold,
+            slack_channel_id=data.slack_channel_id,
         )
     except tickets.TaskNotFound as e:
         raise fastapi.HTTPException(

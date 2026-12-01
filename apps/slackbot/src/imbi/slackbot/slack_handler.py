@@ -411,6 +411,10 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
+        # In a code channel each message is a reply to the ticket; the
+        # message handler writes it.
+        if await code_channels.ticket_of(event.get('channel') or ''):
+            return
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
@@ -420,11 +424,14 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
-        # Only handle direct messages here; channel mentions arrive as
-        # app_mention. Ignore bot messages and edits/joins (subtypes).
-        if event.get('channel_type') != 'im':
-            return
+        # Direct messages, and replies in code channels. Other channel
+        # mentions arrive as app_mention. Ignore bot messages and
+        # edits/joins (subtypes).
         if event.get('bot_id') or event.get('subtype'):
+            return
+        if event.get('channel_type') != 'im':
+            if event.get('user'):
+                await code_channels.reply(client, event)
             return
         # A reply in the thread of a handoff is a ticket comment.
         if await handoffs.reply(client, event):
@@ -432,6 +439,13 @@ def _build_app(bot_token: str) -> AsyncApp:
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
+
+    @app.event('agent_session_stopped')  # pyright: ignore[reportUnknownMemberType]
+    async def _on_stopped(  # pyright: ignore[reportUnusedFunction]
+        event: dict[str, typing.Any],
+        client: SlackClient,
+    ) -> None:
+        await code_channels.stopped(client, event)
 
     unfurl.register(app)
     create_ticket.register(app)

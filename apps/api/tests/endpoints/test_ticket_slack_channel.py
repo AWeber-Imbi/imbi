@@ -49,6 +49,10 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['slack_channel_id'], 'C0456')
         (entry,) = self.entries()
+        self.valkey.set.assert_awaited_once()
+        key, value = self.valkey.set.await_args.args
+        self.assertEqual(key, 'imbi:ticket-threads:channel:C0456')
+        self.assertEqual(orjson.loads(value)['short_id'], 'T-1')
         self.assertEqual(entry['channel_id'], 'C0456')
         self.assertEqual(entry['short_id'], 'T-1')
         self.assertEqual(
@@ -85,6 +89,17 @@ class SlackChannelTests(test_agent_task_actions.ActionTestCase):
         self.assertEqual(event['type'], 'turn')
         self.assertEqual(event['payload'], {'body': 'Hello.'})
         self.assertEqual(entry['ticket']['owner'], self.email)
+
+    async def test_a_reply_keeps_its_slack_channel(self) -> None:
+        await self.connect()
+        response = await self.as_user(
+            'POST',
+            'T-1/reply',
+            json={'body': 'Hi.', 'slack_channel_id': 'C0456'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        (event,) = self.entries()[-1]['events']
+        self.assertEqual(event['payload']['slack_channel_id'], 'C0456')
 
     async def test_no_channel_no_entry(self) -> None:
         await self.as_user('POST', 'T-1/reply', json={'body': 'Hello.'})
@@ -173,3 +188,10 @@ class PublishTests(unittest.IsolatedAsyncioTestCase):
         self.client.xadd.side_effect = ConnectionError
         with self.assertLogs(code_channel.LOGGER, 'ERROR'):
             await code_channel.publish(TICKET, [_event('turn')])
+
+    async def test_close_drops_the_channel_of_the_ticket(self) -> None:
+        closed = _event('state.changed', payload={'to': 'closed'})
+        await code_channel.publish(TICKET, [closed])
+        self.client.delete.assert_awaited_once_with(
+            'imbi:ticket-threads:channel:C1'
+        )
