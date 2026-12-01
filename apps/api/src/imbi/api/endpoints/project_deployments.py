@@ -66,6 +66,7 @@ from imbi.api.release_promote import service as release_promote_service
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
 from imbi.api.workflows import run_store
+from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import blueprints, clickhouse, graph, iggy, versioning
 from imbi.common import deployments as deployment_nodes
 from imbi.common import environments as environment_chains
@@ -5974,13 +5975,33 @@ _PROMPT_DEPENDENCY_CAP = 200
 _SEMVER_RE = re.compile(r'^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
 
 
+_IMBI_TICKET_LINKS = '@@IMBI_TICKET_LINKS@@'
+
+
 @functools.cache
-def _release_notes_system() -> str:
+def _release_notes_template() -> str:
     return (
         importlib.resources.files('imbi.api.prompts')
         .joinpath('release_notes_system.md')
         .read_text(encoding='utf-8')
     )
+
+
+def _release_notes_system(org_slug: str) -> str:
+    """The release notes system prompt, with the rule for linking Imbi
+    ticket keys (``T-12``) to the ticket in this organization. Without
+    ``IMBI_UI_URL`` there is nothing to link to, so the keys stay plain
+    text."""
+    example = workflow_tickets.url(org_slug, 'T-12')
+    if example:
+        rule = (
+            f'Emit each as a link to the ticket in Imbi: '
+            f'[T-12]({example}), with T-12 replaced by the key in both '
+            f'places.'
+        )
+    else:
+        rule = 'Emit each as plain text like `T-12`, with no link.'
+    return _release_notes_template().replace(_IMBI_TICKET_LINKS, rule)
 
 
 def _tag_timestamp(
@@ -6539,7 +6560,7 @@ async def draft_release_notes(
         ),
         schema=DraftReleaseNotes,
         fallback=fallback,
-        system=_release_notes_system(),
+        system=_release_notes_system(org_slug),
         cache_system_prompt=True,
     )
     notes = completion.data

@@ -838,6 +838,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         self.assertIn('Project: proj', prompt)
         self.assertIn('aaa..bbb', prompt)
         self.assertTrue(call.kwargs['cache_system_prompt'])
+        self.assertIn('Imbi tickets: T-', call.kwargs['system'])
 
     def test_draft_release_notes_unknown_base_is_422(self) -> None:
         """A base tag the source host lacks is the caller's error."""
@@ -2766,6 +2767,37 @@ class ResyncEndpointTestCase(ProjectDeploymentsTestCase):
         self.assertEqual(data['status'], 'success')
         self.assertEqual(data['observed'], 3)
         self.assertEqual(data['events_recorded'], 2)
+
+
+class ReleaseNotesSystemTestCase(unittest.TestCase):
+    """The system prompt links Imbi ticket keys to Imbi."""
+
+    def setUp(self) -> None:
+        self.config = mock.Mock(ui_url='https://imbi.example.com')
+        patcher = mock.patch(
+            'imbi.api.settings.get_server_config', return_value=self.config
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_imbi_tickets_link_to_the_organization(self) -> None:
+        system = project_deployments._release_notes_system('acme')
+        self.assertIn(
+            '[T-12](https://imbi.example.com/tickets/acme/T-12)', system
+        )
+        self.assertNotIn('@@', system)
+
+    def test_without_a_ui_url_imbi_tickets_are_plain_text(self) -> None:
+        self.config.ui_url = ''
+        system = project_deployments._release_notes_system('acme')
+        self.assertIn('Emit each as plain text like `T-12`', system)
+        self.assertNotIn('/tickets/', system)
+        self.assertNotIn('@@', system)
+
+    def test_the_jira_rule_excludes_imbi_tickets(self) -> None:
+        system = project_deployments._release_notes_system('acme')
+        self.assertIn('every other [A-Z]+-\\d+ (never T-\\d+)', system)
+        self.assertIn('https://aweber.atlassian.net/browse/', system)
 
 
 class ReleaseNotesPromptTestCase(unittest.TestCase):
