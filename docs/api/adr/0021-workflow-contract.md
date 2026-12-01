@@ -6,6 +6,8 @@ Date: 2026-10-12
 
 Accepted. Amended on 2026-11-28: an operator can retry a failed agent step
 (see [Amendment: retry a failed agent step](#amendment-retry-a-failed-agent-step)).
+Amended on 2026-12-01: a new step type needs no ADR of its own (see
+[Amendment: step types need no ADR](#amendment-step-types-need-no-adr)).
 
 The plan for this work lives in the dev-environment repository's
 `docs/workflows-plan.md`. The UI design is the "Workflow Builder" file in
@@ -448,7 +450,7 @@ origin with a `workflow` kind.
 
 - Step types beyond v1: dispatch to agent, signal gates and signal waits,
   Slack messages, pull requests, human tasks, script steps, HTTP requests.
-  Each gets its own decision.
+  None needs an ADR of its own (see the amendment).
 - Approvals inside a run (the design's "Required in production").
 - Escalation of failed runs beyond "notify the owner team" and "do nothing".
 - Cycles and loops.
@@ -554,3 +556,28 @@ Three rules of this ADR stopped a small fix:
 - **Hold only runs that an agent step failed.** This keeps fewer rows, but
   the archive sweep must then read the failed step's type. Holding every
   failed run is one condition.
+
+## Amendment: step types need no ADR
+
+Date: 2026-12-01
+
+### Context
+
+This ADR said that each step type beyond v1 gets its own decision, and
+ADRs 0026, 0027, and 0030 each recorded one step type. A step type is a
+registry module with typed params and output, an executor, and, when it
+acts, an imbi-api route. Each one follows the contract of this ADR, so
+its record repeated this ADR more than it decided anything new.
+
+### Decision
+
+A new step type needs no ADR of its own. Its params, output, ports, and
+behavior are described in the workflow documentation for administrators
+(`docs/admin/workflows.md`). A step type that changes this contract, such
+as one that needs a new run status, a change to how runs start, or a new
+kind of principal, still needs an ADR, or an amendment of this one.
+
+### Consequences
+
+- Adding a step type is a code change plus documentation.
+- ADRs 0026, 0027, and 0030 stay as records of their step types.

@@ -616,22 +616,6 @@ Lets a prompt belong to an organization, so that an organization can override an
 
 ---
 
-#### [ADR 0036: Workflow Run Workflow Step](adr/0036-workflow-run-workflow-step.md)
-
-*Date: 2026-11-30 | Status: Proposed*
-
-Adds a `run_workflow` action step that starts another workflow's active version through its manual trigger, with inputs that can be templates of earlier steps' output.
-
-**Key Decisions:**
-
-- The target is a literal slug; activation refuses a target that is missing, inactive, the workflow itself, or has no manual trigger, and inputs that differ from the trigger's
-- An engine-only imbi-api route creates the child run with `origin_kind = 'workflow'` and the idempotency key `<parent run id>:<node key>`, reusing the checks of a manual start
-- The child run is authorized as the parent's activator, following the current permission model
-- `wait` (default `true`) makes the step poll the child run and maps its status to `Succeeded` or `Failed`; ending the step early cancels the child run
-- Depth and lineage limits are shared with runs that tickets start (5 deep, 25 runs per lineage)
-
----
-
 ## ADR Format
 
 Our ADRs follow this structure:
