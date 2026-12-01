@@ -131,6 +131,7 @@ class PrRecordTestCase(unittest.TestCase):
         record = pull_requests._pr_record(
             _pr(state='closed', merged=True, merged_at='2026-01-03T00:00:00Z'),
             project_id='p1',
+            organization_id='o1',
         )
         assert record is not None
         self.assertTrue(record.merged)
@@ -139,7 +140,9 @@ class PrRecordTestCase(unittest.TestCase):
         # ``GET /pulls`` (the backfill source) has no ``merged`` key.
         pr = _pr(state='closed', merged_at='2026-01-03T00:00:00Z')
         del pr['merged']
-        record = pull_requests._pr_record(pr, project_id='p1')
+        record = pull_requests._pr_record(
+            pr, project_id='p1', organization_id='o1'
+        )
         assert record is not None
         self.assertTrue(record.merged)
 
@@ -150,6 +153,7 @@ class PrRecordTestCase(unittest.TestCase):
                 requested_teams=[{'slug': 'platform'}],
             ),
             project_id='p1',
+            organization_id='o1',
         )
         assert record is not None
         self.assertEqual(record.pr_id, '555')
@@ -160,7 +164,9 @@ class PrRecordTestCase(unittest.TestCase):
         # A backfill snapshot must not outrank a newer webhook row, so
         # the version is GitHub's time, not the time Imbi wrote it.
         record = pull_requests._review_requests_record(
-            _pr(updated_at='2026-01-05T06:07:08Z'), project_id='p1'
+            _pr(updated_at='2026-01-05T06:07:08Z'),
+            project_id='p1',
+            organization_id='o1',
         )
         assert record is not None
         self.assertEqual(
@@ -169,7 +175,9 @@ class PrRecordTestCase(unittest.TestCase):
         )
 
     def test_missing_review_requests_are_empty(self) -> None:
-        record = pull_requests._review_requests_record(_pr(), project_id='p1')
+        record = pull_requests._review_requests_record(
+            _pr(), project_id='p1', organization_id='o1'
+        )
         assert record is not None
         self.assertEqual(record.requested_reviewers, [])
         self.assertEqual(record.requested_teams, [])
@@ -184,20 +192,25 @@ class PrRecordTestCase(unittest.TestCase):
                 merged_by={'login': 'hubot'},
             ),
             project_id='p1',
+            organization_id='o1',
         )
         assert record is not None
         self.assertEqual(record.head_ref, 'feature/t-12-fix')
         self.assertEqual(record.merged_by, 'hubot')
 
     def test_missing_head_branch_and_merger_are_empty(self) -> None:
-        record = pull_requests._pr_record(_pr(), project_id='p1')
+        record = pull_requests._pr_record(
+            _pr(), project_id='p1', organization_id='o1'
+        )
         assert record is not None
         self.assertEqual((record.head_ref, record.merged_by), ('', ''))
 
     def test_closed_without_merge_is_not_merged(self) -> None:
         pr = _pr(state='closed')
         del pr['merged']
-        record = pull_requests._pr_record(pr, project_id='p1')
+        record = pull_requests._pr_record(
+            pr, project_id='p1', organization_id='o1'
+        )
         assert record is not None
         self.assertFalse(record.merged)
 
@@ -362,6 +375,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
                     _pr(id=12, number=2, state='closed'),
                 ],
                 project_id='proj-1',
+                organization_id='o1',
                 max_wait=0,
             )
         self.assertTrue(open_route.called)
@@ -369,6 +383,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(records), 1)
         record = typing.cast('typing.Any', records[0])
         self.assertEqual(record.pr_id, '11')
+        self.assertEqual(record.organization_id, 'o1')
 
     @respx.mock
     async def test_one_failed_fetch_keeps_the_others(self) -> None:
@@ -384,6 +399,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
                     client,
                     [_pr(id=11, number=1), _pr(id=12, number=2)],
                     project_id='proj-1',
+                    organization_id='o1',
                     max_wait=0,
                 )
         self.assertEqual(
@@ -411,6 +427,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
                         _pr(id=13, number=3),
                     ],
                     project_id='proj-1',
+                    organization_id='o1',
                     max_wait=0,
                 )
         self.assertEqual(
@@ -428,6 +445,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
                         client,
                         [_pr(id=11, number=1), _pr(id=12, number=2)],
                         project_id='proj-1',
+                        organization_id='o1',
                         max_wait=0,
                     )
         self.assertEqual(records, [])
@@ -442,6 +460,7 @@ class OpenPrReviewsTestCase(unittest.IsolatedAsyncioTestCase):
                 client,
                 [_pr(id=11, number=1)],
                 project_id='proj-1',
+                organization_id='o1',
                 max_wait=0,
             )
         self.assertEqual(records, [])
@@ -534,7 +553,7 @@ class SyncAllHistoryTestCase(unittest.IsolatedAsyncioTestCase):
             return_value=httpx.Response(200, json=[_pr(id=1, number=1)])
         )
         review = pull_requests._review_record(
-            _review(), project_id='proj-1', pr_id='1'
+            _review(), project_id='proj-1', organization_id='o1', pr_id='1'
         )
         self.reviews.return_value = [review]
         with mock.patch(_INSERT_BACKFILL, new=mock.AsyncMock()) as insert:

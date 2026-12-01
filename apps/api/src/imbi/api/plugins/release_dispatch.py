@@ -131,6 +131,7 @@ async def dispatch_release_created(
                         project_id=project_id,
                         project_slug=project_slug,
                         org_slug=org_slug,
+                        org_id=org_id,
                         team_slug=team_slug,
                         project_links=project_links,
                         service_connections=service_connections,

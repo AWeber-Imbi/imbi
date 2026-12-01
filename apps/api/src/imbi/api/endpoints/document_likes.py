@@ -79,23 +79,33 @@ _LIKE_STATE_TAIL: typing.LiteralString = """
     OPTIONAL MATCH (me:User {{email: {principal}}})-[:LIKED]->(d)
     WITH d, like_count, count(me) > 0 AS liked_by_me
     OPTIONAL MATCH (d)-[:ATTACHED_TO]->(proj:Project)
-    RETURN like_count, liked_by_me, proj.id AS project_id
+    OPTIONAL MATCH (d)-[:BELONGS_TO]->(org:Organization)
+    RETURN like_count, liked_by_me, proj.id AS project_id,
+           org.id AS org_id
 """
 
-_LIKE_STATE_COLUMNS: list[str] = ['like_count', 'liked_by_me', 'project_id']
+_LIKE_STATE_COLUMNS: list[str] = [
+    'like_count',
+    'liked_by_me',
+    'project_id',
+    'org_id',
+]
 
 
 def _parse_like_state(
     record: dict[str, typing.Any],
-) -> tuple[LikeStateResponse, str]:
-    """Split a ``_LIKE_STATE_TAIL`` row into response state + project id."""
+) -> tuple[LikeStateResponse, str, str]:
+    """Split a ``_LIKE_STATE_TAIL`` row into response state, project id
+    and organization id."""
     project_id = graph.parse_agtype(record['project_id'])
+    org_id = graph.parse_agtype(record.get('org_id'))
     return (
         LikeStateResponse(
             like_count=int(graph.parse_agtype(record['like_count']) or 0),
             liked_by_me=bool(graph.parse_agtype(record['liked_by_me'])),
         ),
         str(project_id) if project_id else '',
+        str(org_id) if org_id else '',
     )
 
 
@@ -147,10 +157,10 @@ async def like_document(
         raise fastapi.HTTPException(
             status_code=404, detail=f'Document {document_id!r} not found'
         )
-    state, project_id = _parse_like_state(records[0])
+    state, project_id, org_id = _parse_like_state(records[0])
     background_tasks.add_task(
         _document_events.emit_like_event,
-        db=db,
+        organization_id=org_id,
         org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,
@@ -200,10 +210,10 @@ async def unlike_document(
         raise fastapi.HTTPException(
             status_code=404, detail=f'Document {document_id!r} not found'
         )
-    state, project_id = _parse_like_state(records[0])
+    state, project_id, org_id = _parse_like_state(records[0])
     background_tasks.add_task(
         _document_events.emit_like_event,
-        db=db,
+        organization_id=org_id,
         org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,

@@ -56,12 +56,6 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.client = TestClient(self.test_app)
-        self.enterContext(
-            mock.patch(
-                'imbi.api.endpoints._helpers.lookup_organization_id',
-                mock.AsyncMock(return_value='org-1'),
-            )
-        )
 
     def _set_permissions(self, perms: set[str]) -> None:
         from imbi.api.auth import permissions
@@ -203,7 +197,7 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         # ClickHouse events table so it surfaces in the activity feeds.
         self.mock_db.execute.side_effect = [
             [{'id': 'doc-1'}],
-            [{'id': 'thread-1'}],
+            [{'id': 'thread-1', 'org_id': 'org-1'}],
             [self._thread_row()],
         ]
         ch = mock.AsyncMock()

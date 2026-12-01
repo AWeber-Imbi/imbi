@@ -393,6 +393,12 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
                     return_value=('proj', 'team'),
                 )
             ),
+            'lookup_project_owner': self._start(
+                mock.patch(
+                    f'{_MODULE}.lookup_project_owner',
+                    return_value=('proj', 'team', 'org-1'),
+                )
+            ),
             'attach_identity': self._start(
                 mock.patch(
                     f'{_MODULE}.attach_identity',

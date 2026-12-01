@@ -166,8 +166,8 @@ class DispatchLifecycleTestCase(unittest.TestCase):
                 mock.AsyncMock(return_value=resolved_list),
             ),
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('p-slug', 't-slug')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('p-slug', 't-slug', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',
@@ -501,8 +501,8 @@ class DispatchLifecycleTestCase(unittest.TestCase):
                 mock.AsyncMock(return_value=[_resolved(entry)]),
             ),
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('p', 't')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('p', 't', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',
@@ -754,8 +754,8 @@ class WidenedEventNotImplementedTestCase(unittest.TestCase):
                 mock.AsyncMock(return_value=[resolved]),
             ),
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('p', 't')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('p', 't', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',
@@ -851,7 +851,9 @@ class BundleAndContextPropagationTestCase(unittest.TestCase):
         resolved = _resolved(entry)
         mock_db = mock.AsyncMock()
         auth = _make_auth()
-        slugs_lookup = mock.AsyncMock(return_value=('fetched', 'team-x'))
+        slugs_lookup = mock.AsyncMock(
+            return_value=('fetched', 'team-x', 'org-1')
+        )
         links_lookup = mock.AsyncMock(return_value={})
         types_lookup = mock.AsyncMock(return_value=[])
         exists_in_lookup = mock.AsyncMock(return_value=[])
@@ -861,7 +863,7 @@ class BundleAndContextPropagationTestCase(unittest.TestCase):
                 mock.AsyncMock(return_value=[resolved]),
             ),
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
+                'imbi.api.endpoints._helpers.lookup_project_owner',
                 slugs_lookup,
             ),
             mock.patch(
@@ -963,8 +965,8 @@ class BuildLifecycleContextBundleTestCase(unittest.TestCase):
         mock_db = mock.AsyncMock()
         with (
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('my-api', 'platform')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('my-api', 'platform', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',
@@ -990,6 +992,7 @@ class BuildLifecycleContextBundleTestCase(unittest.TestCase):
             )
         self.assertEqual(bundle.project_slug, 'my-api')
         self.assertEqual(bundle.team_slug, 'platform')
+        self.assertEqual(bundle.organization_id, 'org-1')
         self.assertEqual(
             bundle.project_links, {'github-repository': 'https://gh/o/r'}
         )
@@ -1037,8 +1040,8 @@ class ContextHydrationTestCase(unittest.TestCase):
                 mock.AsyncMock(return_value=[_resolved(entry)]),
             ),
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('p-slug', 't-slug')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('p-slug', 't-slug', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',
@@ -1131,8 +1134,8 @@ class BundleHydrationTestCase(unittest.TestCase):
         mock_db = mock.AsyncMock()
         with (
             mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('p-slug', 't-slug')),
+                'imbi.api.endpoints._helpers.lookup_project_owner',
+                mock.AsyncMock(return_value=('p-slug', 't-slug', 'org-1')),
             ),
             mock.patch(
                 'imbi.api.endpoints._helpers.lookup_project_links',

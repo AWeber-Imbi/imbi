@@ -146,7 +146,7 @@ def _pr_record(
     pr: dict[str, typing.Any],
     *,
     project_id: str,
-    organization_id: str = '',
+    organization_id: str,
 ) -> PullRequestRecord | None:
     """Map a GitHub PR object onto a :class:`PullRequestRecord`.
 
@@ -194,7 +194,7 @@ def _review_requests_record(
     pr: dict[str, typing.Any],
     *,
     project_id: str,
-    organization_id: str = '',
+    organization_id: str,
 ) -> PullRequestReviewRequestsRecord | None:
     """The PR's pending review requests, or ``None`` without an id.
 
@@ -238,7 +238,7 @@ def _review_record(
     *,
     project_id: str,
     pr_id: str,
-    organization_id: str = '',
+    organization_id: str,
 ) -> PullRequestReviewRecord | None:
     """Map a GitHub review object onto a review record.
 
@@ -327,7 +327,7 @@ async def _open_pr_reviews(
     *,
     project_id: str,
     max_wait: float,
-    organization_id: str = '',
+    organization_id: str,
 ) -> list[pydantic.BaseModel]:
     """Fetch review records for the open PRs in ``raw_prs``.
 
@@ -622,11 +622,13 @@ async def sync_pull_requests(
             record.pr_number,
             ctx.project_id,
         )
-    await _publish_review_requests(pr_obj, ctx.project_id, ctx.org_id)
+    await _publish_review_requests(
+        pr_obj, ctx.project_id, organization_id=ctx.org_id
+    )
 
 
 async def _publish_review_requests(
-    pr: dict[str, typing.Any], project_id: str, organization_id: str = ''
+    pr: dict[str, typing.Any], project_id: str, *, organization_id: str
 ) -> None:
     """Record the PR's pending review requests, best-effort."""
     requests = _review_requests_record(
@@ -726,7 +728,9 @@ async def sync_pull_request_reviews(
                 record.review_id,
                 ctx.project_id,
             )
-    await _publish_review_requests(pr_obj, ctx.project_id, ctx.org_id)
+    await _publish_review_requests(
+        pr_obj, ctx.project_id, organization_id=ctx.org_id
+    )
 
 
 sync_pull_request_reviews_descriptor = ActionDescriptor(

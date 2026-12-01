@@ -80,18 +80,16 @@ async def _item_context(
     """
     # Imported here, not at module scope: ``imbi.api.endpoints`` pulls in
     # the maintenance router, which imports this module back.
-    from imbi.api.endpoints._helpers import (
-        lookup_project_organization_id,
-        lookup_project_slugs,
-    )
+    from imbi.api.endpoints._helpers import lookup_project_owner
 
     project_id = item_id if operation.items_are_projects else ''
     run_id, started_by, project_slug, org_id = '', '', '', ''
     try:
         run_id, started_by = await state.read_run_meta(client, operation.slug)
         if project_id:
-            project_slug, _ = await lookup_project_slugs(db, project_id)
-            org_id = await lookup_project_organization_id(db, project_id)
+            project_slug, _, org_id = await lookup_project_owner(
+                db, project_id
+            )
     except Exception:  # noqa: BLE001
         LOGGER.warning(
             'maintenance %s could not read log context for %s; '
@@ -107,6 +105,7 @@ async def _item_context(
         item_id=item_id,
         project_id=project_id,
         project_slug=project_slug,
+        organization_id=org_id,
         log=log.ItemLog(
             operation.slug,
             run_id,
@@ -115,7 +114,7 @@ async def _item_context(
             project_id,
             project_slug,
             started_by,
-            org_id,
+            organization_id=org_id,
         ),
     )
 

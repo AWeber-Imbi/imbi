@@ -28,7 +28,9 @@ def _ctx(item_id: str = 'p1') -> log.MaintenanceContext:
         item_id=item_id,
         project_id=item_id,
         project_slug='',
-        log=log.ItemLog('slug', 'run1', 'attempt1', item_id, item_id),
+        log=log.ItemLog(
+            'slug', 'run1', 'attempt1', item_id, item_id, organization_id=''
+        ),
     )
 
 
@@ -720,17 +722,12 @@ class ExecuteOpslogBackfillTests(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(
                 operations.iggy, 'publish_rows', instance.insert
             ),
-            mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_slugs',
-                mock.AsyncMock(return_value=('proj', 'team')),
-            ),
-            mock.patch(
-                'imbi.api.endpoints._helpers.lookup_project_organization_id',
-                mock.AsyncMock(return_value='org-1'),
-            ),
         ):
+            ctx = _ctx()
+            ctx.project_slug = 'proj'
+            ctx.organization_id = 'org-1'
             outcome = await operations.execute_opslog_backfill(
-                db, mock.AsyncMock(), 'p1', ctx=_ctx()
+                db, mock.AsyncMock(), 'p1', ctx=ctx
             )
         return outcome, instance
 

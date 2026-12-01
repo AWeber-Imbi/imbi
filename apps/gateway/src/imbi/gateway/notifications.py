@@ -388,7 +388,8 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         webhook_id=webhook_id,
     )
     _set_access_log_context(request, user_id=user_id, event=event_type)
-    recorder = DeliveryRecorder(str(org.get('id') or ''))
+    org_id = str(org.get('id') or '')
+    recorder = DeliveryRecorder(org_id)
     context = await _record_and_build_filter_context(
         project_records,
         recorder=recorder,
@@ -444,7 +445,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
             )
             await _run_handlers(
                 org_slug=str(org['slug']),
-                org_id=str(org.get('id') or ''),
+                org_id=org_id,
                 project_id=project_id,
                 project_slug=str(
                     graph.parse_agtype(proj_record['project_slug'])

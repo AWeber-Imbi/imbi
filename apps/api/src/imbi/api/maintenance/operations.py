@@ -806,8 +806,6 @@ async def execute_opslog_backfill(
     """
     from imbi.api.endpoints._helpers import (
         deployed_operation_log,
-        lookup_project_organization_id,
-        lookup_project_slugs,
     )
     from imbi.api.endpoints.projects import ops_log_version_candidates
 
@@ -823,8 +821,8 @@ async def execute_opslog_backfill(
 
     existing_run_ids, existing_rows = await _existing_opslog_rows(project_id)
     existing_env_versions = set(existing_rows)
-    project_slug, _team_slug = await lookup_project_slugs(db, project_id)
-    org_id = await lookup_project_organization_id(db, project_id)
+    # The worker looked these up when it built ``ctx``.
+    project_slug, org_id = ctx.project_slug, ctx.organization_id
 
     pending: list[common_models.OperationLog] = []
     repairs: list[dict[str, typing.Any]] = []

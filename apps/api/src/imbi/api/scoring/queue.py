@@ -345,7 +345,9 @@ async def _process_message(
             previous,
             reason,
             breakdown,
-            await _helpers.lookup_project_organization_id(db, project_id),
+            organization_id=await _helpers.lookup_project_organization_id(
+                db, project_id
+            ),
         )
 
 

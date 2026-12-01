@@ -65,7 +65,7 @@ async def _build_context(
     """Assemble the :class:`PluginContext` the capability needs (no actor)."""
     from imbi.api.endpoints import _helpers
 
-    project_slug, team_slug = await _helpers.lookup_project_slugs(
+    project_slug, team_slug, org_id = await _helpers.lookup_project_owner(
         db, project_id
     )
     project_links = await _helpers.lookup_project_links(db, project_id)
@@ -83,7 +83,7 @@ async def _build_context(
         project_id=project_id,
         project_slug=project_slug,
         org_slug=org_slug,
-        org_id=await _helpers.lookup_project_organization_id(db, project_id),
+        org_id=org_id,
         team_slug=team_slug,
         project_links=project_links,
         project_type_slugs=project_type_slugs,

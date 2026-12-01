@@ -10,8 +10,7 @@ than surfaced.
 import datetime
 import logging
 
-from imbi.api.endpoints import _helpers
-from imbi.common import graph, iggy, models
+from imbi.common import iggy, models
 
 LOGGER = logging.getLogger(__name__)
 
@@ -21,7 +20,7 @@ LIKE_EVENT_TYPE = 'document-like'
 
 async def emit_like_event(
     *,
-    db: graph.Graph,
+    organization_id: str,
     org_slug: str,
     project_id: str,
     document_id: str,
@@ -36,7 +35,6 @@ async def emit_like_event(
     activity feed, which keys on ``attributed_to`` rather than project.
     """
     try:
-        organization_id = await _helpers.lookup_organization_id(db, org_slug)
         await iggy.publish(
             'events',
             'documents',

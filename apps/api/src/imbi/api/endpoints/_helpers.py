@@ -402,27 +402,40 @@ async def lookup_project_slugs(
     are template-only inputs (never authorization-relevant) and audit
     writes also tolerate an empty slug.
     """
+    slug, team_slug, _ = await lookup_project_owner(db, project_id)
+    return slug, team_slug
+
+
+async def lookup_project_owner(
+    db: graph.Graph,
+    project_id: str,
+) -> tuple[str, str | None, str]:
+    """:func:`lookup_project_slugs` and the id of the organization that
+    owns the project, ``''`` when there is none, in one query."""
     query: typing.LiteralString = (
         'MATCH (p:Project {{id: {project_id}}}) '
         'OPTIONAL MATCH (p)-[:OWNED_BY]->(t:Team) '
-        'RETURN p.slug AS slug, t.slug AS team_slug'
+        'OPTIONAL MATCH (t)-[:BELONGS_TO]->(o:Organization) '
+        'RETURN p.slug AS slug, t.slug AS team_slug, o.id AS org_id'
     )
     try:
         records = await db.execute(
             query,
             {'project_id': project_id},
-            ['slug', 'team_slug'],
+            ['slug', 'team_slug', 'org_id'],
         )
     except Exception:  # noqa: BLE001
         LOGGER.debug('Project slug lookup failed', exc_info=True)
-        return '', None
+        return '', None, ''
     if not records:
-        return '', None
+        return '', None, ''
     slug_raw = graph.parse_agtype(records[0]['slug'])
     team_raw = graph.parse_agtype(records[0].get('team_slug'))
+    org_raw = graph.parse_agtype(records[0].get('org_id'))
     return (
         str(slug_raw) if slug_raw else '',
         str(team_raw) if team_raw else None,
+        str(org_raw) if org_raw else '',
     )
 
 
@@ -441,19 +454,6 @@ async def lookup_project_organization_id(
     records = await db.execute(
         _PROJECT_ORG_ID_QUERY, {'project_id': project_id}, ['id']
     )
-    value = graph.parse_agtype(records[0]['id']) if records else None
-    return str(value) if value else ''
-
-
-_ORG_ID_QUERY: typing.LiteralString = (
-    'MATCH (o:Organization {{slug: {org_slug}}}) RETURN o.id AS id LIMIT 1'
-)
-
-
-async def lookup_organization_id(db: graph.Graph, org_slug: str) -> str:
-    """The id of the organization with the slug, or ``''`` when there
-    is none. For a ClickHouse row of a document that has no project."""
-    records = await db.execute(_ORG_ID_QUERY, {'org_slug': org_slug}, ['id'])
     value = graph.parse_agtype(records[0]['id']) if records else None
     return str(value) if value else ''
 

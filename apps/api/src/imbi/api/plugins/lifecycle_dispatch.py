@@ -170,22 +170,21 @@ async def build_lifecycle_context_bundle(
         lookup_project_exists_in,
         lookup_project_links,
         lookup_project_name_description,
-        lookup_project_organization_id,
-        lookup_project_slugs,
+        lookup_project_owner,
         lookup_project_type_slugs,
     )
 
     # Independent DB lookups; gather them concurrently so each lifecycle
     # dispatch pays one round-trip latency rather than several.
     (
-        (project_slug, team_slug),
+        (project_slug, team_slug, organization_id),
         project_links,
         project_type_slugs,
         service_connections,
         (project_name, project_description),
         dependencies,
     ) = await asyncio.gather(
-        lookup_project_slugs(db, project_id),
+        lookup_project_owner(db, project_id),
         lookup_project_links(db, project_id),
         lookup_project_type_slugs(db, project_id),
         lookup_project_exists_in(db, project_id),
@@ -201,7 +200,7 @@ async def build_lifecycle_context_bundle(
         project_name=project_name,
         project_description=project_description,
         dependencies=dependencies,
-        organization_id=await lookup_project_organization_id(db, project_id),
+        organization_id=organization_id,
     )
 
 
@@ -293,6 +292,7 @@ async def dispatch_lifecycle(
             project_id=project_id,
             project_slug=bundle.project_slug,
             org_slug=org_slug,
+            org_id=bundle.organization_id,
             team_slug=bundle.team_slug,
             assignment_options=resolved.capability_options,
             project_links=bundle.project_links,
@@ -342,7 +342,7 @@ async def dispatch_lifecycle(
             resolved_list,
             results,
             auth,
-            bundle.organization_id,
+            organization_id=bundle.organization_id,
         )
     return results
 
@@ -525,6 +525,7 @@ async def check_archive_access(
             project_id=project_id,
             project_slug=bundle.project_slug,
             org_slug=org_slug,
+            org_id=bundle.organization_id,
             team_slug=bundle.team_slug,
             project_links=bundle.project_links,
             project_type_slugs=bundle.project_type_slugs,
@@ -632,7 +633,8 @@ async def _emit_events_batch(
     resolved_list: list[ResolvedCapability],
     invocations: list[LifecycleInvocation],
     auth: permissions.AuthContext,
-    organization_id: str = '',
+    *,
+    organization_id: str,
 ) -> None:
     """Publish all per-plugin lifecycle events in one batch.
 

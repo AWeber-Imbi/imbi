@@ -36,7 +36,8 @@ async def record_score_change(
     previous_score: float,
     change_reason: str,
     breakdown: ScoreBreakdown | None = None,
-    organization_id: str = '',
+    *,
+    organization_id: str,
 ) -> None:
     """Append a history row, then update the project's materialized score.
 

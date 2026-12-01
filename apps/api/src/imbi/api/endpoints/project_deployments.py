@@ -37,6 +37,7 @@ from imbi.api.endpoints._helpers import (
     fetch_or_404,
     lookup_project_links,
     lookup_project_organization_id,
+    lookup_project_owner,
     lookup_project_slugs,
     lookup_project_type_slugs,
     persist_link_writeback,
@@ -632,7 +633,9 @@ async def _resolve_and_context(
                 ),
             )
 
-    project_slug, team_slug = await lookup_project_slugs(db, project_id)
+    project_slug, team_slug, org_id = await lookup_project_owner(
+        db, project_id
+    )
     project_links = await lookup_project_links(db, project_id)
     project_type_slugs = await lookup_project_type_slugs(db, project_id)
     # Per-env payload pulled off the USES_PLUGIN edge (plan: release-train
@@ -648,6 +651,7 @@ async def _resolve_and_context(
         project_id=project_id,
         project_slug=project_slug,
         org_slug=org_slug,
+        org_id=org_id,
         team_slug=team_slug,
         environment=environment,
         integration_slug=resolved.integration_slug,

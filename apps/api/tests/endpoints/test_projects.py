@@ -3480,7 +3480,7 @@ class EmitChangeEventsTestCase(unittest.IsolatedAsyncioTestCase):
         from imbi.api.endpoints import projects
 
         await projects._emit_change_events(
-            'p1', 'alice', {'name': 'A'}, {'name': 'A'}
+            'p1', 'alice', {'name': 'A'}, {'name': 'A'}, organization_id='o1'
         )
         self.publish.assert_not_called()
 
@@ -3492,6 +3492,7 @@ class EmitChangeEventsTestCase(unittest.IsolatedAsyncioTestCase):
             'alice',
             {'name': 'A', 'description': 'old', 'id': 'p1'},
             {'name': 'B', 'description': 'new', 'id': 'p1'},
+            organization_id='o1',
         )
         self.publish.assert_awaited_once()
         stream, topic, rows = self.publish.await_args.args
@@ -3501,6 +3502,7 @@ class EmitChangeEventsTestCase(unittest.IsolatedAsyncioTestCase):
         fields = {row['payload']['field'] for row in rows}
         self.assertEqual(fields, {'name', 'description'})
         self.assertEqual({'project-change'}, {row['type'] for row in rows})
+        self.assertEqual({'o1'}, {row['organization_id'] for row in rows})
 
     async def test_skip_list_excludes_score_and_relationships(self) -> None:
         from imbi.api.endpoints import projects
@@ -3510,6 +3512,7 @@ class EmitChangeEventsTestCase(unittest.IsolatedAsyncioTestCase):
             'alice',
             {'score': 10, 'relationships': []},
             {'score': 20, 'relationships': [{'a': 1}]},
+            organization_id='o1',
         )
         # All changes filtered out — nothing published
         self.publish.assert_not_awaited()
@@ -3521,7 +3524,11 @@ class EmitChangeEventsTestCase(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs('imbi.api.endpoints.projects', level='ERROR'):
             # Must not raise even when the publish fails
             await projects._emit_change_events(
-                'p1', 'alice', {'name': 'A'}, {'name': 'B'}
+                'p1',
+                'alice',
+                {'name': 'A'},
+                {'name': 'B'},
+                organization_id='o1',
             )
 
 

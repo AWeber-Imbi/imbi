@@ -177,7 +177,8 @@ class ItemLog:
         project_id: str = '',
         project_slug: str = '',
         started_by: str = '',
-        organization_id: str = '',
+        *,
+        organization_id: str,
     ) -> None:
         self.slug = slug
         self.run_id = run_id
@@ -338,6 +339,9 @@ class MaintenanceContext:
     project_id: str
     project_slug: str
     log: ItemLog
+    #: The id of the organization that owns :attr:`project_id`;
+    #: ``''`` when there is no project.
+    organization_id: str = ''
 
 
 def _hide_exception(value: object) -> object:

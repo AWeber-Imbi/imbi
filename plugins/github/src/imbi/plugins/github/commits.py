@@ -481,7 +481,7 @@ def _commit_record(
     pushed_at: datetime.datetime,
     author_user: str = '',
     ci_status: CheckStatus = 'unknown',
-    organization_id: str = '',
+    organization_id: str,
 ) -> CommitRecord:
     """Map a GitHub commit object onto a :class:`CommitRecord`.
 
@@ -1247,7 +1247,7 @@ def _tag_record(
     url: str = '',
     published_at: datetime.datetime | None = None,
     fallback_tagged_at: datetime.datetime | None = None,
-    organization_id: str = '',
+    organization_id: str,
 ) -> TagRecord | None:
     """Build the ClickHouse row for one tag, ``None`` to skip it.
 
@@ -1318,7 +1318,7 @@ async def _reconcile_tags(
     project_id: str,
     *,
     max_wait: float,
-    organization_id: str = '',
+    organization_id: str,
 ) -> list[TagRecord]:
     """Upsert the repo's full tag list via the git-refs API.
 

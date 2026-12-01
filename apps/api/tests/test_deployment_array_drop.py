@@ -68,7 +68,9 @@ class DeploymentArrayDropTestCase(unittest.IsolatedAsyncioTestCase):
             item_id=item,
             project_id='',
             project_slug='',
-            log=log.ItemLog(definition.slug, 'run1', 'attempt1', item),
+            log=log.ItemLog(
+                definition.slug, 'run1', 'attempt1', item, organization_id=''
+            ),
         )
         outcome = await definition.execute(
             self.graph, mock.AsyncMock(), item, ctx=ctx

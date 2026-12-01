@@ -61,8 +61,8 @@ class TickOperationTests(unittest.IsolatedAsyncioTestCase):
         self.state['read_run_meta'] = run_meta.start()
         self.addCleanup(run_meta.stop)
         slugs = mock.patch(
-            'imbi.api.endpoints._helpers.lookup_project_slugs',
-            mock.AsyncMock(return_value=('proj', 'team')),
+            'imbi.api.endpoints._helpers.lookup_project_owner',
+            mock.AsyncMock(return_value=('proj', 'team', 'org-1')),
         )
         self.lookup_slugs = slugs.start()
         self.addCleanup(slugs.stop)
@@ -242,6 +242,7 @@ class TickOperationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('run1', rows[0].run_id)
         self.assertEqual('p1', rows[0].project_id)
         self.assertEqual('proj', rows[0].project_slug)
+        self.assertEqual('org-1', rows[0].organization_id)
         self.assertTrue(rows[0].attempt_id)
 
     async def test_failure_message_reaches_the_attempt_row(self) -> None:

@@ -409,7 +409,9 @@ def _ctx() -> log.MaintenanceContext:
         item_id=TAG,
         project_id='',
         project_slug='',
-        log=log.ItemLog('cve-sync', 'run1', 'attempt1', TAG),
+        log=log.ItemLog(
+            'cve-sync', 'run1', 'attempt1', TAG, organization_id=''
+        ),
     )
 
 
