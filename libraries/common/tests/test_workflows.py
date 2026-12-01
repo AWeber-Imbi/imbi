@@ -443,6 +443,8 @@ class RegistryTestCase(unittest.TestCase):
                 'email',
                 'slack',
                 'assign_ticket',
+                'get_ticket',
+                'update_ticket',
                 'deploy',
                 'release',
                 'rollback',
@@ -470,6 +472,25 @@ class RegistryTestCase(unittest.TestCase):
         )
         self.assertEqual(
             registry.STEP_TYPES['wait'].required_permissions({}), set()
+        )
+
+    def test_ticket_step_permissions(self) -> None:
+        self.assertEqual(
+            registry.STEP_TYPES['get_ticket'].required_permissions({}),
+            {'ticket:read'},
+        )
+        update = registry.STEP_TYPES['update_ticket'].required_permissions
+        self.assertEqual(update({'ticket': 'T-1'}), {'ticket:manage'})
+        self.assertEqual(
+            update({'hand_off': {'roles': ['tester']}}), {'ticket:manage'}
+        )
+        self.assertEqual(
+            update({'hand_off': {'agent_id': 'a1'}}),
+            {'ticket:manage', 'ticket:create'},
+        )
+        self.assertEqual(
+            registry.STEP_TYPES['update_ticket'].ports_for({}),
+            ['Updated', 'Nobody', 'Not found'],
         )
 
     def test_search_logs_empty_values_take_the_default(self) -> None:

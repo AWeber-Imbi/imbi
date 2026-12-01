@@ -83,6 +83,10 @@ class FakeApi:
         self.requests: list[tuple[str, str]] = []
         #: The person in the role of the assign_ticket endpoint.
         self.assignee: str | None = 'person@example.com'
+        #: Answers the get-ticket and update-ticket calls when set.
+        self.ticket_step: (
+            abc.Callable[[httpx.Request], httpx.Response] | None
+        ) = None
         #: Takes the agent task calls when set.
         self.agent: (
             abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
@@ -170,6 +174,8 @@ class FakeApi:
             return self.llm_call
         if '/workflow-steps/' in path:
             return self.plugin_step
+        if path.endswith(('/get-ticket', '/update-ticket')):
+            return self.ticket_step
         return None
 
     def handle(
@@ -1299,6 +1305,90 @@ class CrashTestCase(EngineTestCase):
         self.api.assignee = None
         _, step = await self._assign_run()
         self.assertEqual(step['port'], 1)
+
+    async def _ticket_run(
+        self,
+        step: str,
+        params: dict[str, typing.Any],
+        answer: httpx.Response,
+    ) -> dict[str, typing.Any]:
+        """Run one ticket step whose route gives ``answer``; return the
+        step."""
+        self.api.ticket_step = lambda _request: answer
+        workflow_id = await self._workflow(
+            [_node('start', 'manual'), _node('ticket', step, params)],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'succeeded', run)
+        return typing.cast('dict[str, typing.Any]', run['steps']['ticket'])
+
+    async def test_get_ticket_takes_found_port(self) -> None:
+        output = {'task_id': 'T-1', 'stage': 'in_review'}
+        step = await self._ticket_run(
+            'get_ticket', {'ticket': 'T-1'}, httpx.Response(200, json=output)
+        )
+        self.assertEqual(step['port'], 0)
+        self.assertEqual(step['output'], output)
+        self.assertTrue(
+            self.api.requests[-1][1].endswith('/steps/ticket/get-ticket')
+        )
+
+    async def test_get_ticket_not_found_takes_second_port(self) -> None:
+        step = await self._ticket_run(
+            'get_ticket',
+            {'ticket': 'T-9'},
+            httpx.Response(
+                422, json={'detail': {'error': 'ticket_not_found'}}
+            ),
+        )
+        self.assertEqual(step['port'], 1)
+        self.assertEqual(step['output'], {'task_id': 'T-9'})
+
+    async def test_update_ticket_ports(self) -> None:
+        for handed_off, port in ((None, 0), (True, 0), (False, 1)):
+            output = {'task_id': 'T-1', 'handed_off': handed_off}
+            step = await self._ticket_run(
+                'update_ticket',
+                {'ticket': 'T-1', 'stage': 'done'},
+                httpx.Response(200, json=output),
+            )
+            self.assertEqual(step['port'], port, handed_off)
+            self.assertEqual(step['output'], output)
+
+    async def test_update_ticket_not_found_takes_third_port(self) -> None:
+        step = await self._ticket_run(
+            'update_ticket',
+            {'ticket': 'T-9', 'comment': 'Hi'},
+            httpx.Response(
+                422, json={'detail': {'error': 'ticket_not_found'}}
+            ),
+        )
+        self.assertEqual(step['port'], 2)
+
+    async def test_update_ticket_sends_its_key(self) -> None:
+        seen: list[httpx.Request] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={'task_id': 'T-1'})
+
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        self.api.ticket_step = answer
+        run_id = await self._start(workflow_id)
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(
+            seen[0].headers['Idempotency-Key'], f'{run_id}:ticket'
+        )
 
     async def test_slack_posts_once(self) -> None:
         run_id = await self._start(await self._slack_workflow())

@@ -1022,6 +1022,19 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             'ticket_state_changed', {'agent_id': '{{ trigger.agent }}'}
         )
         self.assertIn('invalid_reference', codes)
+        # The hand-off agent of an update_ticket step: a literal id of
+        # the org only.
+        for agent_id, expected in ((agent, 0), (foreign, 1)):
+            issues = await self._resource_issues(
+                'update_ticket',
+                {'ticket': 'T-1', 'hand_off': {'agent_id': agent_id}},
+            )
+            self.assertEqual(len(issues), expected, agent_id)
+        codes = await self._codes(
+            'update_ticket',
+            {'ticket': 'T-1', 'hand_off': {'agent_id': '{{ trigger.a }}'}},
+        )
+        self.assertIn('invalid_reference', codes)
         # Run input must not choose the agent. The project can be one
         # plain reference, such as an earlier step's output, and no more.
         for params in (
@@ -1092,6 +1105,23 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(await self.store.agent_references(self.org, agent), 2)
+        # So does the hand-off of an update_ticket step.
+        response = await self._create(
+            name='Hand to agent',
+            graph={
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node(
+                        'x',
+                        'update_ticket',
+                        {'ticket': 'T-1', 'hand_off': {'agent_id': agent}},
+                    ),
+                ],
+                'edges': [{'source': 'start', 'port': 0, 'target': 'x'}],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.store.agent_references(self.org, agent), 3)
 
     async def _models(self) -> dict[str, str]:
         """Create AI models in the org and one in the foreign org."""

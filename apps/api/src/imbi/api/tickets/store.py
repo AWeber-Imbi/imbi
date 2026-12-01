@@ -780,6 +780,9 @@ class HandOff:
     service_account_id: str | None = None
     budget: decimal.Decimal | None = None
     note: str | None = None
+    #: ``False`` records on the event that the new assignee gets no
+    #: hand-off message: a workflow sends its own.
+    notify: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2090,11 +2093,16 @@ class TicketStore:
         actor: Actor,
         *,
         hold: bool = False,
+        comment_key: str | None = None,
     ) -> Row:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
 
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
+
+        A ``comment_key`` is stored in the turn. When the ticket has a
+        turn with the same key, nothing is written. Only the events in
+        Postgres are checked: an archived log is not.
 
         Raises:
             TaskNotFound: No such task.
@@ -2104,7 +2112,14 @@ class TicketStore:
 
         """
         async with self._write(organization_id, short_id) as write:
-            turn = await write.event('turn', {'body': body}, actor)
+            payload: Row = {'body': body}
+            if comment_key is not None:
+                if await _has_comment(
+                    write.conn, write.task['id'], comment_key
+                ):
+                    return write.task
+                payload['comment_key'] = comment_key
+            turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
                 write.outbox |= await _write_comment_outbox(
                     write.conn, write.task, turn
@@ -2555,6 +2570,11 @@ class TicketStore:
                     'project.dissociated', lambda _: _json_row(row), actor
                 )
         return row is not None
+
+    async def session_open(self, task_id: uuid.UUID) -> bool:
+        """Return whether an agent session is open on the ticket."""
+        async with self._pool.connection() as conn:
+            return await _session_open(conn, task_id)
 
     async def links(
         self, organization_id: str, task_id: uuid.UUID
@@ -3727,6 +3747,7 @@ class TicketStore:
             before, after = _assignee_of(task), _assignee_of(changes)
             if before != after:
                 payload['assignee'] = {'from': before, 'to': after}
+                payload.update(_quiet(to))
             if task['log_archived_at'] is not None:
                 changes['log_archived_at'] = None
                 changes['archived_seq'] = task['last_seq']
@@ -3833,6 +3854,7 @@ class TicketStore:
                             'from': task['assignee'],
                             'to': to.assignee,
                             'note': to.note,
+                            **_quiet(to),
                         },
                         actor,
                     )
@@ -4277,6 +4299,7 @@ async def _hand_off(
             'from': _assignee_of(task),
             'to': _assignee_of(dataclasses.asdict(to)),
             'note': to.note,
+            **_quiet(to),
         },
         actor,
     )
@@ -4299,6 +4322,12 @@ async def _hand_off(
     if review is not None:
         write.review = (review, to.note)
     await write.update(changes)
+
+
+def _quiet(to: HandOff) -> Row:
+    """``{'notify': False}`` for a hand-off with no message, else
+    nothing, so the events of other hand-offs keep their shape."""
+    return {} if to.notify else {'notify': False}
 
 
 async def _close_sessions(write: _Write, reason: str, actor: Actor) -> None:
@@ -4650,6 +4679,17 @@ async def _update_task(
     if row is None:  # pragma: no cover - the row is locked
         raise TaskNotFound(str(task_id))
     return row
+
+
+async def _has_comment(conn: Conn, task_id: uuid.UUID, key: str) -> bool:
+    cursor = await conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM tickets.events'
+        " WHERE ticket_id = %s AND type = 'turn'"
+        " AND payload ->> 'comment_key' = %s)",
+        (task_id, key),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
 
 
 async def _session_open(

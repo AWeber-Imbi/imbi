@@ -1,0 +1,177 @@
+"""Update ticket: change the stage, labels, roles, or due date of a
+ticket, comment on it, reopen it, or hand it to someone.
+
+imbi-api makes each change for the engine
+(``POST .../steps/{node_id}/update-ticket``) through the same ticket
+writes that people use, so each one writes its event, and a change of
+status starts the ``ticket_state_changed`` workflows. The workflow
+service account is the actor of each event. A comment of a workflow
+starts no ``ticket_commented`` run.
+"""
+
+import typing
+
+import pydantic
+
+from imbi.common.workflows import step_type
+from imbi.common.workflows.registry import slack
+
+#: The longest comment or hand-off note, in characters.
+MAX_TEXT_LENGTH = 64 * 1024
+
+_Name = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
+
+
+class HandOff(pydantic.BaseModel):
+    """Who gets the ticket. The first match wins, in the order of the
+    fields: ``roles``, ``email``, ``github_login``, ``agent_id``, then
+    the owner when ``fallback_owner`` is true."""
+
+    roles: list[_Name] = pydantic.Field(
+        default=[],
+        max_length=10,
+        description='Role names, in order. The first role that has a '
+        'person wins, for example ["tester", "product-owner"].',
+    )
+    email: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='A person of the organization, when no role has a person.',
+    )
+    github_login: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='A GitHub login. Imbi finds the person through the '
+        'GitHub identity that they connected.',
+    )
+    agent_id: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='An agent of the organization. Only a person ticket '
+        'can go to an agent.',
+    )
+    fallback_owner: bool = pydantic.Field(
+        default=True,
+        description='Hand the ticket to its owner when nothing else matches.',
+    )
+    note: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_TEXT_LENGTH,
+        description='Why, for the new assignee.',
+    )
+    notify: bool = pydantic.Field(
+        default=True,
+        description='False records on the hand-off that the new assignee '
+        'gets no hand-off message, so the workflow can send its own.',
+    )
+
+
+class Params(pydantic.BaseModel):
+    ticket: str = pydantic.Field(
+        pattern=slack.TICKET,
+        description='The ticket: a short id, for example T-12, or a '
+        'reference such as {{ trigger.task_id }}.',
+    )
+    stage: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description='The new delivery stage: the stage custom field. A '
+        'Ticket blueprint must declare it.',
+    )
+    stage_from: list[str] = pydantic.Field(
+        default=[],
+        description='Set the stage only when the current stage is one of '
+        'these. "" matches a ticket with no stage. Empty means any stage.',
+    )
+    labels_add: list[_Name] = pydantic.Field(
+        default=[], max_length=20, description='Labels to add.'
+    )
+    labels_remove: list[_Name] = pydantic.Field(
+        default=[], max_length=20, description='Labels to remove.'
+    )
+    roles: dict[str, str] = pydantic.Field(
+        default={},
+        max_length=10,
+        description='People in named roles, {role: email}. Merged into '
+        'the roles of the ticket.',
+    )
+    due_date: str | None = pydantic.Field(
+        default=None,
+        description='The new due date, YYYY-MM-DD. "" clears it.',
+    )
+    comment: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_TEXT_LENGTH,
+        description='A comment on the ticket.',
+    )
+    comment_key: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description='Skip the comment when the ticket has a comment with '
+        'this key. Defaults to a key of the run and the step.',
+    )
+    reopen: bool = pydantic.Field(
+        default=False,
+        description='Reopen the ticket when it is closed.',
+    )
+    hand_off: HandOff | None = pydantic.Field(
+        default=None, description='Give the ticket to someone.'
+    )
+
+
+class Output(pydantic.BaseModel):
+    #: The short id of the ticket, such as ``T-12``.
+    task_id: str
+    #: The ``stage`` custom field after the step.
+    stage: str | None = None
+    #: The email of the person who holds the ticket. ``None`` when an
+    #: agent holds it.
+    assignee: str | None = None
+    #: ``agent`` or ``person``.
+    assignee_kind: str | None = None
+    roles: dict[str, str] | None = None
+    labels: list[str] | None = None
+    #: The step changed the ticket.
+    changed: bool = False
+    #: ``None`` when the step has no ``hand_off``. ``False`` when nobody
+    #: matched it: the step takes the ``Nobody`` port.
+    handed_off: bool | None = None
+
+
+def required_permissions(params: dict[str, typing.Any]) -> set[str]:
+    """The step changes a ticket of the org. A hand-off to an agent
+    also needs ``ticket:create``, as it does for a person."""
+    hand_off: typing.Any = params.get('hand_off')
+    if isinstance(hand_off, dict) and typing.cast(
+        dict[str, typing.Any], hand_off
+    ).get('agent_id'):
+        return {'ticket:manage', 'ticket:create'}
+    return {'ticket:manage'}
+
+
+STEP = step_type.StepType(
+    type='update_ticket',
+    category='action',
+    label='Update ticket',
+    description='Moves a ticket to a stage, changes its labels, roles, '
+    'or due date, comments on it, reopens it, or hands it off.',
+    params=Params,
+    output=Output,
+    sample_output={
+        'task_id': 'T-1',
+        'stage': 'in_review',
+        'assignee': 'person@example.com',
+        'assignee_kind': 'person',
+        'roles': {'tester': 'person@example.com'},
+        'labels': ['sample-label'],
+        'changed': True,
+        'handed_off': True,
+    },
+    ports=('Updated', 'Nobody', 'Not found'),
+    side_effect=True,
+    timeout_seconds=60,
+    required_permissions=required_permissions,
+)

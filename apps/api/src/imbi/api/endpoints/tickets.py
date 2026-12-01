@@ -1884,7 +1884,7 @@ async def make_task(
     """
     projects, _, team, values = await asyncio.gather(
         project_slugs(db, org_slug, data.project_ids),
-        _role_members(db, org_slug, data.roles),
+        role_members(db, org_slug, data.roles),
         team_id(db, org_id, data.team),
         custom_fields.for_new(
             db, data.type, data.priority, data.labels, data.custom_fields
@@ -1960,7 +1960,7 @@ RETURN u.email AS email
 """
 
 
-async def _role_members(
+async def role_members(
     db: graph.Graph,
     org_slug: str,
     roles: dict[str, str],
@@ -3139,7 +3139,7 @@ async def update_ticket(
         )
     if task is not None and data.roles:
         known = task['roles'] or {}
-        await _role_members(db, org_slug, data.roles, known)
+        await role_members(db, org_slug, data.roles, known)
     with write_errors(short_id):
         try:
             # The roles that were not checked must still be there.

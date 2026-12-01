@@ -1,0 +1,757 @@
+"""Tests for the engine-only routes of the get_ticket and update_ticket
+steps, and the reads and writes behind them."""
+
+import datetime
+import json
+import re
+import typing
+import uuid
+from unittest import mock
+
+import httpx
+from psycopg.types import json as pg_json
+
+from apps.api.tests.endpoints import test_workflow_runs
+from imbi.api import harness, models, tickets
+from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import pull_requests as pr_endpoints
+from imbi.api.endpoints import workflow_runs
+from imbi.api.workflows import ticket_steps
+from imbi.common import clickhouse
+from imbi.common import deployments as deployment_nodes
+
+MERGED_AT = datetime.datetime(2026, 1, 30, 15, 0, tzinfo=datetime.UTC)
+
+
+def _pr(number: int, **values: typing.Any) -> dict[str, typing.Any]:
+    """A ClickHouse ``pull_requests`` row."""
+    return {
+        'project_id': 'p1',
+        'pr_number': number,
+        'url': f'https://github.com/example/app/pull/{number}',
+        'state': 'open',
+        'draft': False,
+        'merged': False,
+        'merged_at': None,
+        **values,
+    }
+
+
+class TicketStepTestCase(test_workflow_runs.WorkflowRunTestCase):
+    """A run with a running step of ``step_type``, and a ticket."""
+
+    step_type = 'get_ticket'
+    route = 'get-ticket'
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        url = await self._workflow()
+        self.slug = url.rsplit('/', 1)[1]
+        response = await self.client.post(
+            f'{url}/runs', json={'inputs': {'version': '1'}}
+        )
+        self.run_id = response.json()['id']
+        self.step_url = f'{url}/runs/{self.run_id}/steps/step/{self.route}'
+        engine = permissions.AuthContext(
+            service_account=models.ServiceAccount(
+                slug='imbi-workflows', display_name='Imbi Workflows'
+            ),
+            auth_method='client_credentials',
+        )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = lambda: engine
+        overrides[organizations.member_org_id] = lambda: self.org
+        await tickets.initialize()
+        await harness.initialize()
+        self.task_pool = tickets.create_pool()
+        await self.task_pool.open()
+        self.tasks = tickets.TicketStore(self.task_pool)
+        self.addAsyncCleanup(self._cleanup_tasks)
+        overrides[tickets._inject_store] = lambda: self.tasks
+        suffix = uuid.uuid4().hex[:10]
+        self.tester = f'tester-{suffix}@example.com'
+        self.lead = f'lead-{suffix}@example.com'
+        self.people = [self.tester, self.lead]
+        for email in self.people:
+            await self.graph.execute(
+                'MATCH (o:Organization {{id: {org}}})'
+                ' CREATE (u:User {{id: {email}, email: {email},'
+                " display_name: 'P', is_active: true}})"
+                " CREATE (u)-[:MEMBER_OF {{role: 'developer'}}]->(o)"
+                ' RETURN u.id AS id',
+                {'org': self.org, 'email': email},
+                ['id'],
+            )
+        self.nodes: list[str] = list(self.people)
+        self.addAsyncCleanup(self._cleanup_people)
+
+    async def _cleanup_people(self) -> None:
+        await self.graph.execute(
+            'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
+            {'ids': self.nodes},
+            ['ok'],
+        )
+
+    async def _cleanup_tasks(self) -> None:
+        async with self.task_pool.connection() as conn:
+            for table in ('tickets', 'ticket_id_sequences'):
+                await conn.execute(
+                    f'DELETE FROM tickets.{table} WHERE organization_id = %s',
+                    (self.org,),
+                )
+        await self.task_pool.close()
+
+    async def ticket(self, **values: typing.Any) -> dict[str, typing.Any]:
+        fields: dict[str, typing.Any] = {
+            'organization_id': self.org,
+            'agent_id': None,
+            'agent_version': None,
+            'prompt_version': None,
+            'service_account_id': None,
+            'title': 'Ship it',
+            'description': 'Ship the thing.',
+            'origin_kind': 'human',
+            'origin_id': self.email,
+            'origin': {'kind': 'human'},
+            'idempotency_key': None,
+            'owner': self.email,
+            'budget': None,
+            'assignee_kind': 'person',
+            'assignee': self.email,
+            **values,
+        }
+        task, _ = await self.tasks.create(
+            tickets.NewTask(**fields),
+            tickets.Actor('human', self.email, 'web'),
+            {},
+        )
+        return task
+
+    async def step(self, params: dict[str, typing.Any]) -> None:
+        """Write the running step of the run with ``params``."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflow_runtime.step_runs'
+                " WHERE run_id = %s AND node_id = 'step'",
+                (self.run_id,),
+            )
+            await conn.execute(
+                'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
+                ' node_key, node_type, title, status, input)'
+                " VALUES (%s, 'step', 'step', %s, 'Step', 'running', %s)",
+                (
+                    self.run_id,
+                    self.step_type,
+                    pg_json.Jsonb(params),
+                ),
+            )
+
+    async def post(self, key: str | None = None) -> httpx.Response:
+        # Keys stay between tests, so each call has its own.
+        return await self.client.post(
+            self.step_url,
+            headers={
+                'Idempotency-Key': f'{self.run_id}:{key or uuid.uuid4().hex}'
+            },
+        )
+
+
+class GetTicketTestCase(TicketStepTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.rows: list[dict[str, typing.Any]] = []
+        self.query = mock.AsyncMock(side_effect=lambda *_a, **_k: self.rows)
+        patcher = mock.patch.object(clickhouse, 'query', self.query)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def test_reads_the_ticket(self) -> None:
+        task = await self.ticket(
+            labels=['api'],
+            roles={'tester': self.tester},
+            custom_fields={'stage': 'in_review'},
+        )
+        await self.step({'ticket': task['short_id']})
+        response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['task_id'], task['short_id'])
+        self.assertEqual(body['status'], 'open')
+        self.assertEqual(body['stage'], 'in_review')
+        self.assertEqual(body['owner'], self.email)
+        self.assertEqual(body['assignee'], self.email)
+        self.assertEqual(body['assignee_kind'], 'person')
+        self.assertEqual(body['origin_kind'], 'human')
+        self.assertEqual(body['roles'], {'tester': self.tester})
+        self.assertEqual(body['labels'], ['api'])
+        self.assertEqual(body['description'], 'Ship the thing.')
+        self.assertFalse(body['session_open'])
+        self.assertEqual(body['pull_requests'], [])
+
+    async def test_pull_requests_from_links_and_keys(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link(
+                'https://github.com/example/app/pull/1/',
+                kind='pull_request',
+            ),
+            actor,
+        )
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link('https://github.com/other/lib/pull/4', 'Lib'),
+            actor,
+        )
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link(
+                'https://github.com/other/lib/pull/5', kind='pull_request'
+            ),
+            actor,
+        )
+        self.rows = [
+            _pr(1, merged=True, state='closed', merged_at=MERGED_AT),
+            _pr(2, draft=True),
+            _pr(3, state='closed'),
+        ]
+        with mock.patch.object(
+            ticket_steps,
+            '_environments',
+            mock.AsyncMock(
+                return_value={
+                    'https://github.com/example/app/pull/1': ['testing']
+                }
+            ),
+        ):
+            await self.step({'ticket': short_id})
+            response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['pull_requests'],
+            [
+                {
+                    'url': 'https://github.com/example/app/pull/1',
+                    'repo': 'example/app',
+                    'number': 1,
+                    'state': 'merged',
+                    'merged_at': MERGED_AT.isoformat(),
+                    'merge_sha': None,
+                    'environments': ['testing'],
+                },
+                {
+                    'url': 'https://github.com/other/lib/pull/5',
+                    'repo': 'other/lib',
+                    'number': 5,
+                    'state': None,
+                    'merged_at': None,
+                    'merge_sha': None,
+                    'environments': [],
+                },
+                *(
+                    {
+                        'url': f'https://github.com/example/app/pull/{n}',
+                        'repo': 'example/app',
+                        'number': n,
+                        'state': state,
+                        'merged_at': None,
+                        'merge_sha': None,
+                        'environments': [],
+                    }
+                    for n, state in ((2, 'draft'), (3, 'closed'))
+                ),
+            ],
+        )
+        sql, params = self.query.call_args.args
+        self.assertIn('pull_requests', sql)
+        self.assertEqual(
+            sorted(params['urls']),
+            [
+                'https://github.com/example/app/pull/1',
+                'https://github.com/other/lib/pull/5',
+            ],
+        )
+        self.assertEqual(params['pattern'], ticket_steps.key_pattern(short_id))
+        self.assertEqual(
+            self.query.call_args.kwargs['project_ids'], [(self.project,)]
+        )
+
+    async def test_not_found(self) -> None:
+        await self.step({'ticket': 'T-999999'})
+        response = await self.post()
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'ticket_not_found'
+        )
+
+    async def test_clickhouse_down_is_retried(self) -> None:
+        task = await self.ticket()
+        self.query.side_effect = RuntimeError('down')
+        await self.step({'ticket': task['short_id']})
+        response = await self.post()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'pull_requests_unavailable'
+        )
+        self.assertTrue(response.json()['detail']['retry'])
+
+    async def test_refuses_another_step_type(self) -> None:
+        await self.step({'ticket': 'T-1'})
+        self.step_url = self.step_url.replace('get-ticket', 'update-ticket')
+        response = await self.post()
+        self.assertEqual(response.status_code, 409, response.text)
+
+
+class KeyPatternTestCase(TicketStepTestCase):
+    async def test_matches_only_the_key(self) -> None:
+        pattern = re.compile(ticket_steps.key_pattern('T-12'))
+        for text in ('T-12: fix', 'feature/t-12-fix', '[T-012] x', 'T-12'):
+            self.assertTrue(pattern.search(text), text)
+        for text in ('T-123: fix', 'XT-12', 'T-1', 'T-12a'):
+            self.assertFalse(pattern.search(text), text)
+
+    async def test_environments_after_the_merge(self) -> None:
+        def state(slug: str, started: datetime.datetime) -> typing.Any:
+            node = mock.Mock(started_at=started)
+            return deployment_nodes.EnvironmentReleaseState(
+                'p1', {'slug': slug}, node, node
+            )
+
+        states = [
+            state('testing', MERGED_AT + datetime.timedelta(hours=1)),
+            state('production', MERGED_AT - datetime.timedelta(hours=1)),
+        ]
+        with mock.patch.object(
+            deployment_nodes,
+            'current_and_latest_from_state',
+            mock.AsyncMock(return_value=states),
+        ):
+            reached = await ticket_steps._environments(
+                self.graph,
+                [
+                    _pr(1, merged=True, merged_at=MERGED_AT),
+                    _pr(2),
+                ],
+            )
+        self.assertEqual(
+            reached, {'https://github.com/example/app/pull/1': ['testing']}
+        )
+
+
+class UpdateTicketTestCase(TicketStepTestCase):
+    step_type = 'update_ticket'
+    route = 'update-ticket'
+
+    async def update(
+        self, params: dict[str, typing.Any], key: str | None = None
+    ) -> httpx.Response:
+        await self.step(params)
+        return await self.post(key)
+
+    async def get(self, short_id: str) -> dict[str, typing.Any]:
+        task = await self.tasks.get(self.org, short_id)
+        assert task is not None
+        return task
+
+    async def events(self, short_id: str) -> list[dict[str, typing.Any]]:
+        task = await self.get(short_id)
+        return await self.tasks.events(task['id'], 0, 1000)
+
+    async def stage_blueprint(self, label: str) -> None:
+        bp = models.Blueprint(
+            name=f'Stage {label}',
+            type='Ticket',
+            filter={'label': [label]},
+            json_schema=models.Schema.model_validate(
+                {
+                    'type': 'object',
+                    'properties': {'stage': {'type': 'string'}},
+                }
+            ),
+        )
+        await self.graph.create(bp)
+        self.nodes.append(bp.id)
+
+    async def test_fields(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label, 'old'],
+            roles={'tester': self.lead},
+            due_date=datetime.date(2026, 1, 1),
+        )
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'stage': 'in_review',
+                'labels_add': ['New One'],
+                'labels_remove': ['old'],
+                'roles': {'Product Owner': self.lead, 'tester': self.tester},
+                'due_date': '2026-02-03',
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(),
+            {
+                'task_id': short_id,
+                'stage': 'in_review',
+                'assignee': self.email,
+                'assignee_kind': 'person',
+                'roles': {'tester': self.tester, 'product-owner': self.lead},
+                'labels': [label, 'new-one'],
+                'changed': True,
+                'handed_off': None,
+            },
+        )
+        task = await self.get(short_id)
+        self.assertEqual(task['due_date'], datetime.date(2026, 2, 3))
+        changes = {
+            e['type']: e
+            for e in await self.events(short_id)
+            if e['type'].endswith('.changed')
+        }
+        self.assertEqual(
+            set(changes),
+            {
+                'labels.changed',
+                'roles.changed',
+                'due_date.changed',
+                'custom_fields.changed',
+            },
+        )
+        labels = changes['labels.changed']
+        self.assertEqual(
+            (labels['actor_kind'], labels['actor_id']),
+            ('system', 'imbi-workflows'),
+        )
+        # "" clears the due date. A repeat changes nothing.
+        response = await self.update({'ticket': short_id, 'due_date': ''})
+        self.assertTrue(response.json()['changed'])
+        self.assertIsNone((await self.get(short_id))['due_date'])
+        response = await self.update({'ticket': short_id, 'due_date': ''})
+        self.assertFalse(response.json()['changed'])
+
+    async def test_stage_from_guards_the_move(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(labels=[label])
+        short_id = task['short_id']
+        # No stage yet: "" matches it.
+        for stage, stage_from, expected in (
+            ('building', ['planned'], None),
+            ('building', ['', 'planned'], 'building'),
+            ('planned', ['planned'], 'building'),
+            ('done', ['building', 'testing'], 'done'),
+        ):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'stage': stage,
+                    'stage_from': stage_from,
+                }
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['stage'], expected, stage)
+
+    async def test_stage_needs_a_blueprint(self) -> None:
+        task = await self.ticket()
+        response = await self.update(
+            {'ticket': task['short_id'], 'stage': 'done'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'custom_fields_invalid'
+        )
+
+    async def test_comment_once_per_key(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        params = {
+            'ticket': short_id,
+            'comment': 'PR merged',
+            'comment_key': 'merged:1',
+        }
+        response = await self.update(params)
+        self.assertTrue(response.json()['changed'])
+        response = await self.update(params)
+        self.assertEqual(response.status_code, 200, response.text)
+        turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(
+            turns[0]['payload'],
+            {'body': 'PR merged', 'comment_key': 'merged:1'},
+        )
+        self.assertEqual(turns[0]['actor_kind'], 'system')
+        self.assertFalse(response.json()['changed'])
+        # A workflow comment starts no ticket_commented run.
+        async with self.task_pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT count(*) FROM tickets.comment_outbox'
+                ' WHERE ticket_id = %s',
+                (task['id'],),
+            )
+            row = await cursor.fetchone()
+        self.assertEqual(row[0] if row else None, 0)
+
+    async def test_comment_key_defaults_to_the_step(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        await self.update({'ticket': short_id, 'comment': 'Hi'})
+        # Another call of the same step, with a new idempotency key.
+        await self.post()
+        turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
+        self.assertEqual(len(turns), 1)
+        self.assertEqual(
+            turns[0]['payload']['comment_key'], f'{self.run_id}:step'
+        )
+
+    async def test_repeat_returns_the_first_result(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        params = {'ticket': short_id, 'labels_add': ['one']}
+        first = await self.update(params, key='same')
+        await self.tasks.set_fields(
+            self.org,
+            short_id,
+            {'labels': []},
+            tickets.Actor('human', self.email, 'web'),
+        )
+        second = await self.post('same')
+        self.assertEqual(second.json(), first.json())
+        self.assertEqual((await self.get(short_id))['labels'], [])
+
+    async def test_hand_off_first_filled_role(self) -> None:
+        task = await self.ticket(roles={'product-owner': self.lead})
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'roles': {'tester': self.tester},
+                'hand_off': {
+                    'roles': ['qa', 'Tester', 'product-owner'],
+                    'note': 'Please test',
+                    'notify': False,
+                },
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['assignee'], self.tester)
+        self.assertTrue(body['handed_off'])
+        [changed] = [
+            e
+            for e in await self.events(short_id)
+            if e['type'] == 'assignee.changed'
+        ]
+        self.assertEqual(
+            changed['payload'],
+            {
+                'from': self.email,
+                'to': self.tester,
+                'note': 'Please test',
+                'notify': False,
+            },
+        )
+
+    async def test_hand_off_email_then_owner(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'hand_off': {'roles': ['tester'], 'email': self.tester},
+            }
+        )
+        self.assertEqual(response.json()['assignee'], self.tester)
+        response = await self.update(
+            {'ticket': short_id, 'hand_off': {'roles': ['tester']}}
+        )
+        self.assertEqual(response.json()['assignee'], self.email)
+        [_, changed] = [
+            e
+            for e in await self.events(short_id)
+            if e['type'] == 'assignee.changed'
+        ]
+        self.assertNotIn('notify', changed['payload'])
+
+    async def test_hand_off_nobody(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'labels_add': ['x'],
+                'hand_off': {'roles': ['tester'], 'fallback_owner': False},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIs(body['handed_off'], False)
+        self.assertEqual(body['assignee'], self.lead)
+        self.assertEqual(body['labels'], ['x'])
+
+    async def test_hand_off_github_login(self) -> None:
+        task = await self.ticket()
+        with mock.patch.object(
+            pr_endpoints,
+            'person_for_login',
+            mock.AsyncMock(return_value=self.tester),
+        ) as found:
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'hand_off': {'github_login': 'Octo'},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.tester)
+        self.assertEqual(found.call_args.args[2], 'Octo')
+
+    async def test_person_for_login(self) -> None:
+        integration = f'gh-{uuid.uuid4().hex[:8]}'
+        connection = f'ic-{uuid.uuid4().hex[:8]}'
+        self.nodes += [integration, connection]
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}}), (u:User {{id: {email}}})'
+            ' CREATE (i:Integration {{id: {integration},'
+            " plugin: 'github'}})-[:BELONGS_TO]->(o)"
+            ' CREATE (u)-[:HAS_IDENTITY]->(:IdentityConnection'
+            " {{id: {connection}, status: 'active',"
+            ' integration_id: {integration}, metadata: {metadata}}})'
+            ' RETURN 1 AS ok',
+            {
+                'org': self.org,
+                'email': self.tester,
+                'integration': integration,
+                'connection': connection,
+                'metadata': json.dumps({'login': 'Octo'}),
+            },
+            ['ok'],
+        )
+        self.assertEqual(
+            await pr_endpoints.person_for_login(self.graph, self.org, 'octo'),
+            self.tester,
+        )
+        self.assertIsNone(
+            await pr_endpoints.person_for_login(self.graph, self.org, 'x')
+        )
+
+    async def test_hand_off_person_not_in_org(self) -> None:
+        task = await self.ticket()
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'hand_off': {'email': 'out@example.com'},
+            }
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'assignee_not_member'
+        )
+
+    async def test_agent_ticket_cannot_go_to_an_agent(self) -> None:
+        task = await self.ticket(
+            agent_id='agent-1',
+            agent_version=1,
+            prompt_version=1,
+            service_account_id='sa-1',
+            assignee_kind='agent',
+            assignee=None,
+        )
+        response = await self.update(
+            {'ticket': task['short_id'], 'hand_off': {'agent_id': 'a2'}}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'agent_ticket')
+
+    async def test_closed_ticket(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        response = await self.update({'ticket': short_id, 'comment': 'Hi'})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_closed')
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'reopen': True,
+                'comment': 'Back again',
+                'hand_off': {'email': self.tester},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.get(short_id)
+        self.assertEqual(task['status'], 'open')
+        self.assertEqual(task['assignee'], self.tester)
+        reopened = [
+            e for e in await self.events(short_id) if e['type'] == 'reopened'
+        ]
+        self.assertEqual(
+            reopened[0]['payload']['reason'],
+            f'Reopened by workflow {self.slug}',
+        )
+
+    async def test_not_found(self) -> None:
+        response = await self.update({'ticket': 'T-999999', 'comment': 'x'})
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'ticket_not_found'
+        )
+
+    async def test_invalid_due_date(self) -> None:
+        task = await self.ticket()
+        response = await self.update(
+            {'ticket': task['short_id'], 'due_date': 'soon'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'invalid_due_date'
+        )
+
+    async def test_role_person_not_in_org(self) -> None:
+        task = await self.ticket()
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'roles': {'tester': 'out@example.com'},
+            }
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'role_not_member')
+
+
+class RunRedactionTestCase(TicketStepTestCase):
+    async def test_ticket_steps_hide_their_output(self) -> None:
+        auth = permissions.AuthContext(
+            user=None, auth_method='jwt', permissions=set()
+        )
+        for step_type in ('get_ticket', 'update_ticket'):
+            run = workflow_runs._run_for(
+                auth,
+                {
+                    'origin_kind': 'manual',
+                    'error': None,
+                    'payload': {},
+                },
+                [
+                    {
+                        'node_type': step_type,
+                        'input': {'ticket': 'T-1'},
+                        'output': {'title': 'Secret'},
+                        'error': None,
+                    }
+                ],
+            )
+            self.assertIsNone(run['steps'][0]['output'], step_type)

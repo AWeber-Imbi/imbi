@@ -1,0 +1,543 @@
+"""The ticket reads and writes of the ``get_ticket`` and
+``update_ticket`` workflow steps.
+
+The engine-only routes of :mod:`imbi.api.endpoints.workflow_runs` call
+these. Each write goes through :class:`imbi.api.tickets.TicketStore`,
+as the ticket routes do for a person, so it writes the same events and
+starts the same workflow runs.
+"""
+
+import asyncio
+import dataclasses
+import datetime
+import http
+import logging
+import re
+import typing
+import uuid
+
+import fastapi
+import pydantic
+
+from imbi.api import blueprint_values
+from imbi.api import tickets as ticket_store
+from imbi.api.endpoints import pull_requests as pr_endpoints
+from imbi.api.endpoints import tickets as ticket_routes
+from imbi.api.tickets import custom_fields
+from imbi.api.workflows import tickets as workflow_tickets
+from imbi.common import clickhouse, graph
+from imbi.common import deployments as deployment_nodes
+from imbi.common.labels import normalize_label, normalize_labels
+from imbi.common.workflows.registry import get_ticket as get_step
+from imbi.common.workflows.registry import update_ticket as update_step
+
+LOGGER = logging.getLogger(__name__)
+
+#: The custom field that holds the delivery stage of a ticket.
+STAGE_FIELD = 'stage'
+
+#: The most pull requests that :func:`pull_requests` returns.
+MAX_PULL_REQUESTS = 50
+
+#: ``owner/name`` and the number of a GitHub pull request URL.
+_PR_URL = re.compile(r'^https?://[^/]+/([^/]+/[^/]+)/pull/(\d+)')
+
+_PROJECTS_QUERY: typing.LiteralString = """
+MATCH (p:Project)-[:OWNED_BY]->(:Team)
+      -[:BELONGS_TO]->(:Organization {{id: {org}}})
+RETURN p.id AS id
+"""
+
+_LabelList: pydantic.TypeAdapter[list[str]] = pydantic.TypeAdapter(
+    ticket_routes.Labels
+)
+_RoleMap: pydantic.TypeAdapter[dict[str, str]] = pydantic.TypeAdapter(
+    ticket_routes.Roles
+)
+
+
+def _unprocessable(error: str, message: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=422, detail={'error': error, 'message': message}
+    )
+
+
+def _conflict(error: str, message: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=409, detail={'error': error, 'message': message}
+    )
+
+
+def not_found(ticket: str) -> fastapi.HTTPException:
+    return _unprocessable(
+        'ticket_not_found', f'The organization has no ticket {ticket!r}'
+    )
+
+
+def stage_of(task: dict[str, typing.Any]) -> str | None:
+    """Return the ``stage`` custom field of a ticket."""
+    fields: dict[str, typing.Any] = task.get('custom_fields') or {}
+    value = fields.get(STAGE_FIELD)
+    return None if value is None else str(value)
+
+
+# --- get_ticket ---------------------------------------------------------
+
+
+async def read(
+    db: graph.Graph, tasks: ticket_store.TicketStore, org_id: str, ticket: str
+) -> dict[str, typing.Any]:
+    """Return the output of a ``get_ticket`` step.
+
+    Raises:
+        422: ``ticket_not_found``.
+        503: ``pull_requests_unavailable``: ClickHouse did not answer.
+
+    """
+    task = await tasks.get(org_id, ticket.upper())
+    if task is None:
+        raise not_found(ticket)
+    attributes, session_open, found = await asyncio.gather(
+        workflow_tickets.attributes(db, task),
+        tasks.session_open(task['id']),
+        pull_requests(db, tasks, org_id, task),
+    )
+    return get_step.Output.model_validate(
+        {
+            **attributes,
+            'task_id': task['short_id'],
+            'status': task['status'],
+            'outcome': task['outcome'],
+            'outcome_reason': task['outcome_reason'],
+            'description': task['description'],
+            'origin_kind': task['origin_kind'],
+            'owner': task['owner'],
+            'assignee_kind': task['assignee_kind'],
+            'assignee': task['assignee'],
+            'stage': stage_of(task),
+            'session_open': session_open,
+            'pull_requests': found,
+        }
+    ).model_dump(mode='json')
+
+
+def _link_url(url: str) -> str:
+    return url.lower().rstrip('/')
+
+
+def _from_url(url: str) -> dict[str, typing.Any]:
+    match = _PR_URL.match(url)
+    return {
+        'url': url,
+        'repo': match.group(1) if match else None,
+        'number': int(match.group(2)) if match else None,
+    }
+
+
+def key_pattern(short_id: str) -> str:
+    """Return the RE2 pattern of a ticket key in a pull request title:
+    ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
+    ``deployment_recorded`` trigger reads keys."""
+    number = int(short_id.partition('-')[2])
+    return rf'(?i)(^|[^A-Za-z0-9])T-0*{number}([^A-Za-z0-9]|$)'
+
+
+def _state(row: dict[str, typing.Any]) -> get_step.PullRequestState:
+    if row['merged']:
+        return 'merged'
+    if row['state'] == 'closed':
+        return 'closed'
+    return 'draft' if row['draft'] else 'open'
+
+
+async def pull_requests(
+    db: graph.Graph,
+    tasks: ticket_store.TicketStore,
+    org_id: str,
+    task: dict[str, typing.Any],
+) -> list[dict[str, typing.Any]]:
+    """Return the pull requests of a ticket: its ``pull_request`` links,
+    then the stored pull requests of the organization's projects whose
+    title carries the short id of the ticket. Each merged one has the
+    environments that it reached (:func:`_environments`).
+
+    Raises:
+        503: ``pull_requests_unavailable``: ClickHouse did not answer.
+
+    """
+    links = [
+        str(link['url'])
+        for link in await tasks.links(org_id, task['id'])
+        if link['kind'] == 'pull_request'
+    ]
+    project_ids = [
+        str(graph.parse_agtype(row['id']))
+        for row in await db.execute(_PROJECTS_QUERY, {'org': org_id}, ['id'])
+    ]
+    rows: list[dict[str, typing.Any]] = []
+    if project_ids:
+        try:
+            rows = await clickhouse.query(
+                'SELECT project_id, pr_number, url, state, draft, merged,'
+                ' merged_at FROM pull_requests FINAL'
+                ' WHERE project_id IN (SELECT project_id FROM project_ids)'
+                ' AND (match(title, {pattern:String})'
+                ' OR lower(url) IN {urls:Array(String)})'
+                ' ORDER BY created_at, pr_id LIMIT {limit:UInt32}',
+                {
+                    'pattern': key_pattern(task['short_id']),
+                    'urls': [_link_url(url) for url in links],
+                    'limit': MAX_PULL_REQUESTS,
+                },
+                project_ids=[(p,) for p in project_ids],
+            )
+        except Exception as e:
+            LOGGER.exception(
+                'Could not read the pull requests of %s', task['short_id']
+            )
+            raise fastapi.HTTPException(
+                status_code=503,
+                detail={
+                    'error': 'pull_requests_unavailable',
+                    'retry': True,
+                    'message': 'The pull requests are not available',
+                },
+            ) from e
+    reached = await _environments(db, rows)
+    found: dict[str, dict[str, typing.Any]] = {
+        _link_url(url): {**_from_url(url), 'state': None, 'environments': []}
+        for url in links
+    }
+    for row in rows:
+        merged_at = _merged_at(row)
+        key = _link_url(str(row['url']))
+        found[key] = {
+            **_from_url(str(row['url'])),
+            'number': int(row['pr_number']),
+            'state': _state(row),
+            'merged_at': merged_at.isoformat() if merged_at else None,
+            'merge_sha': None,
+            'environments': reached.get(key, []),
+        }
+    return list(found.values())[:MAX_PULL_REQUESTS]
+
+
+def _merged_at(row: dict[str, typing.Any]) -> datetime.datetime | None:
+    value: datetime.datetime | None = row.get('merged_at')
+    if not row['merged'] or value is None:
+        return None
+    return deployment_nodes.as_utc(value)
+
+
+async def _environments(
+    db: graph.Graph, rows: list[dict[str, typing.Any]]
+) -> dict[str, list[str]]:
+    """Return the slugs of the environments that each merged pull
+    request reached, by normalized URL.
+
+    Imbi stores no merge commit, so this is by time, as the pending
+    deploy view reads it: an environment holds a merge when its
+    current deployment (the newest success) of the project started at
+    or after the merge.
+    """
+    merged = [(row, at) for row in rows if (at := _merged_at(row))]
+    if not merged:
+        return {}
+    states = await deployment_nodes.current_and_latest_from_state(
+        db, sorted({str(row['project_id']) for row, _ in merged})
+    )
+    reached: dict[str, list[str]] = {}
+    for row, at in merged:
+        slugs = sorted(
+            {
+                str(state.environment.get('slug'))
+                for state in states
+                if state.project_id == str(row['project_id'])
+                and state.current is not None
+                and state.environment.get('slug')
+                and deployment_nodes.started_at(state.current) >= at
+            }
+        )
+        reached[_link_url(str(row['url']))] = slugs
+    return reached
+
+
+# --- update_ticket ------------------------------------------------------
+
+
+_WRITE_ERRORS: dict[type[Exception], str] = {
+    ticket_store.TaskClosed: 'ticket_closed',
+    ticket_store.SessionOpen: 'session_open',
+    ticket_store.ChainPinned: 'chain_pinned',
+    ticket_store.CancelPending: 'cancel_pending',
+    ticket_store.RolesChanged: 'roles_changed',
+    ticket_store.WrongAssigneeKind: 'agent_ticket',
+}
+
+
+@dataclasses.dataclass
+class _Plan:
+    """The field changes of an update, for ``TicketStore.set_fields``."""
+
+    changes: dict[str, typing.Any]
+    #: The roles that the checks read, or ``None`` when roles do not
+    #: change.
+    roles_read: dict[str, str] | None
+    #: The roles of the ticket after the change.
+    roles: dict[str, str]
+
+
+async def _plan(
+    db: graph.Graph,
+    org_slug: str,
+    task: dict[str, typing.Any],
+    params: update_step.Params,
+) -> _Plan:
+    """Return the field changes of ``params``, checked as ``PATCH``
+    checks them.
+
+    Raises:
+        422: ``invalid_labels``, ``invalid_roles``, ``role_not_member``,
+            ``invalid_due_date``, or ``custom_fields_invalid``.
+
+    """
+    changes: dict[str, typing.Any] = {}
+    labels: list[str] = list(task['labels'] or [])
+    if params.labels_add or params.labels_remove:
+        removed = set(normalize_labels(params.labels_remove))
+        wanted = [
+            label
+            for label in normalize_labels(labels + params.labels_add)
+            if label not in removed
+        ]
+        try:
+            changes['labels'] = _LabelList.validate_python(wanted)
+        except pydantic.ValidationError as e:
+            raise _unprocessable('invalid_labels', str(e)) from e
+        labels = changes['labels']
+    known: dict[str, str] = dict(task['roles'] or {})
+    roles = known
+    roles_read: dict[str, str] | None = None
+    if params.roles:
+        try:
+            sent: dict[str, str] = _RoleMap.validate_python(params.roles)
+        except pydantic.ValidationError as e:
+            raise _unprocessable('invalid_roles', str(e)) from e
+        try:
+            await ticket_routes.role_members(db, org_slug, sent, known)
+        except fastapi.HTTPException as e:
+            raise _unprocessable('role_not_member', str(e.detail)) from e
+        roles = {**known, **sent}
+        changes['roles'] = roles
+        roles_read = known
+    if params.due_date is not None:
+        try:
+            changes['due_date'] = (
+                datetime.date.fromisoformat(params.due_date)
+                if params.due_date
+                else None
+            )
+        except ValueError as e:
+            raise _unprocessable(
+                'invalid_due_date', f'{params.due_date!r} is not a date'
+            ) from e
+    current = stage_of(task) or ''
+    if params.stage is not None and (
+        not params.stage_from or current in params.stage_from
+    ):
+        matches = await custom_fields.matched(
+            db, task['type'], task['priority'], labels
+        )
+        changes['custom_fields'] = blueprint_values.validate(
+            matches, {STAGE_FIELD: params.stage}, partial=True
+        )
+    return _Plan(changes, roles_read, roles)
+
+
+async def _person(
+    db: graph.Graph, org_slug: str, email: str
+) -> ticket_store.HandOff:
+    try:
+        return await ticket_routes.person_assignee(db, org_slug, email)
+    except fastapi.HTTPException as e:
+        raise _unprocessable(
+            'assignee_not_member', f'{email!r} is not in the organization'
+        ) from e
+
+
+async def _agent(
+    db: graph.Graph, org_slug: str, owner: str, agent_id: str
+) -> ticket_store.HandOff:
+    """Return an agent as the assignee of a ticket of ``owner``. As for
+    a person, the owner must be able to make tickets."""
+    if not await ticket_routes.may_create(db, org_slug, owner):
+        raise _conflict(
+            'owner_forbidden', f'{owner!r} cannot make agent tickets'
+        )
+    try:
+        return await ticket_routes.agent_assignee(
+            db, org_slug, agent_id, by_id=True
+        )
+    except fastapi.HTTPException as e:
+        if e.status_code == http.HTTPStatus.CONFLICT:
+            raise _conflict('agent_disabled', str(e.detail)) from e
+        raise _unprocessable('agent_not_found', str(e.detail)) from e
+
+
+async def _target(
+    db: graph.Graph,
+    org_slug: str,
+    task: dict[str, typing.Any],
+    roles: dict[str, str],
+    spec: update_step.HandOff,
+) -> ticket_store.HandOff | None:
+    """Return who gets the ticket, or ``None`` when nobody matches."""
+    to: ticket_store.HandOff | None = None
+    for role in spec.roles:
+        if email := roles.get(normalize_label(role)):
+            to = await _person(db, org_slug, email)
+            break
+    if to is None and spec.email:
+        to = await _person(db, org_slug, spec.email)
+    if to is None and spec.github_login:
+        email = await pr_endpoints.person_for_login(
+            db, org_slug, spec.github_login
+        )
+        if email:
+            to = await _person(db, org_slug, email)
+    if to is None and spec.agent_id:
+        if task['assignee_kind'] == 'agent':
+            raise _conflict(
+                'agent_ticket',
+                f'{task["short_id"]} is an agent ticket; hand it to a person',
+            )
+        to = await _agent(db, org_slug, task['owner'], spec.agent_id)
+    if to is None and spec.fallback_owner:
+        to = await _person(db, org_slug, task['owner'])
+    if to is None:
+        return None
+    return dataclasses.replace(to, note=spec.note, notify=spec.notify)
+
+
+def _same_assignee(
+    task: dict[str, typing.Any], to: ticket_store.HandOff
+) -> bool:
+    if to.assignee_kind != task['assignee_kind']:
+        return False
+    if to.assignee_kind == 'person':
+        return (to.assignee or '').lower() == (task['assignee'] or '').lower()
+    return bool(to.agent_id == task['agent_id'])
+
+
+async def _keep(
+    db: graph.Graph, org_slug: str, task: dict[str, typing.Any]
+) -> ticket_store.HandOff:
+    """Return the assignee of a closed ticket, for a reopen that keeps
+    it: an agent at the version that it has now."""
+    if task['assignee_kind'] == 'agent':
+        return await _agent(db, org_slug, task['owner'], task['agent_id'])
+    return ticket_store.HandOff('person', assignee=task['assignee'])
+
+
+@dataclasses.dataclass(frozen=True)
+class Caller:
+    """The organization of a step, and the actor of its writes."""
+
+    db: graph.Graph
+    tasks: ticket_store.TicketStore
+    org_id: str
+    org_slug: str
+    actor: ticket_store.Actor
+
+
+async def update(
+    caller: Caller,
+    params: update_step.Params,
+    *,
+    reason: str,
+    comment_key: str,
+) -> dict[str, typing.Any]:
+    """Apply an ``update_ticket`` step and return its output.
+
+    The changes are made in this order, each in its own write: a
+    reopen, the fields, the comment, the hand-off. A reopen with a
+    hand-off gives the ticket to the new assignee in the reopen.
+    ``reason`` is the reason of a reopen. ``comment_key`` is the key of
+    a comment when ``params`` gives none.
+
+    Raises:
+        409: The ticket cannot change now (see :data:`_WRITE_ERRORS`),
+            ``owner_forbidden``, ``agent_disabled``, or a reopen that is
+            refused (``chain_pinned``, ``triggers_pending``).
+        422: ``ticket_not_found``, ``assignee_not_member``,
+            ``agent_not_found``, or a change that is not valid (see
+            :func:`_plan`).
+
+    """
+    db, tasks, org_id, actor = (
+        caller.db,
+        caller.tasks,
+        caller.org_id,
+        caller.actor,
+    )
+    org_slug = caller.org_slug
+    task = await tasks.get(org_id, params.ticket.upper())
+    if task is None:
+        raise not_found(params.ticket)
+    short_id: str = task['short_id']
+    before = task['last_seq']
+    plan = await _plan(db, org_slug, task, params)
+    to = (
+        await _target(db, org_slug, task, plan.roles, params.hand_off)
+        if params.hand_off is not None
+        else None
+    )
+    try:
+        if params.reopen and task['status'] == 'closed':
+            task = await tasks.reopen(
+                org_id,
+                short_id,
+                reason,
+                actor,
+                to if to is not None else await _keep(db, org_slug, task),
+            )
+        if plan.changes:
+            task = await tasks.set_fields(
+                org_id,
+                short_id,
+                plan.changes,
+                actor,
+                roles_read=plan.roles_read,
+            )
+        if params.comment:
+            task = await tasks.reply(
+                org_id,
+                short_id,
+                params.comment,
+                actor,
+                comment_key=params.comment_key or comment_key,
+            )
+        if to is not None and not _same_assignee(task, to):
+            task = await tasks.hand_off(org_id, short_id, to, actor)
+    except ticket_store.TaskNotFound as e:
+        raise not_found(params.ticket) from e
+    except ticket_store.ReopenRefused as e:
+        raise _conflict(e.reason, str(e)) from e
+    except tuple(_WRITE_ERRORS) as e:
+        raise _conflict(_WRITE_ERRORS[type(e)], str(e)) from e
+    return update_step.Output(
+        task_id=short_id,
+        stage=stage_of(task),
+        assignee=task['assignee'],
+        assignee_kind=task['assignee_kind'],
+        roles=task['roles'] or {},
+        labels=list(task['labels'] or []),
+        changed=task['last_seq'] != before,
+        handed_off=None if params.hand_off is None else to is not None,
+    ).model_dump(mode='json')
+
+
+def default_comment_key(run_id: uuid.UUID, node_key: str) -> str:
+    """The comment key of a step that gives none: one per step of a
+    run, so a repeat of the step does not comment twice."""
+    return f'{run_id}:{node_key}'

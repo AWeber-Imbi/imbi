@@ -55,6 +55,7 @@ from imbi.common.workflows.registry import (
     model_decision,
     ticket_commented,
     ticket_state_changed,
+    update_ticket,
 )
 from imbi.common.workflows.registry import script as script_step
 
@@ -323,16 +324,34 @@ def _resource_ids(
             )
             if node.type == 'agent':
                 add('project', node.id, params.get('project_id'))
+        elif node.type == update_ticket.STEP.type:
+            add('agent', node.id, _hand_off_agent(params))
         elif node.type == 'email':
-            raw: typing.Any = params.get('to')
-            if not isinstance(raw, list):
-                continue
-            for recipient in typing.cast(abc.Iterable[typing.Any], raw):
-                if isinstance(recipient, dict):
-                    item = typing.cast(dict[str, typing.Any], recipient)
-                    if item.get('kind') in ('user', 'team'):
-                        add(str(item['kind']), node.id, item.get('id'))
+            for kind, value in _email_recipients(params.get('to')):
+                add(kind, node.id, value)
     return found, invalid
+
+
+def _hand_off_agent(params: dict[str, typing.Any]) -> typing.Any:
+    """Return the agent of the hand-off of an update_ticket step."""
+    hand_off: typing.Any = params.get('hand_off')
+    if not isinstance(hand_off, dict):
+        return None
+    return typing.cast(dict[str, typing.Any], hand_off).get('agent_id')
+
+
+def _email_recipients(raw: typing.Any) -> list[tuple[str, typing.Any]]:
+    """Return the ``(kind, id)`` of each user and team recipient of an
+    email step."""
+    if not isinstance(raw, list):
+        return []
+    found: list[tuple[str, typing.Any]] = []
+    for recipient in typing.cast(abc.Iterable[typing.Any], raw):
+        if isinstance(recipient, dict):
+            item = typing.cast(dict[str, typing.Any], recipient)
+            if item.get('kind') in ('user', 'team'):
+                found.append((str(item['kind']), item.get('id')))
+    return found
 
 
 async def _validate(
