@@ -157,6 +157,7 @@ _EARLIER_QUERY: typing.Final[typing.LiteralString] = """
 MATCH (p:Project {{id: {project_id}}})<-[:BELONGS_TO]-(d:Deployment)
       -[:TARGETS]->(:Environment {{slug: {env_slug}}})
 WHERE d.status = 'success' AND d.id <> {deployment_id}
+  AND ({before} IS NULL OR d.created_at < {before})
 OPTIONAL MATCH (r:Release)-[:HAS_DEPLOYMENT]->(d)
 RETURN d.created_at AS created_at,
        COALESCE(r.committish, d.release_committish) AS committish
@@ -260,6 +261,12 @@ class Facts:
                 'project_id': row['project_id'],
                 'env_slug': row['environment'],
                 'deployment_id': row['deployment_id'],
+                # Before the limit, so newer deployments cannot fill it.
+                # Writers store UTC ``isoformat`` strings, which sort
+                # in time order.
+                'before': None
+                if created_at is None
+                else created_at.isoformat(),
                 'limit': _HISTORY,
             },
             ['created_at', 'committish'],
@@ -512,7 +519,15 @@ class DeploymentTrigger:
 
     async def _start(self, row: store.Row) -> bool:
         """Start a run for each binding that ``row`` matches. Return
-        ``False`` when a run failed to start."""
+        ``False`` when a run failed to start. A row that is older than
+        :data:`MAX_AGE` starts nothing, so a retry cannot start a run
+        for a stale deployment."""
+        if row['recorded_at'] < datetime.datetime.now(datetime.UTC) - MAX_AGE:
+            LOGGER.warning(
+                'Deployment %s is too old; its workflows do not start',
+                row['deployment_id'],
+            )
+            return True
         bindings = [
             binding
             for binding in await self._definitions.active_bindings(

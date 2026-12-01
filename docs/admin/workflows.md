@@ -393,8 +393,10 @@ ones that pr-sync recorded as merged after the commit time of
 `previous_sha` and at or before the commit time of `sha`. The list is
 empty when there is no `previous_sha`, when Imbi has not synced one of the
 two commits, or when `sha` is older than `previous_sha` (a rollback). It
-has at most 100 pull requests. `branch` and `merged_by` are empty for a
-pull request that pr-sync recorded before 2.69.0 and has not synced again.
+has at most 100 pull requests. `branch` is empty for a pull request that
+pr-sync recorded before 2.69.0 and has not synced again. `merged_by` is
+filled only from a webhook event of the pull request, so it is empty for
+a pull request that only a history resync recorded.
 
 ### Wait
 

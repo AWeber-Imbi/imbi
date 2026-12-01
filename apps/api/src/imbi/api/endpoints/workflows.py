@@ -318,8 +318,11 @@ def _resource_ids(
             add('webhook', node.id, params.get('webhook_id'))
         elif node.type == deployment_recorded.TYPE:
             # A trigger's project filter cannot be a template.
-            projects: list[typing.Any] = params.get('projects') or []
-            for project_id in projects:
+            # A non-list value is an invalid_param issue already.
+            projects: typing.Any = params.get('projects')
+            if not isinstance(projects, list):
+                continue
+            for project_id in typing.cast(abc.Iterable[typing.Any], projects):
                 add('project', node.id, project_id, literal=True)
         elif node.type in ('agent', ticket_state_changed.TYPE):
             # A trigger's agent filter cannot be a template.

@@ -81,9 +81,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `deployment_recorded` workflow trigger reads. Until it runs, the
    trigger's runs start with an empty `pull_requests` list.
 2. Optional: resync the pull request history of the projects whose
-   workflows read `branch` or `merged_by` from a `deployment_recorded`
-   run. Rows that pr-sync recorded before this release have empty values
-   until the pull request syncs again.
+   workflows read `branch` from a `deployment_recorded` run. Rows that
+   pr-sync recorded before this release have an empty `branch` until
+   the pull request syncs again. A resync does not fill `merged_by`:
+   the GitHub list endpoint that it reads does not have it. Only a
+   webhook event of the pull request fills it.
 
 ## 2.68.0
 

@@ -175,6 +175,7 @@ class _WorkflowTestCase(unittest.IsolatedAsyncioTestCase):
         status: str = 'success',
         project_id: str = 'p1',
         created_at: datetime.datetime = AFTER_ACTIVATION,
+        recorded_at: datetime.datetime | None = None,
     ) -> str:
         """Write an outbox row and return its deployment id."""
         deployment_id = deployment_id or uuid.uuid4().hex
@@ -190,7 +191,7 @@ class _WorkflowTestCase(unittest.IsolatedAsyncioTestCase):
                     project_id,
                     environment,
                     status,
-                    created_at,
+                    recorded_at or datetime.datetime.now(datetime.UTC),
                     created_at,
                 ),
             )
@@ -286,6 +287,19 @@ class DeploymentTriggerTestCase(_WorkflowTestCase):
         await self.trigger.start(deployment_id)
         self.assertEqual(await self._runs(), [])
         self.assertEqual(len(await self._pending(deployment_id)), 1)
+
+    async def test_expired_row_drops_without_a_run(self) -> None:
+        """A retry more than three hours after the deployment starts
+        nothing."""
+        await self._activate()
+        deployment_id = await self._row(
+            recorded_at=datetime.datetime.now(datetime.UTC)
+            - datetime.timedelta(hours=3, minutes=1)
+        )
+        await self.trigger.start(deployment_id)
+        self.assertEqual(await self._runs(), [])
+        self.assertEqual(await self._pending(deployment_id), [])
+        self.payload.assert_not_awaited()
 
     async def test_deleted_deployment_drops_the_row(self) -> None:
         await self._activate()
@@ -421,13 +435,15 @@ class FakeGraph:
     ) -> None:
         self.deployment = deployment
         self.earlier = earlier
+        self.params: list[dict[str, typing.Any]] = []
 
     async def execute(
         self,
         query: str,
-        _params: dict[str, typing.Any],
+        params: dict[str, typing.Any],
         _columns: list[str],
     ) -> list[dict[str, typing.Any]]:
+        self.params.append(params)
         if 'p.slug AS project_slug' in query:
             return [self.deployment] if self.deployment else []
         return self.earlier
@@ -598,6 +614,15 @@ class FactsTestCase(_WorkflowTestCase):
             ),
         )
         self.assertEqual(self.pr_params['limit'], 100)
+
+    async def test_history_stops_at_the_deployment(self) -> None:
+        """The query cuts the history at the deployment before its
+        limit, so newer deployments cannot crowd out the previous
+        one."""
+        await self.facts.payload(self._row())
+        self.assertEqual(
+            self.graph.params[-1]['before'], '2026-11-30T12:00:00+00:00'
+        )
 
     async def test_pull_request_body_is_not_read(self) -> None:
         await self.facts.payload(self._row())
