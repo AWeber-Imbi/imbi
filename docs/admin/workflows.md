@@ -986,7 +986,11 @@ reads a role that the same step sets in `roles` reopens under its
 current assignee instead, and the hand-off is a separate write after
 the fields. If that write is refused, the ticket stays reopened under
 the previous assignee and the step returns the refusal code in `error`.
-When the person has the ticket already, the hand-off changes nothing.
+An agent ticket is different: kept, it would wait for an agent runner,
+so it reopens to the target even when the target comes from a role that
+the same step sets. If the role write is then refused, the person has
+the ticket but the role is unchanged. When the person has the ticket
+already, the hand-off changes nothing.
 
 The step takes the `Nobody` port when `hand_off` matches no one: no role
 has a person, no other field names someone, and `fallback_owner` is
@@ -1004,7 +1008,7 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
-| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` hand-off) the owner changed. Start the run again |
+| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
 | `not_closed` | Someone else reopened the ticket while the step ran |
 | `assignee_not_member`, `role_not_member` | A person is not in the organization |
 | `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |

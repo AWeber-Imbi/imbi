@@ -435,11 +435,13 @@ class _Target:
     #: when no role had a person: the target holds only while the
     #: roles do.
     from_role: bool
-    #: The update changes a role that the hand-off read, so the target
+    #: The update changes a role that chose the target, or any role
+    #: that the hand-off read when none had a person, so the target
     #: holds only once the field write commits.
     roles_changed: bool = False
-    #: The owner that ``fallback_owner`` chose: the target holds only
-    #: while the ticket has this owner.
+    #: The owner that chose the target, as ``fallback_owner`` or as
+    #: the owner that may make agent tickets for ``agent_id``: the
+    #: target holds only while the ticket has this owner.
     owner: str | None = None
 
 
@@ -455,7 +457,11 @@ async def _target(
     keys = [normalize_label(role) for role in spec.roles]
     read: dict[str, str] = task['roles'] or {}
     to: ticket_store.HandOff | None = None
+    # The roles up to the first one with a person: a later role does
+    # not choose the target.
+    inspected: list[str] = []
     for key in keys:
+        inspected.append(key)
         if email := roles.get(key):
             to = await _person(db, org_slug, email)
             break
@@ -463,14 +469,15 @@ async def _target(
         to = await _person(db, org_slug, spec.email)
     if to is None and spec.github_login:
         to = await _login_person(db, org_slug, spec.github_login)
+    owner: str | None = None
     if to is None and spec.agent_id:
         if task['assignee_kind'] == 'agent':
             raise _conflict(
                 'agent_ticket',
                 f'{task["short_id"]} is an agent ticket; hand it to a person',
             )
-        to = await _agent(db, org_slug, task['owner'], spec.agent_id)
-    owner: str | None = None
+        owner = str(task['owner'])
+        to = await _agent(db, org_slug, owner, spec.agent_id)
     if to is None and spec.fallback_owner:
         owner = str(task['owner'])
         to = await _person(db, org_slug, owner)
@@ -479,7 +486,7 @@ async def _target(
     return _Target(
         dataclasses.replace(to, note=spec.note, notify=spec.notify),
         from_role=bool(keys),
-        roles_changed=any(read.get(k) != roles.get(k) for k in keys),
+        roles_changed=any(read.get(k) != roles.get(k) for k in inspected),
         owner=owner,
     )
 
@@ -603,7 +610,12 @@ async def _apply(
             if early
             else await _keep(caller.db, caller.org_slug, planned),
             roles_read=read if from_role else None,
-            check=_all(_reopen_check(planned, early), _owner_check(early)),
+            check=_all(
+                _reopen_check(planned, early),
+                _owner_check(early)
+                if early is not None
+                else _kept_owner_check(planned),
+            ),
         )
         progress.changed = True
         reopened_to_target = early is not None
@@ -692,6 +704,18 @@ def _owner_check(
     return lambda row: bool(row['owner'] == owner)
 
 
+def _kept_owner_check(
+    task: dict[str, typing.Any],
+) -> abc.Callable[[dict[str, typing.Any]], bool] | None:
+    """Return a check that the locked row has the owner of ``task``
+    when a reopen keeps its agent, which :func:`_keep` checked against
+    that owner, or ``None`` for a person ticket."""
+    if task['assignee_kind'] != 'agent':
+        return None
+    owner = task['owner']
+    return lambda row: bool(row['owner'] == owner)
+
+
 def _all(
     *checks: abc.Callable[[dict[str, typing.Any]], bool] | None,
 ) -> abc.Callable[[dict[str, typing.Any]], bool] | None:
@@ -752,7 +776,9 @@ async def update(
     on a person ticket whose hand-off reads a role that the same update
     changes: that reopen keeps the assignee, and the hand-off is its
     own write after the fields. A hand-off to the owner
-    (``fallback_owner``) holds only while the ticket has that owner.
+    (``fallback_owner``), or to an agent (``agent_id``, or the agent
+    that a reopen keeps), holds only while the ticket has the owner
+    that chose it.
     ``reason`` is the reason of a reopen. ``comment_key`` is the key of
     a comment when ``params`` gives none.
 

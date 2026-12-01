@@ -1192,6 +1192,93 @@ class UpdateTicketTestCase(TicketStepTestCase):
         )
         self.assertIsNone(ticket_steps._reopen_check(planned, person))
 
+    async def roles_target(
+        self, read: dict[str, str], roles: dict[str, str]
+    ) -> ticket_steps._Target:
+        task = {
+            'short_id': 'T-1',
+            'owner': self.email,
+            'assignee_kind': 'person',
+            'roles': read,
+        }
+        target = await ticket_steps._target(
+            self.graph,
+            self.org,
+            task,
+            roles,
+            ticket_steps.update_step.HandOff(
+                roles=['tester', 'reviewer'], fallback_owner=False
+            ),
+        )
+        assert target is not None
+        return target
+
+    async def test_later_role_change_keeps_the_target(self) -> None:
+        # The tester chose the target; the reviewer was not read.
+        target = await self.roles_target(
+            {'tester': self.lead},
+            {'tester': self.lead, 'reviewer': self.tester},
+        )
+        self.assertEqual(target.to.assignee, self.lead)
+        self.assertFalse(target.roles_changed)
+
+    async def test_earlier_empty_role_change_is_a_change(self) -> None:
+        # The tester was empty when read, so the reviewer was read too.
+        target = await self.roles_target(
+            {'reviewer': self.lead}, {'tester': self.tester}
+        )
+        self.assertEqual(target.to.assignee, self.tester)
+        self.assertTrue(target.roles_changed)
+        target = await self.roles_target({}, {'reviewer': self.tester})
+        self.assertTrue(target.roles_changed)
+
+    async def test_agent_hand_off_records_the_owner(self) -> None:
+        task = {
+            'short_id': 'T-1',
+            'owner': self.email,
+            'assignee_kind': 'person',
+            'roles': {},
+        }
+        with (
+            mock.patch.object(
+                ticket_steps.ticket_routes,
+                'may_create',
+                mock.AsyncMock(return_value=True),
+            ),
+            mock.patch.object(
+                ticket_steps.ticket_routes,
+                'agent_assignee',
+                mock.AsyncMock(
+                    return_value=tickets.HandOff('agent', agent_id='a1')
+                ),
+            ),
+        ):
+            target = await ticket_steps._target(
+                self.graph,
+                self.org,
+                task,
+                {},
+                ticket_steps.update_step.HandOff(
+                    agent_id='a1', fallback_owner=False
+                ),
+            )
+        assert target is not None
+        self.assertEqual(target.owner, self.email)
+        check = ticket_steps._owner_check(target)
+        assert check is not None
+        self.assertTrue(check({'owner': self.email}))
+        # The owner changed after the check of ``may_create``.
+        self.assertFalse(check({'owner': self.tester}))
+
+    def test_reopen_keeping_an_agent_checks_the_owner(self) -> None:
+        agent = {'assignee_kind': 'agent', 'owner': self.email}
+        check = ticket_steps._kept_owner_check(agent)
+        assert check is not None
+        self.assertTrue(check({'owner': self.email}))
+        self.assertFalse(check({'owner': self.tester}))
+        person = {'assignee_kind': 'person', 'owner': self.email}
+        self.assertIsNone(ticket_steps._kept_owner_check(person))
+
     async def apply_to_the_agent(
         self, check: typing.Any
     ) -> tuple[ticket_steps._Progress, mock.AsyncMock, mock.AsyncMock]:
