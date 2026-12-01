@@ -7568,10 +7568,11 @@ export interface paths {
          *
          *     With ``parent_ticket``, the task is a child of that ticket of the
          *     org (``parent_id``), and keeps the origin of the run, so the run
-         *     still gets its outcome. The activator must be able to read tickets.
-         *     A closed parent, or one with a cancel, still takes the child: the
-         *     parent is a relation only, and the run, not the parent, owns the
-         *     task.
+         *     still gets its outcome. The activator must be able to read tickets
+         *     when the task is made; a repeat that returns the task does not
+         *     check the parent again. A closed parent, or one with a cancel,
+         *     still takes the child: the parent is a relation only, and the run,
+         *     not the parent, owns the task.
          *
          *     Raises:
          *         403: ``owner_forbidden``: the owner cannot make agent tasks.

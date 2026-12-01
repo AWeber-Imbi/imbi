@@ -844,7 +844,7 @@ async def _step_owner(
 class _PinnedIds(typing.NamedTuple):
     agent_id: str
     project_id: str | None
-    #: The short id of the parent ticket, upper case.
+    #: The short id of the parent ticket.
     parent_ticket: str | None
 
 
@@ -904,8 +904,8 @@ async def _pinned_agent_ids(
     )
 
 
-#: A rendered parent ticket: a short id, in any case.
-_SHORT_ID = re.compile(r'T-[0-9]+', re.IGNORECASE)
+#: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
+_SHORT_ID = re.compile(r'T-[0-9]+')
 
 
 def _parent_ticket(
@@ -926,11 +926,11 @@ def _parent_ticket(
         return None
     if _is_template(value):
         value = step_input.get('parent_ticket')
-    if not isinstance(value, str) or not _SHORT_ID.fullmatch(value.strip()):
+    if not isinstance(value, str) or not _SHORT_ID.fullmatch(value):
         raise fastapi.HTTPException(
             status_code=422, detail={'error': 'parent_ticket_not_rendered'}
         )
-    return value.strip().upper()
+    return value
 
 
 def _is_template(value: str) -> bool:
@@ -1974,10 +1974,11 @@ async def step_agent_task(
 
     With ``parent_ticket``, the task is a child of that ticket of the
     org (``parent_id``), and keeps the origin of the run, so the run
-    still gets its outcome. The activator must be able to read tickets.
-    A closed parent, or one with a cancel, still takes the child: the
-    parent is a relation only, and the run, not the parent, owns the
-    task.
+    still gets its outcome. The activator must be able to read tickets
+    when the task is made; a repeat that returns the task does not
+    check the parent again. A closed parent, or one with a cancel,
+    still takes the child: the parent is a relation only, and the run,
+    not the parent, owns the task.
 
     Raises:
         403: ``owner_forbidden``: the owner cannot make agent tasks.

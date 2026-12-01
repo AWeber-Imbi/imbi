@@ -4385,7 +4385,9 @@ async def _check_concurrency(
     root): a parent that waits for its child keeps its session open, so
     a child of the same agent would otherwise never get a place. The
     siblings of the task and their descendants still count, so one
-    chain cannot use more than ``max_concurrent`` places.
+    chain cannot use more than ``max_concurrent`` places. The walk stops
+    at the task of a workflow agent step: its parent (``parent_ticket``)
+    does not wait for it, so an open session of that parent counts.
 
     The advisory lock makes concurrent opens for one agent count one at
     a time, so two opens cannot both take the last place.
@@ -4410,7 +4412,8 @@ async def _check_concurrency(
         ' SELECT %s::uuid'
         ' UNION SELECT p.parent_id FROM tickets.tickets AS p'
         ' JOIN lineage AS l ON p.id = l.id'
-        ' WHERE p.parent_id IS NOT NULL)'
+        ' WHERE p.parent_id IS NOT NULL'
+        " AND p.origin->>'workflow_run_id' IS NULL)"
         ' SELECT count(DISTINCT s.ticket_id) FROM tickets.sessions AS s'
         ' JOIN tickets.tickets AS t ON t.id = s.ticket_id'
         ' WHERE t.agent_id = %s AND s.closed_at IS NULL'

@@ -856,7 +856,8 @@ the task. A step timeout does not cancel the task.
 With `parent_ticket`, the task is made under that ticket, as its parent.
 It shows in **Related tickets** of both tickets. The history of the task
 starts with "Ticket created under T-12", and the parent gets a
-`child.created` event. The task is still a task of the run: it keeps the
+`child.created` event. A parent whose log is archived gets no event, but
+the task is still made under it. The task is still a task of the run: it keeps the
 origin of the run, the run gets its outcome, and the run, not the parent,
 controls it.
 
@@ -864,7 +865,8 @@ controls it.
   the step fails with `parent_ticket_not_found`. A ticket of another
   organization is never found.
 - The activator must be able to read tickets (`ticket:read`). Activation
-  asks for it, and the step checks it again when it makes the task.
+  asks for it, and the step checks it again when it makes the task, not
+  on each later check of the task.
   Otherwise the step fails with `forbidden` (`parent_ticket_forbidden`).
 - When `parent_ticket` is a reference, the step fails with
   `parent_ticket_not_rendered` if it renders to nothing, and with

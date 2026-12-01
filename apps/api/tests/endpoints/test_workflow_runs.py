@@ -2071,10 +2071,13 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         await self.tasks.set_outcome(
             self.org,
             closed['short_id'],
-            'done_acted',
+            'cancelled_by_human',
             None,
             tickets.Actor('agent', self.agent, 'harness'),
         )
+        found = await self.tasks.get(self.org, closed['short_id'])
+        assert found is not None
+        self.assertEqual(found['status'], 'closed')
         cancelling = await self._parent()
         async with self.task_pool.connection() as conn:
             await conn.execute(
