@@ -176,7 +176,7 @@ class ShellTestCase(base.AsyncTestCase):
         action = models.WorkflowShellAction(
             name='test-template',
             type='shell',
-            command='echo "Project: {{ imbi_project.name }}"',
+            command='echo Project: {{ imbi_project.name }}',
         )
 
         await self.shell_executor.execute(action)
@@ -184,7 +184,7 @@ class ShellTestCase(base.AsyncTestCase):
         # Verify the command was templated and executed
         mock_subprocess.assert_called_once()
         call_args = mock_subprocess.call_args
-        self.assertEqual(call_args.args[0], 'echo "Project: ${IMBI_SWARM_0}"')
+        self.assertEqual(call_args.args[0], 'echo Project: "${IMBI_SWARM_0}"')
         self.assertEqual(
             call_args.kwargs['env']['IMBI_SWARM_0'], 'test-project'
         )
@@ -204,8 +204,8 @@ class ShellTestCase(base.AsyncTestCase):
             type='shell',
             command=(
                 'curl -H "Authorization: Bearer token" '
-                '"https://api.example.com/projects/{{ imbi_project.id }}/'
-                '{{ imbi_project.slug }}"'
+                'https://api.example.com/projects/{{ imbi_project.id }}/'
+                '{{ imbi_project.slug }}'
             ),
         )
 
@@ -214,8 +214,8 @@ class ShellTestCase(base.AsyncTestCase):
         # Verify the command was properly templated
         expected_command = (
             'curl -H "Authorization: Bearer token" '
-            '"https://api.example.com/projects/${IMBI_SWARM_0}/'
-            '${IMBI_SWARM_1}"'
+            'https://api.example.com/projects/"${IMBI_SWARM_0}"/'
+            '"${IMBI_SWARM_1}"'
         )
         call_args = mock_subprocess.call_args
         self.assertEqual(call_args.args[0], expected_command)
@@ -261,7 +261,7 @@ class ShellTestCase(base.AsyncTestCase):
 
     def test_render_command_with_templating(self) -> None:
         """Test command rendering with Jinja2 templating."""
-        command = 'echo "Project: {{ imbi_project.name }}"'
+        command = 'echo Project: {{ imbi_project.name }}'
         action = models.WorkflowShellAction(
             name='test-action', command=command
         )
@@ -269,7 +269,7 @@ class ShellTestCase(base.AsyncTestCase):
         self.assertEqual(
             result,
             (
-                'echo "Project: ${IMBI_SWARM_0}"',
+                'echo Project: "${IMBI_SWARM_0}"',
                 {'IMBI_SWARM_0': 'test-project'},
             ),
         )
@@ -294,43 +294,57 @@ class ShellTestCase(base.AsyncTestCase):
         return (self.repository_dir / 'out.txt').read_text()
 
     async def test_values_are_not_parsed_by_the_shell(self) -> None:
-        """A value with shell syntax does not run, in each quote form."""
+        """A value with shell syntax is one argument and does not run."""
         value = '$(touch pwned) a b *'
         self.context.variables = {'v': value}
         (self.repository_dir / 'file').touch()
         for command, expected in (
-            # Outside quotes and inside double quotes: one argument
+            # Outside quotes: one argument
             ("sh -c 'echo $#' _ {{ v }}", '1\n'),
-            ('sh -c \'echo $#\' _ "pre {{ v }} post"', '1\n'),
-            ("printf '%s|' {{ v }}", f'{value}|'),
-            ('printf \'%s|\' "pre {{ v }} post"', f'pre {value} post|'),
-            # Inside single quotes, quoted again for the inner shell
-            ('bash -c \'printf "%s|" "{{ v }}"\'', f'{value}|'),
-            # Inside single quotes, not quoted for the inner shell
-            ("bash -c 'echo --repo {{ v }} x'", None),
+            ("printf '%s|' pre{{ v }}post", f'pre{value}post|'),
+            # Inside a single-quoted inner script: one argument
+            ("bash -c 'set -- {{ v }}; echo $#'", '1\n'),
+            ('bash -c \'printf "%s|" {{ v }}\'', f'{value}|'),
         ):
             with self.subTest(command=command):
-                output = await self._run(command)
-                if expected is not None:
-                    self.assertEqual(output, expected)
+                self.assertEqual(await self._run(command), expected)
                 self.assertFalse((self.repository_dir / 'pwned').exists())
 
     async def test_value_reaches_inner_shell(self) -> None:
-        """A value inside bash -c '...' reaches the inner command."""
+        """The update-schemata-ci form gives the value to the inner shell."""
         self.context.variables = {'v': 'owner/repo'}
-        output = await self._run("bash -c 'echo --repo {{ v }}'")
-        self.assertEqual(output, '--repo owner/repo\n')
+        output = await self._run(
+            "bash -c 'echo workflow run x.yml --repo {{ v }} --ref main'"
+        )
+        self.assertEqual(
+            output, 'workflow run x.yml --repo owner/repo --ref main\n'
+        )
 
-    def test_value_in_double_quoted_inner_script_is_refused(self) -> None:
-        """A value inside bash -c "..." is refused."""
+    def test_value_in_double_quotes_is_refused(self) -> None:
+        """A value inside double quotes is refused at render."""
         self.context.variables = {'v': 'x'}
-        for command in ('bash -c "{{ v }}"', 'bash -lc "echo a {{ v }}"'):
+        for command in (
+            'echo "{{ v }}"',
+            'bash -c "{{ v }}"',
+            'bash -lc "echo a {{ v }}"',
+        ):
             with self.subTest(command=command):
                 action = models.WorkflowShellAction(
                     name='test-action', command=command
                 )
-                with self.assertRaisesRegex(ValueError, 'single quotes'):
+                with self.assertRaisesRegex(ValueError, 'use [|] raw'):
                     self.shell_executor._render_command(action, self.context)
+
+    def test_raw_value_in_double_quotes_passes(self) -> None:
+        """A raw value inside double quotes is inserted as plain text."""
+        self.context.variables = {'v': 'a b'}
+        action = models.WorkflowShellAction(
+            name='test-action', command='echo "{{ v | raw }}"'
+        )
+        self.assertEqual(
+            self.shell_executor._render_command(action, self.context),
+            ('echo "a b"', {}),
+        )
 
     def test_raw_value_is_not_read_as_a_marker(self) -> None:
         """A raw value is plain text, also when it holds quotes."""
