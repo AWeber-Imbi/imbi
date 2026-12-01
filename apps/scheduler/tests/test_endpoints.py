@@ -1196,6 +1196,30 @@ class OrganizationScopeTests(EndpointTestCase):
         self.assertEqual('org-acme', run.organization_id)
 
 
+class MovedTaskRunTests(EndpointTestCase):
+    async def test_a_run_of_a_task_that_moved_away_is_hidden(self) -> None:
+        # The run keeps the organization of the task when it fired. The
+        # task now is in an organization of which the caller is not a
+        # member, so the run must not be readable or cancellable by its
+        # old organization.
+        task = await self.given_task(created_by=OTHER)
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        self.assertEqual('org-acme', run.organization_id)
+        await self.tasks.update(
+            task.model_copy(
+                update={
+                    'organization': 'elsewhere',
+                    'organization_id': 'org-x',
+                }
+            )
+        )
+        cancel = await self.client.post(f'/api/runs/{run.run_id}/cancel')
+        self.assertEqual(404, cancel.status_code)
+        read = await self.client.get(f'/api/runs/{run.run_id}')
+        self.assertEqual(404, read.status_code)
+
+
 class PerOrganizationPermissionTests(EndpointTestCase):
     """A permission counts only in the organization of the role that
     gives it."""

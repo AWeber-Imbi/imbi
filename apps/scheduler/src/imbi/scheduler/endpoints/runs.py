@@ -13,7 +13,9 @@ straight -- a caller can therefore read a task it cannot get the runs of, and
 tightening this side did not tighten that one.
 
 Both sides show only the tasks and runs of the organizations of the caller
-(`dependencies.Tasks` is limited to them).
+(`dependencies.Tasks` is limited to them). The by-ID run routes read the
+task from the unscoped store, so that a task that moved to a different
+organization is authorized against its organization now.
 """
 
 import typing
@@ -22,6 +24,7 @@ import uuid
 import fastapi
 import pydantic
 
+from imbi.scheduler import models, store
 from imbi.scheduler import runs as runs_module
 from imbi.scheduler.endpoints import dependencies
 
@@ -43,6 +46,33 @@ class CancelResult(pydantic.BaseModel):
     run_id: str
     requested: bool
     detail: str
+
+
+async def _load_with_task(
+    tasks: store.Tasks, run_id: str, scope: dependencies.Scope
+) -> tuple[runs_module.Run, models.Task | None, str | None]:
+    """Return the run, its task (``None`` when deleted), and the
+    organization ID to authorize against.
+
+    `tasks` must not be scoped: a scoped store also returns ``None`` for
+    a task that moved to a different organization after the run, and the
+    organization of the run would then let a caller of the old
+    organization act on it without the owner check.
+
+    Raises:
+        404: No such run, or the caller cannot see its organization.
+
+    """
+    run = await _load(run_id)
+    task = await tasks.get_by_id(uuid.UUID(run.task_id))
+    organization_id = (
+        run.organization_id if task is None else task.organization_id
+    )
+    if not scope.allows(organization_id):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such run: {run_id}'
+        )
+    return run, task, organization_id
 
 
 async def _load(run_id: str) -> runs_module.Run:
@@ -92,7 +122,7 @@ async def list_task_runs(
 )
 async def get_run(
     *,
-    tasks: dependencies.ReadableTasks,
+    tasks: store.TaskStore,
     run_id: str,
     scope: dependencies.Scoped,
 ) -> runs_module.Run:
@@ -108,21 +138,13 @@ async def get_run(
     worse than the disclosure, while for a read there is no such necessity
     and no owner left to check.
     """
-    run = await _load(run_id)
-    task = await tasks.get_by_id(uuid.UUID(run.task_id))
-    if task is None:
-        if not (
-            scope.allows(run.organization_id)
-            and dependencies.is_admin(
-                scope.require(dependencies.READ, run.organization_id)
-            )
-        ):
-            raise fastapi.HTTPException(
-                status_code=404, detail=f'No such run: {run_id}'
-            )
-    else:
-        dependencies.authorize(
-            scope.require(dependencies.READ, task.organization_id), task
+    run, task, organization_id = await _load_with_task(tasks, run_id, scope)
+    auth = scope.require(dependencies.READ, organization_id)
+    if task is not None:
+        dependencies.authorize(auth, task)
+    elif not dependencies.is_admin(auth):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such run: {run_id}'
         )
     return run
 
@@ -135,7 +157,7 @@ async def get_run(
 )
 async def cancel_run(
     *,
-    tasks: dependencies.Tasks,
+    tasks: store.TaskStore,
     engine: dependencies.Engine,
     run_id: str,
     scope: dependencies.Scoped,
@@ -149,13 +171,7 @@ async def cancel_run(
     would leave a job nobody can stop. A run of an organization that the
     caller cannot see is 404.
     """
-    run = await _load(run_id)
-    task = await tasks.get_by_id(uuid.UUID(run.task_id))
-    organization_id = task.organization_id if task else run.organization_id
-    if task is None and not scope.allows(organization_id):
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'No such run: {run_id}'
-        )
+    run, task, organization_id = await _load_with_task(tasks, run_id, scope)
     auth = scope.require(dependencies.RUN, organization_id)
     if task is not None:
         dependencies.authorize(auth, task)
