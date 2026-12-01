@@ -200,8 +200,7 @@ ORDER BY (project_id, timestamp);
 """
 enabled = true
 
-# As `events_organization_id`. `score_latest_data` and `score_latest`
-# keep no organization: they are keyed by `project_id` alone.
+# As `events_organization_id`.
 [score_history_organization_id]
 query = """
 ALTER TABLE imbi.score_history {on_cluster}
@@ -209,32 +208,65 @@ ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
-[score_latest_data]
+# The latest score of each project, with its organization. A
+# materialized view cannot get a column, so this replaced
+# `score_latest_data` when `organization_id` was added.
+#
+# `organization_id` is a `max` state: a project is in one organization,
+# and `max` keeps it over the '' of a row written before the column.
+# There is no average: an average state counts a row again each time
+# the populate step below runs. Nothing read it.
+[score_latest_org_data]
 query = """
-CREATE MATERIALIZED VIEW IF NOT EXISTS imbi.score_latest_data {on_cluster}
+CREATE MATERIALIZED VIEW IF NOT EXISTS imbi.score_latest_org_data {on_cluster}
 ENGINE = {replicated}AggregatingMergeTree()
 ORDER BY project_id
 AS SELECT
     project_id,
     argMaxState(score, timestamp)     AS latest_score,
-    avgState(score)                   AS avg_score,
-    maxState(timestamp)               AS last_updated
+    maxState(timestamp)               AS last_updated,
+    maxState(organization_id)         AS organization_id
 FROM imbi.score_history
 GROUP BY project_id;
 """
 enabled = true
 
+# Copies the score history that the view did not see into
+# `score_latest_org_data`: all of it on the first run. Each run writes
+# the states again, and because they are `argMax` and `max` states the
+# result does not change. The `clickhouse-org-backfill` maintenance
+# operation runs the same statement after it fills in
+# `score_history.organization_id`, because a mutation does not go
+# through the view.
+[score_latest_org_data_populate]
+query = """
+INSERT INTO imbi.score_latest_org_data
+SELECT project_id, argMaxState(score, timestamp),
+       maxState(timestamp), maxState(organization_id)
+FROM imbi.score_history GROUP BY project_id;
+"""
+enabled = true
+ddl = false
+
+# `OR REPLACE` because an install before `organization_id` has this
+# view over `score_latest_data`.
 [score_latest]
 query = """
-CREATE VIEW IF NOT EXISTS imbi.score_latest {on_cluster}AS
+CREATE OR REPLACE VIEW imbi.score_latest {on_cluster}AS
 SELECT
     project_id,
-    argMaxMerge(latest_score) AS latest_score,
-    avgMerge(avg_score)       AS avg_score,
-    maxMerge(last_updated)    AS last_updated
-FROM imbi.score_latest_data
+    argMaxMerge(latest_score)  AS latest_score,
+    maxMerge(last_updated)     AS last_updated,
+    maxMerge(organization_id)  AS organization_id
+FROM imbi.score_latest_org_data
 GROUP BY project_id;
 """
+enabled = true
+
+# The view `score_latest_org_data` replaced. Runs after `score_latest`
+# reads the new view.
+[drop_score_latest_data]
+query = "DROP VIEW IF EXISTS imbi.score_latest_data {on_cluster}"
 enabled = true
 
 [commits]
@@ -716,8 +748,8 @@ enabled = true
 # Adds `organization_id` to an `email_audit` made before the column. A
 # workflow email records the organization of its workflow. A welcome or
 # password reset email is to a user, not to an organization, and keeps
-# ''. Rows written before have no project or workflow to find the
-# organization from, so they keep '' until the TTL removes them.
+# ''. A workflow row written before has no workflow to find the
+# organization from, so `clickhouse-org-backfill` deletes it.
 [email_audit_organization_id]
 query = """
 ALTER TABLE imbi.email_audit {on_cluster}

@@ -90,12 +90,77 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
                 ],
             )
 
-        self.assertGreaterEqual(await clickhouse_orgs.backfill(self.db), 2)
+            await iggy.publish_rows(
+                'score_history',
+                'scoring',
+                [
+                    {
+                        'project_id': self.project_id,
+                        'timestamp': now,
+                        'score': 80.0,
+                        'previous_score': 70.0,
+                        'change_reason': 'attribute_change',
+                        'breakdown': {},
+                    }
+                ],
+            )
+
+        self.assertGreaterEqual(await clickhouse_orgs.backfill(self.db), 3)
         filled = {self.project_id: self.org_id, self.gone_id: ''}
         self.assertEqual(filled, await self._org_ids('commits'))
         self.assertEqual(
             {self.project_id: self.org_id}, await self._org_ids('events')
         )
+        self.assertEqual(
+            {self.project_id: self.org_id}, await self._org_ids('score_latest')
+        )
         # A second run changes nothing of these rows.
         await clickhouse_orgs.backfill(self.db)
         self.assertEqual(filled, await self._org_ids('commits'))
+        latest = await clickhouse.query(
+            'SELECT latest_score FROM imbi.score_latest'
+            ' WHERE project_id = {id:String}',
+            {'id': self.project_id},
+        )
+        self.assertEqual([{'latest_score': 80.0}], latest)
+
+    async def test_deletes_only_workflow_email_rows_with_no_org(self) -> None:
+        entity = uuid.uuid4().hex
+        now = datetime.datetime.now(datetime.UTC)
+
+        def row(template: str, org_id: str) -> dict[str, object]:
+            return {
+                'sent_at': now,
+                'template_name': template,
+                'subject': 's',
+                'status': 'sent',
+                'to_email_hash': 'h',
+                'to_email_domain': 'example.com',
+                'related_entity_id': entity,
+                'organization_id': org_id,
+            }
+
+        with support.sink_to_clickhouse():
+            await iggy.publish_rows(
+                'email_audit',
+                'email',
+                [
+                    row('workflow', ''),
+                    row('workflow', self.org_id),
+                    row('password_reset', ''),
+                ],
+            )
+        await clickhouse_orgs.backfill(self.db)
+        rows = await clickhouse.query(
+            'SELECT template_name, organization_id FROM imbi.email_audit'
+            ' WHERE related_entity_id = {id:String}'
+            ' ORDER BY template_name',
+            {'id': entity},
+        )
+        self.assertEqual(
+            [
+                {'template_name': 'password_reset', 'organization_id': ''},
+                {'template_name': 'workflow', 'organization_id': self.org_id},
+            ],
+            rows,
+        )
