@@ -209,6 +209,26 @@ class ApiTarget(pydantic.BaseModel):
         return ensure_not_auth_route(ensure_no_traversal(value))
 
 
+def org_path_error(organization: str | None, target: 'Target') -> str | None:
+    """Return why the path of `target` is wrong for a task of
+    `organization`, or `None`.
+
+    `render.api_request` puts ``/organizations/<slug>`` in front of the
+    path of a task of an organization, so a path that starts with
+    ``/organizations`` would have it two times.
+    """
+    if (
+        organization
+        and isinstance(target, ApiTarget)
+        and (target.path + '/').startswith('/organizations/')
+    ):
+        return (
+            f'path is relative to /organizations/{organization}, the '
+            'organization of the task: leave /organizations/... out'
+        )
+    return None
+
+
 class GatewayTarget(pydantic.BaseModel):
     """A webhook delivery to `imbi-gateway`.
 

@@ -1147,6 +1147,37 @@ class OrganizationScopeTests(EndpointTestCase):
         self.assertEqual(422, response.status_code)
         self.assertIsNone(await self.tasks.get('nightly-recompute'))
 
+    async def test_an_org_prefixed_path_is_refused(self) -> None:
+        # The path is relative to /organizations/<slug> of the task.
+        api = {'kind': 'api', 'method': 'POST'}
+        for path in ('/organizations/acme/projects', '/organizations'):
+            with self.subTest(path=path):
+                body = task_body(target={**api, 'path': path})
+                response = await self.client.post('/api/tasks', json=body)
+                self.assertEqual(422, response.status_code)
+                self.assertIn('relative to /organizations/acme', response.text)
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/target/path',
+                    'value': '/organizations/acme/projects',
+                }
+            ],
+        )
+        self.assertEqual(422, response.status_code)
+        # A task with no organization calls the root path, so it can.
+        self.in_scope({}, everything=True)
+        body = task_body(
+            organization=None,
+            slug='rooted',
+            target={**api, 'path': '/organizations/acme/projects'},
+        )
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(201, response.status_code)
+
     async def test_create_with_no_organization_needs_a_platform_admin(
         self,
     ) -> None:

@@ -87,8 +87,8 @@ schedule, the timezone, and the failure policy.
 3. Set the target: an **Imbi API** call, or a **Gateway webhook**. An
    Imbi API call runs as the scheduler service account, and you are
    recorded as accountable. The path is relative to
-   `/organizations/<slug>` of the job. Do not put that prefix in the
-   path.
+   `/organizations/<slug>` of the job. A path that starts with
+   `/organizations` is refused.
 4. Set the failure policy: timeout, retries, backoff, and the late-start
    grace time.
 5. Click **Create job** or **Save Changes**.

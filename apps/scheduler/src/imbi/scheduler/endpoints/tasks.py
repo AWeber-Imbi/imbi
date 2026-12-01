@@ -156,6 +156,9 @@ async def create_task(
         raise fastapi.HTTPException(
             status_code=422, detail=_errors(err)
         ) from err
+    reason = models.org_path_error(task.organization, task.target)
+    if reason is not None:
+        raise fastapi.HTTPException(status_code=422, detail=reason)
     organization_id = await scope.resolve(task.organization)
     dependencies.authorize_system_kind(
         scope.require(dependencies.CREATE, organization_id), body.kind
@@ -228,6 +231,15 @@ async def patch_task(
             status_code=400,
             detail='slug identifies the task and cannot be patched',
         )
+    # Only when the patch changes the path or the organization, so an
+    # older task with such a path can still be changed in other ways.
+    if (updated.organization, updated.target) != (
+        task.organization,
+        task.target,
+    ):
+        reason = models.org_path_error(updated.organization, updated.target)
+        if reason is not None:
+            raise fastapi.HTTPException(status_code=422, detail=reason)
     # Against the *patched* kind, not the stored one. `load_for_management`
     # has already authorized the caller for the task as it exists, which says
     # nothing about what they are turning it into: an owner holding only

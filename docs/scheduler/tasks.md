@@ -124,9 +124,9 @@ The `organization` of the task scopes the request. It must be a bare
 organization slug, for example `acme`. The `path` of a task of an
 organization is always relative to `/organizations/<slug>`: the scheduler
 adds that prefix. So `"path": "/projects/"` on a task with
-`"organization": "acme"` calls `/organizations/acme/projects/`. Do not put
-`/organizations/<slug>` in the path yourself: the prefix is then there two
-times. Only a task with no organization (a system task) calls `path` from
+`"organization": "acme"` calls `/organizations/acme/projects/`. A create
+or a `PATCH` that gives a task of an organization a path that starts with
+`/organizations` gets a `422`. Only a task with no organization (a system task) calls `path` from
 the root of the API. The target has no `organization` field: a create that
 sends one gets a `422`.
 
