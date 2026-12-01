@@ -68,7 +68,11 @@ export function DocumentsTab({
   const openDocument = ctl.editingDocument ?? ctl.selectedDocument
   useAssistantPageContext(
     openDocument
-      ? { id: openDocument.id, name: openDocument.title, type: 'Document' }
+      ? {
+          id: openDocument.id,
+          name: openDocument.title || 'Untitled document',
+          type: 'Document',
+        }
       : null,
   )
 

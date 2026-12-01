@@ -26,23 +26,28 @@ interface AssistantMessage {
 interface AssistantStore {
   activeToolUse: ActiveToolUse | null
   addMessage: (message: AssistantMessage) => void
+  addPageContext: (context: AssistantPageContext) => void
   addPendingToolUse: (tool: ActiveToolUse) => void
   appendStreamingContent: (text: string) => void
   clearConversation: () => void
   clearStreamingContent: () => void
   currentConversationId: null | string
+  // The type:id of the context the reader removed from this new chat.
+  dismissedPageContext: null | string
+  dismissPageContext: () => void
   finishStreaming: (messageId: string) => void
 
   isExpanded: boolean
   isStreaming: boolean
   messages: AssistantMessage[]
-  pageContext: AssistantPageContext | null
+  // The page contexts that mounted pages registered, in mount order.
+  pageContexts: AssistantPageContext[]
   pendingToolUses: ActiveToolUse[]
+  removePageContext: (context: AssistantPageContext) => void
   setActiveToolUse: (tool: ActiveToolUse | null) => void
   setCurrentConversation: (id: null | string) => void
   setExpanded: (expanded: boolean) => void
   setMessages: (messages: AssistantMessage[]) => void
-  setPageContext: (context: AssistantPageContext | null) => void
   startStreaming: () => void
   streamingContent: string
 }
@@ -53,6 +58,8 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
     set((state) => ({
       messages: [...state.messages, message],
     })),
+  addPageContext: (context) =>
+    set((state) => ({ pageContexts: [...state.pageContexts, context] })),
   addPendingToolUse: (tool) =>
     set((state) => ({
       pendingToolUses: [...state.pendingToolUses, tool],
@@ -65,6 +72,8 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
     set({
       activeToolUse: null,
       currentConversationId: null,
+      // A new conversation offers the page context again.
+      dismissedPageContext: null,
       isStreaming: false,
       messages: [],
       pendingToolUses: [],
@@ -72,6 +81,11 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
     }),
   clearStreamingContent: () => set({ streamingContent: '' }),
   currentConversationId: null,
+  dismissedPageContext: null,
+  dismissPageContext: () => {
+    const shown = selectPageContext(get())
+    if (shown) set({ dismissedPageContext: pageKey(shown) })
+  },
   finishStreaming: (messageId) => {
     const state = get()
     const hasOutput =
@@ -111,9 +125,14 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
 
   messages: [],
 
-  pageContext: null,
+  pageContexts: [],
 
   pendingToolUses: [],
+
+  removePageContext: (context) =>
+    set((state) => ({
+      pageContexts: state.pageContexts.filter((c) => c !== context),
+    })),
 
   setActiveToolUse: (tool) => set({ activeToolUse: tool }),
 
@@ -131,8 +150,6 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
 
   setMessages: (messages) => set({ messages }),
 
-  setPageContext: (context) => set({ pageContext: context }),
-
   startStreaming: () =>
     set({
       activeToolUse: null,
@@ -143,3 +160,30 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
 
   streamingContent: '',
 }))
+
+/**
+ * The page context to offer: the innermost mounted entity, unless the
+ * reader removed it from this new chat.
+ */
+export function selectPageContext(state: {
+  dismissedPageContext: null | string
+  pageContexts: AssistantPageContext[]
+}): AssistantPageContext | null {
+  let top: AssistantPageContext | null = null
+  for (const context of state.pageContexts) {
+    if (!top || rank(context) >= rank(top)) top = context
+  }
+  return top && pageKey(top) !== state.dismissedPageContext ? top : null
+}
+
+function pageKey(context: AssistantPageContext): string {
+  return `${context.type}:${context.id}`
+}
+
+// React runs child effects first, so mount order cannot say which entity
+// is inside which. A ticket or document opens inside a project, never
+// the other way round.
+// ponytail: fixed rank; use a React context depth if entities nest deeper.
+function rank(context: AssistantPageContext): number {
+  return context.type === 'Project' ? 0 : 1
+}

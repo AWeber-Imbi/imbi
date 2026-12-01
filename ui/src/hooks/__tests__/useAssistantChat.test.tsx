@@ -3,12 +3,12 @@ import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
 
 import { QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
+import { render, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as assistant from '@/api/assistant'
 import { queryClient } from '@/lib/queryClient'
-import { useAssistantStore } from '@/stores/assistantStore'
+import { selectPageContext, useAssistantStore } from '@/stores/assistantStore'
 
 import {
   newAssistantConversation,
@@ -138,9 +138,9 @@ describe('useAssistantChat', () => {
     const { unmount } = renderHook(() =>
       useAssistantPageContext({ id: 'p-1', name: 'AJ', type: 'Project' }),
     )
-    expect(useAssistantStore.getState().pageContext?.name).toBe('AJ')
+    expect(shown()?.name).toBe('AJ')
     unmount()
-    expect(useAssistantStore.getState().pageContext).toBeNull()
+    expect(shown()).toBeNull()
   })
 
   it('restores the outer page context when a nested one unmounts', () => {
@@ -150,16 +150,45 @@ describe('useAssistantChat', () => {
     const doc = renderHook(() =>
       useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
     )
-    expect(useAssistantStore.getState().pageContext?.name).toBe('Runbook')
+    expect(shown()?.name).toBe('Runbook')
     doc.unmount()
-    expect(useAssistantStore.getState().pageContext?.name).toBe('AJ')
+    expect(shown()?.name).toBe('AJ')
     // A parent can unmount first; the child's cleanup must not restore it.
     const again = renderHook(() =>
       useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
     )
     project.unmount()
     again.unmount()
-    expect(useAssistantStore.getState().pageContext).toBeNull()
+    expect(shown()).toBeNull()
+  })
+
+  it('shows a document over the project it opens in, on first mount', () => {
+    // React runs the child's effect before the parent's.
+    function Doc() {
+      useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' })
+      return null
+    }
+    function Project() {
+      useAssistantPageContext({ id: 'p-1', name: 'AJ', type: 'Project' })
+      return <Doc />
+    }
+    render(<Project />)
+    expect(shown()?.name).toBe('Runbook')
+  })
+
+  it('keeps a removed context hidden until a new conversation', () => {
+    renderHook(() =>
+      useAssistantPageContext({ id: 'p-1', name: 'AJ', type: 'Project' }),
+    )
+    useAssistantStore.getState().dismissPageContext()
+    expect(shown()).toBeNull()
+    const doc = renderHook(() =>
+      useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
+    )
+    doc.unmount()
+    expect(shown()).toBeNull()
+    newAssistantConversation('acme')
+    expect(shown()?.name).toBe('AJ')
   })
 
   it.each([
@@ -470,3 +499,7 @@ describe('useCurrentConversationSync', () => {
     await sending
   })
 })
+
+function shown() {
+  return selectPageContext(useAssistantStore.getState())
+}

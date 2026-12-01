@@ -8,7 +8,7 @@ import { SkText } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { stopAssistant, useAssistantChat } from '@/hooks/useAssistantChat'
 import { cn } from '@/lib/utils'
-import { useAssistantStore } from '@/stores/assistantStore'
+import { selectPageContext, useAssistantStore } from '@/stores/assistantStore'
 
 import { ImbiMark, SessionEntry } from './MessageBubble'
 import { toolLabel } from './toolLabels'
@@ -24,7 +24,7 @@ export function AssistantComposer({
 }) {
   const { send } = useAssistantChat()
   const isStreaming = useAssistantStore((s) => s.isStreaming)
-  const pageContext = useAssistantStore((s) => s.pageContext)
+  const pageContext = useAssistantStore(selectPageContext)
   // The context goes with the first message only, so show it on a new chat.
   const isNewChat = useAssistantStore(
     (s) => !s.currentConversationId && s.messages.length === 0,
@@ -55,7 +55,7 @@ export function AssistantComposer({
             <button
               aria-label={`Remove ${pageContext.type} context`}
               className="hover:text-primary rounded p-0.5"
-              onClick={() => useAssistantStore.getState().setPageContext(null)}
+              onClick={() => useAssistantStore.getState().dismissPageContext()}
               type="button"
             >
               <X className="size-3" />

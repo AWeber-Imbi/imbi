@@ -113,8 +113,11 @@ a chip above the message box shows that item, for example
 you are looking at, so you can ask "what is failing here?" without
 naming it.
 
-To start without this context, click **×** on the chip. The chip shows
-only on a new conversation. It changes when you go to a different page.
+To start without this context, click **×** on the chip. The item stays
+removed until you start a new conversation. The chip shows only on a new
+conversation, and it changes when you go to a different page. When you
+open a document or ticket inside a project, the chip shows the document
+or ticket.
 
 ### Conversations
 
