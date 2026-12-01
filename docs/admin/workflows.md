@@ -938,8 +938,10 @@ controls it.
   ticket that a person closes can still start a workflow that works for
   it, for example a [Ticket state changed](#ticket-state-changed) trigger
   on `closed`.
-- A cancel of the parent does not cancel the task. Cancel the run to
-  cancel it.
+- A cancel of the parent does not cancel the task. When the parent is the
+  task of another run's agent step, cancelling that run cancels its own
+  child tickets but skips this task and the tickets under it. Cancel this
+  run to cancel them.
 - A retry of the step makes its new task under the same parent.
 - The parent does not join the task to a runner chain. The task starts
   its own chain, as every task of an agent step does.

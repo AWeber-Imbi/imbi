@@ -1634,6 +1634,35 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['outcome'], 'done_acted')
 
+    async def test_cancel_skips_the_tickets_of_another_run(self) -> None:
+        # Run A's step ticket is the parent of run B's step ticket
+        # (parent_ticket). Run B owns its ticket and that ticket's
+        # children: cancelling run A leaves them open.
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        root = response.json()['task_id']
+        mine = await self._child(root, 'Writer')
+        cancel_a = self.step_url + '/cancel'
+        await self._agent_run(self._with_parent(root))
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        other = response.json()['task_id']
+        theirs = await self._child(other, 'Their writer')
+        response = await self.client.post(cancel_a)
+        self.assertEqual(response.status_code, 204, response.text)
+        for short_id, status in (
+            (root, 'closed'),
+            (mine, 'closed'),
+            (other, 'queued'),
+            (theirs, 'queued'),
+        ):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(task['status'], status, short_id)
+        task = await self.tasks.get(self.org, other)
+        assert task is not None
+        self.assertEqual(task['control'], 'run')
+
     async def test_cancel_of_a_closed_task_cancels_its_children(
         self,
     ) -> None:

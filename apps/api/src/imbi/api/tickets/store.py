@@ -2122,6 +2122,11 @@ class TicketStore:
         are still cancelled. A ticket that closes, gets a cancel, or
         goes to a person while the walk runs is not an error.
 
+        When ``task`` is the ticket of a workflow agent step, the walk
+        skips a descendant that another run's agent step made, and its
+        subtree: that run owns it (``parent_ticket``), and only its own
+        cancel stops it.
+
         A ticket with a cancel makes no more children (:meth:`create`).
         A child that an agent made after a walk read the tree, before
         its parent's cancel, is found by the next walk, so the walks
@@ -2159,7 +2164,13 @@ class TicketStore:
 
     async def _uncancelled_tree(self, task: Row) -> list[str]:
         """Return the short ids of ``task`` and its descendants that
-        are open agent tickets without a cancel, parents first."""
+        are open agent tickets without a cancel, parents first.
+
+        The descendants that another workflow run owns, and theirs, are
+        left out when ``task`` is the ticket of a workflow step.
+        """
+        step = workflow_step_origin(task)
+        run_id = step[0] if step else None
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
                 'WITH RECURSIVE down (organization_id, id, depth) AS ('
@@ -2168,13 +2179,15 @@ class TicketStore:
                 ' UNION SELECT t.organization_id, t.id, down.depth + 1'
                 ' FROM tickets.tickets AS t JOIN down'
                 ' ON t.organization_id = down.organization_id'
-                ' AND t.parent_id = down.id)'
+                ' AND t.parent_id = down.id'
+                " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
+                " IS NULL OR t.origin->>'workflow_run_id' = %s))"
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
                 " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
-                (task['id'],),
+                (task['id'], run_id, run_id),
             )
             return [str(row[0]) for row in await cursor.fetchall()]
 
