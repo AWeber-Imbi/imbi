@@ -903,6 +903,17 @@ async def _fetch_login_users(
     return out
 
 
+async def person_for_login(
+    db: graph.Pool, org_slug: str, login: str
+) -> str | None:
+    """Return the email of the person whose active GitHub identity in
+    ``org_slug`` has ``login`` (see :func:`_fetch_login_users`), or
+    ``None``."""
+    found = (await _fetch_login_users(db, org_slug)).get(login.lower())
+    email = found['email'] if found else None
+    return str(email) if email else None
+
+
 async def _fetch_pr_activity(
     project_ids: list[str],
     since: datetime.datetime,

@@ -17,6 +17,8 @@ _ENV = {'POSTHOG_API_KEY': 'phc_test', 'SERVICE': 'imbi-test'}
 class PostHogTestCase(unittest.TestCase):
     def setUp(self) -> None:
         self.events: list[dict[str, typing.Any]] = []
+        # An earlier test on the same worker can leave the module started.
+        self._reset()
         self.addCleanup(self._reset)
 
     @staticmethod

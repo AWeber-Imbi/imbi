@@ -7520,6 +7520,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/get-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Step Ticket
+         * @description Read the ticket of a running get_ticket step. Engine only.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running get_ticket step.
+         *         422: ``ticket_not_found``: the ticket is not a ticket of the
+         *             organization.
+         *         503: ``pull_requests_unavailable``: ClickHouse did not answer.
+         */
+        post: operations["get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/update-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Step Ticket
+         * @description Change the ticket of a running update_ticket step. Engine only.
+         *
+         *     The changes go through the ticket writes that people use, with the
+         *     workflow service account as the actor (see
+         *     :func:`ticket_steps.update`). A repeat with the same
+         *     ``Idempotency-Key`` returns the first result and changes nothing.
+         *     A refusal after an earlier write of the step is that result, with
+         *     its code in ``error``.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running update_ticket step, the ticket
+         *             cannot change now (``ticket_closed``, ``session_open``,
+         *             ``chain_pinned``, ``cancel_pending``, ``agent_ticket``,
+         *             ``triggers_pending``, ``not_closed``), its roles, labels,
+         *             or stage changed (``roles_changed``, ``ticket_changed``),
+         *             the owner cannot make agent tickets
+         *             (``owner_forbidden``), the agent is disabled
+         *             (``agent_disabled``), or a call with this key did not
+         *             finish (``outcome_unknown``).
+         *         422: ``ticket_not_found``, ``assignee_not_member``,
+         *             ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
+         *             ``invalid_roles``, ``invalid_due_date``, or
+         *             ``custom_fields_invalid``.
+         */
+        post: operations["update_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__update_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/failure-notice": {
         parameters: {
             query?: never;
@@ -7567,19 +7637,30 @@ export interface paths {
          *     :func:`_step_owner`) must still be able to make agent tasks in the
          *     org. The engine polls this route until the task is closed.
          *
-         *     The agent comes from the pinned version, and the project from the
-         *     pinned version or the step input (see :func:`_pinned_agent_ids`).
-         *     A task with the key that this step did not make, or that has
-         *     another agent, is refused.
+         *     The agent comes from the pinned version, and the project and the
+         *     parent ticket from the pinned version or the step input (see
+         *     :func:`_pinned_agent_ids`). A task with the key that this step did
+         *     not make, or that has another agent, is refused.
+         *
+         *     With ``parent_ticket``, the task is a child of that ticket of the
+         *     org (``parent_id``), and keeps the origin of the run, so the run
+         *     still gets its outcome. The activator must be able to read tickets
+         *     when the task is made; a repeat that returns the task does not
+         *     check the parent again. A closed parent, or one with a cancel,
+         *     still takes the child: the parent is a relation only, and the run,
+         *     not the parent, owns the task.
          *
          *     Raises:
          *         403: ``owner_forbidden``: the owner cannot make agent tasks.
+         *             ``parent_ticket_forbidden``: the activator cannot read
+         *             tickets.
          *         404: No such workflow, run, or step.
          *         409: The step is not a running agent step, the agent is
          *             disabled, or ``task_key_conflict``.
          *         422: ``agent_not_found``, ``agent_params_not_literal``,
-         *             ``trigger_project_missing``, ``project_not_rendered``, the
-         *             project or the budget is not valid, or
+         *             ``trigger_project_missing``, ``project_not_rendered``,
+         *             ``parent_ticket_not_rendered``, ``parent_ticket_not_found``,
+         *             the project or the budget is not valid, or
          *             ``custom_fields_invalid`` (see :func:`tickets.make_task`).
          */
         post: operations["step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_post"];
@@ -7608,7 +7689,9 @@ export interface paths {
          *     sessions, so they are cancelled too, or they go on (and open pull
          *     requests) after the run is cancelled. A step with no task, or with
          *     a closed task, is not an error; the open descendants of a closed
-         *     task are still cancelled.
+         *     task are still cancelled. A descendant that another run's agent
+         *     step made (``parent_ticket``), and its subtree, is skipped: that
+         *     run owns it (see :meth:`tickets.TicketStore.cancel_tree`).
          *
          *     Raises:
          *         404: No such workflow, run, or step.
@@ -11991,8 +12074,8 @@ export interface paths {
          * @description Return per-day contribution counts for the user.
          *
          *     Aggregates ClickHouse opslog/events with graph-authored items (Document,
-         *     Release, Upload, Conversation) into one daily map keyed by the
-         *     requested ``tz``.
+         *     Release, Conversation) into one daily map keyed by the requested
+         *     ``tz``.
          */
         get: operations["get_user_contributions_api_users__email__contributions_get"];
         put?: never;
@@ -21249,6 +21332,26 @@ export interface components {
              */
             consumers: string[];
         };
+        /**
+         * PullRequest
+         * @description A pull request of the ticket.
+         */
+        PullRequest: {
+            /** Url */
+            url: string;
+            /** Repo */
+            repo?: string | null;
+            /** Number */
+            number?: number | null;
+            /** State */
+            state?: ("open" | "draft" | "merged" | "closed") | null;
+            /** Merged At */
+            merged_at?: string | null;
+            /** Merge Sha */
+            merge_sha?: string | null;
+            /** Environments */
+            environments?: string[];
+        };
         /** PullRequestListResponse */
         PullRequestListResponse: {
             /** Data */
@@ -25823,6 +25926,64 @@ export interface components {
             assignee: string | null;
         };
         /** Output */
+        imbi__common__workflows__registry__get_ticket__Output: {
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Project */
+            project?: string | null;
+            /** Agent */
+            agent?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Type */
+            type?: string | null;
+            /** Priority */
+            priority?: string | null;
+            /** Due Date */
+            due_date?: string | null;
+            /** Labels */
+            labels?: string[] | null;
+            /** Roles */
+            roles?: {
+                [key: string]: string;
+            } | null;
+            /** Team */
+            team?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
+            /** Task Id */
+            task_id: string;
+            /** Status */
+            status?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+            /** Outcome Reason */
+            outcome_reason?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Origin Kind */
+            origin_kind?: string | null;
+            /** Owner */
+            owner?: string | null;
+            /** Assignee Kind */
+            assignee_kind?: string | null;
+            /** Assignee */
+            assignee?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /**
+             * Session Open
+             * @default false
+             */
+            session_open: boolean;
+            /** Pull Requests */
+            pull_requests?: components["schemas"]["PullRequest"][];
+        };
+        /** Output */
         imbi__common__workflows__registry__script__Output: {
             /** Result */
             result: {
@@ -25832,6 +25993,32 @@ export interface components {
             branch?: string | null;
             /** Stdout */
             stdout?: string | null;
+        };
+        /** Output */
+        imbi__common__workflows__registry__update_ticket__Output: {
+            /** Task Id */
+            task_id: string;
+            /** Stage */
+            stage?: string | null;
+            /** Assignee */
+            assignee?: string | null;
+            /** Assignee Kind */
+            assignee_kind?: string | null;
+            /** Roles */
+            roles?: {
+                [key: string]: string;
+            } | null;
+            /** Labels */
+            labels?: string[] | null;
+            /**
+             * Changed
+             * @default false
+             */
+            changed: boolean;
+            /** Handed Off */
+            handed_off?: boolean | null;
+            /** Error */
+            error?: string | null;
         };
         /** Environment */
         EnvironmentBlueprintRequest: {
@@ -38488,6 +38675,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["imbi__common__workflows__registry__assign_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__get_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__update_ticket_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__update_ticket__Output"];
                 };
             };
             /** @description Validation Error */

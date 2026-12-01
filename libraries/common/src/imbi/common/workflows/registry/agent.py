@@ -20,6 +20,7 @@ from collections import abc
 import pydantic
 
 from imbi.common.workflows import graph, step_type
+from imbi.common.workflows.registry import slack
 
 #: The closed F5 set of terminal outcomes of an agent task (ADR 0020).
 Outcome = typing.Literal[
@@ -360,6 +361,13 @@ class Params(pydantic.BaseModel):
         f'``{TRIGGER_PROJECT}`` for the project that the webhook '
         'delivery matched.',
     )
+    parent_ticket: str | None = pydantic.Field(
+        default=None,
+        pattern=slack.TICKET,
+        description='The ticket that the task works for: a short id, for '
+        'example T-12, or a reference such as ``{{ trigger.task_id }}``. '
+        'The task is made as a child of it, and stays a task of the run.',
+    )
     #: The same limits as the budget of an ADR 0020 task.
     budget: decimal.Decimal | None = pydantic.Field(
         default=None,
@@ -446,7 +454,10 @@ class Output(TicketAttributes):
     result: dict[str, typing.Any] | None = None
 
 
-def required_permissions(_params: dict[str, typing.Any]) -> set[str]:
+def required_permissions(params: dict[str, typing.Any]) -> set[str]:
+    """A step with a parent ticket also reads that ticket."""
+    if params.get('parent_ticket'):
+        return {'ticket:create', 'ticket:read'}
     return {'ticket:create'}
 
 
