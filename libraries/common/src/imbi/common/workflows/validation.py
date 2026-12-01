@@ -14,9 +14,9 @@ import jinja2.meta
 import jinja2.nodes
 import pydantic
 
-from imbi.common.workflows import graph, registry
+from imbi.common.workflows import graph, registry, walk
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import condition
+from imbi.common.workflows.registry import condition, for_each
 
 MAX_NODES = 100
 MAX_EDGES = 200
@@ -416,11 +416,15 @@ class _Validator:
         #: Edge indexes into and out of each node.
         self.parents: dict[str, list[int]] = {}
         self.children: dict[str, list[int]] = {}
+        #: The nodes in the body of a ``for_each`` node.
+        self.in_body: set[str] = set()
 
     def run(self) -> None:
         self._check_nodes()
         self._check_edges()
         order = self._check_cycles()
+        if len(order) == len(self.nodes):
+            self._check_for_each()
         self._check_reachability_and_references()
         if len(order) == len(self.nodes):
             self._check_any_joins(order)
@@ -530,6 +534,71 @@ class _Validator:
             )
         return order
 
+    def _check_for_each(self) -> None:
+        """Check the bodies of the ``for_each`` nodes.
+
+        A body is entered only through its ``Each`` port, holds no other
+        ``for_each`` node, and its item rows (``<node id>.<index>``)
+        cannot have the id of another node.
+        """
+        found = walk.bodies(self.graph)
+        if not found:
+            return
+        for node in self.nodes.values():
+            if node.key in for_each.ITEM_SCOPE:
+                self.issues.add(
+                    'error',
+                    'reserved_key',
+                    f'{node.title}: the key {node.key!r} is the name of '
+                    'the item of a For each step',
+                    node_id=node.id,
+                )
+        for loop_id, body in found.items():
+            members = set(body)
+            self.in_body |= members
+            for node_id in body:
+                node = self.nodes[node_id]
+                if node.type == for_each.STEP.type:
+                    self.issues.add(
+                        'error',
+                        'nested_for_each',
+                        f'{node.title}: a For each step cannot be inside '
+                        'another one',
+                        node_id=node_id,
+                    )
+                for index in self.parents[node_id]:
+                    edge = self.graph.edges[index]
+                    if edge.source in members or (
+                        edge.source == loop_id and edge.port == for_each.EACH
+                    ):
+                        continue
+                    self.issues.add(
+                        'error',
+                        'for_each_body_entry',
+                        f'{node.title} runs once per item of '
+                        f'{self.nodes[loop_id].title}, so only its Each '
+                        'port and the steps after it can lead to it',
+                        node_id=node_id,
+                        edge_index=index,
+                    )
+            self._check_item_ids([loop_id, *body])
+
+    def _check_item_ids(self, node_ids: list[str]) -> None:
+        """Report a node whose id is that of an item row of ``node_ids``."""
+        members = set(node_ids)
+        for other in self.nodes:
+            try:
+                node_id, _ = walk.item_of(other, members)
+            except ValueError:
+                continue
+            self.issues.add(
+                'error',
+                'item_id_conflict',
+                f'The id {other!r} is taken by the item steps of '
+                f'{self.nodes[node_id].title}',
+                node_id=other,
+            )
+
     def _ancestors(self, node_id: str) -> set[str]:
         seen: set[str] = set()
         stack = [node_id]
@@ -561,7 +630,10 @@ class _Validator:
                     node_id=node_id,
                 )
                 continue
-            for name in sorted(names - {TRIGGER_SCOPE}):
+            scope = {TRIGGER_SCOPE}
+            if node_id in self.in_body:
+                scope |= for_each.ITEM_SCOPE
+            for name in sorted(names - scope):
                 if self.by_key.get(name) not in ancestors:
                     self.issues.add(
                         'error',

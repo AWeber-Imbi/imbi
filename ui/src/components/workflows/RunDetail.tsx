@@ -34,6 +34,7 @@ import {
   isFailed,
   isOpen,
   originLabel,
+  stepNodeId,
   workflowFailures,
 } from './runs'
 import type { StepRun, StepType, WorkflowRunDetail } from './types'
@@ -486,7 +487,9 @@ function stepLines(
   nodes: { id: string; title: string; type: string }[],
   types: Record<string, StepType>,
 ): StepLine[] {
-  const ran = new Set(run.steps.map((s) => s.node_id))
+  // The steps of a For each step's items count for their node.
+  const ids = new Set(nodes.map((n) => n.id))
+  const ran = new Set(run.steps.map((s) => stepNodeId(s.node_id, ids)))
   return [
     ...run.steps.map((s) => ({
       id: s.node_id,

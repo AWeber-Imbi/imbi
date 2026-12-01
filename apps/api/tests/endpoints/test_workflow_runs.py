@@ -338,6 +338,72 @@ class TestRunTestCase(WorkflowRunTestCase):
             workflow_runs.simulate(wf.Graph(), None, {})
         self.assertEqual(raised.exception.status_code, 422)
 
+    def test_simulate_runs_a_for_each_body_once(self) -> None:
+        wf_graph = wf.Graph.model_validate(
+            {
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node('each', 'for_each', {'items': '{{ trigger.x }}'}),
+                    _node('check', 'condition', {'conditions': []}),
+                    _node('tell', 'wait', {'duration': '1s'}),
+                    _node('after', 'wait', {'duration': '1s'}),
+                    _node('alert', 'wait', {'duration': '1s'}),
+                ],
+                'edges': [
+                    {'source': 'start', 'port': 0, 'target': 'each'},
+                    {'source': 'each', 'port': 0, 'target': 'check'},
+                    {'source': 'check', 'port': 1, 'target': 'tell'},
+                    {'source': 'each', 'port': 1, 'target': 'after'},
+                    {'source': 'each', 'port': 2, 'target': 'alert'},
+                ],
+            }
+        )
+        result = workflow_runs.simulate(wf_graph, None, {})
+        self.assertEqual(
+            [(s.node_id, s.port_name) for s in result.steps],
+            [
+                ('start', ''),
+                ('check', 'True'),
+                ('each', 'Done'),
+                ('after', ''),
+            ],
+        )
+        self.assertEqual(sorted(result.skipped), ['alert', 'tell'])
+        gated = wf_graph.model_copy(
+            update={
+                'nodes': [
+                    *wf_graph.nodes,
+                    wf.Node.model_validate(
+                        _node('gate', 'condition', {'conditions': []})
+                    ),
+                ],
+                'edges': [
+                    {'source': 'start', 'port': 0, 'target': 'gate'},
+                    {'source': 'gate', 'port': 0, 'target': 'each'},
+                    *wf_graph.edges[1:],
+                ],
+            }
+        )
+        gated = wf.Graph.model_validate(gated.model_dump())
+        result = workflow_runs.simulate(gated, None, {'gate': 1})
+        self.assertEqual(
+            sorted(result.skipped),
+            ['after', 'alert', 'check', 'each', 'tell'],
+        )
+        result = workflow_runs.simulate(
+            wf_graph, None, {'each': 2, 'check': 1}
+        )
+        self.assertEqual(
+            [(s.node_id, s.port_name) for s in result.steps],
+            [
+                ('start', ''),
+                ('check', 'False'),
+                ('tell', ''),
+                ('each', 'Failed'),
+                ('alert', ''),
+            ],
+        )
+
     async def test_test_run_refuses_errors(self) -> None:
         response = await self.client.post(
             self.base + '/',
@@ -1420,13 +1486,32 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         pinned: dict[str, typing.Any],
         params: dict[str, typing.Any] | None = None,
         origin: dict[str, typing.Any] | None = None,
+        *,
+        for_each: bool = False,
     ) -> None:
         """Start a run of a workflow whose agent step has ``pinned``.
 
         ``params`` is the rendered input of the step; it defaults to
         ``pinned``. ``origin`` is added to the run's origin record.
+        With ``for_each``, the agent step is the body of a for_each
+        step, and its step is the one of item 0, ``ask.0``. Its node
+        has the key ``ask_step``, so the item's key, ``ask_step.0``,
+        differs from its id.
         """
         slug = f'agent-{uuid.uuid4().hex[:8]}'
+        self.node_id = 'ask.0' if for_each else 'ask'
+        self.node_key = 'ask_step.0' if for_each else 'ask'
+        ask = _node('ask', 'agent', pinned)
+        if for_each:
+            ask['key'] = 'ask_step'
+        nodes = [_node('start', 'manual'), ask]
+        edges = [{'source': 'start', 'port': 0, 'target': 'ask'}]
+        if for_each:
+            nodes.append(_node('each', 'for_each', {'items': '{{ x.y }}'}))
+            edges = [
+                {'source': 'start', 'port': 0, 'target': 'each'},
+                {'source': 'each', 'port': 0, 'target': 'ask'},
+            ]
         await self.store.create(
             self.org,
             slug,
@@ -1434,13 +1519,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 name='Agent guard',
                 description='',
                 owner_team_id=self.team,
-                graph={
-                    'nodes': [
-                        _node('start', 'manual'),
-                        _node('ask', 'agent', pinned),
-                    ],
-                    'edges': [{'source': 'start', 'port': 0, 'target': 'ask'}],
-                },
+                graph={'nodes': nodes, 'edges': edges},
                 settings={},
                 validation={'issues': []},
                 author=self.email,
@@ -1466,7 +1545,9 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         )
         self.url = f'{self.base}/{slug}'
         self.run_id = str(run['id'])
-        self.step_url = f'{self.url}/runs/{self.run_id}/steps/ask/agent-task'
+        self.step_url = (
+            f'{self.url}/runs/{self.run_id}/steps/{self.node_id}/agent-task'
+        )
         await self._agent_step(params or pinned)
 
     async def _agent_step(
@@ -1480,14 +1561,19 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM workflow_runtime.step_runs'
-                " WHERE run_id = %s AND node_id = 'ask'",
-                (self.run_id,),
+                ' WHERE run_id = %s AND node_id = %s',
+                (self.run_id, self.node_id),
             )
             await conn.execute(
                 'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
                 ' node_key, node_type, title, status, input) VALUES (%s,'
-                " 'ask', 'ask', 'agent', 'Ask', 'running', %s)",
-                (self.run_id, workflows.runs.pg_json.Jsonb(params)),
+                " %s, %s, 'agent', 'Ask', 'running', %s)",
+                (
+                    self.run_id,
+                    self.node_id,
+                    self.node_key,
+                    workflows.runs.pg_json.Jsonb(params),
+                ),
             )
             await conn.execute(
                 'UPDATE workflow_runtime.runs SET activated_by = %s,'
@@ -1581,6 +1667,19 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             (response.json()['status'], response.json()['outcome']),
             ('closed', 'cancelled_by_human'),
         )
+
+    async def test_item_step_makes_its_own_task(self) -> None:
+        """The step of an item of a for_each step has its node's agent,
+        and its task the item's key."""
+        await self._agent_run(
+            {'agent_id': self.agent, 'instruction': 'Go.'}, for_each=True
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(task['idempotency_key'], f'{self.run_id}:ask_step.0')
+        self.assertEqual(task['origin']['node_key'], 'ask_step.0')
 
     async def _child(self, parent: str, title: str) -> str:
         """Make an open agent child ticket of ``parent``."""
@@ -2451,8 +2550,8 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
                 "UPDATE workflow_runtime.step_runs SET status = 'failed',"
                 ' port = 1, output = \'{"outcome": "failed_external"}\','
                 ' attempt = 3, finished_at = NOW()'
-                " WHERE run_id = %s AND node_id = 'ask'",
-                (self.run_id,),
+                ' WHERE run_id = %s AND node_id = %s',
+                (self.run_id, self.node_id),
             )
             await conn.execute(
                 "UPDATE workflow_runtime.runs SET status = 'failed',"
@@ -2605,6 +2704,19 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         # The run is running again: a second retry has nothing to retry.
         response = await self.client.post(self.retry_url)
         self.assertEqual(response.status_code, 409)
+
+    async def test_item_step_cannot_retry(self) -> None:
+        """A failed step of a for_each item failed its item, not the
+        run."""
+        await self._agent_run(
+            {'agent_id': self.agent, 'instruction': 'Go.'}, for_each=True
+        )
+        await self._fail_with_task()
+        self._as_operator('workflow:recover')
+        response = await self.client.post(
+            f'{self.url}/runs/{self.run_id}/steps/ask.0/retry'
+        )
+        self.assertEqual(response.status_code, 409, response.text)
 
     async def test_step_whose_failed_edge_was_taken_cannot_retry(
         self,

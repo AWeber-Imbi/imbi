@@ -7,6 +7,7 @@ import {
   formatDuration,
   manualTrigger,
   runResults,
+  stepNodeId,
   testResults,
   windowDays,
   windowSeconds,
@@ -15,6 +16,15 @@ import {
 import { node, orgRun, TYPES } from './fixtures'
 
 describe('runs', () => {
+  it('maps the step of a For each item to its node', () => {
+    const ids = new Set(['each', 'tell', 'x.1'])
+    expect(stepNodeId('tell.0', ids)).toBe('tell')
+    expect(stepNodeId('tell.12', ids)).toBe('tell')
+    expect(stepNodeId('each', ids)).toBe('each')
+    expect(stepNodeId('x.1', ids)).toBe('x.1')
+    expect(stepNodeId('other.1', ids)).toBe('other.1')
+  })
+
   it('takes the agent reason, then the step error, then the run error', () => {
     const run = orgRun('logzio_api_unauthorized')
     expect(failureReason(run)).toBe('logzio_api_unauthorized')

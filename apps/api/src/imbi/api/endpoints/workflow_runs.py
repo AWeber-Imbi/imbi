@@ -865,7 +865,8 @@ async def _pinned_agent_ids(
 
     """
     wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
-    node_id = step['node_id']
+    # The step of an item of a for_each step has the params of its node.
+    node_id = walk.node_of(step['node_id'], wf_graph)
     node = next((n for n in wf_graph.nodes if n.id == node_id), None)
     params = node.params if node is not None else {}
     agent_id, project_id = params.get('agent_id'), params.get('project_id')
@@ -2089,7 +2090,14 @@ async def retry_agent_step(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    await _run(runs, workflow, run_id)
+    run = await _run(runs, workflow, run_id)
+    wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
+    if all(n.id != node_id for n in wf_graph.nodes):
+        # The step of one item of a for_each step: its item failed, not
+        # the run.
+        raise fastapi.HTTPException(
+            status_code=409, detail=f'Step {node_id!r} cannot run again'
+        )
     note = data.note if data else None
     by = None
     if note is not None:
@@ -2147,7 +2155,6 @@ def simulate(
     wf_graph: wf.Graph, trigger_id: str | None, picked: dict[str, int]
 ) -> TestRunResult:
     """Walk ``wf_graph`` from a trigger with sample outputs."""
-    nodes = {n.id: n for n in wf_graph.nodes}
     triggers = [
         n.id for n in wf_graph.nodes if registry.require(n.type).trigger
     ]
@@ -2160,26 +2167,82 @@ def simulate(
         raise fastapi.HTTPException(
             status_code=404, detail=f'No trigger {start!r}'
         )
-    status: dict[str, str] = dict.fromkeys(nodes, 'pending')
-    status.update(dict.fromkeys(triggers, 'skipped'))
-    ports: dict[str, int | None] = {}
-    steps: list[TestRunStep] = []
-    skipped: list[str] = []
-    node_id: str | None = start
-    while node_id is not None:
-        node = nodes[node_id]
+    walker = _Simulation(wf_graph, picked)
+    walker.status.update(dict.fromkeys(triggers, 'skipped'))
+    walker.run(start)
+    return TestRunResult(
+        steps=walker.steps,
+        skipped=walker.skipped + [t for t in triggers if t != start],
+    )
+
+
+class _Simulation:
+    """The walk of a test run.
+
+    A for_each step runs its body for one sample item, then takes
+    ``Done``, or the port the person picks. The steps of the item are
+    reported under the ids of their nodes.
+    """
+
+    def __init__(self, wf_graph: wf.Graph, picked: dict[str, int]) -> None:
+        self.graph = wf_graph
+        self.picked = picked
+        self.nodes = {n.id: n for n in wf_graph.nodes}
+        self.bodies = walk.bodies(wf_graph)
+        in_body = {n for body in self.bodies.values() for n in body}
+        self.status: dict[str, str] = {
+            n: 'pending' for n in self.nodes if n not in in_body
+        }
+        self.ports: dict[str, int | None] = {}
+        self.steps: list[TestRunStep] = []
+        self.skipped: list[str] = []
+
+    def run(self, start: str) -> None:
+        self._record(start, self.picked.get(start, 0))
+        while True:
+            for loop_id, body in self.bodies.items():
+                if self.status.get(loop_id) == 'running' and walk.item_done(
+                    body, 0, self.status
+                ):
+                    self._record(loop_id, self.picked.get(loop_id) or 1)
+            view, status, ports = walk.expand(
+                self.graph, self.status, self.ports
+            )
+            ready, skipped = walk.advance(view, status, ports)
+            self.status.update(dict.fromkeys(skipped, 'skipped'))
+            for row_id in skipped:
+                # A skipped for_each step never runs its body.
+                self.skipped += [
+                    walk.node_of(row_id, self.graph),
+                    *self.bodies.get(row_id, []),
+                ]
+            if skipped:
+                continue
+            if not ready:
+                return
+            if ready[0] in self.bodies:
+                self.status[ready[0]] = 'running'
+                self.status.update(
+                    (walk.item_id(n, 0), 'pending')
+                    for n in self.bodies[ready[0]]
+                )
+            else:
+                node_id = walk.node_of(ready[0], self.graph)
+                self._record(ready[0], self.picked.get(node_id, 0))
+
+    def _record(self, row_id: str, port: int) -> None:
+        node = self.nodes[walk.node_of(row_id, self.graph)]
         step = registry.require(node.type)
         names = step.ports_for(node.params)
-        port = picked.get(node_id, 0)
         if not 0 <= port < len(names):
             raise fastapi.HTTPException(
                 status_code=422,
                 detail=f'{node.title} has no output {port}',
             )
-        status[node_id], ports[node_id] = 'succeeded', port
-        steps.append(
+        self.status[row_id], self.ports[row_id] = 'succeeded', port
+        self.steps.append(
             TestRunStep(
-                node_id=node_id,
+                node_id=node.id,
                 key=node.key,
                 type=node.type,
                 title=node.title,
@@ -2188,10 +2251,3 @@ def simulate(
                 port_name=names[port],
             )
         )
-        ready, newly_skipped = walk.advance(wf_graph, status, ports)
-        skipped += newly_skipped
-        node_id = ready[0] if ready else None
-    return TestRunResult(
-        steps=steps,
-        skipped=skipped + [t for t in triggers if t != start],
-    )
