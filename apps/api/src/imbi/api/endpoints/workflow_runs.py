@@ -2475,8 +2475,9 @@ def _child_origin(
 ) -> dict[str, typing.Any]:
     """Return the origin record of the child run of a step of ``run``.
 
-    The depth is one more than the parent's, and the lineage is the
-    parent's, else the parent run. The person of the
+    The depth is one more than the parent's, where a parent that
+    records no depth is depth 1, and the lineage is the parent's, else
+    the parent run. The person of the
     parent's origin owns the tickets of the child run too.
     """
     parent: dict[str, typing.Any] = run['origin'] or {}
@@ -2485,7 +2486,7 @@ def _child_origin(
         'parent_run_id': str(run['id']),
         'parent_workflow': workflow['slug'],
         'parent_node_id': node_id,
-        'depth': int(parent.get('depth', 0)) + 1,
+        'depth': int(parent.get('depth', 1)) + 1,
         'lineage': str(parent.get('lineage') or run['id']),
     }
     if parent.get('user'):
@@ -2608,8 +2609,8 @@ async def step_run_workflow(
     operator retry ``n`` reopened the step; a repeat returns that run
     with no other check, even when the target or the lineage changed
     since. The lookup waits for a request with the same key that is
-    writing its child run, so a repeat that overlaps that write gets
-    its run, never a refusal.
+    writing its child run, and a refused start looks again, so a repeat
+    that overlaps that write gets its run, never a refusal.
 
     The target's ``who`` is checked against the activator of the
     parent run. A string that a template rendered for a ``number`` or
@@ -2635,9 +2636,14 @@ async def step_run_workflow(
             raise _child_refused(
                 'step_not_running', f'Step {node_id!r} is not running'
             )
-        child = await _start_child(
-            db, store, runs, org_id, workflow, run, step, key
-        )
+        try:
+            child = await _start_child(
+                db, store, runs, org_id, workflow, run, step, key
+            )
+        except fastapi.HTTPException:
+            child = await runs.child_run(org_id, run_id, key)
+            if child is None:
+                raise
     step_input: dict[str, typing.Any] = step['input'] or {}
     return {
         'workflow': str(step_input.get('workflow') or ''),

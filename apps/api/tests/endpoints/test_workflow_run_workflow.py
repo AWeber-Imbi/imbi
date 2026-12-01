@@ -37,6 +37,21 @@ GOOD_INPUTS: dict[str, typing.Any] = {
 }
 
 
+class MissedLookupRunStore(HeldRunStore):
+    """Misses the first lookup of a child run, as a request does that
+    looks before an overlapping request writes the child run."""
+
+    missed = False
+
+    async def child_run(
+        self, organization_id: str, parent_run_id: uuid.UUID, key: str
+    ) -> workflows.Row | None:
+        if not self.missed:
+            self.missed = True
+            return None
+        return await super().child_run(organization_id, parent_run_id, key)
+
+
 class EngineRunWorkflowTestCase(WorkflowRunTestCase):
     """The engine-only routes of a ``run_workflow`` step."""
 
@@ -268,7 +283,7 @@ class StartChildRunTestCase(EngineRunWorkflowTestCase):
                 'parent_run_id': self.run_id,
                 'parent_workflow': self.parent_url.rsplit('/', 1)[1],
                 'parent_node_id': 'go',
-                'depth': 1,
+                'depth': 2,
                 'lineage': self.run_id,
                 'user': self.email,
             },
@@ -367,6 +382,22 @@ class StartChildRunTestCase(EngineRunWorkflowTestCase):
                 first['workflow_id'],
             )
         response = await repeat
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['run_id'], str(first['id']))
+
+    async def test_refused_repeat_that_missed_the_child_gets_it(
+        self,
+    ) -> None:
+        """A repeat whose lookup ran before the first request wrote the
+        child run gets that run when a check would now refuse."""
+        first = await self._write_child(f'{self.run_id}:go')
+        await self._sql(
+            "UPDATE workflows.workflows SET status = 'paused' WHERE id = %s",
+            first['workflow_id'],
+        )
+        runs = MissedLookupRunStore(self.pool)
+        self.test_app.dependency_overrides[workflows.run_store] = lambda: runs
+        response = await self.client.post(self.step_url)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['run_id'], str(first['id']))
 

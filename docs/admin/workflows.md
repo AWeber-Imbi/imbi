@@ -1266,8 +1266,9 @@ A value that is one reference, such as `{{ triage.result.total }}`, keeps
 its type. Any other value is text. For a `number` input, Imbi converts
 text that is a number. For a `boolean` input, Imbi converts `true` or
 `false`, in any case. Any other value of the wrong type fails the step
-with `invalid_inputs`. A reference to a skipped step also fails the step
-with `invalid_inputs`.
+with `invalid_inputs`. A value that is one reference to a skipped step
+has no value, so it also fails the step with `invalid_inputs`. In a
+value with other text, a reference to a skipped step is empty text.
 
 With `wait`, the step waits for the child run to close. It takes
 `Succeeded` when the child run closes `succeeded`. It takes `Failed` when
