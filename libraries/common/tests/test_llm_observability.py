@@ -55,7 +55,7 @@ class CaptureGenerationTestCase(unittest.TestCase):
         )
 
     @mock.patch.dict(os.environ, {'POSTHOG_API_KEY': 'phc_x'}, clear=True)
-    @mock.patch('posthog.capture')
+    @mock.patch('posthog.capture_ai')
     def test_nothing_when_switch_off(self, capture: mock.MagicMock) -> None:
         self._capture()
         capture.assert_not_called()
@@ -66,7 +66,7 @@ class CaptureGenerationTestCase(unittest.TestCase):
         {'POSTHOG_API_KEY': 'phc_x', 'POSTHOG_AI_OBSERVABILITY': 'true'},
         clear=True,
     )
-    @mock.patch('posthog.capture')
+    @mock.patch('posthog.capture_ai')
     def test_event(self, capture: mock.MagicMock, _init: mock.Mock) -> None:
         for privacy in (True, False):
             with mock.patch('posthog.privacy_mode', privacy):
@@ -81,6 +81,7 @@ class CaptureGenerationTestCase(unittest.TestCase):
             self.assertEqual(props['$ai_session_id'], 'run-1')
             self.assertEqual(props['$ai_input_tokens'], 10)
             self.assertNotIn('$ai_output_tokens', props)
+            self.assertNotIn('$ai_cache_reporting_exclusive', props)
             self.assertTrue(props['$ai_is_error'])
             self.assertEqual(props['$ai_error'], 'rate_limited')
             self.assertEqual(
@@ -93,3 +94,18 @@ class CaptureGenerationTestCase(unittest.TestCase):
                 ],
             )
             self.assertEqual('$ai_output_choices' in props, not privacy)
+
+    @mock.patch('imbi.common.posthog.init', return_value=True)
+    @mock.patch.dict(
+        os.environ,
+        {'POSTHOG_API_KEY': 'phc_x', 'POSTHOG_AI_OBSERVABILITY': 'true'},
+        clear=True,
+    )
+    @mock.patch('posthog.capture_ai')
+    def test_cache_reads_are_exclusive(
+        self, capture: mock.MagicMock, _init: mock.Mock
+    ) -> None:
+        self._capture(cache_read_tokens=5)
+        props = capture.call_args.kwargs['properties']
+        self.assertEqual(props['$ai_cache_read_input_tokens'], 5)
+        self.assertIs(props['$ai_cache_reporting_exclusive'], True)

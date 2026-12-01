@@ -89,6 +89,9 @@ def capture_generation(
         # Absent means unknown; 0 is a report of nothing.
         if value is not None:
             properties[name] = value
+    if cache_read_tokens:
+        # generate._usage takes cache reads out of the input count.
+        properties['$ai_cache_reporting_exclusive'] = True
     if not client.privacy_mode:
         properties['$ai_input'] = (
             [{'role': 'system', 'content': system}, *messages]
@@ -100,7 +103,8 @@ def capture_generation(
             properties['$ai_output_choices'] = [
                 {'role': 'assistant', 'content': output}
             ]
-    client.capture(
+    # The AI queue accepts events above the 900 KiB capture() limit.
+    client.capture_ai(
         '$ai_generation',
         distinct_id=posthog.distinct_id(subject),
         properties=properties,
