@@ -69,28 +69,14 @@ async def mark_purged(db: graph.Graph, org_id: str) -> None:
 async def purge(org_id: str) -> int:
     """Delete the ClickHouse rows of the organization; return the count.
 
-    Each delete is lightweight (it marks the rows, and merges remove
-    them) and waits for every replica. A table with no rows of the
-    organization gets no delete, so a second run costs only the counts.
     If a delete fails, the deletes before it stay done, and the next
     run continues.
     """
     deleted = await _purge_score_latest(org_id)
-    params = {'org_id': org_id}
     for table, column in TABLES:
-        where = f'{column} = {{org_id:String}}'
-        rows = await clickhouse.query(
-            f'SELECT count() AS c FROM imbi.{table} WHERE {where}',  # noqa: S608
-            params,
+        deleted += await clickhouse_orgs.delete_rows(
+            table, f'{column} = {{org_id:String}}', {'org_id': org_id}
         )
-        count = int(rows[0]['c']) if rows else 0
-        if count:
-            await clickhouse.command(
-                f'DELETE FROM imbi.{table} WHERE {where}'  # noqa: S608
-                ' SETTINGS mutations_sync = 2',
-                params,
-            )
-        deleted += count
     return deleted
 
 
@@ -100,9 +86,7 @@ async def _purge_score_latest(org_id: str) -> int:
 
     ``score_latest_org_data`` holds aggregate states by project, so its
     rows are found through the ``score_latest`` view. A project whose
-    latest row is of another organization keeps its state. ClickHouse
-    refuses a lightweight delete on this table, so this is a mutation
-    (one row per project, so a small table).
+    latest row is of another organization keeps its state.
     """
     rows = await clickhouse.query(
         'SELECT project_id FROM imbi.score_latest'
@@ -110,12 +94,12 @@ async def _purge_score_latest(org_id: str) -> int:
         {'org_id': org_id},
     )
     ids = [str(row['project_id']) for row in rows]
+    deleted = 0
     chunk = clickhouse_orgs.CHUNK
     for start in range(0, len(ids), chunk):
-        await clickhouse.command(
-            'ALTER TABLE imbi.score_latest_org_data DELETE'
-            ' WHERE has({ids:Array(String)}, project_id)'
-            ' SETTINGS mutations_sync = 2',
+        deleted += await clickhouse_orgs.delete_rows(
+            'score_latest_org_data',
+            'has({ids:Array(String)}, project_id)',
             {'ids': ids[start : start + chunk]},
         )
-    return len(ids)
+    return deleted

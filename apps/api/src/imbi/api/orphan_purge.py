@@ -39,17 +39,9 @@ KINDS: tuple[Kind, ...] = (
         'MATCH (n:Project) WHERE n.id IN {ids} RETURN n.id AS id',
         'project_id',
         (
-            'events',
+            *clickhouse_orgs.TABLES,
             'operations_log',
-            'pull_requests',
-            'pull_request_reviews',
-            'pull_request_review_requests',
-            'score_history',
             'score_latest_org_data',
-            'commits',
-            'commit_drift',
-            'tags',
-            'maintenance_log',
             'release_components',
             'release_component_batches',
         ),
@@ -67,17 +59,18 @@ KINDS: tuple[Kind, ...] = (
     ),
 )
 
-#: ClickHouse refuses a lightweight delete on these tables.
-_MUTATE = frozenset({'score_latest_org_data'})
-
 _RECORD: typing.LiteralString = (
     'INSERT INTO organizations.orphans (kind, item_id)'
     ' SELECT %s, unnest(%s::text[]) ON CONFLICT DO NOTHING'
 )
+#: An ID that this run did not find was purged, or is live again.
+_FORGET: typing.LiteralString = (
+    'DELETE FROM organizations.orphans'
+    ' WHERE kind = %s AND NOT item_id = ANY(%s)'
+)
 _DUE: typing.LiteralString = (
     'SELECT item_id FROM organizations.orphans'
-    ' WHERE kind = %s AND item_id = ANY(%s)'
-    " AND found_at <= NOW() - %s * INTERVAL '1 day'"
+    " WHERE kind = %s AND found_at <= NOW() - %s * INTERVAL '1 day'"
 )
 
 
@@ -93,30 +86,29 @@ async def purge(db: graph.Graph, grace_days: int) -> int:
 async def _purge_kind(db: graph.Graph, kind: Kind, grace_days: int) -> int:
     # ClickHouse first, then the graph: a node made after the ClickHouse
     # read has no ID in it, so it cannot show as an orphan.
-    found: set[str] = set()
-    for table in kind.tables:
-        rows = await clickhouse.query(
-            f'SELECT DISTINCT {kind.column} AS id FROM imbi.{table}'  # noqa: S608
-            f" WHERE {kind.column} != ''",
-        )
-        found.update(str(row['id']) for row in rows)
-    if not found:
-        return 0
-    live = await db.execute(kind.live, {}, ['id'])
-    found -= {str(graph.parse_agtype(row['id'])) for row in live}
-    if not found:
-        return 0
+    # ponytail: each run scans the keys of all history. If it gets slow,
+    # record the delete on the project and document delete paths, and
+    # keep this scan as a one-time backfill.
+    union = ' UNION DISTINCT '.join(
+        f'SELECT {kind.column} AS id FROM imbi.{table}'  # noqa: S608
+        f" WHERE {kind.column} != ''"
+        for table in kind.tables
+    )
+    rows = await clickhouse.query(f'SELECT DISTINCT id FROM ({union})')  # noqa: S608
+    found = {str(row['id']) for row in rows}
+    if found:
+        live = await db.execute(kind.live, {}, ['id'])
+        found -= {str(graph.parse_agtype(row['id'])) for row in live}
+    ids = sorted(found)
     async with db.pool.connection() as conn:
-        await conn.execute(_RECORD, (kind.name, sorted(found)))
-        cursor = await conn.execute(
-            _DUE, (kind.name, sorted(found), grace_days)
-        )
-        due = {str(row[0]) for row in await cursor.fetchall()}
+        await conn.execute(_FORGET, (kind.name, ids))
+        await conn.execute(_RECORD, (kind.name, ids))
+        cursor = await conn.execute(_DUE, (kind.name, grace_days))
+        due = sorted(str(row[0]) for row in await cursor.fetchall())
     deleted = 0
     chunk = clickhouse_orgs.CHUNK
-    ids = sorted(due)
-    for start in range(0, len(ids), chunk):
-        deleted += await _delete(db, kind, ids[start : start + chunk])
+    for start in range(0, len(due), chunk):
+        deleted += await _delete(db, kind, due[start : start + chunk])
     return deleted
 
 
@@ -130,21 +122,7 @@ async def _delete(db: graph.Graph, kind: Kind, ids: list[str]) -> int:
     where = f'has({{ids:Array(String)}}, {kind.column})'
     deleted = 0
     for table in kind.tables:
-        rows = await clickhouse.query(
-            f'SELECT count() AS c FROM imbi.{table} WHERE {where}',  # noqa: S608
-            {'ids': ids},
+        deleted += await clickhouse_orgs.delete_rows(
+            table, where, {'ids': ids}
         )
-        count = int(rows[0]['c']) if rows else 0
-        if not count:
-            continue
-        statement = (
-            f'ALTER TABLE imbi.{table} DELETE'
-            if table in _MUTATE
-            else f'DELETE FROM imbi.{table}'  # noqa: S608
-        )
-        await clickhouse.command(
-            f'{statement} WHERE {where} SETTINGS mutations_sync = 2',
-            {'ids': ids},
-        )
-        deleted += count
     return deleted

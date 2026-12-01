@@ -151,6 +151,13 @@ class OrphanPurgeTestCase(support.LiveClickhouseTestCase):
         )
         self.assertEqual(rows[0]['c'], 1)
 
-        # A second run changes nothing.
+        # A second run changes nothing, and forgets the purged IDs.
         await self._purge()
         self.assertEqual(live, await self._counts(self.live))
+        async with self.db.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT item_id FROM organizations.orphans'
+                ' WHERE item_id = ANY(%s)',
+                (list(self.gone.values()),),
+            )
+            self.assertEqual([], await cursor.fetchall())
