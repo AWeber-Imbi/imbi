@@ -394,13 +394,11 @@ class DriftClassifier(pydantic_settings.BaseSettings):
     )
 
 
-class OrganizationPurge(pydantic_settings.BaseSettings):
+class Purge(pydantic_settings.BaseSettings):
     """The purge of the data of deleted organizations, projects, and
     documents."""
 
-    model_config = settings.base_settings_config(
-        env_prefix='IMBI_ORGANIZATION_PURGE_'
-    )
+    model_config = settings.base_settings_config(env_prefix='IMBI_PURGE_')
 
     grace_days: int = pydantic.Field(
         default=30,
@@ -426,7 +424,7 @@ _anthropic_settings: llm.AnthropicSettings | None = None
 _harness_egress_proxy: HarnessEgressProxy | None = None
 _slack_settings: Slack | None = None
 _drift_classifier: DriftClassifier | None = None
-_organization_purge: OrganizationPurge | None = None
+_purge: Purge | None = None
 
 
 def get_auth_settings() -> Auth:
@@ -513,12 +511,12 @@ def get_drift_classifier_settings() -> DriftClassifier:
     return _drift_classifier
 
 
-def get_organization_purge_settings() -> OrganizationPurge:
-    """Get the singleton OrganizationPurge settings instance."""
-    global _organization_purge
-    if _organization_purge is None:
-        _organization_purge = OrganizationPurge()
-    return _organization_purge
+def get_purge_settings() -> Purge:
+    """Get the singleton Purge settings instance."""
+    global _purge
+    if _purge is None:
+        _purge = Purge()
+    return _purge
 
 
 def get_harness_egress_proxy() -> HarnessEgressProxy:
@@ -538,7 +536,7 @@ def clear_caches() -> None:
     global _auth_settings, _server_config, _storage_settings
     global _internal_services, _iggy_connectors, _ai_providers
     global _harness_egress_proxy, _slack_settings, _anthropic_settings
-    global _drift_classifier, _organization_purge
+    global _drift_classifier, _purge
     _auth_settings = None
     _server_config = None
     _storage_settings = None
@@ -549,7 +547,7 @@ def clear_caches() -> None:
     _slack_settings = None
     _anthropic_settings = None
     _drift_classifier = None
-    _organization_purge = None
+    _purge = None
 
 
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:

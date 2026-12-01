@@ -115,8 +115,8 @@ class OrphanPurgeTestCase(support.LiveClickhouseTestCase):
         ctx = mock.Mock()
         with mock.patch.object(
             settings,
-            'get_organization_purge_settings',
-            return_value=settings.OrganizationPurge(grace_days=1),
+            'get_purge_settings',
+            return_value=settings.Purge(grace_days=1),
         ):
             outcome = await operations.execute_orphan_purge(
                 self.db, mock.AsyncMock(), 'all', ctx=ctx

@@ -392,7 +392,7 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             description=(
                 'Delete the analytics data (ClickHouse rows, audit rows '
                 'included) of each organization deleted more than '
-                'IMBI_ORGANIZATION_PURGE_GRACE_DAYS days ago (default 30). '
+                'IMBI_PURGE_GRACE_DAYS days ago (default 30). '
                 'It finds rows by organization ID only, so a row with no '
                 'organization ID stays. An organization stays due until '
                 'a run finds no rows of it, so rows that arrive late go '
@@ -413,7 +413,7 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'analytics rows in ClickHouse (project events, pull '
                 'requests, commits, scores, operations log, release '
                 'components; document versions and reads), and delete '
-                'those rows IMBI_ORGANIZATION_PURGE_GRACE_DAYS days '
+                'those rows IMBI_PURGE_GRACE_DAYS days '
                 '(default 30) after the first run that found them. Rows '
                 'with no organization ID are included. Safe to re-run. '
                 'The scheduler runs this daily at 03:30 UTC.'

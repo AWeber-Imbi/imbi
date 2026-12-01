@@ -2,7 +2,7 @@
 
 An organization delete removes the graph and relational rows at once
 and records the delete in ``organizations.deleted``. The ClickHouse
-rows of the organization stay for ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``.
+rows of the organization stay for ``IMBI_PURGE_GRACE_DAYS``.
 Then the ``org-purge`` maintenance operation deletes them. It sets
 ``purged_at`` only on a run that finds no rows, so rows that the sink
 writes late are deleted on the next run. A run that finds no rows does

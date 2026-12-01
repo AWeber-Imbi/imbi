@@ -154,7 +154,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 9. The analytics data of a deleted organization (its ClickHouse rows,
    the `operations_log`, `email_audit`, and `secret_audit_events`
    audit rows included) is now deleted
-   `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
+   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
    organization delete, by the new **Purge Deleted Organizations**
    (`org-purge`) maintenance operation. Run `imbi-api
    setup-permissions` after you deploy imbi-api: it adds the
@@ -175,7 +175,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     tags, scores, operations log, maintenance log, release components)
     and the document rows (versions and reads) of each project or
     document that the graph does not have,
-    `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days after the first run that
+    `IMBI_PURGE_GRACE_DAYS` days after the first run that
     found it. It also deletes rows with no organization ID, so it
     reaches the rows that step 9 does not. The `setup-permissions` run
     of step 9 also adds `admin:maintenance:orphan-purge` to the

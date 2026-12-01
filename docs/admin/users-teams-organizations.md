@@ -81,7 +81,7 @@ later organization with the same slug does not get them.
 
 The analytics data of the organization (its ClickHouse rows, the
 operations log and the email and secret audit rows included) stays for
-`IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
+`IMBI_PURGE_GRACE_DAYS` days (default 30) after the
 delete. Then the `org-purge` maintenance operation, which the scheduler
 runs daily, deletes it. A row with no organization ID stays. When it
 belongs to a deleted project or document, the `orphan-purge` operation

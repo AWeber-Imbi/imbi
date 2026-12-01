@@ -4,7 +4,7 @@ A project or document delete removes only the graph nodes. Its
 ClickHouse rows stay. The ``orphan-purge`` maintenance operation finds
 the project and document IDs that ClickHouse has and the graph does
 not, and records each one in ``organizations.orphans`` when it first
-finds it. When an ID was found ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``
+finds it. When an ID was found ``IMBI_PURGE_GRACE_DAYS``
 or more days ago, and the graph still does not have it, the operation
 deletes its rows. So the grace period starts at the first run after the
 delete, not at the delete. It also reaches the rows that the
