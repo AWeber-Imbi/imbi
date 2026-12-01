@@ -52,17 +52,15 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertEqual(command[0], 'git')
         self.assertEqual(
-            command[1:7],
+            command[1:5],
             [
                 '-c',
                 'protocol.allow=never',
                 '-c',
                 'protocol.https.allow=always',
-                '-c',
-                'protocol.ssh.allow=always',
             ],
         )
-        self.assertEqual(command[7], 'clone')
+        self.assertEqual(command[5], 'clone')
         self.assertIn('--depth', command)
         self.assertIn('1', command)
         self.assertIn('--branch', command)
@@ -81,12 +79,13 @@ class GitModuleTestCase(base.AsyncTestCase):
         rev_parse_command = rev_parse_call[0][0]
         self.assertEqual(rev_parse_command, ['git', 'rev-parse', 'HEAD'])
 
-    async def test_clone_refuses_ext_and_file_transports(self) -> None:
-        """Real git refuses ext:: and file:// clone URLs."""
+    async def test_clone_refuses_non_https_transports(self) -> None:
+        """Real git refuses ext::, file:// and ssh:// clone URLs."""
         marker = self.working_directory / 'pwned'
         for url in (
             f'ext::sh -c touch% {marker}',
             f'file://{self.working_directory}',
+            'ssh://git@127.0.0.1/test/repo.git',
         ):
             with self.subTest(url=url):
                 with self.assertRaises(RuntimeError) as ctx:
