@@ -389,7 +389,9 @@ class AgentTaskOrigin(pydantic.BaseModel):
     ``ticket_state_changed`` or ``ticket_commented`` origin is a
     workflow run that a ticket change or comment started; it also has
     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
-    a finished deployment started; it also has ``deployment_id``.
+    a finished deployment started; it also has ``deployment_id``. A
+    ``workflow`` origin is a workflow run that a ``run_workflow`` step
+    of another run started; it also has ``parent_run_id``.
     """
 
     model_config = pydantic.ConfigDict(extra='allow')
@@ -407,6 +409,7 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'ticket_commented',
         'deployment_recorded',
         'service_account',
+        'workflow',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None

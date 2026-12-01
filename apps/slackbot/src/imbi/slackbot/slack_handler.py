@@ -313,6 +313,7 @@ async def _process(
                 model, ai_model_id = chosen
         # imbi-api checks the model again on each call (#1046).
         api_client = client.client_for(user.email, user.org_slug, ai_model_id)
+        turn_key = f'slack:{channel}:{turn_id or ts}'
         answer = await agent.run_turn(
             messages=convo,
             system=prompt.text,
@@ -325,10 +326,10 @@ async def _process(
             max_tool_result_chars=slackbot_settings.max_tool_result_chars,
             on_status=reporter.update,
             temperature=prompt.temperature,
-            idempotency_prefix=f'slack:{channel}:{turn_id or ts}',
+            idempotency_prefix=turn_key,
             external=external,
             tracking=client.tracking(
-                user.email, f'slack:{channel}:{thread_ts}'
+                user.email, turn_key, f'slack:{channel}:{thread_ts}'
             ),
             toolkit=toolkit,
             local_tools=local_tools,

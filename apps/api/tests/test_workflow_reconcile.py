@@ -19,6 +19,18 @@ class CancelOrphanAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tasks.set_control.await_count, 2)
 
 
+class CancelOrphanChildRunsTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_sweep_cancels_orphan_child_runs(self) -> None:
+        store = mock.AsyncMock()
+        store.orphan_child_runs.return_value = [{'id': 'child'}]
+        store.unarchived.return_value = []
+        with mock.patch.object(
+            sweeper, '_try_sweep_lock', mock.AsyncMock(return_value=True)
+        ):
+            await sweeper.sweep_once(store)
+        store.cancel.assert_awaited_once_with('child')
+
+
 class RetryTaskTriggersTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_sweep_calls_trigger_for_pending_tasks(self) -> None:
         """A run that the change hook failed to start is started by the

@@ -38,12 +38,14 @@ import {
   type ParamField,
   TRIGGER_PROJECT,
 } from './schemaFields'
+import { WorkflowInputsField } from './WorkflowInputsField'
 import { useSourceOptions, useStepChoices } from './workflowQueries'
+import { WorkflowTriggerField } from './WorkflowTriggerField'
 
 interface ParamsFormProps {
   fields: ParamField[]
   idPrefix: string
-  onChange: (name: string, value: unknown) => void
+  onChange: (patch: Record<string, unknown>) => void
   /** Removes item `index` of a list field (branches also drop their edges). */
   onRemoveItem: (name: string, index: number) => void
   orgSlug: string
@@ -51,6 +53,7 @@ interface ParamsFormProps {
   references: ReferenceGroup[]
   /** The workflow has a webhook trigger, so a run can have a project. */
   webhookProject: boolean
+  workflowSlug?: string
 }
 
 /** An email recipient: a team or a user, by graph node id. */
@@ -75,6 +78,7 @@ export function ParamsForm({
   params,
   references,
   webhookProject,
+  workflowSlug,
 }: ParamsFormProps) {
   return (
     <>
@@ -91,14 +95,18 @@ export function ParamsForm({
           >
             <FieldControl
               field={field}
+              fields={fields}
               id={id}
-              onChange={(v) => onChange(field.name, v)}
+              onChange={(next) =>
+                onChange(paramsPatch(fields, field.name, value, next))
+              }
               onRemoveItem={(i) => onRemoveItem(field.name, i)}
               orgSlug={orgSlug}
               params={params}
               references={references}
               value={value}
               webhookProject={webhookProject}
+              workflowSlug={workflowSlug}
             />
           </FormField>
         )
@@ -270,6 +278,7 @@ function ChoicesField({
 
 function FieldControl({
   field,
+  fields,
   id,
   onChange,
   onRemoveItem,
@@ -278,8 +287,10 @@ function FieldControl({
   references,
   value,
   webhookProject,
+  workflowSlug,
 }: {
   field: ParamField
+  fields: ParamField[]
   id: string
   onChange: (value: unknown) => void
   onRemoveItem: (index: number) => void
@@ -288,6 +299,7 @@ function FieldControl({
   references: ReferenceGroup[]
   value: unknown
   webhookProject: boolean
+  workflowSlug?: string
 }) {
   switch (field.kind) {
     case 'boolean':
@@ -438,6 +450,7 @@ function FieldControl({
           source={field.source}
           value={typeof value === 'string' ? value : ''}
           webhookProject={webhookProject}
+          workflowSlug={workflowSlug}
         />
       )
     case 'text':
@@ -448,6 +461,32 @@ function FieldControl({
           multiline={false}
           onChange={onChange}
           value={typeof value === 'string' ? value : ''}
+        />
+      )
+    case 'workflowInputs': {
+      const trigger = targetTrigger(fields, field.target)
+      return (
+        <WorkflowInputsField
+          id={id}
+          key={id}
+          label={field.label}
+          onChange={onChange}
+          orgSlug={orgSlug}
+          references={references}
+          target={stringParam(params[field.target])}
+          trigger={trigger ? stringParam(params[trigger.name]) || null : null}
+          value={isRecord(value) ? value : {}}
+        />
+      )
+    }
+    case 'workflowTrigger':
+      return (
+        <WorkflowTriggerField
+          id={id}
+          onChange={onChange}
+          orgSlug={orgSlug}
+          target={stringParam(params[field.target])}
+          value={stringParam(value)}
         />
       )
   }
@@ -541,6 +580,18 @@ function ListField({
       </button>
     </div>
   )
+}
+
+function paramsPatch(
+  fields: ParamField[],
+  name: string,
+  previous: unknown,
+  next: unknown,
+): Record<string, unknown> {
+  const trigger = targetTrigger(fields, name)
+  return trigger && next !== previous
+    ? { [name]: next, [trigger.name]: null }
+    : { [name]: next }
 }
 
 /**
@@ -648,6 +699,7 @@ function SourceField({
   source,
   value,
   webhookProject,
+  workflowSlug,
 }: {
   id: string
   onChange: (value: string | undefined) => void
@@ -657,9 +709,17 @@ function SourceField({
   source: FieldSource
   value: string
   webhookProject: boolean
+  workflowSlug?: string
 }) {
   const { loading, options } = useSourceOptions(orgSlug, source, plugin)
   const detect = source === 'project' && webhookProject
+  const kept =
+    source === 'workflow' &&
+    value &&
+    !loading &&
+    !options.some((option) => option.value === value)
+      ? [{ label: value, value }]
+      : []
   return (
     <>
       <Combobox
@@ -671,7 +731,10 @@ function SourceField({
           ...(detect
             ? [{ label: 'Detected from webhook', value: TRIGGER_PROJECT }]
             : []),
-          ...options,
+          ...options.filter(
+            (option) => source !== 'workflow' || option.value !== workflowSlug,
+          ),
+          ...kept,
         ]}
         placeholder={loading ? 'Loading…' : 'Choose…'}
         value={value}
@@ -706,6 +769,19 @@ function recipientRow(recipient: Recipient): RecipientRow {
     key: crypto.randomUUID(),
     referencing: recipient.kind === 'user' && hasTemplate(recipient.id),
   }
+}
+
+function stringParam(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function targetTrigger(
+  fields: ParamField[],
+  target: string,
+): ParamField | undefined {
+  return fields.find(
+    (field) => field.kind === 'workflowTrigger' && field.target === target,
+  )
 }
 
 function UserRecipientField({

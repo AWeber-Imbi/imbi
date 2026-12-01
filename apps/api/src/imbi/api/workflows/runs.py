@@ -4,6 +4,7 @@ imbi-api creates and cancels runs here; imbi-workflows executes them.
 A change to a run and its event commit in one transaction.
 """
 
+import contextlib
 import dataclasses
 import datetime
 import json
@@ -18,7 +19,11 @@ from psycopg.types import json as pg_json
 
 from imbi.api.workflows import store
 from imbi.common.auth import permissions
-from imbi.common.workflows import history, runtime
+from imbi.common.workflows import history, runtime, walk
+
+#: The origin kind of a run that a ``run_workflow`` step of another run
+#: started. Its origin id is the id of that run.
+CHILD_KIND = 'workflow'
 
 #: A side effect with no response for this long is stale: its call has
 #: stopped (ADR 0021, unknown-outcome reconciliation).
@@ -178,11 +183,18 @@ class RunStore:
             NotActive: The workflow is gone or not active.
 
         """
-        async with (
-            self._pool.connection() as conn,
-            conn.transaction(),
-            conn.cursor(row_factory=rows.dict_row) as cur,
-        ):
+        async with self._pool.connection() as conn, conn.transaction():
+            created, new = await self._write(conn, run)
+        if new:
+            await history.publish_since(self._pool, created['id'], 0)
+        return created, new
+
+    async def _write(
+        self, conn: psycopg.AsyncConnection[typing.Any], run: NewRun
+    ) -> tuple[store.Row, bool]:
+        """Write ``run`` in the transaction of ``conn``, as :meth:`create`
+        does, and publish nothing."""
+        async with conn.cursor(row_factory=rows.dict_row) as cur:
             await cur.execute(
                 'SELECT status FROM workflows.workflows WHERE id = %s'
                 ' FOR SHARE',
@@ -257,26 +269,93 @@ class RunStore:
                     'run.skipped',
                     {'duplicate_of': str(duplicate_of)},
                 )
-        await history.publish_since(self._pool, created['id'], 0)
         return created, True
 
     async def lineage_runs(self, organization_id: str, lineage: str) -> int:
-        """Return how many ``ticket_state_changed`` and
-        ``ticket_commented`` runs have ``lineage`` in their origin
+        """Return how many ``ticket_state_changed``, ``ticket_commented``,
+        and ``workflow`` runs have ``lineage`` in their origin
         (:mod:`imbi.api.workflows.ticket_trigger`)."""
-        found = await self._all(
-            'SELECT count(*) AS n FROM workflow_runtime.runs'
-            # A literal kind per branch, so the planner uses the partial
-            # index of each kind.
-            " WHERE origin_kind = 'ticket_state_changed'"
-            " AND organization_id = %s AND origin->>'lineage' = %s"
-            ' UNION ALL'
-            ' SELECT count(*) AS n FROM workflow_runtime.runs'
-            " WHERE origin_kind = 'ticket_commented'"
-            " AND organization_id = %s AND origin->>'lineage' = %s",
-            (organization_id, lineage, organization_id, lineage),
-        )
-        return sum(int(row['n']) for row in found)
+        async with self._pool.connection() as conn:
+            return await _lineage_runs(conn, organization_id, lineage)
+
+    async def child_run(
+        self, organization_id: str, parent_run_id: uuid.UUID, key: str
+    ) -> store.Row | None:
+        """Return the run that the ``run_workflow`` step of
+        ``parent_run_id`` with the idempotency key ``key`` started.
+
+        Waits for a :meth:`start_child` of the key that is writing.
+        """
+        async with self.key_lock(organization_id, key) as conn:
+            return await _child_run(conn, organization_id, parent_run_id, key)
+
+    async def start_child(
+        self, run: NewRun, max_lineage_runs: int
+    ) -> tuple[store.Row, bool]:
+        """Write the child run of a ``run_workflow`` step.
+        Return it, and ``False`` when the key has a child run already.
+
+        The key's child run is returned even when it is of another
+        workflow. The lookup, the lineage count, and the write use the
+        one connection that holds :meth:`key_lock` until the write
+        commits.
+
+        Raises:
+            LineageLimitReached: The lineage of ``run`` holds
+                ``max_lineage_runs`` runs.
+            NotActive: The workflow is gone or not active.
+
+        """
+        parent_run_id = uuid.UUID(run.origin_id)
+        key = typing.cast(str, run.idempotency_key)
+        async with self.key_lock(run.organization_id, key) as conn:
+            found = await _child_run(
+                conn, run.organization_id, parent_run_id, key
+            )
+            if found is not None:
+                return found, False
+            if (
+                await _lineage_runs(
+                    conn, run.organization_id, run.origin['lineage']
+                )
+                >= max_lineage_runs
+            ):
+                raise LineageLimitReached(run.origin['lineage'])
+            created, new = await self._write(conn, run)
+        if new:
+            await history.publish_since(self._pool, created['id'], 0)
+        return created, new
+
+    async def cancel_child(
+        self, organization_id: str, parent_run_id: uuid.UUID, key: str
+    ) -> None:
+        """Ask the engine to stop the open child run of a ``run_workflow``
+        step, once a :meth:`start_child` of the key that is writing has
+        committed."""
+        async with self.key_lock(organization_id, key) as conn:
+            found = await _child_run(conn, organization_id, parent_run_id, key)
+            if found is not None:
+                await _cancel(conn, found['id'])
+
+    @contextlib.asynccontextmanager
+    async def key_lock(
+        self, organization_id: str, key: str
+    ) -> abc.AsyncGenerator[psycopg.AsyncConnection[typing.Any]]:
+        """Hold a transaction-scoped advisory lock on ``key`` until exit,
+        and yield the connection of its transaction.
+
+        Callers with the same key run one after the other, so a write
+        that commits inside the block is seen by the next caller. Do the
+        work of the block on the yielded connection: a second connection
+        of the pool, taken while the lock holds one, can wait for a
+        connection that a caller waiting for the lock holds.
+        """
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                (json.dumps(['workflow-run-key', organization_id, key]),),
+            )
+            yield conn
 
     async def list_runs(
         self, workflow_id: uuid.UUID, limit: int
@@ -308,16 +387,7 @@ class RunStore:
     async def cancel(self, run_id: uuid.UUID) -> bool:
         """Ask the engine to stop a run. ``False`` when it is closed."""
         async with self._pool.connection() as conn, conn.transaction():
-            cur = await conn.execute(
-                'UPDATE workflow_runtime.runs SET cancel_requested = TRUE,'
-                ' due_at = LEAST(due_at, NOW())'
-                ' WHERE id = %s AND NOT (status = ANY(%s))',
-                (run_id, list(runtime.CLOSED)),
-            )
-            if not cur.rowcount:
-                return False
-            await conn.execute(f'NOTIFY {runtime.NOTIFY_CHANNEL}')
-            return True
+            return await _cancel(conn, run_id)
 
     async def attention(self, organization_id: str) -> list[store.Row]:
         """Return the runs that an admin should look at, newest first.
@@ -437,6 +507,39 @@ class RunStore:
             (list(runtime.CLOSED),),
         )
 
+    async def orphan_child_runs(self) -> list[store.Row]:
+        """Return the open runs whose waiting ``run_workflow`` step ended.
+
+        A child run is an orphan when its parent run is closed, or the
+        step that started it reached a terminal status, or it is the
+        child run of an earlier attempt of the step: an operator retry
+        gives the step a new key. Only a step that waits (``wait`` is
+        not ``false`` in its input) has orphans. :meth:`archive` keeps
+        the step rows of a parent while a child run that it waits on is
+        open, so a parent whose step rows are gone has no orphans. A
+        child run that waits for a cancel already is left out.
+        """
+        return await self._all(
+            'SELECT c.id FROM workflow_runtime.runs AS c'
+            ' JOIN workflow_runtime.runs AS p'
+            ' ON p.id = c.origin_id::uuid'
+            ' AND p.organization_id = c.organization_id'
+            ' JOIN workflow_runtime.step_runs AS s'
+            " ON s.run_id = p.id AND s.node_id = c.origin->>'parent_node_id'"
+            " WHERE c.origin_kind = 'workflow' AND NOT c.cancel_requested"
+            ' AND NOT (c.status = ANY(%s))'
+            " AND s.input->'wait' IS DISTINCT FROM 'false'::jsonb"
+            ' AND (p.status = ANY(%s) OR s.status = ANY(%s)'
+            " OR c.idempotency_key IS DISTINCT FROM s.run_id::text || ':'"
+            ' || s.node_key || CASE WHEN s.task_attempt > 0'
+            " THEN ':r' || s.task_attempt ELSE '' END)",
+            (
+                list(runtime.CLOSED),
+                list(runtime.CLOSED),
+                list(walk.TERMINAL),
+            ),
+        )
+
     async def events_with_seqs(
         self, run_id: uuid.UUID, seqs: list[int]
     ) -> list[store.Row]:
@@ -454,9 +557,12 @@ class RunStore:
         Do this only after ClickHouse has every seq up to ``last_seq``
         and the terminal summary row. Return ``False`` and change nothing
         when the run is open, is archived, has events after
-        ``last_seq``, failed less than :data:`FAILED_RUN_HOLD` ago, or
+        ``last_seq``, failed less than :data:`FAILED_RUN_HOLD` ago,
         failed with ``outcome_unknown`` and has a side effect with no
-        response.
+        response, or has an open child run that a ``run_workflow`` step
+        waits on. The step row of that child run must stay until the
+        child run closes, so the sweep can still cancel it
+        (:meth:`orphan_child_runs`).
         """
         async with self._pool.connection() as conn, conn.transaction():
             # A run that an unknown outcome failed keeps its step rows
@@ -472,7 +578,14 @@ class RunStore:
                 ' OR NOT EXISTS (SELECT 1 FROM workflow_runtime.side_effects'
                 " WHERE response IS NULL AND CASE WHEN key LIKE '[%%'"
                 ' THEN key::jsonb ->> 0 = %s'
-                ' AND left(key::jsonb ->> 2, 36) = %s END))',
+                ' AND left(key::jsonb ->> 2, 36) = %s END))'
+                ' AND NOT EXISTS (SELECT 1 FROM workflow_runtime.runs AS c'
+                ' JOIN workflow_runtime.step_runs AS s ON s.run_id = %s'
+                " AND s.node_id = c.origin->>'parent_node_id'"
+                " WHERE c.origin_kind = 'workflow'"
+                ' AND c.organization_id = runs.organization_id'
+                ' AND c.origin_id = %s AND NOT (c.status = ANY(%s))'
+                " AND s.input->'wait' IS DISTINCT FROM 'false'::jsonb)",
                 (
                     run_id,
                     list(runtime.CLOSED),
@@ -480,6 +593,9 @@ class RunStore:
                     FAILED_RUN_HOLD,
                     ENGINE_PRINCIPAL,
                     str(run_id),
+                    run_id,
+                    str(run_id),
+                    list(runtime.CLOSED),
                 ),
             )
             if not cur.rowcount:
@@ -666,6 +782,70 @@ class RunStore:
         return True
 
 
+class LineageLimitReached(Exception):
+    """The lineage of a new child run holds the most runs it can."""
+
+
+async def _lineage_runs(
+    conn: psycopg.AsyncConnection[typing.Any],
+    organization_id: str,
+    lineage: str,
+) -> int:
+    """Return how many runs have ``lineage``
+    (:meth:`RunStore.lineage_runs`)."""
+    cur = await conn.execute(
+        'SELECT count(*) FROM workflow_runtime.runs'
+        # A literal kind per branch, so the planner uses the partial
+        # index of each kind.
+        " WHERE origin_kind = 'ticket_state_changed'"
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        ' SELECT count(*) FROM workflow_runtime.runs'
+        " WHERE origin_kind = 'ticket_commented'"
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        ' SELECT count(*) FROM workflow_runtime.runs'
+        " WHERE origin_kind = 'workflow'"
+        " AND organization_id = %s AND origin->>'lineage' = %s",
+        (organization_id, lineage) * 3,
+    )
+    return sum(int(row[0]) for row in await cur.fetchall())
+
+
+async def _child_run(
+    conn: psycopg.AsyncConnection[typing.Any],
+    organization_id: str,
+    parent_run_id: uuid.UUID,
+    key: str,
+) -> store.Row | None:
+    """Return the run of ``parent_run_id`` with the idempotency key
+    ``key`` (:meth:`RunStore.child_run`)."""
+    async with conn.cursor(row_factory=rows.dict_row) as cur:
+        await cur.execute(
+            'SELECT * FROM workflow_runtime.runs'
+            " WHERE origin_kind = 'workflow' AND organization_id = %s"
+            ' AND origin_id = %s AND idempotency_key = %s',
+            (organization_id, str(parent_run_id), key),
+        )
+        return await cur.fetchone()
+
+
+async def _cancel(
+    conn: psycopg.AsyncConnection[typing.Any], run_id: uuid.UUID
+) -> bool:
+    """Ask the engine to stop a run (:meth:`RunStore.cancel`)."""
+    cur = await conn.execute(
+        'UPDATE workflow_runtime.runs SET cancel_requested = TRUE,'
+        ' due_at = LEAST(due_at, NOW())'
+        ' WHERE id = %s AND NOT (status = ANY(%s))',
+        (run_id, list(runtime.CLOSED)),
+    )
+    if not cur.rowcount:
+        return False
+    await conn.execute(f'NOTIFY {runtime.NOTIFY_CHANNEL}')
+    return True
+
+
 async def _duplicate_of(
     cur: psycopg.AsyncCursor[store.Row], run: NewRun
 ) -> uuid.UUID | None:
@@ -729,6 +909,11 @@ async def _reopen(
     so it makes a new task, and ``agent_retry`` is its state: the note
     of the operator for the description of that task. The max run time
     counts again from now.
+
+    The steps that the failure cancelled are ``pending`` again. A
+    ``run_workflow`` step among them gets the next ``task_attempt`` and
+    loses the child run in its state, so it starts a new child run
+    with a new key instead of the one that the failure cancelled.
 
     Return the run's ``last_seq`` before the change.
 
@@ -794,8 +979,11 @@ async def _reopen(
         raise _ChangedError
     reopened = await conn.execute(
         "UPDATE workflow_runtime.step_runs SET status = 'pending',"
-        " finished_at = NULL WHERE run_id = %s AND status = 'cancelled'"
-        ' RETURNING node_id',
+        ' finished_at = NULL,'
+        " task_attempt = task_attempt + (node_type = 'run_workflow')::int,"
+        " state = CASE WHEN node_type = 'run_workflow'"
+        " THEN state - 'run_id' - 'workflow' ELSE state END"
+        " WHERE run_id = %s AND status = 'cancelled' RETURNING node_id",
         (run_id,),
     )
     await runtime.append_event(

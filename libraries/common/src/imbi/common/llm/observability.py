@@ -20,13 +20,19 @@ def client_class() -> type[anthropic.AsyncAnthropic]:
     return ph_anthropic.AsyncAnthropic
 
 
-def tracking(subject: str, trace_id: str) -> dict[str, typing.Any]:
-    """Keyword arguments that link an LLM call to a user and a trace.
+def tracking(
+    subject: str, trace_id: str, session_id: str
+) -> dict[str, typing.Any]:
+    """Keyword arguments that link an LLM call to a user, a trace, and
+    a session.
 
-    Only the PostHog wrapper takes them. Privacy mode is set on the
-    PostHog client (``POSTHOG_AI_PRIVACY_MODE``).
+    A trace is one turn. A session (``$ai_session_id``) is the
+    conversation that holds the turns. Only the PostHog wrapper takes
+    them. Privacy mode is set on the PostHog client
+    (``POSTHOG_AI_PRIVACY_MODE``).
     """
     return {
         'posthog_distinct_id': posthog.distinct_id(subject),
         'posthog_trace_id': trace_id,
+        'posthog_properties': {'$ai_session_id': session_id},
     }

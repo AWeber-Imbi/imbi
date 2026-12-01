@@ -601,8 +601,6 @@ Gives operators one control for each of the workflow engine, the scheduler, and 
 - The Services section of the admin Maintenance page shows the state, reason, and in-flight count for each service, and shows **drained** at zero; the existing `admin:maintenance:*` permissions control it, and each change is logged by imbi-api
 - Runners and SIGTERM behavior do not change
 
----
-
 #### [ADR 0035: Org-Scoped Prompts](adr/0035-org-scoped-prompts.md)
 
 *Date: 2026-11-30 | Status: Proposed*

@@ -27,9 +27,10 @@ class ObservabilityTestCase(unittest.TestCase):
 
     def test_tracking(self) -> None:
         self.assertEqual(
-            observability.tracking('A@B.c', 'trace'),
+            observability.tracking('A@B.c', 'trace', 'session'),
             {
                 'posthog_distinct_id': hashlib.sha256(b'a@b.c').hexdigest(),
                 'posthog_trace_id': 'trace',
+                'posthog_properties': {'$ai_session_id': 'session'},
             },
         )
