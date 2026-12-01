@@ -18,9 +18,13 @@ choice is intentional but carries security implications:
    - Workflow TOML files should be treated as trusted code (like source code)
    - Store workflows in version control with code review requirements
    - Never dynamically generate workflow files from untrusted user input
-   - Each `{{ }}` value is quoted with `shlex.quote`. Do not put quotes
-     around a value in the command. The `raw` filter
-     (`{{ value | raw }}`) lets a value through with no quotes.
+   - Each `{{ }}` value goes into an environment variable for the
+     command (`IMBI_SWARM_<n>`). The command gets `"${IMBI_SWARM_<n>}"`
+     in place of the value, so the shell does not parse the value.
+     The `raw` filter (`{{ value | raw }}`) inserts the plain value.
+   - Inside plain single quotes with no inner shell, the literal text
+     `"${IMBI_SWARM_<n>}"` stays in the command. Use `raw` or move the
+     placeholder out of the single quotes.
 
 3. **Safe Usage Patterns**:
    - Use explicit paths: `/usr/bin/ls` instead of `ls`
@@ -33,7 +37,7 @@ choice is intentional but carries security implications:
    type = "shell"
    command = "rm -f .github/workflows/*.yml"
 
-   # SAFE: The value is quoted by the engine
+   # SAFE: The value goes into an environment variable
    [[actions]]
    type = "shell"
    command = "echo Processing {{ imbi_project.name }}"
@@ -47,7 +51,7 @@ shell commands when possible.
 """
 
 import asyncio
-import shlex
+import os
 import subprocess
 import typing
 
@@ -55,16 +59,9 @@ from imbi.swarm import mixins, models, prompts, utils
 
 
 class _Raw(str):
-    """A value that the ``raw`` filter marks to pass through unquoted."""
+    """A value that the ``raw`` filter marks to insert as plain text."""
 
     __slots__ = ()
-
-
-def _quote(value: typing.Any) -> str:
-    """Quote each ``{{ }}`` value for the shell, except ``raw`` values."""
-    if isinstance(value, _Raw):
-        return str(value)
-    return shlex.quote(str(value))
 
 
 class ShellAction(mixins.WorkflowLoggerMixin):
@@ -97,7 +94,7 @@ class ShellAction(mixins.WorkflowLoggerMixin):
 
         """
         # Render command if it contains templating
-        command_str = self._render_command(action, self.context)
+        command_str, env_vars = self._render_command(action, self.context)
 
         self.logger.debug(
             '%s [%s/%s] %s executing shell command: %s',
@@ -118,6 +115,7 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
+                env={**os.environ, **env_vars} if env_vars else None,
             )
 
             # Parse timeout to seconds
@@ -216,17 +214,30 @@ class ShellAction(mixins.WorkflowLoggerMixin):
         self,
         action: models.WorkflowShellAction,
         context: models.WorkflowContext,
-    ) -> str:
+    ) -> tuple[str, dict[str, str]]:
         """Render command template if it contains Jinja2 syntax.
+
+        Each ``{{ }}`` value goes into a new environment variable, and the
+        command gets a quoted reference to that variable. Values marked
+        ``raw`` are inserted as plain text.
 
         Args:
             action: The action the command is being rendered for
             context: Workflow context for template variables
 
         Returns:
-            Rendered command string
+            The rendered command and the environment variables it uses
 
         """
+        env_vars: dict[str, str] = {}
+
+        def finalize(value: typing.Any) -> str:
+            if isinstance(value, _Raw):
+                return str(value)
+            name = f'IMBI_SWARM_{len(env_vars)}'
+            env_vars[name] = str(value)
+            return f'"${{{name}}}"'
+
         if prompts.has_template_syntax(action.command):
             self.logger.debug(
                 '%s %s rendering templated command: %s',
@@ -234,11 +245,12 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 action.name,
                 action.command,
             )
-            return prompts.render(
+            command = prompts.render(
                 context,
                 template=action.command,
-                finalize=_quote,
+                finalize=finalize,
                 filters={'raw': _Raw},
                 **context.model_dump(),
             )
-        return action.command
+            return command, env_vars
+        return action.command, env_vars
