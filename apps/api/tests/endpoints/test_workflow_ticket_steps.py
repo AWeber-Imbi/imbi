@@ -11,14 +11,17 @@ from unittest import mock
 import httpx
 from psycopg.types import json as pg_json
 
+from apps.api.tests import support
 from apps.api.tests.endpoints import test_workflow_runs
 from imbi.api import harness, models, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import pull_requests as pr_endpoints
 from imbi.api.endpoints import workflow_runs
 from imbi.api.workflows import ticket_steps
-from imbi.common import clickhouse
+from imbi.common import clickhouse, iggy
 from imbi.common import deployments as deployment_nodes
+from imbi.common.clickhouse import client as ch_client
+from imbi.common.models import PullRequestRecord
 
 MERGED_AT = datetime.datetime(2026, 1, 30, 15, 0, tzinfo=datetime.UTC)
 
@@ -339,6 +342,86 @@ class GetTicketTestCase(TicketStepTestCase):
         self.step_url = self.step_url.replace('get-ticket', 'update-ticket')
         response = await self.post()
         self.assertEqual(response.status_code, 409, response.text)
+
+
+class GetTicketClickhouseTestCase(TicketStepTestCase):
+    """``get_ticket`` against a live ClickHouse."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        # ``Clickhouse`` is a process-wide singleton bound to the loop
+        # that opened it, so take a private instance for this test.
+        self._previous = ch_client.Clickhouse._instance
+        ch_client.Clickhouse._instance = None
+        self.addAsyncCleanup(self._restore_clickhouse)
+        await clickhouse.initialize()
+        await clickhouse.setup_schema()
+
+    async def _restore_clickhouse(self) -> None:
+        await clickhouse.aclose()
+        ch_client.Clickhouse._instance = self._previous
+
+    async def test_shared_repository_rows_do_not_fill_the_limit(
+        self,
+    ) -> None:
+        # A second project of the organization with the same repository
+        # has its own row of each pull request.
+        other = f'{self.project}-fork'
+        await self.graph.execute(
+            'MATCH (t:Team {{id: {team}}})'
+            ' CREATE (p:Project {{id: {project}, slug: {project},'
+            " name: 'Fork'}})-[:OWNED_BY]->(t)"
+            ' RETURN p.id AS id',
+            {'team': self.team, 'project': other},
+            ['id'],
+        )
+        self.nodes.append(other)
+        repo = f'https://github.com/live-{uuid.uuid4().hex[:8]}/app'
+        task = await self.ticket()
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        for n in (1, 2):
+            await self.tasks.add_link(
+                self.org,
+                short_id,
+                tickets.Link(f'{repo}/pull/{n}', kind='pull_request'),
+                actor,
+            )
+        start = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+        records = [
+            PullRequestRecord(
+                project_id=project,
+                pr_id=f'{project}-{n}',
+                pr_number=n,
+                title='Seeded',
+                url=f'{repo}/pull/{n}',
+                state='open',
+                author='octocat',
+                draft=False,
+                merged=False,
+                # The rows of pull request 1 sort first.
+                created_at=start + datetime.timedelta(days=n),
+                updated_at=start + datetime.timedelta(days=n),
+            )
+            for n, project in (
+                (1, self.project),
+                (1, other),
+                (2, self.project),
+            )
+        ]
+        with support.sink_to_clickhouse():
+            await iggy.publish('pull_requests', 'github', records)
+        await self.step({'ticket': short_id})
+        with mock.patch.object(ticket_steps, 'MAX_PULL_REQUESTS', 2):
+            response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [
+                (pr['url'], pr['state'])
+                for pr in response.json()['pull_requests']
+            ],
+            [(f'{repo}/pull/1', 'open'), (f'{repo}/pull/2', 'open')],
+        )
 
 
 class KeyPatternTestCase(TicketStepTestCase):
@@ -719,6 +802,134 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(
             (await self.get(short_id))['labels'], ['base', 'urgent']
         )
+
+    def _reopen_racing(
+        self, short_id: str, changes: dict[str, typing.Any]
+    ) -> typing.Any:
+        """Return a ``reopen`` that first lets another writer reopen
+        the ticket, write ``changes``, and close it again."""
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.reopen
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            await real(
+                self.org,
+                short_id,
+                'Again',
+                actor,
+                tickets.HandOff('person', assignee=self.email),
+            )
+            await self.tasks.set_fields(self.org, short_id, changes, actor)
+            await self.tasks.set_person_status(
+                self.org, short_id, 'closed', actor, outcome='done_acted'
+            )
+            return await real(*args, **kw)
+
+        return racing
+
+    async def test_refusal_after_a_reopen_hand_off_is_handed_off(
+        self,
+    ) -> None:
+        task = await self.ticket(labels=['base'])
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        racing = self._reopen_racing(short_id, {'labels': ['base', 'urgent']})
+        with mock.patch.object(self.tasks, 'reopen', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'reopen': True,
+                    'labels_add': ['qa'],
+                    'hand_off': {'email': self.tester},
+                }
+            )
+        # The reopen gave the ticket to the target before the field
+        # write was refused.
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['error'], 'ticket_changed')
+        self.assertIs(body['handed_off'], True)
+        self.assertEqual(body['assignee'], self.tester)
+
+    async def test_stage_moved_before_the_reopen_is_kept(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        racing = self._reopen_racing(
+            short_id, {'custom_fields': {'stage': 'released'}}
+        )
+        with mock.patch.object(self.tasks, 'reopen', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'reopen': True,
+                    'stage': 'done',
+                    'stage_from': ['building'],
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['error'], 'ticket_changed')
+        self.assertTrue(body['changed'])
+        task = await self.get(short_id)
+        self.assertEqual(task['custom_fields']['stage'], 'released')
+
+    async def test_stage_after_a_label_change_is_refused(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'building'}
+        )
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.set_fields_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer adds a label after the step checked the
+            # stage against the blueprints of the labels it read.
+            await real(
+                self.org, short_id, {'labels': [label, 'urgent']}, actor
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
+            response = await self.update({'ticket': short_id, 'stage': 'done'})
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        task = await self.get(short_id)
+        self.assertEqual(task['custom_fields']['stage'], 'building')
+
+    async def test_closed_ticket_to_its_assignee_is_refused(self) -> None:
+        task = await self.ticket(assignee=self.tester)
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        response = await self.update(
+            {'ticket': short_id, 'hand_off': {'email': self.tester}}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_closed')
 
     async def test_changed_comes_from_the_locked_fields(self) -> None:
         task = await self.ticket(due_date=datetime.date(2026, 1, 1))

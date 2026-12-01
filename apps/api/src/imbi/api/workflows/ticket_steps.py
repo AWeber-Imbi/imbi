@@ -193,7 +193,10 @@ async def pull_requests(
                 ' OR lower(url) IN {urls:Array(String)})'
                 # Linked pull requests first, so the limit keeps them.
                 ' ORDER BY lower(url) IN {urls:Array(String)} DESC,'
-                ' created_at, pr_id LIMIT {limit:UInt32}',
+                ' created_at, pr_id'
+                # One row per URL: projects that share a repository each
+                # have a row of its pull requests.
+                ' LIMIT 1 BY lower(url) LIMIT {limit:UInt32}',
                 {
                     'pattern': key_pattern(task['short_id']),
                     'urls': [_link_url(url) for url in links],
@@ -586,15 +589,17 @@ async def _apply(
         progress.changed |= wrote
     if target is None:
         return
-    same = _same_assignee(progress.task, target.to)
-    if not same or (
-        target.to.assignee_kind == 'person'
-        and progress.task['status'] != 'closed'
+    if (
+        not _same_assignee(progress.task, target.to)
+        or target.to.assignee_kind == 'person'
+        or progress.task['status'] == 'closed'
     ):
         # A person target goes through the store also when it has the
         # ticket: the role and the assignee are checked under the lock,
-        # and a hand-off to the assignee writes nothing. ``changed``
-        # comes from the locked row, not the row read before it.
+        # and a hand-off to the assignee writes nothing. A closed ticket
+        # goes through it too, so that the store refuses it with
+        # ``ticket_closed``. ``changed`` comes from the locked row, not
+        # the row read before it.
         progress.task, wrote = await tasks.hand_off_changed(
             org_id,
             short_id,
