@@ -1319,7 +1319,9 @@ class UpdateTicketTestCase(TicketStepTestCase):
             ticket_steps.update_step.Params(ticket='T-1'),
             ticket_steps._Plan({'labels': ['x']}, None, {}),
             ticket_steps._Target(
-                tickets.HandOff('agent', agent_id='a1'), from_role=False
+                tickets.HandOff('agent', agent_id='a1'),
+                from_role=False,
+                owner=self.email,
             ),
             progress,
             reason='Reopened',
@@ -1336,16 +1338,30 @@ class UpdateTicketTestCase(TicketStepTestCase):
         _, _, changes, _ = set_fields.await_args.args
         self.assertEqual(changes, {})
         check = set_fields.await_args.kwargs['check']
-        self.assertTrue(check({'assignee_kind': 'agent', 'agent_id': 'a1'}))
+        agent = {'assignee_kind': 'agent', 'agent_id': 'a1'}
+        self.assertTrue(check({**agent, 'owner': self.email}))
+        # The owner that chose the agent no longer owns the ticket.
+        self.assertFalse(check({**agent, 'owner': self.tester}))
         self.assertFalse(
             check(
                 {
                     'assignee_kind': 'person',
                     'assignee': self.email,
                     'agent_id': None,
+                    'owner': self.email,
                 }
             )
         )
+
+    async def test_same_agent_with_another_owner_is_refused(self) -> None:
+        # The owner changed after the label write: the hand-off that
+        # follows the failed check refuses it under its owner check.
+        _, _, hand_off = await self.apply_to_the_agent(
+            tickets.TaskChanged('T-1')
+        )
+        check = hand_off.await_args.kwargs['check']
+        self.assertFalse(check({'owner': self.tester}))
+        self.assertTrue(check({'owner': self.email}))
 
     async def test_same_agent_given_back_is_handed_off(self) -> None:
         # A writer gave the ticket back to a person after the label

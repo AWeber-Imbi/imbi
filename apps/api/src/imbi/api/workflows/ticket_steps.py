@@ -650,8 +650,10 @@ async def _apply(
     ):
         # The store refuses a hand-off of an agent ticket to an agent,
         # so check under the lock that the ticket is open and still has
-        # the target and the roles that chose it: a write since the row
-        # above could have given it back to a person.
+        # the target, the owner and the roles that chose it: a write
+        # since the row above could have given it back to a person. On
+        # a failed check the hand-off below runs, and refuses a changed
+        # owner with ``ticket_changed``.
         try:
             progress.task, _ = await tasks.set_fields_changed(
                 org_id,
@@ -659,7 +661,10 @@ async def _apply(
                 {},
                 actor,
                 roles_read=roles_read,
-                check=lambda row: _same_assignee(row, target.to),
+                check=_all(
+                    lambda row: _same_assignee(row, target.to),
+                    _owner_check(target),
+                ),
             )
         except ticket_store.TaskChanged:
             pass
