@@ -102,6 +102,10 @@ async def _post(
     """Post ``text`` in parts, as :func:`render.post_markdown` does, and
     return the ``ts`` of each message.
 
+    With no ``thread_ts``, the first message starts a thread and the
+    later parts go in it, so a reply to any of them is a reply in the
+    thread of the ticket.
+
     The client retries a request that Slack rejects with HTTP 429. A
     rate limit that is left on the first part sent nothing, so it is
     :class:`NotSent`. On a later part it is raised as it is: the earlier
@@ -127,6 +131,8 @@ async def _post(
                 raise NotSent(str(err)) from err
             raise
         timestamps.append(response['ts'])
+        if thread_ts is None:
+            thread_ts = str(response['ts'])
     return timestamps
 
 

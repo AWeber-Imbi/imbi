@@ -684,10 +684,15 @@ When the person has no thread for the ticket yet, the message starts one,
 with the ticket block. A reply of the person in the thread becomes a
 comment on the ticket.
 
-Imbi keeps the thread in Valkey. When it cannot (Valkey fails when the
-message is sent), the message is still sent, but a reply to it goes to
-the assistant and is not a comment, and the next message for the ticket
-starts a new thread. When Valkey fails later, as a reply comes in, the
+Imbi keeps the thread in Valkey, for 180 days after its last message. A
+message starts a new thread only when Imbi cannot read a thread of the
+person for the ticket as it sends the message. When Valkey fails as the
+message is sent, the message is still sent. If it went in a thread
+that Imbi read, that thread stays as it was, and a reply to the message
+is still a comment. If it started a new thread, Imbi could not keep
+that thread: a reply to the message goes to the assistant and is not a
+comment, and the next message joins the earlier thread of the ticket,
+or starts another one when there is none. When Valkey fails later, as a reply comes in, the
 bot answers "Imbi is not available. Try again." in the thread and does
 not pass the reply to the assistant, because the thread can be a
 ticket's.

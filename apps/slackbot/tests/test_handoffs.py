@@ -195,6 +195,29 @@ class PostTests(HandOffTestCase):
         self.assertEqual(1, len(self.slack.posts))
         self.assertEqual(1, len(uploads))
 
+    async def test_later_parts_go_in_the_new_thread(self) -> None:
+        """A reply to any part is a reply in the thread of the ticket."""
+        uploads: list[dict[str, typing.Any]] = []
+
+        async def upload(**kw: typing.Any) -> None:
+            uploads.append(kw)
+
+        self.slack.files_upload_v2 = upload
+        note = '\n'.join(['word ' * 20] * 150)
+        await handoffs.post(self.slack, entry(note=note), 'acme')
+        first, *later = self.slack.posts
+        self.assertIsNone(first['thread_ts'])
+        self.assertTrue(later)
+        for post in later:
+            self.assertEqual('1700000000.000001', post['thread_ts'])
+        (uploaded,) = uploads
+        self.assertEqual('1700000000.000001', uploaded['thread_ts'])
+        self.assertIn('Reply in this thread', later[-1]['markdown_text'])
+        self.assertEqual(
+            slack_threads.Thread('D-U1', '1700000000.000001'),
+            await slack_threads.get(self.valkey, 'id-7', 'ada@example.com'),
+        )
+
     async def test_lookup_timeout_is_not_sent(self) -> None:
         async def timeout(**_kw: typing.Any) -> None:
             raise TimeoutError
