@@ -9,6 +9,7 @@ import { Navigation } from '@/components/Navigation'
 import { ProjectDetail } from '@/components/ProjectDetail'
 import { Sk } from '@/components/ui/skeleton'
 import { useOrganization } from '@/contexts/OrganizationContext'
+import { useAssistantPageContext } from '@/hooks/useAssistantChat'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { parseProjectPath, projectPath, urlSlug } from '@/lib/project-path'
 
@@ -33,6 +34,16 @@ export function ProjectDetailPage() {
   })
 
   usePageTitle(project?.name ?? 'Project')
+  useAssistantPageContext(
+    project
+      ? {
+          id: project.id,
+          name: project.name,
+          slug: project.slug,
+          type: 'Project',
+        }
+      : null,
+  )
 
   // Legacy ID-only URLs and renamed slugs move to the canonical URL. This
   // runs as an effect so ProjectDetail stays mounted (and keeps its state)

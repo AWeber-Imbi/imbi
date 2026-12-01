@@ -16,7 +16,10 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAuth } from '@/hooks/useAuth'
 import { queryClient } from '@/lib/queryClient'
 import { getQueryKeysForResource } from '@/lib/queryKeys'
-import { useAssistantStore } from '@/stores/assistantStore'
+import {
+  type AssistantPageContext,
+  useAssistantStore,
+} from '@/stores/assistantStore'
 import type { Conversation, Message } from '@/types/assistant'
 
 // Shared sending, retry, stop and load logic for the assistant side panel
@@ -77,7 +80,8 @@ export function useAssistantChat() {
       }
 
       const fullContent = isNewConversation
-        ? buildUserContext(user, selectedOrganization) + messageContent
+        ? buildUserContext(user, selectedOrganization, store.pageContext) +
+          messageContent
         : messageContent
 
       try {
@@ -195,6 +199,32 @@ export function useAssistantConversations(enabled = true) {
     staleTime: 30_000,
   })
 }
+
+/**
+ * Offer the entity of the current page as context for a new chat. The
+ * page sets it while it is mounted; the reader can remove the chip. The
+ * innermost mounted entity wins, for example a document in a project.
+ */
+export function useAssistantPageContext(context: AssistantPageContext | null) {
+  const { id, name, slug, type } = context ?? {}
+  useEffect(() => {
+    if (!id || !name || !type) return
+    const entry = { id, name, slug, type }
+    pageContexts.push(entry)
+    useAssistantStore.getState().setPageContext(entry)
+    // React can unmount a parent before its child, so remove this entry
+    // by identity and show whatever is left on top.
+    return () => {
+      pageContexts.splice(pageContexts.indexOf(entry), 1)
+      useAssistantStore
+        .getState()
+        .setPageContext(pageContexts[pageContexts.length - 1] ?? null)
+    }
+  }, [id, name, slug, type])
+}
+
+// The mounted page contexts, outermost first.
+const pageContexts: AssistantPageContext[] = []
 
 // The last page outside the full-page assistant, so "Open in side panel"
 // returns there rather than to another conversation.
@@ -365,6 +395,7 @@ function buildUserContext(
     roles?: string[]
   },
   org: null | { name: string; slug: string },
+  page: AssistantPageContext | null,
 ): string {
   if (!user) return ''
   const parts: string[] = []
@@ -372,6 +403,13 @@ function buildUserContext(
   if (user.is_admin) parts.push('Role: Administrator')
   if (user.roles?.length) parts.push(`Roles: ${user.roles.join(', ')}`)
   if (org) parts.push(`Organization: ${org.name} (${org.slug})`)
+  if (page) {
+    const slug = page.slug ? `, slug: ${page.slug}` : ''
+    parts.push(
+      `Current page: ${page.type} "${page.name}" (id: ${page.id}${slug}). ` +
+        'Questions without another subject are about it.',
+    )
+  }
   return `<context>\n${parts.join('\n')}\n</context>\n\n`
 }
 

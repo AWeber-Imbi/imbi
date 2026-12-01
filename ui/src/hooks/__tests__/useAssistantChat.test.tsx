@@ -15,6 +15,7 @@ import {
   openAssistantConversation,
   stopAssistant,
   useAssistantChat,
+  useAssistantPageContext,
   useCurrentConversationSync,
 } from '../useAssistantChat'
 
@@ -37,13 +38,18 @@ vi.mock('@/contexts/OrganizationContext', () => ({
   }),
 }))
 
+const auth = vi.hoisted(() => ({
+  user: null as null | { display_name: string; email: string },
+}))
+
 // fallow-ignore-next-line unresolved-import
-vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 
 describe('useAssistantChat', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useAssistantStore.getState().clearConversation()
+    auth.user = null
   })
 
   it('starts one conversation when two sends race', async () => {
@@ -76,6 +82,62 @@ describe('useAssistantChat', () => {
       ),
     )
   })
+  it('sends the page context with the first message only', async () => {
+    auth.user = { display_name: 'Ada', email: 'ada@example.com' }
+    vi.mocked(assistant.createConversation).mockResolvedValue({
+      id: 'c-1',
+    } as Awaited<ReturnType<typeof assistant.createConversation>>)
+    vi.mocked(assistant.sendMessageSSE).mockResolvedValue()
+    renderHook(() =>
+      useAssistantPageContext({
+        id: 'p-1',
+        name: 'AJ',
+        slug: 'aj',
+        type: 'Project',
+      }),
+    )
+    const { result } = renderHook(() => useAssistantChat(), {
+      wrapper: MemoryRouter,
+    })
+
+    await result.current.send('first')
+    await result.current.send('second')
+
+    const sent = vi.mocked(assistant.sendMessageSSE).mock.calls
+    expect(sent[0][2]).toContain(
+      'Current page: Project "AJ" (id: p-1, slug: aj)',
+    )
+    expect(sent[1][2]).toBe('second')
+  })
+
+  it('clears the page context when the page unmounts', () => {
+    const { unmount } = renderHook(() =>
+      useAssistantPageContext({ id: 'p-1', name: 'AJ', type: 'Project' }),
+    )
+    expect(useAssistantStore.getState().pageContext?.name).toBe('AJ')
+    unmount()
+    expect(useAssistantStore.getState().pageContext).toBeNull()
+  })
+
+  it('restores the outer page context when a nested one unmounts', () => {
+    const project = renderHook(() =>
+      useAssistantPageContext({ id: 'p-1', name: 'AJ', type: 'Project' }),
+    )
+    const doc = renderHook(() =>
+      useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
+    )
+    expect(useAssistantStore.getState().pageContext?.name).toBe('Runbook')
+    doc.unmount()
+    expect(useAssistantStore.getState().pageContext?.name).toBe('AJ')
+    // A parent can unmount first; the child's cleanup must not restore it.
+    const again = renderHook(() =>
+      useAssistantPageContext({ id: 'd-1', name: 'Runbook', type: 'Document' }),
+    )
+    project.unmount()
+    again.unmount()
+    expect(useAssistantStore.getState().pageContext).toBeNull()
+  })
+
   it.each([
     ['Stop', stopAssistant],
     ['New conversation', () => newAssistantConversation('acme')],

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { useAssistantPageContext } from '@/hooks/useAssistantChat'
 import { useDocumentPresence } from '@/hooks/useDocumentPresence'
 import type { Document, DocumentTemplate } from '@/types'
 
@@ -63,6 +64,12 @@ export function DocumentsTab({
     orgSlug,
     ctl.editingDocument?.id ?? null,
     ctl.currentUserEmail,
+  )
+  const openDocument = ctl.editingDocument ?? ctl.selectedDocument
+  useAssistantPageContext(
+    openDocument
+      ? { id: openDocument.id, name: openDocument.title, type: 'Document' }
+      : null,
   )
 
   if (ctl.isLoading) return <DocumentsTabSkeleton feed={!!renderList} />

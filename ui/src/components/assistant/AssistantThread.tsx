@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { ArrowUp, CircleCheck, Sparkles, Square } from 'lucide-react'
+import { ArrowUp, CircleCheck, Sparkles, Square, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,11 @@ export function AssistantComposer({
 }) {
   const { send } = useAssistantChat()
   const isStreaming = useAssistantStore((s) => s.isStreaming)
+  const pageContext = useAssistantStore((s) => s.pageContext)
+  // The context goes with the first message only, so show it on a new chat.
+  const isNewChat = useAssistantStore(
+    (s) => !s.currentConversationId && s.messages.length === 0,
+  )
   const [input, setInput] = useState('')
 
   const submit = () => {
@@ -41,6 +46,23 @@ export function AssistantComposer({
         submit()
       }}
     >
+      {pageContext && isNewChat && (
+        <div className="px-1 pb-1">
+          <span className="border-tertiary bg-secondary text-secondary inline-flex max-w-full items-center gap-1 rounded border-[0.5px] py-0.5 pr-0.5 pl-2 text-xs">
+            <span className="truncate">
+              {pageContext.type}: {pageContext.name}
+            </span>
+            <button
+              aria-label={`Remove ${pageContext.type} context`}
+              className="hover:text-primary rounded p-0.5"
+              onClick={() => useAssistantStore.getState().setPageContext(null)}
+              type="button"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        </div>
+      )}
       <Textarea
         aria-label="Message the assistant"
         autoFocus={autoFocus}

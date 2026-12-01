@@ -1,5 +1,13 @@
 import { create } from 'zustand'
 
+/** The entity on the page the reader is on, offered as chat context. */
+export interface AssistantPageContext {
+  id: string
+  name: string
+  slug?: string
+  type: string
+}
+
 interface ActiveToolUse {
   id: string
   input: string
@@ -28,11 +36,13 @@ interface AssistantStore {
   isExpanded: boolean
   isStreaming: boolean
   messages: AssistantMessage[]
+  pageContext: AssistantPageContext | null
   pendingToolUses: ActiveToolUse[]
   setActiveToolUse: (tool: ActiveToolUse | null) => void
   setCurrentConversation: (id: null | string) => void
   setExpanded: (expanded: boolean) => void
   setMessages: (messages: AssistantMessage[]) => void
+  setPageContext: (context: AssistantPageContext | null) => void
   startStreaming: () => void
   streamingContent: string
 }
@@ -101,6 +111,8 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
 
   messages: [],
 
+  pageContext: null,
+
   pendingToolUses: [],
 
   setActiveToolUse: (tool) => set({ activeToolUse: tool }),
@@ -118,6 +130,8 @@ export const useAssistantStore = create<AssistantStore>()((set, get) => ({
   setExpanded: (expanded) => set({ isExpanded: expanded }),
 
   setMessages: (messages) => set({ messages }),
+
+  setPageContext: (context) => set({ pageContext: context }),
 
   startStreaming: () =>
     set({
