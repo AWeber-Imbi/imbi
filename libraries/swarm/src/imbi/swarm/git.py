@@ -14,16 +14,15 @@ LOGGER = logging.getLogger(__name__)
 
 _run_git_command = utils.run_command
 
-# Refuse every transport except HTTPS and SSH, so a clone URL cannot use
-# ext:: (runs a command) or file:// (reads the local disk).
+# Refuse every transport except HTTPS, so a clone URL cannot use ext::
+# (runs a command), file:// (reads the local disk) or SSH (the pod has
+# no SSH key, ADR 0029).
 _CLONE_COMMAND = (
     'git',
     '-c',
     'protocol.allow=never',
     '-c',
     'protocol.https.allow=always',
-    '-c',
-    'protocol.ssh.allow=always',
     'clone',
 )
 
