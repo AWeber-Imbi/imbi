@@ -159,6 +159,29 @@ describe('ProjectSettingsTab version formats', () => {
       ])
     })
   })
+
+  it('restores the inherited state after a rejected save', async () => {
+    mockPatch.mockRejectedValue(new Error('nope'))
+    const { findByText, getByRole } = renderTab()
+    await findByText('pt-.*')
+    const name = { name: 'Override inherited version formats' }
+    fireEvent.click(getByRole('switch', name))
+    await waitFor(() => {
+      expect(getByRole('switch', name)).not.toBeChecked()
+    })
+  })
+
+  it('does not claim an empty policy when the lookup fails', async () => {
+    vi.mocked(endpoints.getTagFormats).mockRejectedValue(new Error('down'))
+    const { findByText, getByRole, queryByText } = renderTab()
+    expect(
+      await findByText('The inherited version formats are not available.'),
+    ).toBeInTheDocument()
+    expect(queryByText(/Neither the project types/)).not.toBeInTheDocument()
+    expect(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    ).toBeDisabled()
+  })
 })
 
 describe('ProjectSettingsTab archive lifecycle results', () => {

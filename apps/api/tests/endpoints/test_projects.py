@@ -976,15 +976,16 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         value: object,
         updated: dict[str, typing.Any] | None = None,
         path: str = '/delivery_mode',
+        existing: dict[str, typing.Any] | None = None,
     ) -> typing.Any:
-        existing = self._project_data()
+        existing = existing or self._project_data()
         self.mock_db.execute.side_effect = [
             [{'project': existing, 'outbound_count': 0, 'inbound_count': 0}],
             [{'slug': 'platform'}],
             [{'pt_slug': 'api-service', 'found': True}],
             [
                 {
-                    'project': updated or existing,
+                    'project': updated or self._project_data(),
                     'outbound_count': 0,
                     'inbound_count': 0,
                 }
@@ -1046,6 +1047,21 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             [{'label': 'Bad', 'pattern': '('}], path='/tag_formats'
         )
         self.assertEqual(response.status_code, 400, response.text)
+
+    def test_patch_project_untouched_tag_formats_not_written(self) -> None:
+        """An edit that does not touch ``tag_formats`` does not validate
+        or write the stored value, even when it is malformed."""
+        response = self._patch_field(
+            'Renamed',
+            path='/name',
+            existing=self._project_data(
+                tag_formats=[{'label': 'Bad', 'pattern': '('}]
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        statements = self.mock_db._execute_batch.call_args.args[0]
+        set_statement = next(s for s in statements if 'SET p.' in s.cypher)
+        self.assertNotIn('tag_formats', set_statement.cypher)
 
     def _patch_with_required_facts(
         self,

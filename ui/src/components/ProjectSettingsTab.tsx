@@ -68,7 +68,10 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
     (o) => o.value === deliveryMode,
   )
 
-  const { data: inheritedFormats = [] } = useQuery({
+  // Remounts the version formats editor so a rejected save shows the
+  // restored project value again.
+  const [formatsEditorKey, setFormatsEditorKey] = useState(0)
+  const { data: inheritedFormats } = useQuery({
     enabled: !!orgSlug && !!project.id,
     queryFn: ({ signal }) => getTagFormats(orgSlug, project.id, signal, true),
     queryKey: ['tagFormats', orgSlug, project.id, 'inherited'],
@@ -275,6 +278,7 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
           <VersionFormatsEditor
             disabled={pendingPath === '/tag_formats'}
             inherited={inheritedFormats}
+            key={formatsEditorKey}
             onChange={(next) => {
               patch('/tag_formats', next)
                 .then(() =>
@@ -283,7 +287,8 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
                   }),
                 )
                 .catch(() => {
-                  // The hook already toasts and rolls back.
+                  // The hook already toasts and rolls back the cache.
+                  setFormatsEditorKey((k) => k + 1)
                 })
             }}
             scope="project"

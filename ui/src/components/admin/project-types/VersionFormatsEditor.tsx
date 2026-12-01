@@ -63,7 +63,7 @@ const COPY: Record<
 }
 
 interface InheritedFormatsProps {
-  inherited: TagFormat[]
+  inherited?: TagFormat[]
   scope: Scope
 }
 
@@ -82,7 +82,8 @@ interface OverridePanelProps {
 
 interface VersionFormatsEditorProps {
   disabled?: boolean
-  inherited: TagFormat[]
+  // Undefined while the inherited formats are loading or failed to load.
+  inherited?: TagFormat[]
   onChange: (next: TagFormat[]) => void
   projectTypeName?: string
   scope?: Scope
@@ -114,21 +115,23 @@ export function VersionFormatsEditor({
     // Seed the editable set from the inherited defaults so overriding starts
     // from the current behaviour rather than an empty (meaningless) set.
     const seeded = checked && toFormats(rows).length === 0
-    commit(checked, seeded ? buildRows(inherited) : rows)
+    commit(checked, seeded ? buildRows(inherited ?? []) : rows)
+  }
+
+  // With no enabled rows the saved value is empty, which means inherit, so
+  // show the inherited state too.
+  const commitRows = (nextRows: FormatRow[]) => {
+    commit(override && toFormats(nextRows).length > 0, nextRows)
   }
 
   const toggleRow = (id: string) => {
-    commit(
-      override,
+    commitRows(
       rows.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)),
     )
   }
 
   const removeRow = (id: string) => {
-    commit(
-      override,
-      rows.filter((r) => r.id !== id),
-    )
+    commitRows(rows.filter((r) => r.id !== id))
   }
 
   const upsert = (
@@ -173,7 +176,8 @@ export function VersionFormatsEditor({
         <Switch
           aria-label={COPY[scope].ariaLabel}
           checked={override}
-          disabled={disabled}
+          // Overriding seeds from the inherited formats, so wait for them.
+          disabled={disabled || (!override && inherited === undefined)}
           onCheckedChange={handleOverrideToggle}
         />
       </div>
@@ -202,7 +206,11 @@ function InheritedFormats({ inherited, scope }: InheritedFormatsProps) {
         <Lock className="size-3" />
         {COPY[scope].inheritedHeader}
       </div>
-      {inherited.length === 0 ? (
+      {inherited === undefined ? (
+        <p className="text-tertiary text-xs leading-relaxed">
+          The inherited version formats are not available.
+        </p>
+      ) : inherited.length === 0 ? (
         <p className="text-tertiary text-xs leading-relaxed">
           {COPY[scope].emptyInherited}
         </p>

@@ -3501,12 +3501,12 @@ async def _execute_project_update(
             or existing_p.get('delivery_mode')
             or 'project-type'
         ),
-        'tag_formats': (
-            data.tag_formats
-            if data.tag_formats is not None
-            else existing_p.get('tag_formats') or []
-        ),
     }
+    # The patch handler sets ``tag_formats`` only when the patch
+    # touches it. An untouched value stays out of the write, so a
+    # concurrent override is not written back with the stale value.
+    if data.tag_formats is not None:
+        merged['tag_formats'] = data.tag_formats
     # A removed or null-replaced base field takes the model default; a
     # required one then fails validation (#675, #699).
     for name in touched & merged.keys():
@@ -3604,6 +3604,7 @@ async def _execute_project_update(
             'project_types',
             'environments',
             *untouched_missing,
+            *({'tag_formats'} - touched),
         },
     )
     props = serialize_json_fields(props, _PROJECT_JSON_FIELDS)
@@ -3824,9 +3825,26 @@ async def patch_project(
 
     before_snapshot = dict(patchable)
     patched = json_patch.apply_patch(patchable, operations)
+    touched = {
+        path.split('/')[1]
+        for op in operations
+        for path in (
+            op.path,
+            op.from_ if op.op in ('move', 'copy') else None,
+        )
+        if path
+    }
 
+    # Validate ``tag_formats`` only when the patch touches it, so a
+    # malformed stored value does not block an unrelated edit.
     try:
-        update_data = ProjectUpdate(**patched)
+        update_data = ProjectUpdate(
+            **{
+                k: v
+                for k, v in patched.items()
+                if k != 'tag_formats' or 'tag_formats' in touched
+            }
+        )
     except pydantic.ValidationError as e:
         LOGGER.warning('Validation error patching project: %s', e)
         raise fastapi.HTTPException(
@@ -3843,15 +3861,7 @@ async def patch_project(
         current_type_slugs,
         request,
         db,
-        {
-            path.split('/')[1]
-            for op in operations
-            for path in (
-                op.path,
-                op.from_ if op.op in ('move', 'copy') else None,
-            )
-            if path
-        },
+        touched,
     )
     if response.name != project_data.get(
         'name'
