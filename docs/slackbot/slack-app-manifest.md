@@ -41,6 +41,17 @@ The bot also needs `IMBI_SLACKBOT_API_TOKEN`, the shared `IMBI_AUTH_JWT_SECRET`,
 - `links:read`, `links:write` — receive `link_shared` for Imbi ticket and
   project URLs and add a preview card (`chat.unfurl`). The bot reads each
   item as the Slack user who posted the link.
+- `code_channels:manage` — make the Slack code channel of a ticket
+  (`agents.conversations.create`), and archive it when the ticket
+  closes. The bot posts the conversation of the ticket to the channel
+  and sets its session status (`agents.sessions.setStatus`, which
+  `chat:write` covers).
+- `channels:write.invites`, `groups:write.invites` — invite the person
+  who asked for a code channel to it.
+- `message.groups` (event) and `groups:history` — a message in a code
+  channel is a reply to its ticket, written as the Slack user.
+- `agent_session_stopped` (event) — the Stop button of a code channel
+  pauses its ticket.
 - `mpim:read` — `conversations.info` for group DMs, so link previews work
   there. The bot checks every channel and makes no preview in a Slack
   Connect channel. The scope gives access only to group DMs that include
@@ -90,6 +101,8 @@ features:
     always_online: true
   unfurl_domains:
     - imbi.aweber.io
+  code_channels:
+    enabled: true
   slash_commands:
     - command: /create-ticket
       description: Create an Imbi ticket
@@ -116,6 +129,9 @@ oauth_config:
       - links:read
       - links:write
       - mpim:read
+      - code_channels:manage
+      - channels:write.invites
+      - groups:write.invites
 settings:
   event_subscriptions:
     bot_events:
@@ -123,6 +139,8 @@ settings:
       - app_home_opened
       - link_shared
       - message.im
+      - message.groups
+      - agent_session_stopped
   interactivity:
     is_enabled: true
   socket_mode_enabled: true

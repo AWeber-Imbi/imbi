@@ -151,17 +151,12 @@ async def open_form(
             await _show(client, view_id, message_view(_NO_USER))
             return
         me = await _get(user, '/users/me')
-        memberships: list[Json] = me.get('organizations') or []
-        granted = {
-            p
-            for m in memberships
-            if m['organization_slug'] == user.org_slug
-            for p in typing.cast('list[str]', m.get('permissions') or [])
-        }
         meta: Json = {
             'org': user.org_slug,
             # Picking another owner needs ticket:manage.
-            'manage': bool(me.get('is_admin')) or 'ticket:manage' in granted,
+            'manage': identity.has_permission(
+                me, user.org_slug, 'ticket:manage'
+            ),
             'me': [user.email, user.display_name],
             'roles': 0,
             'extra': {},

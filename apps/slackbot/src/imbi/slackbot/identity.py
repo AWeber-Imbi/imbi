@@ -285,6 +285,19 @@ def api_client(user: ImbiUser) -> api.Imbi:
     )
 
 
+def has_permission(
+    me: dict[str, typing.Any], org_slug: str, permission: str
+) -> bool:
+    """Whether ``me`` (the ``/users/me`` response) is an admin or has
+    ``permission`` in the organization ``org_slug``."""
+    memberships: list[dict[str, typing.Any]] = me.get('organizations') or []
+    return bool(me.get('is_admin')) or any(
+        m.get('organization_slug') == org_slug
+        and permission in (m.get('permissions') or [])
+        for m in memberships
+    )
+
+
 def response_detail(response: httpx.Response) -> object:
     """Return the ``detail`` of an imbi-api error response, if any."""
     try:

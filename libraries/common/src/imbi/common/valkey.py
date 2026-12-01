@@ -15,6 +15,10 @@ TICKET_REQUESTS_STREAM = 'imbi:ticket-requests'
 #: The approximate length limit of the stream, so that it stays small
 #: when no slackbot reads it.
 TICKET_REQUESTS_MAXLEN = 1000
+#: The conversations of the tickets that have a Slack code channel.
+#: imbi-api adds the entries, and the slackbot posts them to Slack.
+TICKET_CONVERSATIONS_STREAM = 'imbi:ticket-conversations'
+TICKET_CONVERSATIONS_MAXLEN = 10000
 
 _client: valkey.Valkey | None = None
 

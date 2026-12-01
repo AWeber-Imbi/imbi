@@ -115,6 +115,7 @@ import {
   usePeople,
 } from './ticketAttributes'
 import { TicketReopen } from './TicketReopen'
+import { TicketSlackChannel } from './TicketSlackChannel'
 import { buildTrajectory } from './trajectoryModel'
 import { TrajectoryTab } from './TrajectoryTab'
 import { useNow } from './useNow'
@@ -728,6 +729,7 @@ export function TaskControls({
         open={confirmCancel}
         title={`Cancel ${task.short_id}?`}
       />
+      <TicketSlackChannel orgSlug={orgSlug} task={task} />
       <Popover onOpenChange={setOpen} open={open}>
         <PopoverTrigger asChild>
           <Button

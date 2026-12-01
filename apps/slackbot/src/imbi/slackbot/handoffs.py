@@ -61,7 +61,21 @@ def _rate_limited(err: errors.SlackApiError) -> bool:
     )
 
 
-def _gone(err: errors.SlackApiError) -> bool:
+def passing(err: BaseException) -> bool:
+    """Whether ``err`` is a failure that can pass: a rate limit, a
+    Slack server error, or a network error. Then a request that sent
+    nothing can be tried again."""
+    if isinstance(err, (OSError, TimeoutError)):
+        return True
+    if not isinstance(err, errors.SlackApiError):
+        return False
+    response: typing.Any = typing.cast(typing.Any, err).response
+    return _rate_limited(err) or getattr(response, 'status_code', 200) >= (
+        _HTTP_SERVER_ERROR
+    )
+
+
+def gone(err: errors.SlackApiError) -> bool:
     response: typing.Any = err.response
     return response.get('error') in _GONE
 
@@ -152,7 +166,7 @@ async def _post(
         except errors.SlackApiError as err:
             if index == 0 and _rate_limited(err):
                 raise NotSent(str(err)) from err
-            if index == 0 and thread_ts is not None and _gone(err):
+            if index == 0 and thread_ts is not None and gone(err):
                 raise _ThreadGone(str(err)) from err
             raise
         timestamps.append(response['ts'])
@@ -231,7 +245,7 @@ async def reply(slack: SlackClient, event: Entry) -> bool:
                 channel=channel, thread_ts=thread_ts, text=error
             )
         else:
-            await _react(slack, channel, str(event['ts']))
+            await react(slack, channel, str(event['ts']))
     return True
 
 
@@ -243,50 +257,71 @@ async def _comment(
 ) -> str | None:
     """Write ``text`` as a comment of the person who wrote it; return
     what went wrong, or ``None``."""
-    user = await identity.resolve(slack, str(event.get('user')))
+    return await act(
+        slack,
+        str(event.get('user')),
+        found.org_id,
+        found.short_id,
+        'reply',
+        {'body': text},
+    )
+
+
+async def act(
+    slack: SlackClient,
+    slack_user_id: str,
+    org_id: str,
+    short_id: str,
+    action: str,
+    body: Entry | None,
+) -> str | None:
+    """POST ``action`` of a ticket (``reply``, ``pause``) through
+    imbi-api as the Imbi user of the Slack user; return what went wrong,
+    or ``None``."""
+    user = await identity.resolve(slack, slack_user_id)
     if user is None:
         return identity.NO_USER_MESSAGE
-    if user.org_id != found.org_id:
+    if user.org_id != org_id:
         # The workspace now belongs to another organization than the
         # ticket: a short id there names another ticket.
         return (
-            f'{found.short_id} is not in the organization of this Slack '
-            'workspace. Comment in Imbi.'
+            f'{short_id} is not in the organization of this Slack '
+            'workspace. Use Imbi.'
         )
-    return await _send_comment(user, found, text)
-
-
-async def _send_comment(
-    user: identity.ImbiUser, found: slack_threads.TicketThread, text: str
-) -> str | None:
-    """Post the comment through imbi-api as ``user``; return what went
-    wrong, or ``None``."""
-    path = f'/organizations/{user.org_slug}/tickets/{found.short_id}/reply'
+    path = f'/organizations/{user.org_slug}/tickets/{short_id}/{action}'
     try:
         async with identity.api_client(user) as client:
-            response = await client.post(path, json={'body': text})
+            response = await client.post(path, json=body)
     except httpx.HTTPError:
-        LOGGER.exception('Could not comment on %s', found.short_id)
+        LOGGER.exception('Could not %s %s', action, short_id)
         return UNAVAILABLE
-    if response.is_success:
-        return None
+    return (
+        None if response.is_success else _refusal(response, action, short_id)
+    )
+
+
+def _refusal(response: httpx.Response, action: str, short_id: str) -> str:
+    """What to tell the person whose ``action`` imbi-api refused."""
     if response.status_code == 403:
-        return (
-            'You need the ticket:manage permission to comment on '
-            f'{found.short_id}.'
-        )
+        return f'You need the ticket:manage permission for {short_id}.'
     if response.status_code in (404, 409):
-        return f'{found.short_id} is closed or gone. Comment in Imbi.'
+        # The reason of a refusal: closed, a cancel that is not done
+        # yet, or a person ticket.
+        detail: typing.Any = identity.response_detail(response)
+        if isinstance(detail, dict):
+            detail = typing.cast('Entry', detail).get('message')
+        return f'{detail or f"{short_id} is closed or gone"}. Use Imbi.'
     LOGGER.warning(
-        'Comment on %s failed: %s %s',
-        found.short_id,
+        '%s of %s failed: %s %s',
+        action,
+        short_id,
         response.status_code,
         response.text,
     )
-    return 'Imbi did not take the comment. Try again.'
+    return 'Imbi did not take it. Try again.'
 
 
-async def _react(slack: SlackClient, channel: str, ts: str) -> None:
+async def react(slack: SlackClient, channel: str, ts: str) -> None:
     try:
         await slack.reactions_add(
             channel=channel, timestamp=ts, name=COMMENTED

@@ -39,8 +39,10 @@ def entry(
     """Return the stream entry of ``request``.
 
     ``ticket`` has ``short_id``, ``title``, ``owner``, ``assignee_kind``
-    and ``assignee``. ``routing`` has ``org_slug``, ``agent_name`` and
-    ``slack_channel``. ``escalation`` sends the entry to the channel.
+    and ``assignee``, and ``slack_channel_id`` when the ticket has a
+    Slack code channel: the form goes there, not to the person.
+    ``routing`` has ``org_slug``, ``agent_name`` and ``slack_channel``.
+    ``escalation`` sends the entry to the channel.
     """
     return {
         **routing,
@@ -48,6 +50,11 @@ def entry(
         'short_id': ticket['short_id'],
         'ticket_title': ticket['title'],
         'recipient': recipient(ticket),
+        **(
+            {'code_channel_id': ticket['slack_channel_id']}
+            if ticket.get('slack_channel_id')
+            else {}
+        ),
         'request_id': str(request['id']),
         **{k: request[k] for k in FIELDS},
     }
@@ -88,11 +95,11 @@ async def publish_closed(short_id: str, events: list[Row]) -> None:
         await publish(client, value)
 
 
-async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> None:
-    """Add ``value`` to the stream. Best effort: when it fails, the
-    request is still in the UI."""
+async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> bool:
+    """Add ``value`` to the stream; return whether it was added. Best
+    effort: when it fails, the request is still in the UI."""
     if client is None:
-        return
+        return False
     try:
         await client.xadd(
             valkey.TICKET_REQUESTS_STREAM,
@@ -103,6 +110,8 @@ async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> None:
     except Exception:
         LOGGER.exception(
             'Could not announce request %s of %s',
-            value['request_id'],
+            value.get('request_id'),
             value['short_id'],
         )
+        return False
+    return True

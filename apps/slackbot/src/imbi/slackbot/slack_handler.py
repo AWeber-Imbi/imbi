@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import time
@@ -33,6 +34,7 @@ from imbi.common.prompts import skills, system
 from imbi.slackbot import (
     agent,
     client,
+    code_channels,
     create_ticket,
     handoffs,
     home,
@@ -62,7 +64,7 @@ _bot_user_id: str | None = None
 _bot_id: str = ''
 _forms: forms.Runtime | None = None
 _form_store: stores.ValkeyFormStore | None = None
-_requests_task: asyncio.Task[None] | None = None
+_tasks: list[asyncio.Task[None]] = []
 
 
 class _StatusReporter:
@@ -263,6 +265,17 @@ async def _process(
         )
         if skill_list:
             tools = [*(tools or []), skills.TOOL]
+        tools = [*(tools or []), code_channels.TOOL]
+        # The tools that the slackbot runs itself, by name.
+        local_tools: agent.LocalTools = {
+            code_channels.TOOL_NAME: functools.partial(
+                code_channels.run_tool,
+                slack_client,
+                user,
+                slack_user_id,
+                (channel, ts),
+            )
+        }
         toolkit = slackwright.Toolkit(
             slack_client,
             channel_id=channel,
@@ -277,6 +290,7 @@ async def _process(
                 *external.get_tool_names(),
                 *(tool['name'] for tool in toolkit.anthropic()),
                 *([skills.TOOL_NAME] if skill_list else []),
+                *local_tools,
             ],
             skill_list,
         )
@@ -317,6 +331,7 @@ async def _process(
                 user.email, f'slack:{channel}:{thread_ts}'
             ),
             toolkit=toolkit,
+            local_tools=local_tools,
         )
     except llm_resolve.ModelUnusable as e:
         # A configuration error that an admin can fix: tell the user why,
@@ -410,6 +425,13 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
+        # In a code channel each message is a reply to the ticket; the
+        # message handler writes it.
+        channel = event.get('channel') or ''
+        if await code_channels.ticket_of(
+            channel
+        ) and await code_channels.is_code_channel(client, channel):
+            return
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
@@ -419,11 +441,14 @@ def _build_app(bot_token: str) -> AsyncApp:
         event: dict[str, typing.Any],
         client: SlackClient,
     ) -> None:
-        # Only handle direct messages here; channel mentions arrive as
-        # app_mention. Ignore bot messages and edits/joins (subtypes).
-        if event.get('channel_type') != 'im':
-            return
+        # Direct messages, and replies in code channels. Other channel
+        # mentions arrive as app_mention. Ignore bot messages and
+        # edits/joins (subtypes).
         if event.get('bot_id') or event.get('subtype'):
+            return
+        if event.get('channel_type') != 'im':
+            if event.get('user'):
+                await code_channels.reply(client, event)
             return
         # A reply in the thread of a handoff is a ticket comment.
         if await handoffs.reply(client, event):
@@ -431,6 +456,13 @@ def _build_app(bot_token: str) -> AsyncApp:
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id
         )
+
+    @app.event('agent_session_stopped')  # pyright: ignore[reportUnknownMemberType]
+    async def _on_stopped(  # pyright: ignore[reportUnusedFunction]
+        event: dict[str, typing.Any],
+        client: SlackClient,
+    ) -> None:
+        await code_channels.stopped(client, event)
 
     unfurl.register(app)
     create_ticket.register(app)
@@ -441,7 +473,6 @@ def _build_app(bot_token: str) -> AsyncApp:
 async def initialize() -> None:
     """Build the Slack app and open the Socket Mode connection."""
     global _app, _handler, _bot_user_id, _bot_id, _forms, _form_store
-    global _requests_task
 
     slackbot_settings = settings.get_slackbot_settings()
     if not slackbot_settings.enabled:
@@ -469,20 +500,22 @@ async def initialize() -> None:
     _handler = AsyncSocketModeHandler(_app, slackbot_settings.slack_app_token)
     await _handler.connect_async()  # type: ignore[no-untyped-call]
     LOGGER.info('Slack Socket Mode connection established')
-    _requests_task = asyncio.create_task(
-        ticket_requests.consume(_app.client, _forms)
+    _tasks.extend(
+        [
+            asyncio.create_task(ticket_requests.consume(_app.client, _forms)),
+            asyncio.create_task(code_channels.consume(_app.client)),
+        ]
     )
 
 
 async def aclose() -> None:
     """Drain in-flight work and close the Socket Mode connection."""
     global _app, _handler, _bot_user_id, _bot_id, _forms, _form_store
-    global _requests_task
-    if _requests_task is not None:
-        _requests_task.cancel()
+    for task in _tasks:
+        task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await _requests_task
-        _requests_task = None
+            await task
+    _tasks.clear()
     await inflight.wait_for_drain()
     if _handler is not None:
         await _handler.close_async()  # type: ignore[no-untyped-call]

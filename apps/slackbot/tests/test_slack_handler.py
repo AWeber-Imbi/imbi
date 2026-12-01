@@ -236,7 +236,9 @@ class InitializeTests(helpers.TestCase):
             mock.patch.object(
                 slack_handler, 'AsyncSocketModeHandler', FakeHandler
             ),
-            mock.patch.object(slack_handler.valkey, 'get_client'),
+            mock.patch.object(
+                slack_handler.valkey, 'get_client', return_value=FakeValkey()
+            ),
         ):
             await slack_handler.initialize()
             self.assertIn(forms.CALLBACK_ID, slack_handler._app.handlers)
@@ -279,12 +281,43 @@ class InitializeTests(helpers.TestCase):
                     await app.handlers['message'](reply, client)
                 comment.assert_awaited_once_with(client, reply)
                 self.assertEqual(2, handle.await_count)
+                # In a code channel a message is a reply to the ticket,
+                # and a mention does not start an assistant turn.
+                said = {'channel_type': 'group', 'channel': 'C1', 'user': 'U1'}
+                with (
+                    mock.patch.object(
+                        slack_handler.code_channels,
+                        'reply',
+                        new=mock.AsyncMock(return_value=True),
+                    ) as replied,
+                    mock.patch.object(
+                        slack_handler.code_channels,
+                        'ticket_of',
+                        new=mock.AsyncMock(return_value=('acme', 'T-1')),
+                    ),
+                    mock.patch.object(
+                        slack_handler.code_channels,
+                        'is_code_channel',
+                        new=mock.AsyncMock(return_value=True),
+                    ),
+                ):
+                    await app.handlers['message'](said, client)
+                    await app.handlers['app_mention'](said, client)
+                replied.assert_awaited_once_with(client, said)
+                self.assertEqual(2, handle.await_count)
 
             handler = slack_handler._handler
             await slack_handler.aclose()
             self.assertTrue(handler.closed)
             self.assertIsNone(slack_handler._handler)
             self.assertIsNone(slack_handler._forms)
+
+
+class FakeValkey(mock.MagicMock):
+    """A Valkey client that finds no code channel."""
+
+    async def get(self, _key: str) -> None:
+        return None
 
 
 class HandleEventTests(helpers.TestCase):

@@ -24,11 +24,9 @@ that a ticket was handed to them (:mod:`imbi.slackbot.handoffs`).
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import secrets
-import socket
 import time
 import typing
 
@@ -39,7 +37,7 @@ from slack_sdk import errors
 from slackwright import forms, render
 
 from imbi.common import valkey
-from imbi.slackbot import blocks, handoffs, identity
+from imbi.slackbot import blocks, code_channels, handoffs, identity, streams
 
 SlackClient = typing.Any
 type Entry = dict[str, typing.Any]
@@ -62,12 +60,6 @@ _NO_CHANNEL = frozenset({'channel_not_found', 'is_archived', 'not_in_channel'})
 # Slack can send the message and then return one of these errors.
 _AMBIGUOUS = frozenset({'internal_error', 'fatal_error'})
 
-#: Less than the socket timeout of the Valkey client (5 seconds), so an
-#: empty poll returns before the socket times out.
-_BLOCK_MS = 2000
-#: An entry that a consumer read but did not ack for this long is posted
-#: again, for example after the pod stopped during the post.
-_CLAIM_IDLE_MS = 60_000
 _PAGE_SIZE = 200
 #: Seconds before a channel name that was not found is looked up again.
 _MISS_TTL = 900
@@ -76,7 +68,7 @@ _MESSAGES_TTL = 30 * 86400
 #: The most times that a message of a resolved request is updated.
 _CLOSE_TRIES = 5
 #: Seconds that one consumer holds the close of a request. More than
-#: ``_CLAIM_IDLE_MS``, after which a slow close is claimed again.
+#: ``streams.CLAIM_IDLE_MS``, after which a slow close is claimed again.
 _CLOSE_LOCK_TTL = 120
 #: Delete the close lock only when it holds the token of this close. A
 #: close that ran longer than the lock must not delete the lock of the
@@ -131,10 +123,10 @@ _GONE = frozenset(
 )
 
 
-class _Retry(Exception):
+class _Retry(streams.Retry):
     """Some messages of a resolved request were not updated, or the
     organization of the workspace was not found. Do not ack the entry,
-    so that it is claimed again after ``_CLAIM_IDLE_MS``."""
+    so that it is claimed again after ``streams.CLAIM_IDLE_MS``."""
 
 
 async def _workspace_org_slug() -> str | None:
@@ -155,64 +147,34 @@ _misses: dict[str, float] = {}
 
 async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
     """Post the requests of the stream until the task is cancelled."""
-    client = valkey.get_client()
-    stream = valkey.TICKET_REQUESTS_STREAM
-    # Each workspace has its own group, so each bot reads every entry.
+
+    async def handle(value: Entry) -> None:
+        # A resolved entry has no org_slug; its close finds only the
+        # messages that this workspace posted.
+        if value.get('resolved'):
+            await close(slack, value)
+        elif value.get('handoff'):
+            await _hand_off(slack, value)
+        # The bot of the other workspace posts it.
+        elif value.get('org_slug') != await _workspace_org_slug():
+            LOGGER.info(
+                'Skipping a request of organization %s', value.get('org_slug')
+            )
+        elif value.get('code_channel'):
+            await code_channels.start(slack, value)
+        else:
+            await post(slack, runtime, value)
+
     # With one shared group, a bot acks a request of another workspace,
-    # and the bot of that workspace never posts it.
-    group = f'{GROUP}:{identity.team_id()}'
-    consumer = socket.gethostname()
-    ready = False
-    while True:
-        try:
-            if not ready:
-                await _create_group(client, group)
-                ready = True
-            # Entries that another consumer read and never acked, for
-            # example when its pod stopped during the post. A claimed
-            # entry can post a second form for the request.
-            _, claimed, *_ = await client.xautoclaim(
-                stream, group, consumer, _CLAIM_IDLE_MS, count=10
-            )
-            response: list[typing.Any] = (
-                await client.xreadgroup(
-                    group, consumer, {stream: '>'}, count=10, block=_BLOCK_MS
-                )
-                or []
-            )
-            messages = [*claimed, *(m for _, ms in response for m in ms)]
-            for message_id, fields in messages:
-                try:
-                    raw = fields.get(b'request') or fields.get('request')
-                    value = orjson.loads(raw)
-                    # A resolved entry has no org_slug; its close finds
-                    # only the messages that this workspace posted.
-                    if value.get('resolved'):
-                        await close(slack, value)
-                    elif value.get('handoff'):
-                        await _hand_off(slack, value)
-                    # The bot of the other workspace posts it.
-                    elif value.get('org_slug') != (
-                        await _workspace_org_slug()
-                    ):
-                        LOGGER.info(
-                            'Skipping a request of organization %s',
-                            value.get('org_slug'),
-                        )
-                    else:
-                        await post(slack, runtime, value)
-                except _Retry as err:
-                    LOGGER.warning('Will update %s again: %s', message_id, err)
-                    continue
-                except Exception:
-                    LOGGER.exception('Could not post %s', message_id)
-                # ponytail: a failed post is not tried again. The request
-                # stays open in the UI.
-                await client.xack(stream, group, message_id)
-        except Exception:
-            LOGGER.exception('Could not read %s', stream)
-            ready = False
-            await asyncio.sleep(5)
+    # and the bot of that workspace never posts it. A claimed entry can
+    # post a second form for the request.
+    await streams.consume(
+        valkey.TICKET_REQUESTS_STREAM,
+        f'{GROUP}:{identity.team_id()}',
+        'request',
+        handle,
+        _create_group,
+    )
 
 
 async def _hand_off(slack: SlackClient, entry: Entry) -> None:
@@ -262,6 +224,8 @@ async def post(
         await _add_close(entry, resolved)
         return
     if not entry.get('escalation'):
+        if await _post_to_code_channel(slack, runtime, entry):
+            return
         # An entry from an earlier imbi-api has ``owner``, not
         # ``recipient``.
         recipient = entry.get('recipient') or entry['owner']
@@ -305,6 +269,36 @@ async def post(
             entry['short_id'],
             response.get('error'),
         )
+
+
+async def _post_to_code_channel(
+    slack: SlackClient, runtime: forms.Runtime, entry: Entry
+) -> bool:
+    """Post the form to the Slack code channel of the ticket, when it has
+    one; return ``False`` when it has none or the channel is gone, so
+    that the form goes to the person."""
+    channel = entry.get('code_channel_id')
+    if not channel:
+        return False
+    try:
+        if not await code_channels.is_code_channel(slack, channel):
+            return False
+    except (errors.SlackApiError, OSError, TimeoutError) as err:
+        if handoffs.passing(err):
+            raise _Retry(f'code channel lookup failed: {err}') from err
+        if not (isinstance(err, errors.SlackApiError) and handoffs.gone(err)):
+            raise
+        code_channels.forget(channel)
+        return False
+    try:
+        await _post_form(slack, runtime, entry, channel)
+    except errors.SlackApiError as err:
+        if not handoffs.gone(err):
+            raise
+        code_channels.forget(channel)
+        LOGGER.info('The code channel of %s is gone', entry['short_id'])
+        return False
+    return True
 
 
 async def close(slack: SlackClient, entry: Entry) -> None:

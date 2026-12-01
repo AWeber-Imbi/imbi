@@ -551,6 +551,10 @@ backlog_rank = "DOUBLE PRECISION"
 # model key of the runner use them. NULL before the first claim.
 ai_model_id = "TEXT"
 ai_provider_id = "TEXT"
+# The Slack code channel of the ticket, in the Slack workspace of the
+# organization. The slackbot posts the conversation of the ticket to it.
+# NULL: no code channel.
+slack_channel_id = "TEXT"
 
 [tables.primary_key]
 columns = ["id"]
@@ -590,6 +594,13 @@ columns = ["agent_id"]
 [[tables.indexes]]
 name = "tickets_organization_id_key"
 columns = ["organization_id", "id"]
+unique = true
+
+# A Slack code channel is the channel of one ticket, so a person cannot
+# connect the channel of another ticket to theirs.
+[[tables.indexes]]
+name = "tickets_slack_channel_id_key"
+columns = ["slack_channel_id"]
 unique = true
 
 # One row per period in which a harness works a task. A session is a

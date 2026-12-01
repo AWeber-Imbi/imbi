@@ -11,6 +11,7 @@ from __future__ import annotations
 import collections
 import logging
 import typing
+from collections import abc
 
 import anthropic
 
@@ -49,6 +50,12 @@ _GENERIC_ERROR_MESSAGE = (
 #: The name of the ticket create tool, without the suffix that FastMCP
 #: makes from the API's mount path and method.
 _CREATE_TICKET_TOOL = 'create_ticket_'
+#: Tools that the slackbot runs itself: each takes the tool input and
+#: returns the result text and whether it is an error.
+type LocalTools = dict[
+    str,
+    abc.Callable[[dict[str, typing.Any]], abc.Awaitable[tuple[str, bool]]],
+]
 
 _TOOL_RESULT_TOO_LARGE = (
     'ERROR: the tool returned too much data to process. Narrow the '
@@ -130,11 +137,14 @@ async def _execute(
     name: str,
     tool_input: dict[str, typing.Any],
     auth_token: str,
+    local_tools: LocalTools,
 ) -> tuple[str, bool]:
-    """Run a tool in ``toolkit`` when it is set, in ``external`` when it
-    owns the tool, else in the Imbi MCP manager.
+    """Run a tool in ``toolkit`` when it is set, in ``local_tools`` or
+    ``external`` when one owns the tool, else in the Imbi MCP manager.
 
     """
+    if name in local_tools:
+        return await local_tools[name](tool_input)
     if toolkit is not None:
         result = await toolkit.call(name, tool_input)
         return result.text, result.is_error
@@ -164,6 +174,7 @@ async def run_turn(
     toolkit: slackwright.Toolkit | None = None,
     external: external_mcp.ExternalMCPManager,
     api_client: anthropic.AsyncAnthropic,
+    local_tools: LocalTools | None = None,
 ) -> str:
     """Run one user turn through Claude and the tool loop.
 
@@ -193,12 +204,15 @@ async def run_turn(
             tools are added to ``tools``, and calls to them run in the
             toolkit instead of the MCP manager.
         api_client: The client of the call (:func:`client.client_for`).
+        local_tools: The slackbot's own tools of this turn, by name. Their
+            definitions must be in ``tools``.
 
     Returns:
         The assistant's final text (concatenated across rounds).
 
     """
     manager = mcp.get_manager()
+    local_tools = local_tools or {}
     accumulated: list[str] = []
     # Work on a copy so appending assistant/tool-result turns does not
     # mutate the caller-supplied list.
@@ -264,6 +278,7 @@ async def run_turn(
                 tool_use['name'],
                 tool_input,
                 auth_token,
+                local_tools,
             )
             if len(result_text) > max_tool_result_chars:
                 LOGGER.warning(

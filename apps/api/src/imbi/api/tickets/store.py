@@ -34,7 +34,7 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
-from imbi.api.tickets import announce, handoffs, log
+from imbi.api.tickets import announce, code_channel, handoffs, log
 from imbi.common import relational
 from imbi.common.labels import (
     normalize_label as normalize_label,
@@ -125,12 +125,14 @@ async def after_commit(
     outbox: bool = False,
 ) -> None:
     """Publish the events of a commit, tell the slackbot about closed
-    requests and handoffs, then call every change hook when the events
-    created the ticket or changed its status, or the commit wrote an
-    outbox row. A hook failure is logged; the change stays."""
+    requests, handoffs and the events of a code channel, then call every
+    change hook when the events created the ticket or changed its status,
+    or the commit wrote an outbox row. A hook failure is logged; the
+    change stays."""
     await log.publish(task, events, ledger)
     await announce.publish_closed(task['short_id'], events)
     await handoffs.schedule(task, events)
+    await code_channel.publish(task, events)
     if not outbox and not any(
         event['type'] in _CHANGE_EVENTS for event in events
     ):
@@ -694,6 +696,14 @@ class ReopenRefused(ValueError):
 
 class SessionOpen(ValueError):
     """A harness session is open on the ticket."""
+
+
+class SlackChannelSet(ValueError):
+    """The ticket has a different Slack code channel already."""
+
+
+class SlackChannelNotConnected(ValueError):
+    """The Slack channel is not the code channel of the ticket."""
 
 
 class ChainPinned(ValueError):
@@ -2210,6 +2220,7 @@ class TicketStore:
         *,
         hold: bool = False,
         comment_key: str | None = None,
+        slack_channel_id: str | None = None,
     ) -> Row:
         """Write a ``turn``; see :meth:`reply_changed`. Return the new
         row."""
@@ -2220,6 +2231,7 @@ class TicketStore:
             actor,
             hold=hold,
             comment_key=comment_key,
+            slack_channel_id=slack_channel_id,
         )
         return row
 
@@ -2232,9 +2244,13 @@ class TicketStore:
         *,
         hold: bool = False,
         comment_key: str | None = None,
+        slack_channel_id: str | None = None,
     ) -> tuple[Row, bool]:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
         Return the new row, and whether the write changed the ticket.
+
+        ``slack_channel_id`` is the Slack code channel that the turn was
+        written in; it goes in the payload.
 
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
@@ -2251,6 +2267,8 @@ class TicketStore:
                 ``comment_key``.
             CancelPending: ``hold`` and a cancel waits for the harness.
             WrongAssigneeKind: ``hold`` on a person ticket.
+            SlackChannelNotConnected: ``slack_channel_id`` is not the
+                code channel of the ticket.
 
         """
         async with self._write(
@@ -2267,6 +2285,12 @@ class TicketStore:
                 if write.task['status'] == 'closed':
                     raise TaskClosed(short_id)
                 payload['comment_key'] = comment_key
+            if slack_channel_id:
+                # A reply from a channel that is not the ticket's code
+                # channel now (a stale route after a disconnect).
+                if write.task['slack_channel_id'] != slack_channel_id:
+                    raise SlackChannelNotConnected(short_id)
+                payload['slack_channel_id'] = slack_channel_id
             turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
                 write.outbox |= await _write_comment_outbox(
@@ -2298,6 +2322,65 @@ class TicketStore:
                     actor,
                 )
                 await write.update({'owner': owner})
+        return write.task
+
+    async def set_slack_channel(
+        self,
+        organization_id: str,
+        short_id: str,
+        channel_id: str,
+        actor: Actor,
+    ) -> Row:
+        """Connect the Slack code channel of the task and write
+        ``slack_channel.connected``. The same channel again changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            SlackChannelSet: The task has a different channel, or
+                another task has this channel.
+
+        """
+        try:
+            async with self._write(organization_id, short_id) as write:
+                existing = write.task['slack_channel_id']
+                if existing == channel_id:
+                    return write.task
+                if existing:
+                    raise SlackChannelSet(short_id)
+                await write.event(
+                    'slack_channel.connected',
+                    {'channel_id': channel_id},
+                    actor,
+                )
+                await write.update({'slack_channel_id': channel_id})
+        except psycopg.errors.UniqueViolation as err:
+            # Another ticket has the channel.
+            raise SlackChannelSet(short_id) from err
+        return write.task
+
+    async def clear_slack_channel(
+        self, organization_id: str, short_id: str, actor: Actor
+    ) -> Row:
+        """Disconnect the Slack code channel of the task and write
+        ``slack_channel.disconnected``. A task with no channel changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            channel = write.task['slack_channel_id']
+            if channel:
+                await write.event(
+                    'slack_channel.disconnected',
+                    {'channel_id': channel},
+                    actor,
+                )
+                await write.update({'slack_channel_id': None})
         return write.task
 
     async def set_priority(
