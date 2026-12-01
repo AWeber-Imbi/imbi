@@ -140,6 +140,9 @@ SETUP_PURPOSES = frozenset(
         'marketplace_fetch',
         'mcp_header',
         'model_inference',
+        'swarm_admin',
+        'swarm_read',
+        'swarm_write',
         'workspace_checkout',
     }
 )
@@ -1133,20 +1136,7 @@ class TaskRun:
         self.history = await self.read_history()
         heartbeat = asyncio.create_task(self._heartbeat())
         try:
-            result = await self._work()
-            self.structured_output = structured_output(result)
-            done = require_output(
-                outcome(result, self.reported),
-                self.task,
-                self.structured_output,
-            )
-            if done == ('failed_external', NO_OUTCOME) and not self.handed_off:
-                LOGGER.warning(
-                    'Task %s ended without report_outcome (mutating tool '
-                    'calls: %s)',
-                    self.api.short_id,
-                    self.recorder.mutated,
-                )
+            done = await self._outcome()
         except Failed as err:
             done = ('failed_external', err.reason)
         except Exception as err:
@@ -1172,6 +1162,24 @@ class TaskRun:
         await self._end(*done)
         return self.summary()
 
+    async def _outcome(self) -> tuple[str, str | None]:
+        """Do the work of the task and return its outcome."""
+        result = await self._work()
+        self.structured_output = structured_output(result)
+        done = require_output(
+            outcome(result, self.reported),
+            self.task,
+            self.structured_output,
+        )
+        if done == ('failed_external', NO_OUTCOME) and not self.handed_off:
+            LOGGER.warning(
+                'Task %s ended without report_outcome (mutating tool '
+                'calls: %s)',
+                self.api.short_id,
+                self.recorder.mutated,
+            )
+        return done
+
     async def _work(self) -> sdk.ResultMessage | None:
         if error := self.bundle.get('prompt_error'):
             # Without its prompt the agent runs on the task description
@@ -1193,6 +1201,16 @@ class TaskRun:
             await self.load_plugins()
         self.cwd = self._cwd()
         self.layout.make_task(str(self.task['id']))
+        url = await self.start_model_proxy()
+        await self.start_relay()
+        await self.start_plugin_relays()
+        self.write_config()
+        self.note_dropped_settings()
+        return await self.run_sdk(url)
+
+    async def start_model_proxy(self) -> str:
+        """Get the model key and start the task's model proxy. Return
+        its base URL."""
         upstream: Body = self.config.get('model_upstream') or {}
         base_url = str(upstream.get('base_url') or ANTHROPIC_API)
         # imbi-api allows http:// only for a provider with
@@ -1203,7 +1221,7 @@ class TaskRun:
         ).scheme != 'https' and not upstream.get('allow_insecure_http'):
             raise Failed('model_upstream_insecure')
         await self.key.start()
-        url = proxy.start(
+        return proxy.start(
             base_url,
             lambda: self.key.credential,
             litellm=upstream.get('kind') == 'litellm',
@@ -1213,11 +1231,6 @@ class TaskRun:
             # imbi-api sends it from IMBI_AI_ALLOW_PRIVATE_ENDPOINTS.
             allow_private=bool(upstream.get('allow_private_endpoints')),
         )
-        await self.start_relay()
-        await self.start_plugin_relays()
-        self.write_config()
-        self.note_dropped_settings()
-        return await self.run_sdk(url)
 
     async def abandon(self, reason: str) -> None:
         """Close the session of a task that this runner cannot finish.
@@ -1747,7 +1760,7 @@ class TaskRun:
             raise Failed('marketplace_fetch_failed')
         LOGGER.info('Marketplace %s: cloned anonymously', url)
 
-    async def clone(
+    async def clone(  # noqa: PLR0913
         self,
         url: str,
         dest: pathlib.Path,
@@ -1755,6 +1768,7 @@ class TaskRun:
         secret: Body | None,
         *,
         push_helper: bool = False,
+        mirror: bool = False,
     ) -> bool:
         """Clone in the executor, as ``agent``."""
         request: Body = {
@@ -1769,6 +1783,8 @@ class TaskRun:
             request['secret'] = secret
         if push_helper:
             request['push_helper'] = True
+        if mirror:
+            request['mirror'] = True
         try:
             reply = await ipc.call(request)
         except OSError as err:

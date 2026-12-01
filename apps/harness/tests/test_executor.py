@@ -460,6 +460,15 @@ class CloneTestCase(BaseTestCase):
             )
         )
 
+    async def test_mirror_for_a_swarm_run(self) -> None:
+        await self.executor.dispatch(
+            clone(secret=None, dest='/work/c/mirror.git', mirror=True)
+        )
+        self.assertIn(
+            'clone --quiet --mirror -- https://github.com/acme/app mirror.git',
+            self.spawn.call_args.args[0],
+        )
+
     async def test_no_push_helper_for_a_marketplace(self) -> None:
         await self.executor.dispatch(
             clone(secret=None, sha='0123456789abcdef', dest='/work/c/p/m')

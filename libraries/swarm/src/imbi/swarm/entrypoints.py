@@ -71,13 +71,20 @@ async def select(  # noqa: PLR0913 - keyword-only target options
     github_repository: str | None = None,
     include_archived: bool = False,
     max_concurrency: int = 5,
+    on_candidates: collections.abc.Callable[
+        [list[models.ImbiProject]], collections.abc.Awaitable[None]
+    ]
+    | None = None,
 ) -> models.Selection:
     """Return the candidates of one target, and which of them to run.
 
     Give exactly one target: ``project_ids``, ``project_type``,
     ``all_projects``, or ``github_repository``. The definition filter
     applies to ``project_type`` and ``all_projects`` only; a target that
-    names projects selects them as given.
+    names projects selects them as given. ``on_candidates`` gets the
+    candidates before the GitHub checks start, so that the caller can
+    refuse a list that is too large; an exception from it stops the
+    selection.
 
     Raises:
         ValueError: If not exactly one target is given, or a project id
@@ -108,6 +115,8 @@ async def select(  # noqa: PLR0913 - keyword-only target options
             github_repository,
             include_archived,
         )
+        if on_candidates is not None:
+            await on_candidates(candidates)
         selector = _Selector(
             workflow,
             configuration,

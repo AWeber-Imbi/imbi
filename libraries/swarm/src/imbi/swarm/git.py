@@ -32,8 +32,14 @@ async def clone_repository(
     clone_url: str,
     branch: str | None = None,
     depth: int | None = 1,
+    *,
+    local_mirror: bool = False,
 ) -> str:
     """Clone a repository to a temporary directory and return HEAD commit hash.
+
+    ``local_mirror`` allows a ``file://`` URL: the mirror that the runner
+    cloned with a credential (ADR 0029). Only the runner gives that URL,
+    never the definition or GitHub.
 
     Args:
         working_directory: Temp directory to clone into
@@ -53,6 +59,8 @@ async def clone_repository(
     LOGGER.debug('Cloning repository %s to %s', clone_url, repo_dir)
 
     command = list(_CLONE_COMMAND)
+    if local_mirror:
+        command[-1:-1] = ['-c', 'protocol.file.allow=always']
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:

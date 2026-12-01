@@ -1,0 +1,167 @@
+"""The engine process of a swarm task (ADR 0029).
+
+The executor starts this as ``agent``, one process for each task:
+``python -m imbi.harness.swarm_engine <broker socket>``. It holds no
+credential. It reads its spec from the broker, runs the selection (the
+planner) or one project run, and sends the events and the result back
+through the broker. The engine's clients send their requests through
+the same socket.
+
+The model messages of the ``claude`` actions become conversation events
+(``turn``, ``tool.called``) with the recorder of the runner. The runner
+redacts them again before it sends them.
+"""
+
+import asyncio
+import logging
+import os
+import pathlib
+import sys
+import typing
+
+import httpx
+
+from imbi.harness import events, redact
+
+type Body = dict[str, typing.Any]
+
+LOGGER = logging.getLogger(__name__)
+BASE_URL = 'http://broker'
+
+
+def write_files(directory: pathlib.Path, files: dict[str, str]) -> None:
+    """Write the files of a stored version below ``directory``.
+
+    Raises:
+        ValueError: A path is not below ``directory``.
+
+    """
+    root = directory.resolve()
+    for name, content in files.items():
+        path = (root / name).resolve()
+        if not path.is_relative_to(root) or path == root:
+            raise ValueError(f'Invalid file path {name!r}')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+
+
+def target(spec: Body) -> Body:
+    """The target arguments of ``entrypoints.select``."""
+    value: Body = spec.get('target') or {}
+    if value.get('project_ids'):
+        return {'project_ids': list(value['project_ids'])}
+    if value.get('project_type'):
+        return {'project_type': str(value['project_type'])}
+    if value.get('repository_url'):
+        return {'github_repository': str(value['repository_url'])}
+    return {'all_projects': True}
+
+
+async def run(socket_path: str) -> int:
+    from imbi.swarm import broker, claude, entrypoints, models  # noqa: PLC0415
+
+    recorder = events.Recorder(redact.Redactor())
+    original = claude.Claude._parse_message  # pyright: ignore[reportPrivateUsage]
+
+    def parse(self: claude.Claude, message: typing.Any) -> None:
+        original(self, message)
+        recorder.message(message)
+
+    # ponytail: a patch, not an engine hook; add a message hook to the
+    # engine if a second caller needs the messages.
+    claude.Claude._parse_message = parse  # type: ignore[method-assign]
+
+    transport = httpx.AsyncHTTPTransport(uds=socket_path)
+    async with httpx.AsyncClient(
+        transport=transport, base_url=BASE_URL, timeout=600.0
+    ) as client:
+        spec: Body = (
+            (await client.get('/swarm/spec')).raise_for_status().json()
+        )
+        definition: Body = dict(spec['definition'])
+        # The runner gives the plugins (pinned, from the marketplace
+        # registry of the organization) as local plugins.
+        definition['plugins'] = {}
+        if spec.get('source_dir'):
+            directory = pathlib.Path(spec['source_dir'])
+        else:
+            directory = pathlib.Path(spec['workflow_dir'])
+            directory.mkdir(parents=True, exist_ok=True)
+            write_files(directory, spec.get('files') or {})
+        workflow = models.Workflow(
+            path=directory,
+            configuration=models.WorkflowConfiguration.model_validate(
+                definition
+            ),
+            slug=spec['slug'],
+        )
+        configuration = models.Configuration.model_validate(
+            spec['configuration']
+        )
+        configuration.broker = broker.UnixSocketBroker(socket_path)
+
+        async def report(event: models.ProjectEvent) -> None:
+            response = await client.post(
+                '/swarm/events',
+                json={
+                    'event': event.model_dump(mode='json'),
+                    'events': recorder.take(),
+                },
+            )
+            # A possible write that the runner could not record must not
+            # run: a lost pod would then be taken for a clean one.
+            response.raise_for_status()
+
+        async def cancel_check() -> bool:
+            response = await client.get('/swarm/cancel')
+            return bool(response.raise_for_status().json()['cancel'])
+
+        body: Body
+        if spec['kind'] == 'planner':
+
+            async def candidates(projects: list[models.ImbiProject]) -> None:
+                response = await client.post(
+                    '/swarm/candidates',
+                    json={'project_ids': [str(p.id) for p in projects]},
+                )
+                response.raise_for_status()
+
+            try:
+                selection = await entrypoints.select(
+                    workflow,
+                    configuration,
+                    **target(spec),
+                    include_archived=bool(spec.get('include_archived')),
+                    on_candidates=candidates,
+                )
+            except Exception as error:
+                LOGGER.exception('The selection failed')
+                body = {'error': f'{type(error).__name__}: {error}'}
+            else:
+                body = {'selection': selection.model_dump(mode='json')}
+        else:
+            result = await entrypoints.run_project(
+                workflow,
+                configuration,
+                str(spec['project_id']),
+                clone_url=spec.get('clone_url'),
+                reporter=report,
+                cancel_check=cancel_check,
+            )
+            body = {'result': result.model_dump(mode='json')}
+        body['events'] = recorder.take()
+        (await client.post('/swarm/result', json=body)).raise_for_status()
+        return 1 if 'error' in body else 0
+
+
+def main() -> None:
+    logging.basicConfig(
+        level=os.environ.get('SWARM_LOG_LEVEL', 'INFO').upper(),
+        format='%(levelname)s %(name)s: %(message)s',
+        stream=sys.stdout,
+    )
+    sys.exit(asyncio.run(run(sys.argv[1])))
+
+
+if __name__ == '__main__':
+    main()
