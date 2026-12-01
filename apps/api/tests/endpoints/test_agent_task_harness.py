@@ -545,6 +545,30 @@ class ConcurrencyTests(HarnessTestCase):
             response.json()['detail']['error'], 'concurrency_limit'
         )
 
+    async def test_a_workflow_step_under_a_running_parent_counts_it(
+        self,
+    ) -> None:
+        # The task of an agent step with parent_ticket is under the
+        # parent, but the parent does not wait for it: the parent's
+        # session holds its place.
+        self.act_as_user()
+        await self.create_task()
+        self.act_as(self.account)
+        await self.open_session()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets AS c SET parent_id = p.id,'
+                ' origin = c.origin || %s FROM tickets.tickets AS p'
+                " WHERE p.short_id = 'T-1' AND c.short_id = 'T-2'"
+                ' AND p.organization_id = c.organization_id',
+                (pg_json.Jsonb({'workflow_run_id': str(uuid.uuid4())}),),
+            )
+        response = await self.post('sessions', {'session_key': 'b'}, 'T-2')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'concurrency_limit'
+        )
+
     async def test_siblings_of_one_chain_count(self) -> None:
         # Ancestors hold no place, but siblings and their descendants
         # do: one chain cannot pass max_concurrent_tasks.

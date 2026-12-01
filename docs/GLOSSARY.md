@@ -292,6 +292,10 @@ The person accountable for a ticket. They answer its requests, and it appears on
 **Ticket Role**:
 A named role on a ticket, such as product owner, held by one person in the organization.
 
+**Stage**:
+Where a ticket is in delivery, such as building, in review or released. It is separate from the ticket's status, and workflows move it forward.
+_Avoid_: phase, delivery status
+
 **Request**:
 A question or approval request that an agent puts to a person while working a ticket.
 _Avoid_: ask

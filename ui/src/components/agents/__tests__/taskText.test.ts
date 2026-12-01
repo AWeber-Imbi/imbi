@@ -120,6 +120,15 @@ describe('systemText', () => {
     ).toBe('Moved from T-2 to the root')
   })
 
+  it('words a ticket made under a parent', () => {
+    expect(systemText(event(1, 'ticket.created', { parent: 'T-2' }))).toBe(
+      'Ticket created under T-2',
+    )
+    expect(
+      systemText(event(2, 'child.created', { child: 'T-3', title: 'Fix' })),
+    ).toBe('Ticket T-3 created under this ticket')
+  })
+
   it('turns an unknown event type into words', () => {
     expect(systemText(event(1, 'harness.egress_denied'))).toBe(
       'Harness egress denied',

@@ -1,6 +1,8 @@
 """Tests for the reopen of a closed ticket (ADR 0028, plan P3b)."""
 
+import datetime
 import typing
+import unittest
 import uuid
 
 import httpx
@@ -520,4 +522,33 @@ class ArchivedReopenTests(
         self.assertEqual(again[: len(events)], events)
         self.assertEqual(
             [e['seq'] for e in again], list(range(1, len(again) + 1))
+        )
+
+
+class ReopenHistoryEntryTests(unittest.TestCase):
+    def test_reopen_to_a_new_assignee_keeps_the_note(self) -> None:
+        event = {
+            'type': 'reopened',
+            'at': datetime.datetime.now(datetime.UTC),
+            'actor_id': 'workflows',
+            'payload': {
+                'outcome': 'done_acted',
+                'reason': 'Deployed to testing',
+                'assignee': {
+                    'from': {'kind': 'person', 'assignee': 'a@example.com'},
+                    'to': {'kind': 'agent', 'agent_id': 'a1'},
+                },
+                'note': 'Check the deploy',
+            },
+        }
+        entry = harness_api._event_entry(event, webhook=False)
+        self.assertEqual(entry.kind, 'reopen')
+        self.assertEqual(
+            entry.text.split('\n'),
+            [
+                'was done_acted',
+                'from a@example.com to agent a1',
+                'Reason: Deployed to testing',
+                'Note: Check the deploy',
+            ],
         )

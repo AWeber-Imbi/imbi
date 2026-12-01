@@ -55,6 +55,7 @@ from imbi.common.workflows.registry import (
     condition,
     deploy,
     email,
+    get_ticket,
     llm_call,
     model_decision,
     release,
@@ -62,6 +63,7 @@ from imbi.common.workflows.registry import (
     script,
     search_logs,
     slack,
+    update_ticket,
     wait,
 )
 from imbi.workflows import settings
@@ -376,8 +378,8 @@ class Executors:
                 return await self._release(call)
             case 'agent':
                 return await self._agent(call)
-            case 'assign_ticket':
-                return await self._assign_ticket(call)
+            case 'assign_ticket' | 'get_ticket' | 'update_ticket':
+                return await self._ticket(call)
             case 'llm_call':
                 return await self._llm_call(call)
             case 'search_logs':
@@ -579,6 +581,15 @@ class Executors:
             }
         )
 
+    async def _ticket(self, call: Call) -> Outcome:
+        match call.node.type:
+            case 'get_ticket':
+                return await self._get_ticket(call)
+            case 'update_ticket':
+                return await self._update_ticket(call)
+            case _:
+                return await self._assign_ticket(call)
+
     async def _assign_ticket(self, call: Call) -> Outcome:
         _params(assign_ticket.Params, call)
         org = await self.org_slug(call.organization_id)
@@ -600,6 +611,59 @@ class Executors:
             headers={'Idempotency-Key': call.idempotency_key},
         )
         return Outcome(output=result, port=0 if result['assignee'] else 1)
+
+    async def _ticket_step(
+        self, call: Call, route: str, **kwargs: typing.Any
+    ) -> dict[str, typing.Any] | None:
+        """Call the route of a ticket step. ``None`` when the ticket is
+        not found."""
+        org = await self.org_slug(call.organization_id)
+        try:
+            return await self.api.request(
+                'POST',
+                _path(
+                    'organizations',
+                    org,
+                    'workflows',
+                    call.workflow_slug,
+                    'runs',
+                    call.run_id,
+                    'steps',
+                    call.node.id,
+                    route,
+                ),
+                **kwargs,
+            )
+        except StepError as e:
+            if e.code == 'ticket_not_found':
+                return None
+            raise
+
+    async def _get_ticket(self, call: Call) -> Outcome:
+        params = _params(get_ticket.Params, call)
+        found = await self._ticket_step(call, 'get-ticket')
+        if found is None:
+            return Outcome(output={'task_id': params.ticket}, port=1)
+        return Outcome(output=found)
+
+    async def _update_ticket(self, call: Call) -> Outcome:
+        params = _params(update_ticket.Params, call)
+        result = await self._ticket_step(
+            call,
+            'update-ticket',
+            # A replay returns the first result, so it cannot undo a
+            # later change.
+            headers={'Idempotency-Key': call.idempotency_key},
+        )
+        if result is None:
+            return Outcome(output={'task_id': params.ticket}, port=2)
+        if result.get('error'):
+            # Not retried: imbi-api stored this result with the key, and
+            # the ticket has the changes before the refusal.
+            raise StepError(str(result['error']), retry=False, detail=result)
+        return Outcome(
+            output=result, port=1 if result.get('handed_off') is False else 0
+        )
 
     async def _agent(self, call: Call) -> Outcome:
         params = _params(agent.Params, call)

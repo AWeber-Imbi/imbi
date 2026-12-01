@@ -53,12 +53,10 @@ META_CACHE_TTL_SECONDS = 300
 
 _META_KEY_PREFIX = 'imbi:document:readmeta'
 
-#: Restricts read rows to one organization. Rows written before
-#: ``org_id`` existed have an empty one and match on ``org_slug``.
-ORG_FILTER: typing.LiteralString = (
-    '(org_id = {org_id:String}'
-    " OR (org_id = '' AND org_slug = {org_slug:String}))"
-)
+#: Restricts read rows to one organization. ``org_slug`` is not used:
+#: an organization rename changes it. Rows written before ``org_id``
+#: existed get it from ``document-clickhouse-org-backfill``.
+ORG_FILTER: typing.LiteralString = 'org_id = {org_id:String}'
 
 
 class DocumentReadMeta(pydantic.BaseModel):
@@ -327,8 +325,9 @@ GROUP BY document_id, session_id
 # session IDs come from the request body (#1044).
 #
 # The organization check is in HAVING, on the aggregated session. In the
-# inner WHERE it would drop a legacy row (empty ``org_id``, slug from
-# before a rename) of the same session, and lose its ``engaged_ms``.
+# inner WHERE it would drop a row of the same session with an empty
+# ``org_id`` (written before the column, not yet backfilled), and lose
+# its ``engaged_ms``.
 _SCOPED_SESSION_AGGREGATE_SQL = (
     _SESSION_AGGREGATE_SQL.replace(
         'WHERE session_id IN {session_ids:Array(String)}',
@@ -345,7 +344,6 @@ _SCOPED_SESSION_AGGREGATE_SQL = (
 class SessionScope(typing.NamedTuple):
     """The organization, document, and reader of the sessions."""
 
-    org_slug: str
     org_id: str
     document_id: str
     principal: str

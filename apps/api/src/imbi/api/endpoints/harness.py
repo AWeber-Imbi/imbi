@@ -1925,7 +1925,7 @@ def _side(side: dict[str, typing.Any]) -> str:
 def _event_entry(event: dict[str, typing.Any], webhook: bool) -> HistoryEntry:
     """A human comment, the result of an earlier session (its last agent
     message), a handoff with its note, or a reopen with the outcome
-    before it and its reason.
+    before it, its reason, and the note of a new assignee.
 
     An agent can quote the text of a webhook ticket in the note of its
     handoff, so that note of a webhook ticket is untrusted. A result can
@@ -1952,8 +1952,12 @@ def _event_entry(event: dict[str, typing.Any], webhook: bool) -> HistoryEntry:
             f'from {_side(sides.get("from") or {})}'
             f' to {_side(sides.get("to") or {})}'
         )
-    if text := payload.get('reason' if reopen else 'note'):
-        lines.append(f'{"Reason" if reopen else "Note"}: {text}')
+    # A reopen that gives the ticket to a new assignee keeps the note
+    # of that hand-off too.
+    if reopen and (reason := payload.get('reason')):
+        lines.append(f'Reason: {reason}')
+    if note := payload.get('note'):
+        lines.append(f'Note: {note}')
     return HistoryEntry(
         kind='reopen' if reopen else 'handoff',
         at=event['at'],

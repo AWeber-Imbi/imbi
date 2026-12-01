@@ -51,6 +51,7 @@ from imbi.api.email import client as email_client
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.tickets import store as ticket_rows
+from imbi.api.workflows import ticket_steps
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
@@ -60,11 +61,13 @@ from imbi.common.workflows import history, registry, validation, walk
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import email as email_step
+from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     ticket_commented,
     ticket_state_changed,
 )
+from imbi.common.workflows.registry import update_ticket as update_step
 
 LOGGER = logging.getLogger(__name__)
 
@@ -842,27 +845,39 @@ async def _step_owner(
     return activator
 
 
+class _PinnedIds(typing.NamedTuple):
+    agent_id: str
+    project_id: str | None
+    #: The short id of the parent ticket.
+    parent_ticket: str | None
+
+
 async def _pinned_agent_ids(
     store: workflows.WorkflowStore,
     org_id: str,
     slug: str,
     run: workflows.Row,
     step: workflows.Row,
-) -> tuple[str, str | None]:
-    """Return the agent id and project of the step in the run's version.
+) -> _PinnedIds:
+    """Return the agent id, project, and parent ticket of the step in
+    the run's version.
 
     The agent comes from the pinned version, so run input cannot choose
     it. A pinned :data:`agent_step.TRIGGER_PROJECT` is the project in
     the run's origin, which only the gateway sets. Any other pinned
     reference, such as the output of an earlier agent step, is the
     value that the engine rendered into the step input: a project id or
-    slug, which :func:`tickets.make_task` checks is in the org.
+    slug, which :func:`tickets.make_task` checks is in the org. A
+    pinned parent ticket reference is also the rendered value: a short
+    id, which :func:`step_agent_task` reads in the org of the run.
 
     Raises:
         422: ``agent_params_not_literal``: the agent id is a template.
             ``trigger_project_missing``: the run's origin has no project.
             ``project_not_rendered``: the rendered project is empty, not
             a string, or still a template.
+            ``parent_ticket_not_rendered``: the rendered parent ticket
+            is empty or not a short id.
 
     """
     wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
@@ -889,7 +904,38 @@ async def _pinned_agent_ids(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'project_not_rendered'}
             )
-    return agent_id, project_id
+    return _PinnedIds(
+        agent_id, project_id, _parent_ticket(params, step['input'] or {})
+    )
+
+
+#: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
+_SHORT_ID = re.compile(r'T-[0-9]+')
+
+
+def _parent_ticket(
+    pinned: dict[str, typing.Any], step_input: dict[str, typing.Any]
+) -> str | None:
+    """Return the parent ticket of an agent step, or ``None``.
+
+    A literal comes from the pinned version. A reference is the value
+    that the engine rendered into the step input.
+
+    Raises:
+        422: ``parent_ticket_not_rendered``: the reference rendered to
+            nothing, or to a value that is not a short id.
+
+    """
+    value = pinned.get('parent_ticket')
+    if not isinstance(value, str) or not value:
+        return None
+    if _is_template(value):
+        value = step_input.get('parent_ticket')
+    if not isinstance(value, str) or not _SHORT_ID.fullmatch(value):
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'parent_ticket_not_rendered'}
+        )
+    return value
 
 
 def _is_template(value: str) -> bool:
@@ -932,6 +978,12 @@ _TICKET_PAYLOAD_PUBLIC = frozenset(
 )
 
 
+#: The step types whose output holds ticket content.
+_TICKET_STEPS = frozenset(
+    {agent_step.STEP.type, get_step.STEP.type, update_step.STEP.type}
+)
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
     return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
@@ -955,8 +1007,9 @@ def _run_for(
     """Return ``run`` without agent task content, for a caller who
     cannot read agent tasks.
 
-    A run that a closed task started, or that has an agent step, can
-    hold task content in any value that a template rendered. For such
+    A run that a closed task started, or that has an agent,
+    ``get_ticket``, or ``update_ticket`` step, can hold task content
+    in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
     the code of the run and step errors. Keep only the keys in
@@ -972,7 +1025,9 @@ def _run_for(
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
     )
-    task_content = from_task or any(s['node_type'] == 'agent' for s in found)
+    task_content = from_task or any(
+        s['node_type'] in _TICKET_STEPS for s in found
+    )
     if _can_read_tasks(auth) or (steps is not None and not task_content):
         return run if steps is None else {**run, 'steps': found}
     hidden = {**run, 'error': _error_code(run['error'])}
@@ -2017,6 +2072,114 @@ async def assign_step_ticket(
 
 
 @workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/get-ticket',
+    response_model=get_step.Output,
+)
+async def get_step_ticket(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    _auth: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Read the ticket of a running get_ticket step. Engine only.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running get_ticket step.
+        422: ``ticket_not_found``: the ticket is not a ticket of the
+            organization.
+        503: ``pull_requests_unavailable``: ClickHouse did not answer.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != get_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running get_ticket step',
+        )
+    params = get_step.Params.model_validate(step['input'])
+    return await ticket_steps.read(db, tasks, org_id, params.ticket)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/update-ticket',
+    response_model=update_step.Output,
+)
+async def update_step_ticket(
+    org_slug: str,
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Change the ticket of a running update_ticket step. Engine only.
+
+    The changes go through the ticket writes that people use, with the
+    workflow service account as the actor (see
+    :func:`ticket_steps.update`). A repeat with the same
+    ``Idempotency-Key`` returns the first result and changes nothing.
+    A refusal after an earlier write of the step is that result, with
+    its code in ``error``.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running update_ticket step, the ticket
+            cannot change now (``ticket_closed``, ``session_open``,
+            ``chain_pinned``, ``cancel_pending``, ``agent_ticket``,
+            ``triggers_pending``, ``not_closed``), its roles, labels,
+            or stage changed (``roles_changed``, ``ticket_changed``),
+            the owner cannot make agent tickets
+            (``owner_forbidden``), the agent is disabled
+            (``agent_disabled``), or a call with this key did not
+            finish (``outcome_unknown``).
+        422: ``ticket_not_found``, ``assignee_not_member``,
+            ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
+            ``invalid_roles``, ``invalid_due_date``, or
+            ``custom_fields_invalid``.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != update_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running update_ticket step',
+        )
+    params = update_step.Params.model_validate(step['input'])
+    caller = ticket_steps.Caller(
+        db,
+        tasks,
+        org_id,
+        org_slug,
+        ticket_store.Actor('system', auth.principal_name, 'api'),
+    )
+
+    async def call() -> dict[str, typing.Any]:
+        return await ticket_steps.update(
+            caller,
+            params,
+            reason=f'Reopened by workflow {slug}',
+            comment_key=ticket_steps.default_comment_key(
+                run_id, str(step['node_key'])
+            ),
+        )
+
+    return await runs.once(
+        auth.principal_name, 'step-update-ticket', idempotency_key, call
+    )
+
+
+@workflow_runs_router.post(
     '/{slug}/runs/{run_id}/failure-notice', response_model=EmailResult
 )
 async def send_failure_notice(
@@ -2092,25 +2255,36 @@ async def step_agent_task(
     :func:`_step_owner`) must still be able to make agent tasks in the
     org. The engine polls this route until the task is closed.
 
-    The agent comes from the pinned version, and the project from the
-    pinned version or the step input (see :func:`_pinned_agent_ids`).
-    A task with the key that this step did not make, or that has
-    another agent, is refused.
+    The agent comes from the pinned version, and the project and the
+    parent ticket from the pinned version or the step input (see
+    :func:`_pinned_agent_ids`). A task with the key that this step did
+    not make, or that has another agent, is refused.
+
+    With ``parent_ticket``, the task is a child of that ticket of the
+    org (``parent_id``), and keeps the origin of the run, so the run
+    still gets its outcome. The activator must be able to read tickets
+    when the task is made; a repeat that returns the task does not
+    check the parent again. A closed parent, or one with a cancel,
+    still takes the child: the parent is a relation only, and the run,
+    not the parent, owns the task.
 
     Raises:
         403: ``owner_forbidden``: the owner cannot make agent tasks.
+            ``parent_ticket_forbidden``: the activator cannot read
+            tickets.
         404: No such workflow, run, or step.
         409: The step is not a running agent step, the agent is
             disabled, or ``task_key_conflict``.
         422: ``agent_not_found``, ``agent_params_not_literal``,
-            ``trigger_project_missing``, ``project_not_rendered``, the
-            project or the budget is not valid, or
+            ``trigger_project_missing``, ``project_not_rendered``,
+            ``parent_ticket_not_rendered``, ``parent_ticket_not_found``,
+            the project or the budget is not valid, or
             ``custom_fields_invalid`` (see :func:`tickets.make_task`).
 
     """
     workflow = await _workflow(store, org_id, slug)
     run, step, origin, key = await _agent_step(runs, workflow, run_id, node_id)
-    agent_id, project_id = await _pinned_agent_ids(
+    agent_id, project_id, parent = await _pinned_agent_ids(
         store, org_id, slug, run, step
     )
     task = await tasks.find_by_idempotency_key(
@@ -2126,6 +2300,12 @@ async def step_agent_task(
         if owner is None:
             raise fastapi.HTTPException(
                 status_code=403, detail={'error': 'owner_forbidden'}
+            )
+        if parent is not None and not await tickets.may_read(
+            db, org_slug, run['activated_by']
+        ):
+            raise fastapi.HTTPException(
+                status_code=403, detail={'error': 'parent_ticket_forbidden'}
             )
         records = await db.execute(
             _AGENT_SLUG_QUERY, {'id': agent_id, 'org': org_id}, ['slug']
@@ -2151,18 +2331,24 @@ async def step_agent_task(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'invalid_params'}
             ) from e
-        task, _ = await tickets.make_task(
-            db,
-            tasks,
-            org_slug,
-            org_id,
-            data,
-            origin,
-            key,
-            owner,
-            ticket_store.Actor('system', auth.principal_name, 'api'),
-            agent_step.output_schema(params.output_fields),
-        )
+        try:
+            task, _ = await tickets.make_task(
+                db,
+                tasks,
+                org_slug,
+                org_id,
+                data,
+                origin,
+                key,
+                owner,
+                ticket_store.Actor('system', auth.principal_name, 'api'),
+                agent_step.output_schema(params.output_fields),
+                parent,
+            )
+        except ticket_store.ParentNotFound as e:
+            raise fastapi.HTTPException(
+                status_code=422, detail={'error': 'parent_ticket_not_found'}
+            ) from e
     if (
         not _made_by_step(task, run_id, step['node_key'])
         or task['agent_id'] != agent_id
@@ -2200,7 +2386,9 @@ async def cancel_step_agent_task(
     sessions, so they are cancelled too, or they go on (and open pull
     requests) after the run is cancelled. A step with no task, or with
     a closed task, is not an error; the open descendants of a closed
-    task are still cancelled.
+    task are still cancelled. A descendant that another run's agent
+    step made (``parent_ticket``), and its subtree, is skipped: that
+    run owns it (see :meth:`tickets.TicketStore.cancel_tree`).
 
     Raises:
         404: No such workflow, run, or step.

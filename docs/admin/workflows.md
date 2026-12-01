@@ -153,6 +153,8 @@ with one output port has no port name.
 | `email` | Send email | Actions | One |
 | `slack` | Slack message | Actions | `Posted`, `No Slack user` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
+| `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
+| `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found` |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
 | `rollback` | Rollback | Actions | One |
@@ -173,6 +175,8 @@ count:
 | `email` | 2 minutes | 0 |
 | `slack` | 2 minutes | 3, for a Slack rate limit or a failed user lookup only |
 | `assign_ticket` | 1 minute | 0 |
+| `get_ticket` | 1 minute | 2 |
+| `update_ticket` | 1 minute | 0 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
 | `agent` | None. The max run time limits it | 2 |
@@ -880,6 +884,152 @@ A workflow with this step needs `ticket:manage` to activate.
 **Output:** `task_id`, `role` (normalized), and `assignee` (the email of
 the person, or `null` when nobody is in the role).
 
+### Get ticket
+
+Reads a ticket, its delivery stage, and its pull requests. Use it to
+decide what to do with a ticket that a trigger or an earlier step names.
+
+| Parameter | What to enter |
+|---|---|
+| `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
+
+When the organization has no such ticket, the step takes the `Not found`
+port, and its output has only `task_id`.
+
+**Output:**
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket |
+| `status` | The status of the ticket |
+| `outcome`, `outcome_reason` | How a closed ticket ended, or `null` |
+| `description` | The description of the ticket |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person` |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `stage` | The `stage` custom field: the delivery stage of the ticket, or `null` |
+| `session_open` | `true` while an agent session is open on the ticket |
+| `pull_requests` | The pull requests of the ticket. See below |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
+`cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
+and `custom_fields`.
+
+`pull_requests` lists the pull request links of the ticket, then the
+pull requests of the organization's projects whose title or head branch
+has the short id of the ticket, such as `T-12: fix the login` or
+`feature/T-12-login`. Imbi matches the key in
+any case, and not inside another key: `T-12` does not match `T-123`. At
+most 50 are listed. Each one has:
+
+| Field | Value |
+|---|---|
+| `url` | The URL of the pull request |
+| `repo` | `owner/name` of the repository, from the URL |
+| `number` | The number of the pull request |
+| `state` | `open`, `draft`, `merged`, or `closed`. `null` for a link that Imbi has no record of, such as a repository of no project |
+| `merged_at` | When it merged, or `null` |
+| `merge_sha` | Always `null`. Imbi does not record the merge commit yet |
+| `environments` | The slugs of the environments that hold the merge: the current deployment of the project started at or after the merge. Imbi does not record commit ancestry, so this is by time, as in the pending deploy view |
+
+Errors:
+
+| Error | Cause |
+|---|---|
+| `pull_requests_unavailable` | ClickHouse did not answer. The step retries |
+
+A workflow with this step needs `ticket:read` to activate. Only people
+with `ticket:read` see the input and output of the step in run detail.
+
+### Update ticket
+
+Changes a ticket: its stage, labels, roles, or due date. It can also
+comment on the ticket, reopen it, and hand it to someone. Each change
+goes through the same ticket writes that people use, with the workflow
+service account as the actor, so the ticket activity shows each one,
+and a change of status starts `Ticket state changed` runs. A comment of a
+workflow starts no `Ticket commented` run, and an agent does not read it:
+give an agent context in `hand_off.note` instead.
+
+| Parameter | What to enter |
+|---|---|
+| `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
+| `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
+| `stage_from` | Set the stage only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage |
+| `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
+| `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
+| `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
+| `comment` | A comment on the ticket |
+| `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice. Imbi does not see the keys of a ticket whose activity was archived after it closed |
+| `reopen` | `true` reopens the ticket when it is closed |
+| `hand_off` | Give the ticket to someone. See below |
+
+`hand_off` takes the first of these that names someone:
+
+| Field | What to enter |
+|---|---|
+| `roles` | Role names, in order. The first role that has a person wins, for example `["tester", "product-owner"]` |
+| `email` | A person of the organization |
+| `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
+| `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
+| `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
+| `note` | Why, for the new assignee |
+| `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
+
+The step makes its changes in this order: the reopen, the fields, the
+comment, then the hand-off. A reopen with a hand-off gives the ticket to
+the new assignee in the reopen when that person or agent is the target
+before the step changes anything. A person ticket whose `hand_off.roles`
+reads a role that the same step sets in `roles` reopens under its
+current assignee instead, and the hand-off is a separate write after
+the fields. If that write is refused, the ticket stays reopened under
+the previous assignee and the step returns the refusal code in `error`.
+An agent ticket is different: kept, it would wait for an agent runner,
+so it reopens to the target even when the target comes from a role that
+the same step sets. If the role write is then refused, the person has
+the ticket but the role is unchanged. When the person has the ticket
+already, the hand-off changes nothing.
+
+The step takes the `Nobody` port when `hand_off` matches no one: no role
+has a person, no other field names someone, and `fallback_owner` is
+`false`. The other changes are still made. It takes the `Not found` port
+when the organization has no such ticket. Otherwise it takes `Updated`,
+also when nothing changed.
+
+Errors:
+
+| Error | Cause |
+|---|---|
+| `ticket_closed` | The ticket is closed and `reopen` is not `true` |
+| `session_open`, `chain_pinned` | An agent works the ticket now |
+| `cancel_pending` | A cancel of the ticket is not done yet |
+| `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
+| `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
+| `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
+| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` or `agent_id` hand-off, or a reopen that keeps an agent) the owner changed. Start the run again |
+| `not_closed` | Someone else reopened the ticket while the step ran |
+| `assignee_not_member`, `role_not_member` | A person is not in the organization |
+| `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |
+| `invalid_labels`, `invalid_roles`, `invalid_due_date`, `custom_fields_invalid` | A value is not valid |
+| `outcome_unknown` | An earlier call of the step did not finish. See [unknown outcome](#calls-with-an-unknown-outcome) |
+
+A failed step is not retried in the same run, for the reason given for
+[Assign ticket to role](#assign-ticket-to-role). Each change is its own
+write. When the ticket refuses a change after an earlier change of the
+step was made, the step fails with the code of the refusal, and the
+ticket keeps the earlier changes. A repeat of the call with the same
+key returns that failure and changes nothing.
+
+A workflow with this step needs `ticket:manage` to activate, and
+`ticket:create` too when `hand_off.agent_id` is set.
+
+**Output:** `task_id`, `stage`, `assignee`, `assignee_kind`, `roles`,
+`labels`, `changed` (`true` when the step changed the ticket),
+`handed_off` (`null` without `hand_off`, `false` when nobody matched),
+and `error` (`null` unless the step failed after a change).
+
 ### Deploy
 
 Deploys a version of a project to an environment, then waits for the
@@ -993,6 +1143,7 @@ Gives an agent a task and waits for its outcome. See
 | `instruction` | What the agent must do. Templates are allowed | Required |
 | `task_title` | The title of the agent task, up to 200 characters. Templates are allowed, for example `{{ trigger.ticket_key }}: implement` | `<workflow name>: <step title>` |
 | `project_id` | The project of the task: a literal id, or one plain reference such as `{{ trigger.project }}` or `{{ review.result.project }}`. A reference can render to a project id or slug | None |
+| `parent_ticket` | The ticket that the task works for: a literal short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}`. The task is made under it. See [Parent ticket](#parent-ticket) | None |
 | `budget` | A limit in USD. It cannot be more than the task budget of the agent | The task budget of the agent |
 | `custom_fields` | The custom fields of the ticket, as field names and values. Templates are allowed. See [Custom fields](tickets.md#custom-fields) | None |
 
@@ -1025,6 +1176,40 @@ the task and every open child ticket under it that an agent holds, also
 the children of a child that already closed. A child ticket that a person
 holds stays open. A ticket that is being cancelled makes no new child
 tickets. A step timeout does not cancel the task.
+
+#### Parent ticket
+
+With `parent_ticket`, the task is made under that ticket, as its parent.
+It shows in **Related tickets** of both tickets. The history of the task
+starts with "Ticket created under T-12", and the parent gets a
+`child.created` event. A parent whose log is archived gets no event, but
+the task is still made under it. The task is still a task of the run: it keeps the
+origin of the run, the run gets its outcome, and the run, not the parent,
+controls it.
+
+- The parent must be a ticket of the organization of the run. Otherwise
+  the step fails with `parent_ticket_not_found`. A ticket of another
+  organization is never found.
+- The activator must be able to read tickets (`ticket:read`). Activation
+  asks for it, and the step checks it again when it makes the task, not
+  on each later check of the task.
+  Otherwise the step fails with `forbidden` (`parent_ticket_forbidden`).
+- When `parent_ticket` is a reference, the step fails with
+  `parent_ticket_not_rendered` if it renders to nothing or to another
+  reference, and with `invalid_params` if it renders to any other value
+  that is not a short id.
+- A closed parent, or a parent that has a cancel, still takes the task.
+  The parent is only a relation: the run needs the task to go on, and a
+  ticket that a person closes can still start a workflow that works for
+  it, for example a [Ticket state changed](#ticket-state-changed) trigger
+  on `closed`.
+- A cancel of the parent does not cancel the task. When the parent is the
+  task of another run's agent step, cancelling that run cancels its own
+  child tickets but skips this task and the tickets under it. Cancel this
+  run to cancel them.
+- A retry of the step makes its new task under the same parent.
+- The parent does not join the task to a runner chain. The task starts
+  its own chain, as every task of an agent step does.
 
 You cannot retry the task of an agent step from its ticket. A copy of the
 task would not belong to the run, so the run would not see its outcome and
@@ -1077,9 +1262,9 @@ different organization:
 
 | Parameter | Allowed |
 |---|---|
-| `webhook_id`, and `agent_id` of an agent step | A literal id only |
+| `webhook_id`, `agent_id` of an agent step, and `hand_off.agent_id` of an update ticket step | A literal id only |
 | `project_id` of agent, deploy, release, and rollback steps, email recipient ids | A literal id, or one plain reference such as `{{ trigger.project }}` |
-| `ticket` of a Slack step | A literal short id, or one plain reference. Imbi reads the task in the organization of the run only |
+| `ticket` of a Slack step, `parent_ticket` of an agent step | A literal short id, or one plain reference. Imbi reads the task in the organization of the run only |
 
 A literal id must exist in the organization. Otherwise validation shows
 `resource_not_in_organization`.
@@ -1281,6 +1466,8 @@ only. The permissions that steps need:
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |
 | Assign ticket to role | `ticket:manage` |
+| Get ticket | `ticket:read` |
+| Update ticket | `ticket:manage`, and `ticket:create` with a `hand_off.agent_id` |
 
 Imbi records who activated the workflow. A workflow cannot do more than
 that person can do. When a run starts, the engine checks the person again.
