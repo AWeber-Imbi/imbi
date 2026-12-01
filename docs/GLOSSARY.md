@@ -273,6 +273,13 @@ _Avoid_: delegation, child task
 **Subagent**:
 An Imbi agent that another agent may hand work to through a child ticket. A subagent that Claude Code starts inside a session is a Claude Code subagent.
 
+**Memory**:
+The folder of markdown files that agents, workflows and people keep about one person, project, team, organization or agent between sessions.
+_Avoid_: knowledge, context
+
+**Memory File**:
+One markdown file in a memory, about one topic.
+
 **Chain**:
 A root ticket and the child tickets under it, which one runner works together. A reopened agent ticket starts a new chain.
 _Avoid_: ticket tree

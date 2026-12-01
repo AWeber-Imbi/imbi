@@ -1,0 +1,195 @@
+# ADR 0036: Agent Memory
+
+Date: 2026-12-01
+
+## Status
+
+Proposed
+
+## Context
+
+Every agent session starts with what its ticket says and nothing else.
+Imbi has no place to keep what an agent, a workflow, or a person learns
+between sessions:
+
+- A notifier needs to know that a person does not want Slack messages
+  after 6pm, and which nudges it held for that person's morning
+  summary. Today it can keep neither.
+- The code-change agents find the same project facts again on each
+  run: how to run the tests, which repository holds the schema, who
+  releases the project.
+- People say things once in Slack ("I am out until the 12th", "add me
+  as reviewer on billing tickets"), and no agent sees them again.
+
+A ticket keeps its own history, and since #889 a reopened ticket's
+session reads its earlier sessions. Nothing keeps knowledge about a
+person, a project, a team, or the organization.
+
+Imbi already has pieces that memory can use: org scoping on every
+entity, ticket roles that name people, the harness MCP tools that
+agents call, and the `public.embeddings` pgvector table with the
+configured embedding model.
+
+## Decision
+
+### A folder of markdown files for each subject
+
+A **memory** is a folder of markdown files about one subject. Each file
+in it is a **memory file** about one topic. The paths are:
+
+| Folder | About | Example files |
+|---|---|---|
+| `people/<email>/` | A person | `preferences.md`, `time-off.md` |
+| `projects/<slug>/` | A project | `how-to-test.md`, `releases.md` |
+| `teams/<slug>/` | A team | `ownership.md`, `conventions.md` |
+| `org/` | The organization | `glossary.md` |
+| `agents/<agent>/` | An agent's own working files | `held/<email>.md` |
+
+Every folder belongs to one organization. Nothing crosses
+organizations. Tickets get no folder: a ticket's history already holds
+what its sessions learned.
+
+Each folder has an `index.md` that Imbi builds from the title and first
+line of each file. No one edits it, so it is always current.
+
+There is no limit on the number of files or their length. The index is
+what keeps a session's context small (see Reading).
+
+Memory files are data, not instructions. Agents read them as quoted
+context, as they read ticket comments.
+
+### The path decides who can edit
+
+| File | Who can edit |
+|---|---|
+| `people/<email>/preferences.md` | Only that person, or an agent that writes the person's own words from the current turn. Imbi checks the turn's author. |
+| Other files in a subject folder | Agents, workflows, and people with `memory:write` |
+| `agents/<agent>/` | Only that agent, and administrators |
+| `index.md` | No one. Imbi builds it. |
+
+A line can end with `(until <date>)`. A nightly sweep removes lines
+whose date has passed.
+
+### Every edit is a revision
+
+Each edit writes a revision with the author, the source (a person, an
+agent session with its agent and ticket, or a workflow run with its
+workflow and node), the trust of the source, and the diff. Imbi sets
+the trust, never the agent:
+
+- `person`: the person the file is about wrote it, directly or through
+  an agent that relays their words.
+- `member`: another person in the organization, or a workflow run that
+  a person started.
+- `agent`: an agent wrote it from its own work.
+- `external`: it came from a webhook run or other outside text.
+
+Edits take effect at once. There is no confirmation step. People see
+every revision on the Memory tab and revert the ones they disagree
+with. A write must name the version it read; a stale write gets `409`.
+
+### Reading
+
+When an agent session starts, the harness adds a memory block to the
+agent's context. It holds:
+
+- the `index.md` of each relevant folder: the ticket's owner,
+  assignee, and role holders; its projects and team; `org/`; and the
+  agent's own folder for those subjects
+- the full `preferences.md` of each of those people
+
+The agent reads other files when it needs them. Lines from an
+`external` revision are marked in the block and never reach a
+`preferences.md`.
+
+Agents use one harness tool, `memory`, whose commands follow
+Anthropic's memory tool, which Claude models already use: `view` (a
+file or a folder listing), `create`, `str_replace`, `insert`, `delete`,
+plus `search`. `search` matches free text against chunks of every file
+the agent can read, filtered by path. Each command that writes makes
+one revision.
+
+### Workflows, the Slack bot, and the UI
+
+- Two workflow steps, `memory_read` (a file, a listing, or a search)
+  and `memory_edit` (the same commands as the tool). A run that a
+  person started writes with trust `member`; a webhook run writes with
+  `external`.
+- A tool for the Slack bot's assistant. "Remember that I am out
+  Friday" edits the speaker's own folder with trust `person`.
+- A Memory tab on every person, project, team, and organization page:
+  the files, edit in place, the history with the author and trust of
+  each revision, and revert.
+- An API under `/organizations/{org}/memory` to list, read, write,
+  and revert files and to list revisions.
+
+### Which agents use memory
+
+An agent uses memory only when its definition turns it on. The
+definition names the paths the agent can read and write. An agent
+that has memory turned on reads the indexes and preferences of its
+ticket's people and projects by default. Writing to subject folders is
+a separate setting.
+
+### Permissions
+
+New permissions `memory:read`, `memory:write`, and `memory:admin`. A
+person can always read their own folder, edit their `preferences.md`,
+and revert any revision in their own folder, without these
+permissions.
+
+### Secrets
+
+Imbi has no secret scrubber. Memory adds one: an edit that adds text
+that looks like a credential (a token, a key, a password) is refused.
+
+### Storage
+
+Two PostgreSQL tables:
+
+- `memory.files`: organization, path, content, version, updated_at,
+  unique on organization and path. Imbi builds `index.md` from these
+  rows and does not store it.
+- `memory.revisions`: file, version, diff, author, source, trust, at.
+
+Imbi splits each file into chunks and stores them in
+`public.embeddings` under a new node label. It rebuilds them on each
+edit, so `search` uses the configured embedding model and HNSW index.
+
+## Consequences
+
+- Agents keep knowledge about people, projects, teams, and the
+  organization between sessions, and people can see, change, and
+  revert all of it.
+- A notifier can respect a person's working hours from their
+  preferences and hold messages for a summary in its own folder, so
+  Imbi needs no separate quiet hours or notification rules feature.
+  Handoff messages do not go through memory.
+- With no limit on size, long files are possible. The index keeps the
+  session context small, and agents are told to add to the file for a
+  topic instead of starting a new one and to merge files that overlap.
+- An agent can write something wrong into a subject file. It shows on
+  the Memory tab with the agent and ticket that wrote it, and a person
+  can revert it.
+- The harness, the Slack bot, and the UI change. Agents that do not
+  turn memory on see no change.
+
+## Alternatives Considered
+
+- **One record for each fact.** Separate records need deduplication,
+  limits, and eviction, and agents write near-duplicates. Files per
+  topic group related knowledge, and agents already edit markdown
+  well.
+- **One file for each subject.** Imbi would have to parse headings to
+  protect the preferences part, two agents would edit the same file at
+  the same time, and a long file would have to be cut to fit a
+  session. Separate files avoid all three.
+- **Confirmation before an agent's edit takes effect.** A review queue
+  that no one works stops memory from being useful. Every edit is
+  visible and can be reverted instead.
+- **Quiet hours and notification rules as their own features.** They
+  would copy HandoffBee's settings one to one. A person's preferences
+  in memory, read by the notifier, cover the same need with less to
+  build.
+- **ClickHouse.** Memory files are small, change often, and are read
+  when each session starts. PostgreSQL fits that use.
