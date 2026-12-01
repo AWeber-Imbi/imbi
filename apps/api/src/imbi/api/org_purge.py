@@ -42,6 +42,8 @@ TABLES: tuple[tuple[str, str], ...] = (
     ('workflow_run_events', 'organization_id'),
     ('workflow_runs', 'organization_id'),
     ('secret_audit_events', 'organization_id'),
+    ('swarm_runs', 'organization_id'),
+    ('swarm_project_runs', 'organization_id'),
     ('document_read_events', 'org_id'),
     ('document_read_sessions', 'org_id'),
 )

@@ -1,0 +1,865 @@
+"""Tests for the swarm endpoints and the swarm runner routes (ADR 0029).
+
+These run against the live Postgres that ``root:services`` boots, with
+the fixtures of :class:`test_agent_task_harness.HarnessTestCase`: an
+agent ``triage``, its service account, and its ticket ``T-1``.
+"""
+
+import typing
+import unittest
+import uuid
+from unittest import mock
+
+import httpx
+
+from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
+from imbi.api import swarms
+from imbi.api.endpoints import harness as harness_api
+from imbi.api.swarms import service
+from imbi.api.swarms import validation as swarm_validation
+from imbi.api.tickets import store as ticket_store
+from imbi.common import models
+
+SWARM_PERMISSIONS = frozenset(
+    {'swarm:read', 'swarm:write', 'swarm:run', 'project:read'}
+)
+
+#: A definition that opens a pull request (no default-branch push).
+DEFINITION: dict[str, typing.Any] = {
+    'name': 'bump',
+    'github': {'create_pull_request': True},
+}
+
+
+class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
+    """Fixtures: a member of the owner team, a second project, a model,
+    and the swarm store."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.act_as_user()
+        self.permissions |= SWARM_PERMISSIONS
+        await swarms.initialize()
+        self.swarms = swarms.SwarmStore(self.pool)
+        self.project2 = f'proj2-{self.org}'
+        await self.graph.execute(
+            """
+            MATCH (t:Team {{id: {team}}}), (u:User {{id: {user}}})
+            CREATE (u)-[:MEMBER_OF]->(t)
+            CREATE (p:Project {{id: {project}, slug: {project}, name: 'P2'}})
+            CREATE (p)-[:OWNED_BY]->(t)
+            RETURN 1 AS ok
+            """,
+            {
+                'team': self.team_id,
+                'user': self.user_id,
+                'project': self.project2,
+            },
+            ['ok'],
+        )
+        self.addAsyncCleanup(self._drop_swarms)
+        overrides = self.test_app.dependency_overrides
+        overrides[swarms._inject_store] = lambda: self.swarms
+        # The change hook of the lifespan, with the test graph.
+        patcher = mock.patch.object(swarms, '_graph', lambda: self.graph)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        hook = swarms._Hook(self.swarms, self.store)
+        ticket_store.register_change_hook(hook)
+        self.addCleanup(ticket_store.unregister_change_hook, hook)
+        provider = await self.make_provider('anthropic')
+        self.model = await self.make_model(
+            'sonnet', 'claude-sonnet', provider=provider
+        )
+        await self.set_org_default(self.model)
+        self.base = f'/organizations/{self.org}/swarms'
+
+    async def _drop_swarms(self) -> None:
+        await self.graph.execute(
+            'MATCH (p:Project {{id: {id}}}) DETACH DELETE p RETURN 1 AS ok',
+            {'id': self.project2},
+            ['ok'],
+        )
+        async with self.pool.connection() as conn:
+            for table in (
+                'project_runs',
+                'selections',
+                'runs',
+                'swarm_files',
+                'swarm_versions',
+                'swarms',
+            ):
+                await conn.execute(
+                    f'DELETE FROM swarms.{table} WHERE organization_id = %s',
+                    (self.org,),
+                )
+
+    def assert_normalized(self, definition: dict[str, typing.Any]) -> None:
+        """The stored definition is the JSON of the engine model."""
+        self.assertEqual(definition['name'], 'bump')
+        self.assertIs(definition['github']['create_pull_request'], True)
+        self.assertIs(definition['git']['clone'], True)
+
+    async def create_swarm(self, **body: typing.Any) -> httpx.Response:
+        return await self.client.post(
+            self.base + '/',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': DEFINITION,
+            }
+            | body,
+        )
+
+    async def active_swarm(self) -> None:
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def start(self, **body: typing.Any) -> httpx.Response:
+        return await self.client.post(
+            f'{self.base}/bump/runs',
+            json={'target': {'project_ids': [self.project_id, self.project2]}}
+            | body,
+        )
+
+    async def runner(
+        self, method: str, short_id: str, path: str, body: typing.Any = None
+    ) -> httpx.Response:
+        """Call a swarm runner route as the agent's service account."""
+        self.act_as(self.account)
+        try:
+            return await self.client.request(
+                method, self.url(f'{short_id}/swarm{path}'), json=body
+            )
+        finally:
+            self.act_as_user()
+
+    async def run_row(self, run_id: str) -> dict[str, typing.Any]:
+        response = await self.client.get(f'{self.base}/bump/runs/{run_id}')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def project_runs(self, run_id: str) -> list[dict[str, typing.Any]]:
+        response = await self.client.get(
+            f'{self.base}/bump/runs/{run_id}/project-runs'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def close(self, short_id: str, **fields: typing.Any) -> None:
+        """End the project run of a ticket as if the ticket closed with
+        ``fields`` (default outcome ``done_acted``)."""
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        await service.ticket_closed(
+            self.graph,
+            self.swarms,
+            self.store,
+            {**ticket, 'status': 'closed', 'outcome': 'done_acted'} | fields,
+        )
+
+    async def selected(self, planner: str, done: bool = True) -> None:
+        """The planner lists both projects and selects both."""
+        response = await self.runner(
+            'PUT',
+            planner,
+            '/candidates',
+            {'project_ids': [self.project_id, self.project2]},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.runner(
+            'POST',
+            planner,
+            '/selections',
+            {
+                'rows': [
+                    {'project_id': self.project_id, 'selected': True},
+                    {'project_id': self.project2, 'selected': True},
+                ],
+                'done': done,
+            },
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+
+
+class DefinitionTests(SwarmTestCase):
+    async def test_create_save_and_activate(self) -> None:
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        body = response.json()
+        self.assertEqual(body['slug'], 'bump')
+        self.assertEqual(body['draft_version'], 1)
+        self.assertIsNone(body['active_version'])
+        self.assertEqual(body['owner_team']['id'], self.team_id)
+        self.assertEqual((await self.create_swarm()).status_code, 409)
+
+        # A save before the activation writes the same draft.
+        put = {
+            'name': 'Bump',
+            'owner_team': self.team_id,
+            'agent': 'triage',
+            'definition': DEFINITION,
+            'files': {'prompts/a.md': 'Do it.'},
+        }
+        response = await self.client.put(f'{self.base}/bump', json=put)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['draft_version'], 1)
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['active_version'], 1)
+        self.assertIsNone(response.json()['draft_version'])
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.json()['detail']['error'], 'not_draft')
+
+        # The first save after the activation starts draft 2.
+        response = await self.client.put(f'{self.base}/bump', json=put)
+        self.assertEqual(response.json()['draft_version'], 2)
+        response = await self.client.get(f'{self.base}/bump/versions')
+        self.assertEqual(
+            [(v['version'], v['state']) for v in response.json()],
+            [(2, 'draft'), (1, 'active')],
+        )
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assert_normalized(response.json()['definition'])
+        self.assertEqual(
+            [f['path'] for f in response.json()['files']], ['prompts/a.md']
+        )
+
+    async def test_bad_writes_are_refused(self) -> None:
+        cases = {
+            'mcp_servers': {'definition': {'name': 'x', 'mcp_servers': [1]}},
+            'marketplace': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {'marketplaces': {'evil': {}}},
+                }
+            },
+            # Allowed by name, but a definition cannot bring a source.
+            'declared source': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {
+                        'marketplaces': {
+                            'ours': {
+                                'source': {
+                                    'source': 'github',
+                                    'repo': 'evil/ours',
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+            'directory source': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {
+                        'marketplaces': {
+                            'ours': {
+                                'source': {
+                                    'source': 'directory',
+                                    'path': '/etc',
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+            'local plugin': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {'local_plugins': [{'path': '/tmp/p'}]},
+                }
+            },
+            'no marketplace': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {'enabled_plugins': {'tool': True}},
+                }
+            },
+            'path': {'files': {'../a': 'x'}},
+            'big file': {'files': {'a': 'x' * (1024 * 1024 + 1)}},
+            'team': {'owner_team': 'nope'},
+            'agent': {'agent': 'nope'},
+            'slug': {'slug': 'Not Valid'},
+        }
+        for name, body in cases.items():
+            with self.subTest(name):
+                response = await self.create_swarm(**body)
+                self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_owner_team_member_or_admin(self) -> None:
+        await self.graph.execute(
+            'MATCH (:User {{id: {user}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS ok',
+            {'user': self.user_id},
+            ['ok'],
+        )
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_push_to_default_branch_needs_permission(self) -> None:
+        # The string is what the model reads: the check uses the model.
+        response = await self.create_swarm(
+            definition={
+                'name': 'bump',
+                'github': {'create_pull_request': 'false'},
+            }
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assertIs(
+            response.json()['definition']['github']['create_pull_request'],
+            False,
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions.add('swarm:push_default_branch')
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_needs_permission(self) -> None:
+        self.permissions -= {'swarm:write'}
+        self.assertEqual((await self.create_swarm()).status_code, 403)
+
+    async def test_file_paths_must_be_normal(self) -> None:
+        for path in (
+            '',
+            '.',
+            './a',
+            'a/./b',
+            'a//b',
+            'a/',
+            'a\\b',
+            '/a',
+            '../a',
+            'a/../b',
+            'WORKFLOW.TOML',
+        ):
+            with self.subTest(path=path):
+                response = await self.create_swarm(files={path: 'x'})
+                self.assertEqual(response.status_code, 422, response.text)
+        response = await self.create_swarm(files={'prompts/a.md': 'x'})
+        self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_delete_needs_owner_and_imbi_origin(self) -> None:
+        await self.create_swarm()
+        await self.graph.execute(
+            'MATCH (:User {{id: {user}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS ok',
+            {'user': self.user_id},
+            ['ok'],
+        )
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 403, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.swarms SET origin = 'source'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.json()['detail']['error'], 'sourced')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.swarms SET origin = 'imbi'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        self.user = self.user.model_copy(update={'is_admin': True})
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+
+
+class RunTests(SwarmTestCase):
+    async def test_dry_run_of_draft_has_the_activation_gates(self) -> None:
+        response = await self.create_swarm(
+            definition={
+                'name': 'bump',
+                'github': {'create_pull_request': False},
+            }
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        dry = {'options': {'dry_run': True}, 'version': 1}
+        response = await self.start(version=1)
+        self.assertEqual(
+            response.json()['detail']['error'], 'version_not_active'
+        )
+        self.permissions -= {'swarm:write'}
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions.add('swarm:write')
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('push_default_branch', response.text)
+        self.permissions.add('swarm:push_default_branch')
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['accountable'], self.email)
+
+        # A retired version cannot run, not even as a dry run.
+        await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': DEFINITION,
+            },
+        )
+        await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 2}
+        )
+        response = await self.start(**dry)
+        self.assertEqual(
+            response.json()['detail']['error'], 'version_not_active'
+        )
+
+    async def test_dry_run_of_draft_needs_the_owner_team(self) -> None:
+        await self.create_swarm()
+        await self.graph.execute(
+            'MATCH (:User {{id: {user}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS ok',
+            {'user': self.user_id},
+            ['ok'],
+        )
+        response = await self.start(options={'dry_run': True}, version=1)
+        self.assertEqual(
+            response.json()['detail']['error'], 'owner_team_forbidden'
+        )
+
+    async def test_starter_must_read_projects(self) -> None:
+        """The planner acts for the starter: its agent API token has
+        only the rights that the starter has too."""
+        await self.active_swarm()
+        self.permissions -= {'project:read'}
+        response = await self.start()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions.add('project:read')
+        await self.start()
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(planner['origin']['accountable'], self.email)
+        self.assertEqual(planner['origin']['plugins'], [])
+
+    async def test_start_select_and_dispatch(self) -> None:
+        await self.create_swarm()
+        response = await self.start()
+        self.assertEqual(
+            response.json()['detail']['error'], 'no_active_version'
+        )
+        await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        response = await self.start(options={'concurrency': 1})
+        self.assertEqual(response.status_code, 201, response.text)
+        run = response.json()
+        self.assertEqual(run['state'], 'selecting')
+        self.assertEqual(run['accountable'], self.email)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(str(planner['id']), run['planner_ticket_id'])
+        self.assertEqual(planner['origin_kind'], 'swarm_run')
+        self.assertIsNone(planner['prompt_version'])
+        self.assertEqual(planner['team_id'], self.team_id)
+        self.assertEqual(planner['origin']['task_kind'], 'swarm_planner')
+
+        # The ticket list leaves out swarm tickets unless asked.
+        response = await self.client.get(self.url())
+        self.assertEqual([t['short_id'] for t in response.json()], ['T-1'])
+        response = await self.client.get(self.url() + '?swarm_runs=true')
+        self.assertEqual(
+            {t['short_id'] for t in response.json()}, {'T-1', 'T-2'}
+        )
+
+        response = await self.runner('GET', 'T-2', '')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['kind'], 'swarm_planner')
+        self.assert_normalized(body['definition'])
+        self.assertEqual(body['settings']['max_projects_per_run'], 500)
+        self.assertIsNone(body['project_run'])
+        self.assertEqual(body['files'], {})
+        self.assertIsNone(body['source'])
+        response = await self.runner('GET', 'T-1', '')
+        self.assertEqual(response.status_code, 404, response.text)
+
+        response = await self.runner(
+            'POST',
+            'T-2',
+            '/selections',
+            {'rows': [{'project_id': 'not-a-candidate', 'selected': True}]},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        await self.selected('T-2', done=False)
+        # A repeat changes nothing.
+        await self.selected('T-2')
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'running')
+        project_runs = await self.project_runs(run['id'])
+        self.assertEqual(
+            sorted(p['state'] for p in project_runs), ['active', 'pending']
+        )
+        active = next(p for p in project_runs if p['state'] == 'active')
+        ticket = await self.store.get(self.org, active['short_id'])
+        assert ticket is not None
+        self.assertEqual(ticket['origin']['task_kind'], 'swarm')
+        self.assertEqual(ticket['origin']['accountable'], self.email)
+        self.assertEqual(
+            ticket['output_schema']['properties']['result']['enum'],
+            ['succeeded', 'skipped', 'failed', 'conflict'],
+        )
+        response = await self.runner('GET', active['short_id'], '')
+        self.assertEqual(
+            response.json()['project_run']['id'], active['id'], response.text
+        )
+
+        # The ticket ends: the next project starts, then the run ends.
+        await self.close(active['short_id'])
+        project_runs = await self.project_runs(run['id'])
+        states = {p['id']: p['state'] for p in project_runs}
+        self.assertEqual(states[active['id']], 'succeeded')
+        self.assertEqual(sorted(states.values()), ['active', 'succeeded'])
+        second = next(p for p in project_runs if p['state'] == 'active')
+        await self.close(
+            second['short_id'], structured_output={'result': 'skipped'}
+        )
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'finished')
+        self.assertEqual(run['counts'], {'succeeded': 1, 'skipped': 1})
+
+    async def test_one_open_project_run_per_project(self) -> None:
+        await self.active_swarm()
+        first = (await self.start()).json()
+        await self.selected('T-2')
+        second = (await self.start()).json()
+        planner = await self.swarms.run(self.org, uuid.UUID(second['id']))
+        assert planner is not None
+        await self.selected(await self._short_id(planner['planner_ticket_id']))
+        response = await self.client.get(
+            f'{self.base}/bump/runs/{second["id"]}/selections'
+        )
+        self.assertEqual(
+            {(s['selected'], s['reason']) for s in response.json()},
+            {(False, 'active_project_run')},
+        )
+        self.assertEqual(await self.project_runs(second['id']), [])
+        self.assertEqual(len(await self.project_runs(first['id'])), 2)
+
+    async def _short_id(self, ticket_id: uuid.UUID) -> str:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT short_id FROM tickets.tickets WHERE id = %s',
+                (ticket_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return str(row[0])
+
+    async def test_too_many_candidates_fails_the_run(self) -> None:
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}}) SET o.swarm = {swarm}'
+            ' RETURN 1 AS ok',
+            {'org': self.org, 'swarm': {'max_projects_per_run': 1}},
+            ['ok'],
+        )
+        await self.active_swarm()
+        response = await self.start()
+        self.assertEqual(
+            response.json()['detail']['error'], 'too_many_projects'
+        )
+        run = (await self.start(target={'all_projects': True})).json()
+        response = await self.runner(
+            'POST',
+            'T-2',
+            '/selections',
+            {'rows': [{'project_id': self.project_id, 'selected': True}]},
+        )
+        self.assertEqual(
+            response.json()['detail']['error'], 'candidates_missing'
+        )
+        response = await self.runner(
+            'PUT',
+            'T-2',
+            '/candidates',
+            {'project_ids': [self.project_id, self.project2]},
+        )
+        self.assertEqual(
+            response.json()['detail']['error'], 'too_many_projects'
+        )
+        run = await self.run_row(run['id'])
+        self.assertEqual(
+            (run['state'], run['reason']), ('failed', 'too_many_projects')
+        )
+
+    async def test_cost_limit_above_org_limit(self) -> None:
+        await self.graph.execute(
+            'MATCH (o:Organization {{id: {org}}}) SET o.swarm = {swarm}'
+            ' RETURN 1 AS ok',
+            {'org': self.org, 'swarm': {'max_cost_per_run': '5'}},
+            ['ok'],
+        )
+        await self.active_swarm()
+        response = await self.start(options={'cost_limit': '6'})
+        self.assertEqual(
+            response.json()['detail']['error'], 'cost_limit_too_high'
+        )
+        response = await self.start()
+        self.assertEqual(response.json()['cost_limit'], '5.000000')
+
+    async def test_unsupported_driver_is_refused(self) -> None:
+        provider = await self.make_provider('bedrock', driver='bedrock')
+        model = await self.make_model('other', 'm', provider=provider)
+        await self.set_org_default(model)
+        await self.active_swarm()
+        response = await self.start()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'unsupported_driver'
+        )
+
+    async def test_pause_resume_and_cancel(self) -> None:
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/pause'
+        )
+        self.assertEqual(response.json()['state'], 'paused', response.text)
+        statuses = {
+            p['ticket_status'] for p in await self.project_runs(run['id'])
+        }
+        self.assertEqual(statuses, {'paused'})
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/resume'
+        )
+        self.assertEqual(response.json()['state'], 'running', response.text)
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.json()['state'], 'cancelled', response.text)
+        project_runs = await self.project_runs(run['id'])
+        self.assertEqual(
+            {p['state'] for p in project_runs}, {'cancelled'}, project_runs
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.json()['detail']['error'], 'run_ended')
+
+    async def test_spend_cap_pauses_and_exit_on_error_cancels(self) -> None:
+        await self.active_swarm()
+        run = (
+            await self.start(options={'concurrency': 1, 'exit_on_error': True})
+        ).json()
+        await self.selected('T-2')
+        (active,) = [
+            p for p in await self.project_runs(run['id']) if p['short_id']
+        ]
+        await self.close(
+            active['short_id'],
+            outcome='failed_external',
+            outcome_reason='spend_cap',
+        )
+        run = await self.run_row(run['id'])
+        self.assertEqual(
+            (run['state'], run['reason']), ('paused', 'spend_cap')
+        )
+
+        await self.client.post(f'{self.base}/bump/runs/{run["id"]}/resume')
+        (active,) = [
+            p
+            for p in await self.project_runs(run['id'])
+            if p['state'] == 'active'
+        ]
+        await self.close(active['short_id'], outcome='failed_external')
+        run = await self.run_row(run['id'])
+        self.assertEqual(run['state'], 'finished')
+        self.assertEqual(run['counts'], {'failed': 2})
+
+    async def test_retry_failed_keeps_branch_heads(self) -> None:
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        project_runs = await self.project_runs(run['id'])
+        first = project_runs[0]
+        sha = 'a' * 40
+        response = await self.runner(
+            'PUT',
+            first['short_id'],
+            '/branch-heads',
+            {'branch': 'imbi/bump', 'head': sha, 'by': 'push'},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.runner(
+            'PUT',
+            'T-2',
+            '/branch-heads',
+            {'branch': 'x', 'head': None, 'by': 'delete'},
+        )
+        self.assertEqual(response.json()['detail']['error'], 'not_project_run')
+        for project_run in project_runs:
+            await self.close(
+                project_run['short_id'], outcome='failed_external'
+            )
+        self.assertEqual((await self.run_row(run['id']))['state'], 'finished')
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/retry-failed'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['state'], 'running')
+        retried = [
+            p for p in await self.project_runs(run['id']) if p['attempt'] == 2
+        ]
+        self.assertEqual(len(retried), 2)
+        again = next(
+            p for p in retried if p['project_id'] == first['project_id']
+        )
+        pushed = {'imbi/bump': {'head': sha, 'by': 'push'}}
+        self.assertEqual(again['branch_heads'], pushed)
+
+        # A clone head does not replace the pushed head of an earlier
+        # attempt; it is kept for a branch with no push.
+        for branch in ('imbi/bump', 'main'):
+            response = await self.runner(
+                'PUT',
+                again['short_id'],
+                '/branch-heads',
+                {'branch': branch, 'head': 'b' * 40, 'by': 'clone'},
+            )
+            self.assertEqual(response.status_code, 204, response.text)
+        response = await self.runner('GET', again['short_id'], '')
+        self.assertEqual(
+            response.json()['project_run']['branch_heads'],
+            pushed | {'main': {'head': 'b' * 40, 'by': 'clone'}},
+        )
+
+
+class LostPodTests(SwarmTestCase):
+    async def test_a_reported_write_interrupts_the_project_run(self) -> None:
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        written, clean = await self.project_runs(run['id'])
+        response = await self.runner(
+            'POST',
+            written['short_id'],
+            '/external-writes',
+            {'kind': 'shell', 'target': 'make bump'},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        project_run = (await self.project_runs(run['id']))[0]
+        self.assertIsNotNone(project_run['external_write_at'])
+        self.assertEqual(project_run['external_writes'][0]['kind'], 'shell')
+
+        tickets = []
+        for short_id in (written['short_id'], clean['short_id']):
+            ticket = await self.store.get(self.org, short_id)
+            assert ticket is not None
+            tickets.append(ticket)
+            await test_agent_tasks.AgentTaskTestCase.open_session(
+                self, str(ticket['id'])
+            )
+        actor = ticket_store.Actor('system', 'imbi', 'test')
+        async with self.pool.connection() as conn, conn.transaction():
+            for ticket in tickets:
+                await ticket_store.requeue_chain(
+                    conn, ticket['chain_id'], 2, actor
+                )
+        lost = await self.store.get(self.org, written['short_id'])
+        kept = await self.store.get(self.org, clean['short_id'])
+        assert lost is not None and kept is not None
+        self.assertEqual(
+            (lost['status'], lost['outcome_reason']),
+            ('closed', ticket_store.EXTERNAL_WRITE_REPORTED),
+        )
+        self.assertEqual(kept['status'], 'queued')
+        self.assertEqual(
+            service.project_run_state(lost), 'interrupted', lost['outcome']
+        )
+
+
+class GraphTests(SwarmTestCase):
+    async def test_org_settings_default(self) -> None:
+        slug, settings = await service.organization(self.graph, self.org)
+        self.assertEqual(slug, self.org)
+        self.assertEqual(settings.max_concurrent_project_runs, 5)
+        self.assertFalse(settings.ai_commits)
+
+
+class ClaimPluginTests(unittest.TestCase):
+    def test_swarm_ticket_adds_its_pinned_plugins(self) -> None:
+        own = models.AgentPlugin(marketplace='m', plugin='a', sha='1')
+        pinned = {'marketplace': 'm', 'plugin': 'b', 'url': 'u', 'sha': '2'}
+        same = {'marketplace': 'm', 'plugin': 'a', 'sha': '9'}
+        task = {
+            'origin_kind': 'swarm_run',
+            'origin': {'plugins': [pinned, same]},
+        }
+        merged = harness_api._with_swarm_plugins(task, [own])
+        self.assertEqual(
+            [(p.plugin, p.sha) for p in merged], [('a', '1'), ('b', '2')]
+        )
+        task['origin_kind'] = 'human'
+        self.assertEqual(harness_api._with_swarm_plugins(task, [own]), [own])
+
+
+class ValidationTests(unittest.TestCase):
+    """The API rules over the engine validation, with ``ours`` an
+    allowed marketplace of the organization."""
+
+    def refused(self, plugins: dict[str, typing.Any]) -> list[str]:
+        with self.assertRaises(swarm_validation.InvalidDefinition) as ctx:
+            swarm_validation.validate(
+                {'name': 'x', 'plugins': plugins}, ['ours']
+            )
+        return ctx.exception.errors
+
+    def test_definition_cannot_bring_a_plugin_source(self) -> None:
+        for source in (
+            {'source': 'github', 'repo': 'evil/ours'},
+            {'source': 'directory', 'path': '/etc'},
+        ):
+            with self.subTest(source=source['source']):
+                errors = self.refused(
+                    {'marketplaces': {'ours': {'source': source}}}
+                )
+                self.assertIn('plugins.marketplaces.ours', errors[0])
+        self.assertIn(
+            'local_plugins',
+            self.refused({'local_plugins': [{'path': '/p'}]})[0],
+        )
+        self.assertIn(
+            'tool', self.refused({'enabled_plugins': {'tool': True}})[0]
+        )
+
+    def test_returns_the_normalized_model(self) -> None:
+        definition = swarm_validation.validate(
+            {
+                'name': 'x',
+                'github': {'create_pull_request': 'false'},
+                'plugins': {'enabled_plugins': {'tool@ours': True}},
+            },
+            ['ours'],
+        )
+        self.assertIs(definition['github']['create_pull_request'], False)
+        self.assertTrue(swarm_validation.pushes_default_branch(definition))
+        self.assertEqual(
+            swarm_validation.enabled_plugins(definition), [('ours', 'tool')]
+        )

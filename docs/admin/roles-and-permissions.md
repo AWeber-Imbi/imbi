@@ -271,6 +271,11 @@ it.
 | `workflow:delete` | Delete workflows | yes |  |  |  |  |  |  |  |  |
 | `workflow:run` | Start manual and test runs of workflows, and cancel runs | yes | yes |  |  | yes | yes |  |  |  |
 | `workflow:recover` | Resolve workflow side effects with an unknown outcome, and retry their steps | yes |  |  |  |  |  |  |  |  |
+| `swarm:read` | View swarms, their versions, runs, and project runs | yes | yes | yes | yes |  |  |  |  |  |
+| `swarm:write` | Edit, activate, and delete swarms. An activated version runs shell commands and Python callables as the agent in each selected repository | yes | yes |  |  |  |  |  |  |  |
+| `swarm:run` | Start, pause, resume, cancel, and retry swarm runs | yes | yes |  |  |  |  |  |  |  |
+| `swarm:push_default_branch` | Activate a swarm version that clones and pushes to the default branch with no pull request | yes |  |  |  |  |  |  |  |  |
+| `swarm_source:write` | Add, sync, and remove swarm sources, and change the swarm settings of the organization | yes |  |  |  |  |  |  |  |  |
 | `harness_pool:read` | View the runner pools and runners that serve the organization | yes |  |  |  |  |  |  |  |  |
 | `agent_platform_config:write` | Change the base agent configuration and the plugin marketplaces | yes |  |  |  |  |  |  |  |  |
 | `secret_provider:read` | View secret providers | yes | yes |  |  |  |  |  |  |  |

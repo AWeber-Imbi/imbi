@@ -18,6 +18,7 @@ from imbi.api import (
     model_calls,
     models,
     secret_broker,
+    swarms,
     tickets,
     workflows,
 )
@@ -745,6 +746,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         await graph.initialize()
         await tickets.initialize()
         await workflows.initialize()
+        await swarms.initialize()
         await secret_broker.initialize()
         await harness.initialize()
         await model_calls.initialize()

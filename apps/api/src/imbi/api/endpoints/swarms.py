@@ -1,0 +1,960 @@
+"""Swarm endpoints (ADR 0029).
+
+A swarm is a ``workflow.toml`` definition that runs across projects.
+Each save validates the definition and writes the draft version;
+activation makes the draft a numbered version that does not change. A
+run names one version: its planner ticket selects the projects, and each
+selected project gets one project run ticket.
+
+Activating a version lets it run shell commands and Python callables
+as the agent in each selected repository.
+
+Every route needs the caller to be a member of the organization
+(``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
+"""
+
+import datetime
+import decimal
+import pathlib
+import re
+import typing
+import uuid
+
+import fastapi
+import pydantic
+import slugify
+
+from imbi.api import harness, swarms, teams, tickets
+from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import tickets as tickets_api
+from imbi.api.endpoints._helpers import (
+    conflict_on_unique_violation,
+    fetch_or_404,
+)
+from imbi.api.harness import platform
+from imbi.api.swarms import service, validation
+from imbi.api.swarms import store as swarm_store
+from imbi.common import graph, models
+from imbi.common.llm import resolve as llm_resolve
+
+OrgId = organizations.MemberOrgId
+Row = swarms.Row
+
+swarms_router = fastapi.APIRouter(tags=['Swarms'])
+
+ReadAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('swarm:read')),
+]
+WriteAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('swarm:write')),
+]
+RunAuth = typing.Annotated[
+    permissions.AuthContext,
+    fastapi.Depends(permissions.require_permission('swarm:run')),
+]
+
+_SLUG = r'^[a-z0-9][a-z0-9-]*$'
+
+
+# --- Schemas -----------------------------------------------------------
+
+
+class SwarmWrite(pydantic.BaseModel):
+    name: str = pydantic.Field(min_length=1, max_length=200)
+    description: str = pydantic.Field(default='', max_length=4000)
+    owner_team: str = pydantic.Field(
+        min_length=1, description='The slug of a team of the org.'
+    )
+    agent: str = pydantic.Field(
+        min_length=1,
+        description='The slug of the agent of the org that runs it.',
+    )
+    definition: dict[str, typing.Any] = pydantic.Field(
+        description='The content of workflow.toml, as JSON.'
+    )
+    files: dict[str, str] = pydantic.Field(
+        default_factory=dict[str, str],
+        description='The other files of the directory (prompts/, '
+        'templates/), as {path: content}.',
+    )
+
+    @pydantic.field_validator('files')
+    @classmethod
+    def _paths(cls, files: dict[str, str]) -> dict[str, str]:
+        for path, content in files.items():
+            pure = pathlib.PurePosixPath(path)
+            if (
+                not pure.parts
+                or '\\' in path
+                or path.startswith('/')
+                or str(pure) != path
+                or any(part in ('.', '..') for part in pure.parts)
+                or path.lower() == 'workflow.toml'
+            ):
+                raise ValueError(f'File path {path!r} is not valid')
+            if len(content.encode()) > validation.MAX_FILE_BYTES:
+                raise ValueError(f'File {path!r} is larger than 1 MiB')
+        return files
+
+
+class SwarmCreate(SwarmWrite):
+    slug: str | None = pydantic.Field(
+        default=None,
+        max_length=100,
+        description='Defaults to the name in lower case, with `_` changed '
+        'to `-`, as the CLI does for a directory name.',
+    )
+
+
+class TeamRef(pydantic.BaseModel):
+    id: str
+    slug: str
+    name: str
+
+
+class Swarm(pydantic.BaseModel):
+    id: uuid.UUID
+    slug: str
+    name: str
+    description: str
+    owner_team: TeamRef | None
+    agent_id: str
+    origin: str
+    active_version: int | None
+    draft_version: int | None
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+class SwarmVersion(pydantic.BaseModel):
+    version: int
+    state: typing.Literal['draft', 'active', 'retired']
+    size: int
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    activated_by: str | None
+    activated_at: datetime.datetime | None
+    source_commit_sha: str | None
+    source_path: str | None
+    source_tree_sha: str | None
+
+
+class SwarmFile(pydantic.BaseModel):
+    path: str
+    content: str
+    hash: str
+
+
+class SwarmVersionDetail(SwarmVersion):
+    definition: dict[str, typing.Any]
+    files: list[SwarmFile]
+
+
+class SwarmActivate(pydantic.BaseModel):
+    version: int = pydantic.Field(ge=1, description='The draft version.')
+
+
+class RunTarget(pydantic.BaseModel):
+    """Exactly one target (ADR 0029, Runs). The ``[filter]`` of the
+    definition applies to ``project_type`` and ``all_projects``."""
+
+    project_ids: list[str] | None = pydantic.Field(
+        default=None, min_length=1, max_length=10_000
+    )
+    project_type: str | None = pydantic.Field(
+        default=None, description='The slug of a project type of the org.'
+    )
+    all_projects: bool = False
+    repository_url: pydantic.HttpUrl | None = None
+
+    @pydantic.model_validator(mode='after')
+    def _one(self) -> typing.Self:
+        given = [
+            self.project_ids is not None,
+            self.project_type is not None,
+            self.all_projects,
+            self.repository_url is not None,
+        ]
+        if sum(given) != 1:
+            raise ValueError('name exactly one target')
+        return self
+
+
+class RunOptions(pydantic.BaseModel):
+    include_archived: bool = False
+    dry_run: bool = False
+    concurrency: int = pydantic.Field(
+        default=1, ge=1, le=100, description='Project runs at one time.'
+    )
+    exit_on_error: bool = pydantic.Field(
+        default=False,
+        description='Cancel the project runs that are not claimed when '
+        'one fails.',
+    )
+    cost_limit: decimal.Decimal | None = pydantic.Field(
+        default=None,
+        ge=0,
+        max_digits=14,
+        decimal_places=6,
+        description='USD. Reaching it pauses the run. Defaults to, and '
+        'cannot be more than, the organization limit.',
+    )
+    keep_workspace_on_failure: bool = False
+    log_level: typing.Literal['debug', 'info', 'warning', 'error'] = 'info'
+
+
+class RunStart(pydantic.BaseModel):
+    target: RunTarget
+    options: RunOptions = pydantic.Field(default_factory=RunOptions)
+    version: int | None = pydantic.Field(
+        default=None,
+        ge=1,
+        description='Defaults to the active version. A dry run can name '
+        'the draft.',
+    )
+
+
+class Run(pydantic.BaseModel):
+    id: uuid.UUID
+    version: int
+    target: dict[str, typing.Any]
+    options: dict[str, typing.Any]
+    state: typing.Literal[
+        'selecting', 'running', 'paused', 'finished', 'cancelled', 'failed'
+    ]
+    reason: str | None
+    started_by: str
+    accountable: str
+    cost_limit: decimal.Decimal | None
+    planner_ticket_id: uuid.UUID | None
+    selection_done_at: datetime.datetime | None
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    ended_at: datetime.datetime | None
+    #: The number of projects in each project run state, by the last
+    #: attempt of each project.
+    counts: dict[str, int]
+    cost: decimal.Decimal
+
+
+class Selection(pydantic.BaseModel):
+    project_id: str
+    selected: bool
+    reason: str | None
+    detail: str | None
+    recorded_at: datetime.datetime
+
+
+class ProjectRun(pydantic.BaseModel):
+    id: uuid.UUID
+    project_id: str
+    project_slug: str
+    attempt: int
+    state: str
+    short_id: str | None
+    ticket_status: str | None
+    outcome: str | None
+    outcome_reason: str | None
+    cost_total: decimal.Decimal | None
+    result: dict[str, typing.Any] | None
+    external_write_at: datetime.datetime | None
+    external_writes: list[dict[str, typing.Any]]
+    #: ``{branch: {head, by}}``; ``by`` is clone, push, or delete.
+    branch_heads: dict[str, dict[str, str | None]]
+    created_at: datetime.datetime
+    ended_at: datetime.datetime | None
+
+
+# --- Helpers -----------------------------------------------------------
+
+_AGENT_QUERY: typing.LiteralString = """
+MATCH (a:Agent {{slug: {slug}}})-[:BELONGS_TO]->(:Organization {{id: {org}}})
+RETURN a.id AS id
+"""
+
+_PROJECT_TYPE_QUERY: typing.LiteralString = """
+MATCH (t:ProjectType {{slug: {slug}}})
+      -[:BELONGS_TO]->(:Organization {{id: {org}}})
+RETURN t.id AS id
+"""
+
+
+def _unprocessable(detail: typing.Any) -> fastapi.HTTPException:
+    return fastapi.HTTPException(status_code=422, detail=detail)
+
+
+def conflict(error: str, message: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=409, detail={'error': error, 'message': message}
+    )
+
+
+async def _swarm(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
+    return await fetch_or_404(
+        store.get, org_id, slug, detail=f'Swarm {slug!r} not found'
+    )
+
+
+async def _require_owner(
+    db: graph.Graph, auth: permissions.AuthContext, team_id: str
+) -> None:
+    """Raise 403 ``owner_team_forbidden`` unless the caller is an admin
+    or a member of the owner team."""
+    if not auth.is_admin and not await teams.is_member(db, auth, team_id):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail={
+                'error': 'owner_team_forbidden',
+                'message': 'Only an admin or a member of the owner team '
+                'can write a swarm of that team',
+            },
+        )
+
+
+async def _response(db: graph.Graph, org_id: str, row: Row) -> Row:
+    found = await teams.by_id(db, org_id, [row['owner_team_id']])
+    return {**row, 'owner_team': found.get(row['owner_team_id'])}
+
+
+async def _fields(
+    db: graph.Graph,
+    org_id: str,
+    data: SwarmWrite,
+    auth: permissions.AuthContext,
+) -> swarms.Fields:
+    """Return the fields of a write, or raise: the owner team and the
+    agent must be in the org, and the caller an admin or a member of the
+    owner team."""
+    team = (await teams.ids_by_slug(db, org_id, [data.owner_team])).get(
+        data.owner_team
+    )
+    if team is None:
+        raise _unprocessable(f'Team {data.owner_team!r} is not in the org')
+    agents = await db.execute(
+        _AGENT_QUERY, {'slug': data.agent, 'org': org_id}, ['id']
+    )
+    if not agents:
+        raise _unprocessable(f'Agent {data.agent!r} is not in the org')
+    await _require_owner(db, auth, team)
+    return swarms.Fields(
+        name=data.name,
+        description=data.description,
+        owner_team_id=team,
+        agent_id=str(graph.parse_agtype(agents[0]['id'])),
+    )
+
+
+async def _validated(
+    runners: harness.HarnessStore, org_id: str, definition: Row
+) -> Row:
+    """Validate a definition with the marketplaces of the org, or raise
+    422 ``invalid_definition``."""
+    _, config = await platform.load(runners, org_id)
+    try:
+        return validation.validate(definition, config.allowed_marketplaces)
+    except validation.InvalidDefinition as err:
+        raise _unprocessable(
+            {'error': 'invalid_definition', 'errors': err.errors}
+        ) from err
+
+
+async def _check_runnable(
+    db: graph.Graph,
+    runners: harness.HarnessStore,
+    org_id: str,
+    swarm: Row,
+    version: Row,
+    auth: permissions.AuthContext,
+) -> list[models.AgentPlugin]:
+    """The gates of a version that is about to run shell commands as
+    the agent: an activation, or a dry run of a version that is not
+    active. Return the plugins of the definition, pinned.
+
+    Raises:
+        403: ``owner_team_forbidden``, or the version pushes to the
+            default branch and the caller lacks
+            ``swarm:push_default_branch``.
+        422: ``invalid_definition``, or a plugin cannot be pinned.
+
+    """
+    await _require_owner(db, auth, swarm['owner_team_id'])
+    await _validated(runners, org_id, version['definition'])
+    if validation.pushes_default_branch(version['definition']) and not (
+        auth.is_admin
+        or permissions.holds('swarm:push_default_branch', auth.permissions)
+    ):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Permission denied: swarm:push_default_branch required '
+            'to run a version that pushes to the default branch',
+        )
+    return await _pinned_plugins(runners, org_id, version['definition'])
+
+
+async def _pinned_plugins(
+    runners: harness.HarnessStore, org_id: str, definition: Row
+) -> list[models.AgentPlugin]:
+    """Pin the ``enabled_plugins`` of a definition to the synced
+    marketplaces of the org, as an agent version pins its plugins. The
+    claim gives them to the runner, so the engine clones no marketplace.
+
+    Raises:
+        422: A marketplace or a plugin is missing, or not synced.
+
+    """
+    requested = [
+        models.AgentPlugin(marketplace=marketplace, plugin=plugin)
+        for marketplace, plugin in validation.enabled_plugins(definition)
+    ]
+    if not requested:
+        return []
+    _, config = await platform.load(runners, org_id)
+    found = {row['slug']: row for row in await runners.marketplaces(org_id)}
+    try:
+        return platform.pin_plugins(
+            requested, [], found, config.default_plugins
+        )
+    except ValueError as err:
+        raise _unprocessable(str(err)) from err
+
+
+async def _version(
+    runners: harness.HarnessStore,
+    org_id: str,
+    data: SwarmWrite,
+    auth: permissions.AuthContext,
+) -> swarms.Version:
+    """Validate the definition; return the draft to write, or raise 422."""
+    definition = await _validated(runners, org_id, data.definition)
+    version = swarms.Version(definition, data.files, auth.principal_name)
+    if version.size > validation.MAX_VERSION_BYTES:
+        raise _unprocessable('The version is larger than 10 MiB')
+    return version
+
+
+async def _run_responses(
+    store: swarms.SwarmStore, runs: list[Row]
+) -> list[Row]:
+    """Add the counts and the cost to each run."""
+    totals = await store.totals([run['id'] for run in runs])
+    return [{**run, **totals[run['id']]} for run in runs]
+
+
+async def _swarm_run(
+    store: swarms.SwarmStore, org_id: str, slug: str, run_id: uuid.UUID
+) -> tuple[Row, Row]:
+    """Return the swarm and its run, or raise 404."""
+    swarm = await _swarm(store, org_id, slug)
+    run = await store.run(org_id, run_id)
+    if run is None or run['swarm_id'] != swarm['id']:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Run {run_id} not found'
+        )
+    return swarm, run
+
+
+async def _fresh(
+    store: swarms.SwarmStore, org_id: str, run_id: uuid.UUID
+) -> Row:
+    """Read a run again, with its counts and cost."""
+    run = await store.run(org_id, run_id)
+    if run is None:  # pragma: no cover - a run is never deleted here
+        raise fastapi.HTTPException(status_code=404)
+    return (await _run_responses(store, [run]))[0]
+
+
+# --- Swarms ------------------------------------------------------------
+
+
+@swarms_router.get('/', response_model=list[Swarm])
+async def list_swarms(
+    org_id: OrgId, db: graph.Pool, store: swarms.Store, _: ReadAuth
+) -> list[Row]:
+    """Return the swarms of the organization, by name."""
+    rows = await store.list_all(org_id)
+    found = await teams.by_id(
+        db, org_id, sorted({r['owner_team_id'] for r in rows})
+    )
+    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
+
+
+@swarms_router.post('/', status_code=201, response_model=Swarm)
+async def create_swarm(
+    org_id: OrgId,
+    data: SwarmCreate,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Make a swarm with its draft version 1.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        409: The slug is in use in the org.
+        422: The slug is not valid, the team or the agent is not in the
+            org, a file is not valid, or ``invalid_definition``.
+
+    """
+    slug = (data.slug or slugify.slugify(data.name)).lower().replace('_', '-')
+    if not re.fullmatch(_SLUG, slug):
+        raise _unprocessable(f'Slug {slug!r} is not valid')
+    fields = await _fields(db, org_id, data, auth)
+    version = await _version(runners, org_id, data, auth)
+    with conflict_on_unique_violation(f'Swarm {slug!r} already exists'):
+        await store.create(org_id, slug, fields, version)
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+@swarms_router.get('/{slug}', response_model=Swarm)
+async def get_swarm(
+    org_id: OrgId, slug: str, db: graph.Pool, store: swarms.Store, _: ReadAuth
+) -> Row:
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+@swarms_router.put('/{slug}', response_model=Swarm)
+async def save_swarm(
+    org_id: OrgId,
+    slug: str,
+    data: SwarmWrite,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Change the swarm and write its draft version. The first save
+    after an activation starts a new draft.
+
+    Raises:
+        403: ``owner_team_forbidden`` for the new or the current owner
+            team.
+        404: No such swarm.
+        409: ``sourced``: a sourced swarm is read-only.
+        422: See :func:`create_swarm`.
+
+    """
+    current = await _swarm(store, org_id, slug)
+    if current['origin'] != 'imbi':
+        raise conflict('sourced', 'A sourced swarm is read-only')
+    await _require_owner(db, auth, current['owner_team_id'])
+    fields = await _fields(db, org_id, data, auth)
+    version = await _version(runners, org_id, data, auth)
+    if not await store.save(org_id, slug, fields, version):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Swarm {slug!r} not found'
+        )
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+@swarms_router.delete('/{slug}', status_code=204)
+async def delete_swarm(
+    org_id: OrgId,
+    slug: str,
+    db: graph.Pool,
+    store: swarms.Store,
+    auth: WriteAuth,
+) -> None:
+    """Delete a swarm and its ended runs. Its tickets stay.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        404: No such swarm.
+        409: ``sourced``: remove a sourced swarm from its source;
+            ``open_runs``: a run of the swarm has not ended.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    if swarm['origin'] != 'imbi':
+        raise conflict('sourced', 'A sourced swarm is read-only')
+    await _require_owner(db, auth, swarm['owner_team_id'])
+    result = await store.delete(org_id, slug)
+    if result == 'missing':
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Swarm {slug!r} not found'
+        )
+    if result == 'open_runs':
+        raise conflict('open_runs', 'A run of the swarm has not ended')
+
+
+@swarms_router.get('/{slug}/versions', response_model=list[SwarmVersion])
+async def list_swarm_versions(
+    org_id: OrgId, slug: str, store: swarms.Store, _: ReadAuth
+) -> list[Row]:
+    """Return the versions of a swarm, newest first."""
+    swarm = await _swarm(store, org_id, slug)
+    return await store.versions(org_id, swarm['id'])
+
+
+@swarms_router.get(
+    '/{slug}/versions/{version}', response_model=SwarmVersionDetail
+)
+async def get_swarm_version(
+    org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
+) -> Row:
+    """Return a version with its definition and files."""
+    swarm = await _swarm(store, org_id, slug)
+    row = await store.version(org_id, swarm['id'], version)
+    if row is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {version} not found'
+        )
+    return row
+
+
+@swarms_router.post('/{slug}/activate', response_model=Swarm)
+async def activate_swarm(
+    org_id: OrgId,
+    slug: str,
+    data: SwarmActivate,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Make the draft ``version`` the active version.
+
+    An active version runs shell commands and Python callables as the
+    agent in each selected repository. A version that clones and has
+    ``create_pull_request = false`` pushes to the default branch, and
+    needs ``swarm:push_default_branch`` too (D6).
+
+    Raises:
+        403: ``owner_team_forbidden``, or the version pushes to the
+            default branch and the caller lacks
+            ``swarm:push_default_branch``.
+        404: No such swarm or version.
+        409: ``not_draft``: the version is not the draft.
+        422: ``invalid_definition``: the definition is not valid now
+            (for example a marketplace is no longer allowed), or a plugin
+            cannot be pinned.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    row = await store.version(org_id, swarm['id'], data.version)
+    if row is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {data.version} not found'
+        )
+    if row['state'] != 'draft':
+        raise conflict('not_draft', f'Version {data.version} is not a draft')
+    await _check_runnable(db, runners, org_id, swarm, row, auth)
+    if not await store.activate(
+        org_id, swarm['id'], data.version, auth.principal_name
+    ):
+        raise conflict('not_draft', f'Version {data.version} is not a draft')
+    return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+# --- Runs --------------------------------------------------------------
+
+
+async def _check_model(db: graph.Graph, org_id: str, team_id: str) -> None:
+    """Refuse a run whose model the claim cannot use: the claim picks
+    the default of the owner team, then of the org.
+
+    Raises:
+        409: ``unsupported_driver``, ``endpoint_refused``,
+            ``not_configured``, or another
+            :class:`llm_resolve.ModelUnusable` reason.
+
+    """
+    try:
+        await platform.resolve(db, org_id, team_id=team_id)
+    except llm_resolve.ModelUnusable as err:
+        raise conflict(err.reason, err.message) from err
+
+
+@swarms_router.post('/{slug}/runs', status_code=201, response_model=Run)
+async def start_swarm_run(
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    data: RunStart,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    tasks: tickets.Store,
+    auth: RunAuth,
+) -> Row:
+    """Start a run in ``selecting``, with its planner ticket.
+
+    The planner acts for the starter, so it sees only the projects that
+    the starter can read. The project runs act for the person who
+    activated the version. A dry run can use the draft: the starter then
+    passes the gates of an activation (``swarm:write``, the owner team,
+    the validation, ``swarm:push_default_branch``), and the project runs
+    act for the starter.
+
+    Raises:
+        403: The caller cannot read projects.
+        404: No such swarm or version.
+        409: ``no_active_version``; ``version_not_active`` (only a dry
+            run can name the draft; no run can name a retired version);
+            ``unsupported_driver`` or another model error (see
+            :func:`_check_model`); or the agent is disabled.
+        422: ``too_many_projects``; ``cost_limit_too_high``; a project or
+            the project type is not in the org.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    number = data.version or swarm['active_version']
+    if number is None:
+        raise conflict('no_active_version', 'The swarm has no active version')
+    version = await store.version(org_id, swarm['id'], number)
+    if version is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {number} not found'
+        )
+    active = version['state'] == 'active'
+    if version['state'] == 'retired' or not (active or data.options.dry_run):
+        raise conflict(
+            'version_not_active',
+            f'Version {number} is {version["state"]}; a dry run can use '
+            'the draft',
+        )
+    for needed in ('project:read', *(() if active else ('swarm:write',))):
+        if not (auth.is_admin or permissions.holds(needed, auth.permissions)):
+            raise fastapi.HTTPException(
+                status_code=403, detail=f'Permission denied: {needed} required'
+            )
+    plugins = (
+        await _pinned_plugins(runners, org_id, version['definition'])
+        if active
+        else await _check_runnable(db, runners, org_id, swarm, version, auth)
+    )
+    _, settings = await service.organization(db, org_id)
+    org_limit = settings.max_cost_per_run
+    cost_limit = data.options.cost_limit
+    if cost_limit is None:
+        cost_limit = org_limit
+    elif org_limit is not None and cost_limit > org_limit:
+        raise _unprocessable(
+            {
+                'error': 'cost_limit_too_high',
+                'message': f'The organization limit is {org_limit}',
+            }
+        )
+    target = data.target
+    candidates: list[str] | None = None
+    if target.project_ids is not None:
+        if len(target.project_ids) > settings.max_projects_per_run:
+            raise _unprocessable({'error': 'too_many_projects'})
+        found = await tickets_api.project_slugs(
+            db, org_slug, target.project_ids
+        )
+        candidates = [project_id for project_id, _ in found]
+    if target.project_type is not None and not await db.execute(
+        _PROJECT_TYPE_QUERY,
+        {'slug': target.project_type, 'org': org_id},
+        ['id'],
+    ):
+        raise _unprocessable(
+            f'Project type {target.project_type!r} is not in the org'
+        )
+    await _check_model(db, org_id, swarm['owner_team_id'])
+    run = await store.create_run(
+        {
+            'id': uuid.uuid4(),
+            'organization_id': org_id,
+            'swarm_id': swarm['id'],
+            'version': number,
+            'target': {
+                **target.model_dump(mode='json', exclude_defaults=True),
+                **({'project_ids': candidates} if candidates else {}),
+            },
+            'options': {
+                **data.options.model_dump(mode='json'),
+                'cost_limit': None if cost_limit is None else str(cost_limit),
+            },
+            'started_by': auth.principal_name,
+            'accountable': version['activated_by']
+            if active
+            else auth.principal_name,
+            'cost_limit': cost_limit,
+            'candidates': candidates,
+            'plugins': [p.model_dump(mode='json') for p in plugins],
+        }
+    )
+    try:
+        planner = await service.make_ticket(
+            db,
+            tasks,
+            org_slug,
+            swarm,
+            run,
+            kind=service.PLANNER_KIND,
+            title=f'{swarm["name"]}: select projects',
+            key='planner',
+            accountable=auth.principal_name,
+        )
+    except BaseException:
+        failed = await store.set_run_state(
+            run['id'], 'failed', 'planner_not_made', ('selecting',)
+        )
+        if failed is not None:
+            await service.publish(failed)
+        raise
+    await store.set_planner(run['id'], planner['id'])
+    response = await _fresh(store, org_id, run['id'])
+    await service.publish(response)
+    return response
+
+
+@swarms_router.get('/{slug}/runs', response_model=list[Run])
+async def list_swarm_runs(
+    org_id: OrgId,
+    slug: str,
+    store: swarms.Store,
+    _: ReadAuth,
+    limit: typing.Annotated[int, fastapi.Query(ge=1, le=100)] = 50,
+) -> list[Row]:
+    """Return the runs of a swarm, newest first."""
+    swarm = await _swarm(store, org_id, slug)
+    return await _run_responses(
+        store, await store.runs(org_id, swarm['id'], limit)
+    )
+
+
+@swarms_router.get('/{slug}/runs/{run_id}', response_model=Run)
+async def get_swarm_run(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: swarms.Store,
+    _: ReadAuth,
+) -> Row:
+    run = (await _swarm_run(store, org_id, slug, run_id))[1]
+    return (await _run_responses(store, [run]))[0]
+
+
+@swarms_router.get(
+    '/{slug}/runs/{run_id}/selections', response_model=list[Selection]
+)
+async def list_swarm_run_selections(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: swarms.Store,
+    _: ReadAuth,
+) -> list[Row]:
+    """Return the row of each project that the planner checked."""
+    await _swarm_run(store, org_id, slug, run_id)
+    return await store.selections(org_id, run_id)
+
+
+@swarms_router.get(
+    '/{slug}/runs/{run_id}/project-runs', response_model=list[ProjectRun]
+)
+async def list_swarm_project_runs(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: swarms.Store,
+    _: ReadAuth,
+) -> list[Row]:
+    """Return each attempt of each selected project, with its ticket."""
+    await _swarm_run(store, org_id, slug, run_id)
+    return await store.project_runs(org_id, run_id)
+
+
+@swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=Run)
+async def pause_swarm_run(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Stop new claims: no project run starts, and the queued ones wait.
+    The project runs in progress finish.
+
+    Raises:
+        404: No such swarm or run.
+        409: ``not_running``.
+
+    """
+    run = (await _swarm_run(store, org_id, slug, run_id))[1]
+    if run['state'] not in swarm_store.DISPATCHING:
+        raise conflict('not_running', f'The run is {run["state"]}')
+    await service.pause(store, tasks, run, 'paused_by_person')
+    return await _fresh(store, org_id, run_id)
+
+
+@swarms_router.post('/{slug}/runs/{run_id}/resume', response_model=Run)
+async def resume_swarm_run(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    db: graph.Pool,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Start project runs again in a paused run.
+
+    Raises:
+        404: No such swarm or run.
+        409: ``not_paused``.
+
+    """
+    run = (await _swarm_run(store, org_id, slug, run_id))[1]
+    if await service.resume(db, store, tasks, run) is None:
+        raise conflict('not_paused', f'The run is {run["state"]}')
+    return await _fresh(store, org_id, run_id)
+
+
+@swarms_router.post('/{slug}/runs/{run_id}/cancel', response_model=Run)
+async def cancel_swarm_run(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Cancel the planner and the project runs that are not finished.
+
+    Raises:
+        404: No such swarm or run.
+        409: ``run_ended``.
+
+    """
+    run = (await _swarm_run(store, org_id, slug, run_id))[1]
+    if await service.cancel(store, tasks, run) is None:
+        raise conflict('run_ended', f'The run is {run["state"]}')
+    return await _fresh(store, org_id, run_id)
+
+
+@swarms_router.post('/{slug}/runs/{run_id}/retry-failed', response_model=Run)
+async def retry_failed_swarm_project_runs(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    db: graph.Pool,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Add an attempt for each project whose last attempt is ``failed``
+    or ``interrupted``. A retry of an ``interrupted`` project run can
+    repeat an external write. A finished run runs again.
+
+    Raises:
+        404: No such swarm or run.
+        409: ``nothing_to_retry``, or the run is cancelled, failed, or
+            paused.
+
+    """
+    run = (await _swarm_run(store, org_id, slug, run_id))[1]
+    if run['state'] in ('cancelled', 'failed', 'paused'):
+        raise conflict('run_not_open', f'The run is {run["state"]}')
+    if not await store.retry_failed(run):
+        raise conflict('nothing_to_retry', 'No project run failed')
+    await service.reconcile(db, store, tasks, run_id, org_id)
+    return await _fresh(store, org_id, run_id)

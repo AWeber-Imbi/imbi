@@ -1,0 +1,831 @@
+"""Postgres repository for swarms, their versions, and their runs
+(ADR 0029).
+
+A save writes the one draft version of a swarm. Activation makes the
+draft ``active`` and the active version before it ``retired``; the next
+save starts a new draft with the next number.
+
+A run has one selection row for each project that the planner checked,
+and one project run for each attempt of each selected project. A
+project run is ``pending`` until :meth:`SwarmStore.dispatch` gives it a
+place, then ``active`` while its ticket is open.
+"""
+
+import contextlib
+import dataclasses
+import decimal
+import hashlib
+import typing
+import uuid
+from collections import abc
+
+import orjson
+import psycopg
+import psycopg_pool
+from psycopg import rows
+from psycopg.types import json as pg_json
+
+from imbi.common import relational
+
+type Pool = psycopg_pool.AsyncConnectionPool[
+    psycopg.AsyncConnection[typing.Any]
+]
+type Row = dict[str, typing.Any]
+type Conn = psycopg.AsyncConnection[typing.Any]
+
+SCHEMA = 'swarms'
+
+#: The project run states that hold a place, and the end states.
+OPEN_STATES = ('pending', 'active')
+END_STATES = (
+    'succeeded',
+    'skipped',
+    'failed',
+    'cancelled',
+    'conflict',
+    'interrupted',
+)
+#: The run states in which project runs start.
+DISPATCHING = ('selecting', 'running')
+#: The run states that end a run.
+RUN_END_STATES = ('finished', 'cancelled', 'failed')
+#: The project run states that "Retry failed" starts again.
+RETRY_STATES = ('failed', 'interrupted')
+
+
+@dataclasses.dataclass(frozen=True)
+class Fields:
+    """The swarm fields that a create or a save writes."""
+
+    name: str
+    description: str
+    owner_team_id: str
+    agent_id: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Version:
+    """The definition and the files of a draft."""
+
+    definition: Row
+    #: ``{path: content}``.
+    files: abc.Mapping[str, str]
+    author: str
+
+    @property
+    def size(self) -> int:
+        return len(orjson.dumps(self.definition)) + sum(
+            len(c.encode()) for c in self.files.values()
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class Selection:
+    """One row of the planner."""
+
+    project_id: str
+    project_slug: str
+    selected: bool
+    reason: str | None = None
+    detail: str | None = None
+
+
+class SwarmStore:
+    def __init__(self, pool: Pool) -> None:
+        self._pool = pool
+
+    async def _one(
+        self, query: typing.LiteralString, params: abc.Sequence[typing.Any]
+    ) -> Row | None:
+        async with self._pool.connection() as conn:
+            return await _one(conn, query, params)
+
+    async def _all(
+        self, query: typing.LiteralString, params: abc.Sequence[typing.Any]
+    ) -> list[Row]:
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cur,
+        ):
+            await cur.execute(query, params)
+            return await cur.fetchall()
+
+    # --- Swarms and versions --------------------------------------------
+
+    async def list_all(self, organization_id: str) -> list[Row]:
+        """Return the swarms of the organization, by name."""
+        return await self._all(
+            _SELECT_SWARM + ' ORDER BY s.name, s.slug', (organization_id,)
+        )
+
+    async def get(self, organization_id: str, slug: str) -> Row | None:
+        return await self._one(
+            _SELECT_SWARM + ' AND s.slug = %s', (organization_id, slug)
+        )
+
+    async def swarm(
+        self, organization_id: str, swarm_id: uuid.UUID
+    ) -> Row | None:
+        return await self._one(
+            _SELECT_SWARM + ' AND s.id = %s', (organization_id, swarm_id)
+        )
+
+    async def create(
+        self,
+        organization_id: str,
+        slug: str,
+        fields: Fields,
+        version: Version,
+    ) -> None:
+        """Write a swarm and its draft version 1.
+
+        Raises:
+            psycopg.errors.UniqueViolation: The slug is in use.
+
+        """
+        swarm_id = uuid.uuid4()
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, organization_id)
+            await conn.execute(
+                'INSERT INTO swarms.swarms (id, organization_id, slug,'
+                ' name, description, owner_team_id, agent_id, created_by)'
+                ' VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
+                (
+                    swarm_id,
+                    organization_id,
+                    slug,
+                    fields.name,
+                    fields.description,
+                    fields.owner_team_id,
+                    fields.agent_id,
+                    version.author,
+                ),
+            )
+            await _write_draft(conn, organization_id, swarm_id, 1, version)
+
+    async def save(
+        self,
+        organization_id: str,
+        slug: str,
+        fields: Fields,
+        version: Version,
+    ) -> bool:
+        """Change the swarm and write its draft. The first save after an
+        activation starts a new draft with the next number. Return
+        ``False`` when there is no swarm."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, organization_id)
+            swarm = await _one(
+                conn,
+                'UPDATE swarms.swarms SET name = %s, description = %s,'
+                ' owner_team_id = %s, agent_id = %s, updated_at = NOW()'
+                ' WHERE organization_id = %s AND slug = %s RETURNING id',
+                (
+                    fields.name,
+                    fields.description,
+                    fields.owner_team_id,
+                    fields.agent_id,
+                    organization_id,
+                    slug,
+                ),
+            )
+            if swarm is None:
+                return False
+            # The row lock of the update makes saves take turns.
+            found = await _one(
+                conn,
+                'SELECT max(version) AS last, max(version)'
+                " FILTER (WHERE state = 'draft') AS draft"
+                ' FROM swarms.swarm_versions'
+                ' WHERE organization_id = %s AND swarm_id = %s',
+                (organization_id, swarm['id']),
+            )
+            number = (found or {}).get('draft') or (
+                ((found or {}).get('last') or 0) + 1
+            )
+            await _write_draft(
+                conn, organization_id, swarm['id'], number, version
+            )
+        return True
+
+    async def delete(
+        self, organization_id: str, slug: str
+    ) -> typing.Literal['deleted', 'missing', 'open_runs']:
+        """Delete a swarm with no open run, and its ended runs."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, organization_id)
+            swarm = await _one(
+                conn,
+                'SELECT id FROM swarms.swarms WHERE organization_id = %s'
+                ' AND slug = %s FOR UPDATE',
+                (organization_id, slug),
+            )
+            if swarm is None:
+                return 'missing'
+            if await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.runs WHERE organization_id = %s'
+                ' AND swarm_id = %s AND NOT (state = ANY(%s)) LIMIT 1',
+                (organization_id, swarm['id'], list(RUN_END_STATES)),
+            ):
+                return 'open_runs'
+            await conn.execute(
+                'DELETE FROM swarms.runs WHERE organization_id = %s'
+                ' AND swarm_id = %s',
+                (organization_id, swarm['id']),
+            )
+            await conn.execute(
+                'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
+            )
+            return 'deleted'
+
+    async def versions(
+        self, organization_id: str, swarm_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the versions of a swarm, newest first, without the
+        definitions."""
+        return await self._all(
+            'SELECT version, state, size, created_by, created_at,'
+            ' updated_at, activated_by, activated_at, source_commit_sha,'
+            ' source_path, source_tree_sha FROM swarms.swarm_versions'
+            ' WHERE organization_id = %s AND swarm_id = %s'
+            ' ORDER BY version DESC',
+            (organization_id, swarm_id),
+        )
+
+    async def version(
+        self, organization_id: str, swarm_id: uuid.UUID, number: int
+    ) -> Row | None:
+        """Return a version with its definition and ``files``."""
+        row = await self._one(
+            'SELECT * FROM swarms.swarm_versions WHERE organization_id = %s'
+            ' AND swarm_id = %s AND version = %s',
+            (organization_id, swarm_id, number),
+        )
+        if row is not None:
+            files = await self._all(
+                'SELECT path, content, hash FROM swarms.swarm_files'
+                ' WHERE organization_id = %s AND swarm_id = %s'
+                ' AND version = %s ORDER BY path',
+                (organization_id, swarm_id, number),
+            )
+            row['files'] = files
+        return row
+
+    async def activate(
+        self,
+        organization_id: str,
+        swarm_id: uuid.UUID,
+        number: int,
+        email: str,
+    ) -> bool:
+        """Make the draft ``number`` active and the active version before
+        it retired. Return ``False`` when ``number`` is not the draft."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, organization_id)
+            await conn.execute(
+                'SELECT 1 FROM swarms.swarms WHERE id = %s FOR UPDATE',
+                (swarm_id,),
+            )
+            cur = await conn.execute(
+                "UPDATE swarms.swarm_versions SET state = 'active',"
+                ' activated_by = %s, activated_at = NOW(),'
+                ' updated_at = NOW() WHERE organization_id = %s'
+                " AND swarm_id = %s AND version = %s AND state = 'draft'",
+                (email, organization_id, swarm_id, number),
+            )
+            if not cur.rowcount:
+                return False
+            await conn.execute(
+                "UPDATE swarms.swarm_versions SET state = 'retired',"
+                ' updated_at = NOW() WHERE organization_id = %s'
+                " AND swarm_id = %s AND state = 'active' AND version <> %s",
+                (organization_id, swarm_id, number),
+            )
+            await conn.execute(
+                'UPDATE swarms.swarms SET active_version = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (number, swarm_id),
+            )
+        return True
+
+    # --- Runs -----------------------------------------------------------
+
+    async def create_run(self, values: Row) -> Row:
+        """Insert a run in ``selecting``. ``values`` has the columns."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, values['organization_id']
+            )
+            row = await _one(
+                conn,
+                'INSERT INTO swarms.runs (id, organization_id, swarm_id,'
+                ' version, target, options, started_by, accountable,'
+                ' cost_limit, candidates, plugins) VALUES (%(id)s,'
+                ' %(organization_id)s, %(swarm_id)s, %(version)s,'
+                ' %(target)s, %(options)s, %(started_by)s, %(accountable)s,'
+                ' %(cost_limit)s, %(candidates)s, %(plugins)s) RETURNING *',
+                {
+                    **values,
+                    'target': pg_json.Jsonb(values['target']),
+                    'options': pg_json.Jsonb(values['options']),
+                    'plugins': pg_json.Jsonb(values['plugins']),
+                },
+            )
+        if row is None:  # pragma: no cover - RETURNING
+            raise RuntimeError('run insert returned no row')
+        return row
+
+    async def set_planner(
+        self, run_id: uuid.UUID, ticket_id: uuid.UUID
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.runs SET planner_ticket_id = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (ticket_id, run_id),
+            )
+
+    async def run(self, organization_id: str, run_id: uuid.UUID) -> Row | None:
+        return await self._one(
+            'SELECT * FROM swarms.runs WHERE organization_id = %s AND id = %s',
+            (organization_id, run_id),
+        )
+
+    async def runs(
+        self, organization_id: str, swarm_id: uuid.UUID, limit: int
+    ) -> list[Row]:
+        """Return the runs of a swarm, newest first."""
+        return await self._all(
+            'SELECT * FROM swarms.runs WHERE organization_id = %s'
+            ' AND swarm_id = %s ORDER BY created_at DESC LIMIT %s',
+            (organization_id, swarm_id, limit),
+        )
+
+    async def dispatching_runs(self) -> list[Row]:
+        """Return the runs that start project runs, in every
+        organization. A paused run waits for a person."""
+        return await self._all(
+            'SELECT * FROM swarms.runs WHERE state = ANY(%s)',
+            (list(DISPATCHING),),
+        )
+
+    @contextlib.asynccontextmanager
+    async def sweep_lock(self) -> abc.AsyncIterator[bool]:
+        """Hold the sweep lock while the block runs; ``False`` when
+        another imbi-api replica holds it."""
+        async with self._pool.connection() as conn, conn.transaction():
+            row = await _one(
+                conn,
+                'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
+                ' AS locked',
+                ('swarms.sweep',),
+            )
+            yield bool(row and row['locked'])
+
+    async def by_ticket(
+        self, organization_id: str, ticket_id: uuid.UUID
+    ) -> tuple[Row, Row | None] | None:
+        """Return the run of a planner or project run ticket, and the
+        project run (``None`` for the planner)."""
+        project_run = await self._one(
+            'SELECT * FROM swarms.project_runs WHERE organization_id = %s'
+            ' AND ticket_id = %s',
+            (organization_id, ticket_id),
+        )
+        run = await self._one(
+            'SELECT * FROM swarms.runs WHERE organization_id = %s AND'
+            ' (id = %s OR planner_ticket_id = %s)',
+            (
+                organization_id,
+                project_run['run_id'] if project_run else None,
+                ticket_id,
+            ),
+        )
+        return None if run is None else (run, project_run)
+
+    async def set_run_state(
+        self,
+        run_id: uuid.UUID,
+        state: str,
+        reason: str | None,
+        from_states: abc.Sequence[str],
+    ) -> Row | None:
+        """Change the state of a run that is in ``from_states``; return
+        the run, or ``None`` when it was not in them."""
+        async with self._pool.connection() as conn:
+            return await _one(
+                conn,
+                'UPDATE swarms.runs SET state = %s, reason = %s,'
+                ' updated_at = NOW(), ended_at = CASE WHEN %s = ANY(%s)'
+                ' THEN NOW() END WHERE id = %s AND state = ANY(%s)'
+                ' RETURNING *',
+                (
+                    state,
+                    reason,
+                    state,
+                    list(RUN_END_STATES),
+                    run_id,
+                    list(from_states),
+                ),
+            )
+
+    async def set_candidates(
+        self, run_id: uuid.UUID, project_ids: list[str]
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.runs SET candidates = %s, updated_at = NOW()'
+                ' WHERE id = %s',
+                (project_ids, run_id),
+            )
+
+    async def record_selections(
+        self, run: Row, selections: abc.Sequence[Selection], done: bool
+    ) -> None:
+        """Write the rows of the planner, and a pending project run for
+        each selected project that has none in this run.
+
+        A repeat of a row replaces it. A selected project with an open
+        project run of the swarm in another run is not selected, with
+        the reason ``active_project_run``. With ``done`` the selection
+        ends and a ``selecting`` run goes to ``running``.
+        """
+        org_id = run['organization_id']
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, org_id)
+            for row in selections:
+                selected, reason = row.selected, row.reason
+                if selected:
+                    cur = await conn.execute(
+                        'INSERT INTO swarms.project_runs (id,'
+                        ' organization_id, run_id, swarm_id, project_id,'
+                        ' project_slug) SELECT %s, %s, %s, %s, %s, %s'
+                        ' WHERE NOT EXISTS (SELECT 1 FROM'
+                        ' swarms.project_runs WHERE organization_id = %s'
+                        ' AND run_id = %s AND project_id = %s)'
+                        ' ON CONFLICT DO NOTHING',
+                        (
+                            uuid.uuid4(),
+                            org_id,
+                            run['id'],
+                            run['swarm_id'],
+                            row.project_id,
+                            row.project_slug,
+                            org_id,
+                            run['id'],
+                            row.project_id,
+                        ),
+                    )
+                    if not cur.rowcount and not await _one(
+                        conn,
+                        'SELECT 1 AS found FROM swarms.project_runs'
+                        ' WHERE organization_id = %s AND run_id = %s'
+                        ' AND project_id = %s',
+                        (org_id, run['id'], row.project_id),
+                    ):
+                        selected, reason = False, 'active_project_run'
+                await conn.execute(
+                    'INSERT INTO swarms.selections (organization_id,'
+                    ' run_id, project_id, selected, reason, detail)'
+                    ' VALUES (%s, %s, %s, %s, %s, %s)'
+                    ' ON CONFLICT (organization_id, run_id, project_id)'
+                    ' DO UPDATE SET selected = EXCLUDED.selected,'
+                    ' reason = EXCLUDED.reason, detail = EXCLUDED.detail,'
+                    ' recorded_at = NOW()',
+                    (
+                        org_id,
+                        run['id'],
+                        row.project_id,
+                        selected,
+                        reason,
+                        row.detail,
+                    ),
+                )
+            if done:
+                await conn.execute(
+                    'UPDATE swarms.runs SET selection_done_at ='
+                    ' COALESCE(selection_done_at, NOW()), state = CASE'
+                    " WHEN state = 'selecting' THEN 'running' ELSE state"
+                    ' END, updated_at = NOW() WHERE id = %s',
+                    (run['id'],),
+                )
+
+    async def selections(
+        self, organization_id: str, run_id: uuid.UUID
+    ) -> list[Row]:
+        return await self._all(
+            'SELECT project_id, selected, reason, detail, recorded_at'
+            ' FROM swarms.selections WHERE organization_id = %s'
+            ' AND run_id = %s ORDER BY project_id',
+            (organization_id, run_id),
+        )
+
+    async def project_runs(
+        self, organization_id: str, run_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the project runs of a run with the short id, status,
+        and cost of each ticket."""
+        return await self._all(
+            'SELECT p.*, t.short_id, t.status AS ticket_status,'
+            ' t.outcome, t.outcome_reason, t.cost_total'
+            ' FROM swarms.project_runs AS p LEFT JOIN tickets.tickets AS t'
+            ' ON t.id = p.ticket_id WHERE p.organization_id = %s'
+            ' AND p.run_id = %s ORDER BY p.project_slug, p.attempt',
+            (organization_id, run_id),
+        )
+
+    async def totals(self, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, Row]:
+        """Return the ``counts`` and the ``cost`` of each run.
+
+        ``counts`` has the number of project runs in each state; a
+        project with more attempts counts by its last attempt. ``cost``
+        is the cost of the tickets of the project runs.
+        """
+        found: dict[uuid.UUID, Row] = {
+            run_id: {'counts': {}, 'cost': decimal.Decimal(0)}
+            for run_id in run_ids
+        }
+        for row in await self._all(
+            'SELECT run_id, state, count(*) AS n FROM (SELECT DISTINCT ON'
+            ' (run_id, project_id) run_id, state FROM swarms.project_runs'
+            ' WHERE run_id = ANY(%s) ORDER BY run_id, project_id,'
+            ' attempt DESC) AS p GROUP BY run_id, state',
+            (run_ids,),
+        ):
+            found[row['run_id']]['counts'][row['state']] = int(row['n'])
+        for row in await self._all(
+            'SELECT p.run_id, sum(t.cost_total) AS cost'
+            ' FROM swarms.project_runs AS p JOIN tickets.tickets AS t'
+            ' ON t.id = p.ticket_id WHERE p.run_id = ANY(%s)'
+            ' GROUP BY p.run_id',
+            (run_ids,),
+        ):
+            found[row['run_id']]['cost'] = decimal.Decimal(row['cost'])
+        return found
+
+    async def dispatch(self, run: Row, org_limit: int) -> list[Row]:
+        """Give places to pending project runs of ``run`` and make them
+        ``active``; return them. The caller makes their tickets.
+
+        The places are the free places of the run (its ``concurrency``)
+        and of the organization (``org_limit``). The lock on the
+        organization makes concurrent calls count one at a time.
+        """
+        org_id = run['organization_id']
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                (f'swarms.dispatch:{org_id}',),
+            )
+            current = await _one(
+                conn,
+                'SELECT state, (options->>%s)::int AS concurrency,'
+                ' (SELECT count(*) FROM swarms.project_runs WHERE'
+                " organization_id = %s AND state = 'active') AS in_org,"
+                ' (SELECT count(*) FROM swarms.project_runs WHERE'
+                " run_id = %s AND state = 'active') AS in_run"
+                ' FROM swarms.runs WHERE id = %s',
+                ('concurrency', org_id, run['id'], run['id']),
+            )
+            if current is None or current['state'] not in DISPATCHING:
+                return []
+            places = min(
+                (current['concurrency'] or 1) - current['in_run'],
+                org_limit - current['in_org'],
+            )
+            if places <= 0:
+                return []
+            async with conn.cursor(row_factory=rows.dict_row) as cur:
+                await cur.execute(
+                    "UPDATE swarms.project_runs SET state = 'active',"
+                    ' updated_at = NOW() WHERE id IN (SELECT id FROM'
+                    ' swarms.project_runs WHERE run_id = %s AND state ='
+                    " 'pending' ORDER BY created_at, project_slug LIMIT %s)"
+                    ' RETURNING *',
+                    (run['id'], places),
+                )
+                return await cur.fetchall()
+
+    async def unticketed(self, run_id: uuid.UUID) -> list[Row]:
+        """Return the active project runs that have no ticket yet: a
+        dispatch that stopped before it made the ticket."""
+        return await self._all(
+            'SELECT * FROM swarms.project_runs WHERE run_id = %s AND state ='
+            " 'active' AND ticket_id IS NULL",
+            (run_id,),
+        )
+
+    async def set_ticket(
+        self, project_run_id: uuid.UUID, ticket_id: uuid.UUID
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET ticket_id = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (ticket_id, project_run_id),
+            )
+
+    async def end_project_run(
+        self, project_run_id: uuid.UUID, state: str, result: Row | None
+    ) -> Row | None:
+        """End an open project run; return it, or ``None`` when it had
+        ended."""
+        async with self._pool.connection() as conn:
+            return await _one(
+                conn,
+                'UPDATE swarms.project_runs SET state = %s, result = %s,'
+                ' ended_at = NOW(), updated_at = NOW()'
+                ' WHERE id = %s AND state = ANY(%s) RETURNING *',
+                (
+                    state,
+                    None if result is None else pg_json.Jsonb(result),
+                    project_run_id,
+                    list(OPEN_STATES),
+                ),
+            )
+
+    async def cancel_pending(self, run_id: uuid.UUID) -> list[Row]:
+        """End the pending project runs of a run as ``cancelled``."""
+        return await self._all(
+            "UPDATE swarms.project_runs SET state = 'cancelled',"
+            ' ended_at = NOW(), updated_at = NOW()'
+            " WHERE run_id = %s AND state = 'pending' RETURNING *",
+            (run_id,),
+        )
+
+    async def open_tickets(self, run: Row) -> list[Row]:
+        """Return the open tickets of a run (the planner and the active
+        project runs), with ``status``."""
+        return await self._all(
+            'SELECT t.id, t.short_id, t.status FROM tickets.tickets AS t'
+            ' WHERE t.organization_id = %s AND t.status <> %s AND (t.id = %s'
+            ' OR t.id IN (SELECT ticket_id FROM swarms.project_runs'
+            ' WHERE run_id = %s))',
+            (
+                run['organization_id'],
+                'closed',
+                run['planner_ticket_id'],
+                run['id'],
+            ),
+        )
+
+    async def retry_failed(self, run: Row) -> int:
+        """Add a pending attempt for each project whose last attempt is
+        in :data:`RETRY_STATES`, with its recorded branch heads, and
+        open the run again. Return how many."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, run['organization_id']
+            )
+            cur = await conn.execute(
+                'INSERT INTO swarms.project_runs (id, organization_id,'
+                ' run_id, swarm_id, project_id, project_slug, attempt,'
+                ' branch_heads) SELECT gen_random_uuid(), organization_id,'
+                ' run_id, swarm_id, project_id, project_slug, attempt + 1,'
+                ' branch_heads FROM (SELECT DISTINCT ON (project_id) *'
+                ' FROM swarms.project_runs WHERE run_id = %s'
+                ' ORDER BY project_id, attempt DESC) AS last'
+                ' WHERE state = ANY(%s) ON CONFLICT DO NOTHING',
+                (run['id'], list(RETRY_STATES)),
+            )
+            added = cur.rowcount
+            if added:
+                await conn.execute(
+                    'UPDATE swarms.runs SET state = CASE WHEN'
+                    " selection_done_at IS NULL THEN 'selecting' ELSE"
+                    " 'running' END, reason = NULL, ended_at = NULL,"
+                    ' updated_at = NOW() WHERE id = %s AND state IN'
+                    " ('finished', 'running', 'selecting')",
+                    (run['id'],),
+                )
+        return added
+
+    async def finish_if_done(self, run_id: uuid.UUID) -> Row | None:
+        """End a ``running`` run whose selection is done and whose
+        project runs have all ended; return it, or ``None``."""
+        async with self._pool.connection() as conn:
+            return await _one(
+                conn,
+                "UPDATE swarms.runs SET state = 'finished', ended_at = NOW(),"
+                " updated_at = NOW() WHERE id = %s AND state = 'running'"
+                ' AND selection_done_at IS NOT NULL AND NOT EXISTS'
+                ' (SELECT 1 FROM swarms.project_runs WHERE run_id = %s'
+                ' AND state = ANY(%s)) RETURNING *',
+                (run_id, run_id, list(OPEN_STATES)),
+            )
+
+    async def record_write(self, project_run: Row, write: Row) -> None:
+        """Record an external write, or the start of an action that can
+        write, before the runner sends it. The ticket gets
+        ``external_write_at`` too, so a lost runner does not queue it
+        again (:func:`imbi.api.tickets.store.requeue_chain`)."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'UPDATE swarms.project_runs SET external_write_at ='
+                ' COALESCE(external_write_at, NOW()), external_writes ='
+                ' external_writes || %s, updated_at = NOW() WHERE id = %s',
+                (pg_json.Jsonb([write]), project_run['id']),
+            )
+            await conn.execute(
+                'UPDATE tickets.tickets SET external_write_at ='
+                ' COALESCE(external_write_at, NOW()) WHERE id = %s',
+                (project_run['ticket_id'],),
+            )
+
+    async def set_branch_head(
+        self,
+        project_run_id: uuid.UUID,
+        branch: str,
+        head: str | None,
+        by: typing.Literal['clone', 'push', 'delete'],
+    ) -> None:
+        """Record the head of a branch; ``None``: it does not exist.
+
+        A ``clone`` record does not replace the head that a push or a
+        delete recorded, in this attempt or in an earlier one (retry
+        copies the heads), so the last pushed head stays the expected
+        head.
+        """
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET branch_heads ='
+                ' branch_heads || %s, updated_at = NOW()'
+                ' WHERE id = %s AND NOT (%s = %s AND'
+                " COALESCE(branch_heads -> %s ->> 'by', 'clone') <> 'clone')",
+                (
+                    pg_json.Jsonb({branch: {'head': head, 'by': by}}),
+                    project_run_id,
+                    by,
+                    'clone',
+                    branch,
+                ),
+            )
+
+
+#: A swarm with its draft version number.
+_SELECT_SWARM: typing.LiteralString = (
+    'SELECT s.*, (SELECT v.version FROM swarms.swarm_versions AS v'
+    ' WHERE v.organization_id = s.organization_id AND v.swarm_id = s.id'
+    " AND v.state = 'draft') AS draft_version"
+    ' FROM swarms.swarms AS s WHERE s.organization_id = %s'
+)
+
+
+async def _one(
+    conn: Conn,
+    query: typing.LiteralString,
+    params: abc.Sequence[typing.Any] | abc.Mapping[str, typing.Any],
+) -> Row | None:
+    async with conn.cursor(row_factory=rows.dict_row) as cur:
+        await cur.execute(query, params)
+        return await cur.fetchone()
+
+
+async def _write_draft(
+    conn: Conn,
+    organization_id: str,
+    swarm_id: uuid.UUID,
+    number: int,
+    version: Version,
+) -> None:
+    """Write the draft ``number`` and replace its files."""
+    await conn.execute(
+        'INSERT INTO swarms.swarm_versions (organization_id, swarm_id,'
+        ' version, definition, size, created_by) VALUES'
+        ' (%s, %s, %s, %s, %s, %s) ON CONFLICT (organization_id, swarm_id,'
+        ' version) DO UPDATE SET definition = EXCLUDED.definition,'
+        ' size = EXCLUDED.size, created_by = EXCLUDED.created_by,'
+        " updated_at = NOW() WHERE swarm_versions.state = 'draft'",
+        (
+            organization_id,
+            swarm_id,
+            number,
+            pg_json.Jsonb(version.definition),
+            version.size,
+            version.author,
+        ),
+    )
+    await conn.execute(
+        'DELETE FROM swarms.swarm_files WHERE organization_id = %s'
+        ' AND swarm_id = %s AND version = %s',
+        (organization_id, swarm_id, number),
+    )
+    if version.files:
+        async with conn.cursor() as cur:
+            await cur.executemany(
+                'INSERT INTO swarms.swarm_files (organization_id, swarm_id,'
+                ' version, path, content, hash)'
+                ' VALUES (%s, %s, %s, %s, %s, %s)',
+                [
+                    (
+                        organization_id,
+                        swarm_id,
+                        number,
+                        path,
+                        content,
+                        hashlib.sha256(content.encode()).hexdigest(),
+                    )
+                    for path, content in sorted(version.files.items())
+                ],
+            )

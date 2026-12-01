@@ -1,0 +1,84 @@
+"""Validate a swarm definition (ADR 0029).
+
+The one seam between imbi-api and the definition models of the engine
+library (``imbi.swarm.models``). Every save and every activation calls
+:func:`validate`.
+"""
+
+import typing
+
+from imbi.swarm import validation as swarm_validation
+from imbi.swarm.models import workflow
+
+#: The largest file of a version, and the largest version, in bytes.
+MAX_FILE_BYTES = 1024 * 1024
+MAX_VERSION_BYTES = 10 * 1024 * 1024
+
+
+class InvalidDefinition(ValueError):
+    """The definition is not valid. ``errors`` says why."""
+
+    def __init__(self, errors: list[str]) -> None:
+        super().__init__('; '.join(errors))
+        self.errors = errors
+
+
+def validate(
+    definition: dict[str, typing.Any], allowed_marketplaces: list[str]
+) -> dict[str, typing.Any]:
+    """Return the normalized definition (the JSON of the engine model,
+    :func:`imbi.swarm.validation.validate`). Store it, not the input, so
+    what is checked is what runs.
+
+    ``definition`` is the parsed ``workflow.toml``. Refused (D16): an
+    ``mcp_servers`` section, a marketplace that is not in
+    ``allowed_marketplaces``, and any plugin source of the definition
+    itself: ``plugins.marketplaces`` (the runner takes each marketplace
+    from the registry of the organization), ``plugins.local_plugins``,
+    and an ``enabled_plugins`` key with no ``@marketplace``.
+
+    Raises:
+        InvalidDefinition: The definition is not valid.
+
+    """
+    result = swarm_validation.validate(definition, set(allowed_marketplaces))
+    if isinstance(result, list):
+        raise InvalidDefinition(result)
+    plugins = result.plugins
+    errors = [
+        f'plugins.marketplaces.{name}: a definition cannot declare a '
+        'marketplace source; use a marketplace of the organization'
+        for name in plugins.marketplaces
+    ]
+    if plugins.local_plugins:
+        errors.append('plugins.local_plugins: not supported')
+    errors.extend(
+        f'plugins.enabled_plugins.{spec}: name the marketplace '
+        '(plugin@marketplace)'
+        for spec in plugins.enabled_plugins
+        if not all(spec.rpartition('@')[::2])
+    )
+    if errors:
+        raise InvalidDefinition(errors)
+    return result.model_dump(mode='json')
+
+
+def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
+    """Whether the definition clones and pushes with no pull request,
+    to the default branch (D6)."""
+    config = workflow.WorkflowConfiguration.model_validate(definition)
+    return config.git.clone and not config.github.create_pull_request
+
+
+def enabled_plugins(
+    definition: dict[str, typing.Any],
+) -> list[tuple[str, str]]:
+    """Return ``(marketplace, plugin)`` for each enabled plugin of a
+    valid definition."""
+    plugins = workflow.WorkflowConfiguration.model_validate(definition).plugins
+    return [
+        (marketplace, plugin)
+        for spec, on in plugins.enabled_plugins.items()
+        if on
+        for plugin, _, marketplace in [spec.rpartition('@')]
+    ]
