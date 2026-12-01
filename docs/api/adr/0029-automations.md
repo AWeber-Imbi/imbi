@@ -1,10 +1,14 @@
-# ADR 0029: Automations
+# ADR 0029: Swarms
 
 Date: 2026-11-16
 
 ## Status
 
 Accepted
+
+Renamed on 2026-12-01: the feature is **Swarm**, and one definition is
+a swarm. Earlier text called it an "automation". The `imbi-automations`
+CLI, its package, and its branch and pull request names do not change.
 
 Related: [ADR 0020](0020-agent-task-contract.md) (agent tasks; a project
 run is an agent task), [ADR 0021](0021-workflow-contract.md) (workflows;
@@ -37,7 +41,7 @@ budget, and an event log. The workflow engine (ADR 0021) has triggers.
 
 The owner of the platform decided the following on 2026-11-16:
 
-- An automation selects any number of projects, as the CLI does.
+- A swarm selects any number of projects, as the CLI does.
 - The scope of behavior is the scope of the CLI. No action type and no
   stage is removed.
 - The server reads `workflow.toml` directories as they are.
@@ -48,14 +52,14 @@ The owner of the platform decided the following on 2026-11-16:
 
 ## Decision
 
-Add **automations**: a new entity whose definition is a `workflow.toml`
+Add **swarms**: a new entity whose definition is a `workflow.toml`
 directory, a second engine in the harness that runs the moved
 `imbi-automations` code, and runs that fan out to one agent task for
 each selected project.
 
-### Automation and its versions
+### Swarm and its versions
 
-An automation is organization-scoped. It has a slug, a name, a
+A swarm is organization-scoped. It has a slug, a name, a
 description, an owner team, an agent, an origin (`imbi` or a source),
 and versions.
 
@@ -69,17 +73,17 @@ and versions.
 
 Storage is Postgres, for both origins:
 
-| Table                 | Content                                                                                                                                             |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `automations`         | The fields above, and the active version                                                                                                            |
-| `automation_versions` | Number, state (`draft`, `active`, `retired`), the definition as JSON, creator, activator. A sourced version also has commit SHA, path, and tree SHA |
-| `automation_files`    | One row for each other file of a version that Imbi owns: path, content, hash                                                                        |
-| `automation_sources`  | Repository URL, ref, path, head SHA, sync time, sync error                                                                                          |
+| Table            | Content                                                                                                                                             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `swarms`         | The fields above, and the active version                                                                                                            |
+| `swarm_versions` | Number, state (`draft`, `active`, `retired`), the definition as JSON, creator, activator. A sourced version also has commit SHA, path, and tree SHA |
+| `swarm_files`    | One row for each other file of a version that Imbi owns: path, content, hash                                                                        |
+| `swarm_sources`  | Repository URL, ref, path, head SHA, sync time, sync error                                                                                          |
 
 - The definition JSON is the content of `workflow.toml` after
   validation with the engine models. It is the one form for the API,
   the editor, the activation diff, and the runner.
-- An automation that a person makes in the UI has one draft version.
+- A swarm that a person makes in the UI has one draft version.
   Each save validates the definition and writes the draft. Activation
   makes the draft a numbered version that does not change. The next
   edit starts a new draft. A run names one version.
@@ -91,13 +95,13 @@ Storage is Postgres, for both origins:
 
 ### Sources
 
-A source is a git repository that Imbi syncs automation directories
+A source is a git repository that Imbi syncs swarm directories
 from. It uses the marketplace sync code (`RepositoryReader`).
 
 - A sync reads the tree at the head SHA and finds each
   `<dir>/workflow.toml`. It saves a new version when the git tree SHA
   of the directory changed.
-- A sourced automation is read-only. A person activates each new
+- A sourced swarm is read-only. A person activates each new
   version after a review of the diff of `workflow.toml` and of each
   file that changed. The diff marks new callables, plugins, and MCP
   servers.
@@ -105,7 +109,7 @@ from. It uses the marketplace sync code (`RepositoryReader`).
 
 ### Runs
 
-A **run** is one start of an automation version. Its inputs are those
+A **run** is one start of a swarm version. Its inputs are those
 of the CLI.
 
 | Target                    | The `[filter]` of the definition |
@@ -130,7 +134,7 @@ A run has two parts:
    idempotent.
 2. **Project runs.** The API makes one **project run** for each
    selected row. A project run is an agent task with the origin kind
-   `automation_run`. The engine runs the definition for that one
+   `swarm_run`. The engine runs the definition for that one
    project. It checks the remote conditions again.
 
 Rules:
@@ -138,14 +142,14 @@ Rules:
 - A project run ends as `succeeded` (pull request opened, pushed, or no
   change), `skipped` (conditions not met), `failed`, `cancelled`,
   `conflict`, or `interrupted`.
-- An automation has at most one active project run for one project.
+- A swarm has at most one active project run for one project.
 - A lost pod starts the project run again from a clean clone only when
   the first attempt reported no external write. If it reported one, the
   project run ends as `interrupted` and a person decides.
 - The limit on project runs in a run, and the limit on concurrent
   project runs in an organization, are organization settings.
 - The task lists of ADR 0020 do not show tasks of the origin kind
-  `automation_run` unless a person asks for them.
+  `swarm_run` unless a person asks for them.
 
 Differences from the CLI, on purpose:
 
@@ -160,15 +164,15 @@ Differences from the CLI, on purpose:
 - There is no local configuration: no token fields, no `.env` file, no
   SSH clone, no local signing.
 
-### The automation engine in the harness
+### The swarm engine in the harness
 
 Today the runner makes one `TaskRun` for each task. Its work step
 builds the workspace, starts the model proxy, and runs a Claude Agent
 SDK session.
 
-- A new class, `AutomationRun`, derives from `TaskRun`. The runner
+- A new class, `SwarmRun`, derives from `TaskRun`. The runner
   selects the class from the kind of the task.
-- `AutomationRun` keeps the session, the heartbeat, the pause and
+- `SwarmRun` keeps the session, the heartbeat, the pause and
   cancel control, the workspace and clone, the model key and model
   proxy, the event recorder, and the redactor.
 - It replaces the work step. It starts the broker (below) and runs the
@@ -202,15 +206,15 @@ of them gets a token. The engine clients call the runner over a local
 socket, and the runner does the operation with a credential from the
 secrets broker of ADR 0022.
 
-| Operation                      | Scope that the runner enforces                                                  | Token purpose         |
-| ------------------------------ | ------------------------------------------------------------------------------- | --------------------- |
-| GitHub API read                | The repositories of the task's project; the read routes below                   | `automation_read`     |
-| Push a branch, delete a branch | The repository of the task; branch `imbi-automations/<slug>` or default branch  | `automation_write`    |
-| Open a pull request            | The repository of the task                                                      | `automation_write`    |
-| Repository settings            | The repository of the task; the three routes below                              | `automation_admin`    |
-| Imbi API request               | The project of the task; the route list of agent API tokens; accountable header | The agent API token   |
-| Jira: create a ticket          | The Jira integration that the agent is bound to                                 | That of the plugin    |
-| Model call                     | The model proxy, with the budget of the task                                    | The model key         |
+| Operation                      | Scope that the runner enforces                                                  | Token purpose       |
+| ------------------------------ | ------------------------------------------------------------------------------- | ------------------- |
+| GitHub API read                | The repositories of the task's project; the read routes below                   | `swarm_read`        |
+| Push a branch, delete a branch | The repository of the task; branch `imbi-automations/<slug>` or default branch  | `swarm_write`       |
+| Open a pull request            | The repository of the task                                                      | `swarm_write`       |
+| Repository settings            | The repository of the task; the three routes below                              | `swarm_admin`       |
+| Imbi API request               | The project of the task; the route list of agent API tokens; accountable header | The agent API token |
+| Jira: create a ticket          | The Jira integration that the agent is bound to                                 | That of the plugin  |
+| Model call                     | The model proxy, with the budget of the task                                    | The model key       |
 
 The GitHub routes are those that the engine client calls today, and no
 others:
@@ -227,16 +231,16 @@ others:
 Three new token purposes. The permission names are to be verified
 against GitHub in the first phase:
 
-- `automation_read`: `contents: read`, `pull_requests: read`,
+- `swarm_read`: `contents: read`, `pull_requests: read`,
   `actions: read`, `checks: read`.
-- `automation_write`: `contents: write`, `pull_requests: write`,
+- `swarm_write`: `contents: write`, `pull_requests: write`,
   `workflows: write`.
-- `automation_admin`: `administration: write`. The runner asks for it
+- `swarm_admin`: `administration: write`. The runner asks for it
   only when the definition has a `github` action. The token can do
   more than the three routes; the broker is what limits it, because
   the engine does not get the token.
 
-The GitHub App of an automation agent must hold these permissions.
+The GitHub App of a swarm agent must hold these permissions.
 `github_write` and `workspace_checkout` do not change.
 
 - Jira goes through the Jira plugin, which is in progress. The broker
@@ -277,21 +281,21 @@ scope of the task.
 
 ### Permissions
 
-| Permission                       | Allows                                                               |
-| -------------------------------- | -------------------------------------------------------------------- |
-| `automation:read`                | Read automations, runs, and project runs                             |
-| `automation:write`               | Edit and activate an automation                                      |
-| `automation:run`                 | Start, pause, cancel, and retry a run                                |
-| `automation:push_default_branch` | Activate a version that has `create_pull_request = false` and clones |
-| `automation_source:write`        | Add, sync, and remove a source                                       |
+| Permission                  | Allows                                                               |
+| --------------------------- | -------------------------------------------------------------------- |
+| `swarm:read`                | Read swarms, runs, and project runs                                  |
+| `swarm:write`               | Edit and activate a swarm                                            |
+| `swarm:run`                 | Start, pause, cancel, and retry a run                                |
+| `swarm:push_default_branch` | Activate a version that has `create_pull_request = false` and clones |
+| `swarm_source:write`        | Add, sync, and remove a source                                       |
 
 A person who activates a version lets it run shell commands and Python
 callables in each selected repository. The UI says so at activation.
 
 ### Workflow step and CLI
 
-- A new workflow step, `run_automation`, starts a run and waits for it.
-  Ports `Succeeded` and `Failed`. It gives automations the triggers of
+- A new workflow step, `run_swarm`, starts a run and waits for it.
+  Ports `Succeeded` and `Failed`. It gives swarms the triggers of
   ADR 0021.
 - The CLI client is a set of commands in `imbi-cli`: start a run,
   follow it, read results, and send a local directory to the server as
@@ -331,7 +335,7 @@ callables in each selected repository. The UI says so at activation.
 
 ## Alternatives considered
 
-- **An automation is a one-project workflow of ADR 0021, with a new
+- **A swarm is a one-project workflow of ADR 0021, with a new
   `repository` step that implements the actions again.** Refused. It
   removed three action types and two stages from the first release, and
   a second implementation does not stay equal to the first.

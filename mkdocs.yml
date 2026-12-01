@@ -202,7 +202,7 @@ nav:
               - 0026 Workflow Condition Step: api/adr/0026-workflow-condition-step.md
               - 0027 Workflow Script Step: api/adr/0027-workflow-script-step.md
               - 0028 Tasks Become Tickets: api/adr/0028-tasks-become-tickets.md
-              - 0029 Automations: api/adr/0029-automations.md
+              - 0029 Swarms: api/adr/0029-automations.md
               - 0030 Workflow LLM Call Step: api/adr/0030-workflow-llm-call-step.md
               - 0031 Plugin MCP Server Credentials: api/adr/0031-plugin-mcp-server-credentials.md
               - 0032 Plugin Workflow Steps: api/adr/0032-plugin-workflow-steps.md
