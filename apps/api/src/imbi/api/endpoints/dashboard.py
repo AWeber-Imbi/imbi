@@ -373,14 +373,16 @@ def _build_series(
     return MetricSeries(total=sum(daily), daily=daily)
 
 
-async def _active_project_ids(db: graph.Graph) -> list[str]:
-    """IDs of every project that is not archived."""
+async def _active_project_ids(
+    db: graph.Graph, org_ids: list[str]
+) -> list[str]:
+    """IDs of the projects of ``org_ids`` that are not archived."""
     query: typing.LiteralString = """
-    MATCH (p:Project)
-    WHERE coalesce(p.archived, false) = false
+    MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
+    WHERE o.id IN {org_ids} AND coalesce(p.archived, false) = false
     RETURN p.id AS id
     """
-    records = await db.execute(query, {}, ['id'])
+    records = await db.execute(query, {'org_ids': org_ids}, ['id'])
     return [
         graph.parse_agtype(r['id'])
         for r in records
@@ -431,7 +433,9 @@ async def get_dashboard_metrics(
         ),
         clickhouse.query(
             'SELECT toDate(recorded_at, {tz:String}) AS day, count() AS c'
-            ' FROM events WHERE recorded_at >= {since:DateTime64(3)}'
+            ' FROM events'
+            ' WHERE organization_id IN {org_ids:Array(String)}'
+            ' AND recorded_at >= {since:DateTime64(3)}'
             ' GROUP BY day',
             params,
         ),
@@ -449,10 +453,11 @@ async def get_dashboard_metrics(
             ' FROM pull_requests FINAL'
             ' WHERE created_at >= {since:DateTime64(3)}'
             ' AND NOT draft'
+            ' AND organization_id IN {org_ids:Array(String)}'
             ' AND project_id IN (SELECT project_id FROM project_ids)'
             ' GROUP BY day',
             params,
-            project_ids=await _active_project_ids(db),
+            project_ids=await _active_project_ids(db, params['org_ids']),
         ),
     )
     releases_by_day: dict[str, int] = {}

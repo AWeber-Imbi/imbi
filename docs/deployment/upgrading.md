@@ -134,6 +134,17 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    member of the organization. The old paths return 404, so change
    API clients of the old paths when you deploy imbi-api. The UI of
    this release uses the new paths.
+6. The dashboard metrics (events and pull requests) and the activity,
+   contributions and stats of a user profile (events) now read only
+   the rows of the caller's organizations, by `organization_id`. A row
+   with no organization does not show. These reads ship in the same
+   imbi-api and imbi-gateway release as the backfill operation, so do
+   the steps in this order: step 1, deploy, then step 4 right after
+   the deploy. From the deploy until the first run of step 4 ends,
+   these views do not show the rows from before the upgrade. Until
+   the second run of step 4 (when the ClickHouse sink consumers have
+   no lag) ends, they do not show the rows that Iggy queued before the
+   upgrade.
 
 ## 2.68.0
 
