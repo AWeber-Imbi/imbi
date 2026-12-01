@@ -75,9 +75,9 @@ OAuth. OAuth needs a person, and these agents run without one.
 It covers agent tasks that the harness runs with `run_sdk`, child
 tasks included. Each task of a chain loads its own pinned plugins, so
 the relay lives in the task and a child task gets it too. It does not
-cover the `claude` actions of automations (ADR 0029). They run the
+cover the `claude` actions of swarms (ADR 0029). They run the
 engine's own model session, so neither the relay nor the `PreToolUse`
-hook applies. The work on automations must decide how they get relayed
+hook applies. The work on swarms must decide how they get relayed
 servers.
 
 ### The marketplace sync reads the servers the harness loads
