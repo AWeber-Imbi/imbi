@@ -1345,8 +1345,9 @@ has no value, so it also fails the step with `invalid_inputs`. In a
 value with other text, a reference to a skipped step is empty text.
 
 With `wait`, the step waits for the child run to close. It takes
-`Succeeded` when the child run closes `succeeded`. It takes `Failed` when
-the child run closes `failed`, `cancelled`, or `timed_out`. The step
+`Succeeded` when the child run closes `succeeded`, or is `skipped` as a
+duplicate. It takes `Failed` when the child run closes `failed`,
+`cancelled`, or `timed_out`. The step
 timeout covers the whole wait, also the time that the child run waits for
 a concurrency slot of its workflow. For a long child workflow, set a
 longer `timeout_seconds` on the node through the API. The max run time of
@@ -1355,6 +1356,15 @@ concurrency slot.
 
 Without `wait`, the step takes `Succeeded` as soon as the child run
 exists, and the parent run goes on.
+
+**Dedupe.** The child run dedupes as a webhook run does. When the target
+has a dedupe key and an earlier run of the target made the same key
+within the window, Imbi records the child run as `skipped`, with a link
+to the earlier run (see [Dedupe](#dedupe)). The earlier run did the work,
+or is still doing it, so the step takes `Succeeded`, with or without
+`wait`. A step in the body of a [For each](#for-each) step can start one run of a
+workflow for each item, and its dedupe key skips the items that an
+earlier run already worked on.
 
 When the step cannot create the child run, it fails. It takes `Failed`
 when that port has a connection. The step does not retry these errors:
@@ -1408,7 +1418,8 @@ out. Imbi never cancels a child run that the step started without `wait`.
 
 **Output:** `workflow`, `run_id`, and `status`. With `wait`, `status` is
 the status that the child run closed with. Without `wait`, it is
-`queued`, even when a retry finds that the child run has moved on. The
+`skipped` for a duplicate. Otherwise it is `queued`, even when a retry
+finds that the child run has moved on. The
 step does not return the outputs of the steps of the child run.
 
 ## References
@@ -1527,8 +1538,9 @@ Set **Dedupe key** to a [key template](#key-templates) that names the
 thing a run works on. Set **Dedupe window (days)** to how long a key
 skips a repeat. Leave the window empty to skip repeats forever.
 
-When a **Webhook** or **Ticket state changed** trigger starts a run, Imbi
-fills the key from the payload. If a run of the same workflow with the
+When a **Webhook** or **Ticket state changed** trigger starts a run, or a
+[Run workflow](#run-workflow) step starts one, Imbi fills the key from the
+payload. If a run of the same workflow with the
 same key was made within the window, Imbi does not start the new run. It
 records it as `skipped`, with a link to the earlier run.
 
@@ -1574,8 +1586,8 @@ More rules:
 - Dedupe works with any **Concurrency** mode.
 - You cannot use a dedupe key with a **Schedule** trigger.
 - A **Manual run** trigger does not have to declare the inputs that the
-  key uses. A manual run is never skipped, and one without a value for
-  the key stores no key.
+  key uses. A manual run that a person starts is never skipped, and one
+  without a value for the key stores no key.
 - A window without a key is an error.
 
 ## Validation

@@ -759,7 +759,12 @@ class Executors:
             'run_id': str(child['run_id']),
         }
         if not params.wait:
-            return Outcome(output={**state, 'status': 'queued'}, state=state)
+            status = (
+                run_workflow.SKIPPED
+                if child['status'] == run_workflow.SKIPPED
+                else 'queued'
+            )
+            return Outcome(output={**state, 'status': status}, state=state)
         return self._child_outcome(state, str(child['status']))
 
     async def _child_run(self, call: Call) -> Outcome:
@@ -782,7 +787,11 @@ class Executors:
                 ),
                 state=state,
             )
-        port = 0 if status == run_workflow.SUCCEEDED else 1
+        port = (
+            0
+            if status in (run_workflow.SUCCEEDED, run_workflow.SKIPPED)
+            else 1
+        )
         return Outcome(
             output={
                 'workflow': state['workflow'],

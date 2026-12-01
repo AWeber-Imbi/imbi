@@ -3791,6 +3791,9 @@ class RunWorkflowStepTestCase(EngineTestCase):
         self.creates: list[str] = []
         #: The node ids of the cancel calls.
         self.cancels: list[str] = []
+        #: Whether the route writes the child run ``skipped``, as a
+        #: duplicate.
+        self.duplicate = False
         self.api.run_workflow = self._route
 
     async def _route(self, request: httpx.Request) -> httpx.Response:
@@ -3821,6 +3824,9 @@ class RunWorkflowStepTestCase(EngineTestCase):
                 activated_by=self.email,
             )
         )
+        if self.duplicate:
+            await self._close_child(str(child['id']), 'skipped')
+            child = {**child, 'status': 'skipped'}
         if self.lost:
             return httpx.Response(self.lost.pop(0), json={})
         return httpx.Response(
@@ -3932,6 +3938,29 @@ class RunWorkflowStepTestCase(EngineTestCase):
             (go['status'], go['attempt'], go['output']['status']),
             ('succeeded', 2, 'queued'),
         )
+
+    async def test_no_wait_outputs_skipped_for_a_duplicate(self) -> None:
+        self.duplicate = True
+        run = await self._drive(
+            await self._start(await self._parent(wait=False))
+        )
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['port'], go['output']['status']),
+            ('succeeded', 0, 'skipped'),
+        )
+
+    async def test_skipped_duplicate_takes_succeeded(self) -> None:
+        self.duplicate = True
+        run = await self._drive(await self._start(await self._parent()))
+        self.assertEqual(run['status'], 'succeeded', run)
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['port'], go['output']['status']),
+            ('succeeded', 0, 'skipped'),
+        )
+        self.assertEqual(run['steps']['bad']['status'], 'skipped')
+        self.assertEqual(self.cancels, [])
 
     async def test_parent_does_not_cancel_a_child_it_does_not_wait_on(
         self,
