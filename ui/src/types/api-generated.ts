@@ -2808,7 +2808,8 @@ export interface paths {
          *     Raises:
          *         404: No such model.
          *         409: The model is the default model of an organization or a
-         *             team.
+         *             team, or a ``model_decision`` step of a workflow names it
+         *             (see :meth:`~imbi.api.workflows.WorkflowStore.model_references`).
          */
         delete: operations["delete_ai_model_api_organizations__org_slug__ai_models__id__delete"];
         options?: never;

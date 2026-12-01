@@ -561,6 +561,18 @@ A model that is the default model of an organization or a team cannot be
 deleted. `DELETE /organizations/{org_slug}/ai-models/{id}` returns `409` and
 names the organizations and teams. Select another default first.
 
+A model that a **Model decision** step of a workflow names, by id or slug,
+cannot be deleted either. The step's workflow counts when the step is in its
+latest or active version, or in the version of a run that is not closed.
+The `409` names the workflows. To unblock the delete:
+
+1. Remove the model from the step in the workflow's latest version, and
+   activate a version without it, so that neither the latest nor the
+   active version names it.
+2. Wait until every run that is not closed and uses an older version
+   that names the model ends, or cancel those runs. A run keeps the
+   version it started with.
+
 ## Permissions
 
 | Permission | Grants |

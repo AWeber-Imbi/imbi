@@ -23,6 +23,7 @@ import pydantic
 import slugify
 
 from imbi.api import teams as org_teams
+from imbi.api import workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import ai_providers
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -261,6 +262,12 @@ WHERE p.id <> {provider_id}
 DELETE r
 """
 
+
+_SLUG_QUERY: typing.LiteralString = """
+MATCH (m:AIModel {{id: {id}}})
+      -[:BELONGS_TO]->(:Organization {{id: {org_id}}})
+RETURN m.slug AS slug
+"""
 
 #: The organizations and teams whose default model is the model.
 _DEFAULT_OF_QUERY: typing.LiteralString = """
@@ -849,6 +856,7 @@ async def delete_ai_model(
     org_id: OrgId,
     id: str,
     db: graph.Pool,
+    store: workflows.Store,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('ai_model:delete')),
@@ -862,10 +870,20 @@ async def delete_ai_model(
     Raises:
         404: No such model.
         409: The model is the default model of an organization or a
-            team.
+            team, or a ``model_decision`` step of a workflow names it
+            (see :meth:`~imbi.api.workflows.WorkflowStore.model_references`).
 
     """
     _ = auth
+    records = await db.execute(
+        _SLUG_QUERY, {'id': id, 'org_id': org_id}, ['slug']
+    )
+    if not records:
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail=f'AI model with id {id!r} not found',
+        )
+    slug = str(graph.parse_agtype(records[0]['slug']))
     records = await db.execute(
         _DEFAULT_OF_QUERY, {'id': id, 'org_id': org_id}, ['slug']
     )
@@ -876,6 +894,18 @@ async def delete_ai_model(
             detail=(
                 f'AI model {id!r} is the default model of '
                 f'{", ".join(names)}; choose another default first'
+            ),
+        )
+    # A save between this check and the delete can still add a
+    # reference; workflow validation then reports the missing model.
+    used = await store.model_references(org_id, [id, slug])
+    if used:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'AI model {slug!r} is used by the workflow'
+                f'{"" if len(used) == 1 else "s"} {", ".join(used)}; '
+                'remove it from them first'
             ),
         )
     query: typing.LiteralString = """
