@@ -369,6 +369,27 @@ class TestRunTestCase(WorkflowRunTestCase):
             ],
         )
         self.assertEqual(sorted(result.skipped), ['alert', 'tell'])
+        gated = wf_graph.model_copy(
+            update={
+                'nodes': [
+                    *wf_graph.nodes,
+                    wf.Node.model_validate(
+                        _node('gate', 'condition', {'conditions': []})
+                    ),
+                ],
+                'edges': [
+                    {'source': 'start', 'port': 0, 'target': 'gate'},
+                    {'source': 'gate', 'port': 0, 'target': 'each'},
+                    *wf_graph.edges[1:],
+                ],
+            }
+        )
+        gated = wf.Graph.model_validate(gated.model_dump())
+        result = workflow_runs.simulate(gated, None, {'gate': 1})
+        self.assertEqual(
+            sorted(result.skipped),
+            ['after', 'alert', 'check', 'each', 'tell'],
+        )
         result = workflow_runs.simulate(
             wf_graph, None, {'each': 2, 'check': 1}
         )

@@ -463,7 +463,10 @@ class Engine:
             if isinstance(raw, list)
             else []
         )
-        limit: typing.Any = params.get('max_items', 50)
+        # The static params passed validation at activation, which takes
+        # a number in text too, so read the limit as validation does.
+        node = next(n for n in wf_graph.nodes if n.id == step['node_id'])
+        limit = for_each.Params.model_validate(node.params).max_items
         code = None
         if not isinstance(raw, list):
             code = 'items_not_list'

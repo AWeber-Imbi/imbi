@@ -2214,7 +2214,12 @@ class _Simulation:
             )
             ready, skipped = walk.advance(view, status, ports)
             self.status.update(dict.fromkeys(skipped, 'skipped'))
-            self.skipped += [walk.node_of(n, self.graph) for n in skipped]
+            for row_id in skipped:
+                # A skipped for_each step never runs its body.
+                self.skipped += [
+                    walk.node_of(row_id, self.graph),
+                    *self.bodies.get(row_id, []),
+                ]
             if skipped:
                 continue
             if not ready:

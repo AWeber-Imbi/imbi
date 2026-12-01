@@ -470,8 +470,8 @@ How a run goes:
   else **Done**. With no **Failed** connection, a failed item fails the
   run with `item_failed`, after all the items ran.
 - An empty list takes **Done** at once, with no results.
-- A cancel or the max run time stops the run as usual: the running step
-  finishes, and the For each step and every open step of every item are
+- A cancel or the max run time closes the run as usual: the For each
+  step and every open step of every item, a running one too, are
   `cancelled`.
 
 The steps after **Done** and **Failed** cannot reference the steps of
@@ -496,7 +496,10 @@ Limits:
 - No step can have the key `item` or `index` in a workflow with a For
   each step (`reserved_key`).
 - An operator cannot retry a failed step of an item. Its item failed,
-  not the run. Use **Retry run**.
+  not the run. **Retry run** works for a manual run only, and it runs
+  every item again with new idempotency keys, so the items that
+  succeeded repeat their side effects, such as an email. Check what they
+  did before you retry.
 
 The editor shows the three ports and the parameters. The reference picker
 does not offer `item` and `index` yet: type them. The canvas shows the

@@ -2089,7 +2089,8 @@ class ForEachTestCase(EngineTestCase):
         self.assertFalse(any('.' in n for n in run['steps']))
 
     async def test_more_items_than_max_items_fails(self) -> None:
-        run = await self._loop([1, 2, 3], {'max_items': 2})
+        # A number in text passes validation, so it is a limit too.
+        run = await self._loop([1, 2, 3], {'max_items': '2'})
         self.assertEqual(run['status'], 'succeeded', run)
         each = run['steps']['each']
         self.assertEqual(
