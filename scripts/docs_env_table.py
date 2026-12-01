@@ -312,7 +312,7 @@ DESCRIPTIONS: dict[str, str] = {
     'each MCP tool call, with the agent intent but without arguments or '
     'results',
     'POSTHOG_AI_OBSERVABILITY': '`true` sends a `$ai_generation` event for '
-    'each assistant and Slack bot LLM call',
+    'each assistant, Slack bot, and generative prompt run LLM call',
     'POSTHOG_AI_PRIVACY_MODE': '`false` puts prompt and output text in AI '
     'events. Default: `true`.',
     'IMBI_PROMPT_WORKERS': 'Prompt render worker processes per service '

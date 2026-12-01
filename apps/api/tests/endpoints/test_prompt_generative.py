@@ -418,6 +418,37 @@ class GenerativeRunTestCase(base.PromptTestBase):
             ('run-1', 'node-a', 2),
         )
 
+    def test_generation_event_has_the_run_as_session(self) -> None:
+        capture = self._patch(
+            prompts.observability, 'capture_generation', mock.Mock()
+        )
+        for key, session in (('run-1:node-a:2', 'run-1'), (None, None)):
+            capture.reset_mock()
+            self.route_run()
+            headers = {} if key is None else {'Idempotency-Key': key}
+            response = self.run_ref(headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            args, kwargs = capture.call_args
+            self.assertEqual(args[1:], (str(CALL_ID), session))
+            self.assertEqual(kwargs['span_name'], 'mender/core@1')
+            self.assertEqual(kwargs['text'], 'All good')
+            self.assertEqual(
+                (kwargs['input_tokens'], kwargs['output_tokens']), (10, 5)
+            )
+            self.assertAlmostEqual(kwargs['cost_usd'], 0.000105)
+            self.assertEqual(kwargs['system'], 'You triage billing.')
+
+    def test_failed_call_sends_an_error_event(self) -> None:
+        capture = self._patch(
+            prompts.observability, 'capture_generation', mock.Mock()
+        )
+        self.generate.side_effect = generate.GenerateError(
+            'rate_limited', retry=True, status=429
+        )
+        self.route_run()
+        self.assertEqual(self.run_ref().status_code, 503)
+        self.assertEqual(capture.call_args.kwargs['error'], 'rate_limited')
+
     def test_attempt_out_of_the_integer_range_is_422(self) -> None:
         self.route_run()
         key = f'run-1:node-a:{prompts.MAX_ATTEMPT + 1}'
