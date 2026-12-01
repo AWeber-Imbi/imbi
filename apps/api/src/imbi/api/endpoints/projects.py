@@ -148,6 +148,7 @@ class ProjectUpdate(pydantic.BaseModel):
     links: dict[str, pydantic.AnyUrl] | None = None
     identifiers: dict[str, int | str] | None = None
     delivery_mode: models.DeliveryMode | None = None
+    tag_formats: list[models.TagFormat] | None = None
 
 
 # ProjectRelationships now lives in imbi.common.models so the OpenAPI
@@ -3500,6 +3501,11 @@ async def _execute_project_update(
             or existing_p.get('delivery_mode')
             or 'project-type'
         ),
+        'tag_formats': (
+            data.tag_formats
+            if data.tag_formats is not None
+            else existing_p.get('tag_formats') or []
+        ),
     }
     # A removed or null-replaced base field takes the model default; a
     # required one then fails validation (#675, #699).
@@ -3812,6 +3818,7 @@ async def patch_project(
         'links': parsed_links,
         'identifiers': parsed_identifiers,
         'delivery_mode': project_data.get('delivery_mode') or 'project-type',
+        'tag_formats': project_data.get('tag_formats') or [],
         **extras,
     }
 

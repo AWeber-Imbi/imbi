@@ -1978,6 +1978,9 @@ class Project(Node):
     # Per-project override of the types' ``deployable`` / ``releasable``
     # flags; see :data:`DeliveryMode` and :func:`resolve_delivery`.
     delivery_mode: DeliveryMode = 'project-type'
+    # Overrides the project types' and the organization's ``tag_formats``
+    # when non-empty; empty inherits them.
+    tag_formats: list[TagFormat] = []
     # Populated by the API on response build; never read from the graph.
     relationships: ProjectRelationships | None = None
 

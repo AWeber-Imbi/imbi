@@ -21,6 +21,7 @@ vi.mock('@/api/endpoints', async () => {
     ...actual,
     archiveProject: vi.fn(),
     deleteProject: vi.fn(),
+    getTagFormats: vi.fn(),
     listLinkDefinitions: vi.fn(),
     listProjectPlugins: vi.fn(),
     unarchiveProject: vi.fn(),
@@ -120,6 +121,42 @@ describe('ProjectSettingsTab delivery mode', () => {
     fireEvent.click(await findByRole('option', { name: 'Disabled' }))
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith('/delivery_mode', 'disabled')
+    })
+  })
+})
+
+describe('ProjectSettingsTab version formats', () => {
+  const typeFormat = { label: 'PT', pattern: 'pt-.*' }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockPatch.mockResolvedValue(undefined)
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([typeFormat])
+    vi.mocked(endpoints.listLinkDefinitions).mockResolvedValue([])
+    vi.mocked(endpoints.listProjectPlugins).mockResolvedValue([])
+  })
+
+  it('shows the inherited formats from the API', async () => {
+    const { findByText } = renderTab()
+    expect(await findByText('pt-.*')).toBeInTheDocument()
+    expect(endpoints.getTagFormats).toHaveBeenCalledWith(
+      'acme',
+      'p1',
+      expect.anything(),
+      true,
+    )
+  })
+
+  it('patches /tag_formats seeded from the inherited set on override', async () => {
+    const { findByText, getByRole } = renderTab()
+    await findByText('pt-.*')
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith('/tag_formats', [
+        expect.objectContaining(typeFormat),
+      ])
     })
   })
 })

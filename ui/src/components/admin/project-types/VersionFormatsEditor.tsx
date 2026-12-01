@@ -17,8 +17,54 @@ import type { TagFormat } from '@/types'
 import { FormatEditor } from '../version-formats/FormatEditor'
 import { FormatList } from '../version-formats/FormatList'
 
+type Scope = 'project' | 'project-type'
+
+// The editor serves a project type (inherits the organization) and a
+// single project (inherits its project types, then the organization).
+const COPY: Record<
+  Scope,
+  {
+    alertSubject: (name: string) => string
+    ariaLabel: string
+    emptyInherited: string
+    inheritedFooter: string
+    inheritedHeader: string
+    intro: (name: string) => string
+    overrideHeader: string
+    replaces: string
+  }
+> = {
+  project: {
+    alertSubject: () => "This project's",
+    ariaLabel: 'Override inherited version formats',
+    emptyInherited:
+      'Neither the project types nor the organization define version formats, so any non-empty version is accepted.',
+    inheritedFooter:
+      "Managed on the project type, or in the organization's default settings.",
+    inheritedHeader: 'Inherited from project types or organization',
+    intro: () =>
+      "By default, this project inherits the version formats of its project types, or the organization's when they define none. Override to validate releases against a set specific to this project.",
+    overrideHeader: 'Project formats',
+    replaces: 'the project type and organization formats',
+  },
+  'project-type': {
+    alertSubject: (name) => name,
+    ariaLabel: 'Override organization version formats',
+    emptyInherited:
+      "The organization defines no version formats, so any non-empty version is accepted. Set defaults in the organization's default settings, or override here.",
+    inheritedFooter:
+      "Managed in the organization's default settings. These apply to every project type that doesn't define its own.",
+    inheritedHeader: 'Inherited from organization defaults',
+    intro: (name) =>
+      `By default, ${name} projects inherit the organization's supported version formats. Override to validate releases against a set specific to this project type.`,
+    overrideHeader: 'Project type formats',
+    replaces: 'the organization defaults',
+  },
+}
+
 interface InheritedFormatsProps {
   inherited: TagFormat[]
+  scope: Scope
 }
 
 interface OverridePanelProps {
@@ -31,13 +77,15 @@ interface OverridePanelProps {
   ) => void
   ptName: string
   rows: FormatRow[]
+  scope: Scope
 }
 
 interface VersionFormatsEditorProps {
   disabled?: boolean
   inherited: TagFormat[]
   onChange: (next: TagFormat[]) => void
-  projectTypeName: string
+  projectTypeName?: string
+  scope?: Scope
   value: TagFormat[]
 }
 
@@ -45,7 +93,8 @@ export function VersionFormatsEditor({
   disabled = false,
   inherited,
   onChange,
-  projectTypeName,
+  projectTypeName = '',
+  scope = 'project-type',
   value,
 }: VersionFormatsEditorProps) {
   const [override, setOverride] = useState(value.length > 0)
@@ -118,13 +167,11 @@ export function VersionFormatsEditor({
             {statusBadge}
           </div>
           <p className="text-tertiary mt-1 max-w-2xl text-xs leading-relaxed">
-            By default, {ptName} projects inherit the organization&apos;s
-            supported version formats. Override to validate releases against a
-            set specific to this project type.
+            {COPY[scope].intro(ptName)}
           </p>
         </div>
         <Switch
-          aria-label="Override organization version formats"
+          aria-label={COPY[scope].ariaLabel}
           checked={override}
           disabled={disabled}
           onCheckedChange={handleOverrideToggle}
@@ -139,26 +186,25 @@ export function VersionFormatsEditor({
           onUpsert={upsert}
           ptName={ptName}
           rows={rows}
+          scope={scope}
         />
       ) : (
-        <InheritedFormats inherited={inherited} />
+        <InheritedFormats inherited={inherited} scope={scope} />
       )}
     </div>
   )
 }
 
-function InheritedFormats({ inherited }: InheritedFormatsProps) {
+function InheritedFormats({ inherited, scope }: InheritedFormatsProps) {
   return (
     <div className="border-input bg-secondary mt-4 rounded-lg border p-4">
       <div className="text-tertiary mb-3 flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase">
         <Lock className="size-3" />
-        Inherited from organization defaults
+        {COPY[scope].inheritedHeader}
       </div>
       {inherited.length === 0 ? (
         <p className="text-tertiary text-xs leading-relaxed">
-          The organization defines no version formats, so any non-empty version
-          is accepted. Set defaults in the organization&apos;s default settings,
-          or override here.
+          {COPY[scope].emptyInherited}
         </p>
       ) : (
         <div className="space-y-2">
@@ -179,8 +225,7 @@ function InheritedFormats({ inherited }: InheritedFormatsProps) {
         </div>
       )}
       <p className="text-tertiary mt-3 text-xs leading-relaxed">
-        Managed in the organization&apos;s default settings. These apply to
-        every project type that doesn&apos;t define its own.
+        {COPY[scope].inheritedFooter}
       </p>
     </div>
   )
@@ -194,6 +239,7 @@ function OverridePanel({
   onUpsert,
   ptName,
   rows,
+  scope,
 }: OverridePanelProps) {
   const [editorOpen, setEditorOpen] = useState(false)
   const [editing, setEditing] = useState<FormatRow | null>(null)
@@ -216,14 +262,15 @@ function OverridePanel({
   return (
     <div className="mt-4 space-y-4">
       <Alert variant="warning">
-        These formats <strong>replace</strong> the organization defaults.{' '}
-        {ptName} releases will be validated only against the enabled formats
-        below — the inherited defaults will not apply.
+        These formats <strong>replace</strong> {COPY[scope].replaces}.{' '}
+        {COPY[scope].alertSubject(ptName)} releases will be validated only
+        against the enabled formats below — the inherited defaults will not
+        apply.
       </Alert>
 
       <div className="flex items-center justify-between gap-3">
         <span className="text-tertiary text-xs font-semibold tracking-wide uppercase">
-          Project type formats
+          {COPY[scope].overrideHeader}
         </span>
         <Button
           disabled={disabled}

@@ -8,10 +8,12 @@ import { toast } from 'sonner'
 import {
   archiveProject,
   deleteProject,
+  getTagFormats,
   listLinkDefinitions,
   listProjectPlugins,
   unarchiveProject,
 } from '@/api/endpoints'
+import { VersionFormatsEditor } from '@/components/admin/project-types/VersionFormatsEditor'
 import { EditLinksCard } from '@/components/EditLinksCard'
 import { IntegrationsCard } from '@/components/IntegrationsCard'
 import { ProjectPluginsSection } from '@/components/project/ProjectPluginsSection'
@@ -65,6 +67,12 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
   const deliveryOption = DELIVERY_MODE_OPTIONS.find(
     (o) => o.value === deliveryMode,
   )
+
+  const { data: inheritedFormats = [] } = useQuery({
+    enabled: !!orgSlug && !!project.id,
+    queryFn: ({ signal }) => getTagFormats(orgSlug, project.id, signal, true),
+    queryKey: ['tagFormats', orgSlug, project.id, 'inherited'],
+  })
 
   const invalidateProject = () => {
     queryClient.invalidateQueries({
@@ -264,6 +272,23 @@ export function ProjectSettingsTab({ project }: { project: Project }) {
               {deliveryOption.description}
             </p>
           )}
+          <VersionFormatsEditor
+            disabled={pendingPath === '/tag_formats'}
+            inherited={inheritedFormats}
+            onChange={(next) => {
+              patch('/tag_formats', next)
+                .then(() =>
+                  queryClient.invalidateQueries({
+                    queryKey: ['tagFormats', orgSlug, project.id],
+                  }),
+                )
+                .catch(() => {
+                  // The hook already toasts and rolls back.
+                })
+            }}
+            scope="project"
+            value={project.tag_formats ?? []}
+          />
         </CardContent>
       </Card>
 

@@ -971,8 +971,11 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def _patch_delivery_mode(
-        self, value: object, updated: dict[str, typing.Any] | None = None
+    def _patch_field(
+        self,
+        value: object,
+        updated: dict[str, typing.Any] | None = None,
+        path: str = '/delivery_mode',
     ) -> typing.Any:
         existing = self._project_data()
         self.mock_db.execute.side_effect = [
@@ -996,14 +999,12 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             mock_get_model.return_value = models.Project
             return self.client.patch(
                 f'/organizations/engineering/projects/{PROJECT_ID}',
-                json=[
-                    {'op': 'replace', 'path': '/delivery_mode', 'value': value}
-                ],
+                json=[{'op': 'replace', 'path': path, 'value': value}],
             )
 
     def test_patch_project_delivery_mode(self) -> None:
         """``delivery_mode`` is a patchable node property."""
-        response = self._patch_delivery_mode(
+        response = self._patch_field(
             'disabled', self._project_data(delivery_mode='disabled')
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -1019,14 +1020,32 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
     def test_patch_project_delivery_mode_defaults(self) -> None:
         """A node written before the property existed reads as
         ``project-type``."""
-        response = self._patch_delivery_mode('project-type')
+        response = self._patch_field('project-type')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['delivery_mode'], 'project-type')
 
     def test_patch_project_delivery_mode_rejects_unknown(self) -> None:
-        response = self._patch_delivery_mode('sometimes')
+        response = self._patch_field('sometimes')
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn('delivery_mode', response.json()['detail'])
+
+    def test_patch_project_tag_formats(self) -> None:
+        """``tag_formats`` is a patchable per-project override."""
+        formats = [{'label': 'CalVer', 'scheme': 'YYYY.0M.MICRO'}]
+        response = self._patch_field(formats, path='/tag_formats')
+        self.assertEqual(response.status_code, 200, response.text)
+        statements = self.mock_db._execute_batch.call_args.args[0]
+        set_statement = next(s for s in statements if 'SET p.' in s.cypher)
+        written = set_statement.params['tag_formats']
+        self.assertEqual(written[0]['label'], 'CalVer')
+        # The pattern is derived from the scheme on write.
+        self.assertTrue(written[0]['pattern'].startswith('^'))
+
+    def test_patch_project_tag_formats_rejects_bad_pattern(self) -> None:
+        response = self._patch_field(
+            [{'label': 'Bad', 'pattern': '('}], path='/tag_formats'
+        )
+        self.assertEqual(response.status_code, 400, response.text)
 
     def _patch_with_required_facts(
         self,
