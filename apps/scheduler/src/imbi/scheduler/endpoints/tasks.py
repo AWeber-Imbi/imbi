@@ -343,10 +343,10 @@ async def pause_task(
     scope: dependencies.Scoped,
 ) -> models.Task:
     """Disable a task without deleting it."""
-    await dependencies.load_for_management(
+    task = await dependencies.load_for_management(
         tasks, slug, scope, dependencies.WRITE
     )
-    return await _set_enabled(tasks, slug, enabled=False)
+    return await _set_enabled(tasks, task, enabled=False)
 
 
 @router.post(
@@ -366,28 +366,35 @@ async def resume_task(
     The stored ``next_run_at`` is in the past by the time anyone resumes, so
     without the reschedule the first tick would read it as a misfire.
     """
-    await dependencies.load_for_management(
+    task = await dependencies.load_for_management(
         tasks, slug, scope, dependencies.WRITE
     )
     # Whoever lets the task run again answers for it (ADR 0020).
     return await _set_enabled(
-        tasks, slug, enabled=True, updated_by=scope.auth.principal_name
+        tasks, task, enabled=True, updated_by=scope.auth.principal_name
     )
 
 
 async def _set_enabled(
     tasks: store.Tasks,
-    slug: str,
+    task: models.Task,
     *,
     enabled: bool,
     updated_by: str | None = None,
 ) -> models.Task:
-    task = await tasks.set_enabled(
-        slug, enabled=enabled, updated_by=updated_by
+    """Change `task` only while it is in the organization where the
+    caller was authorized; a task that moved since then is not found."""
+    changed = await tasks.set_enabled(
+        task.slug,
+        enabled=enabled,
+        updated_by=updated_by,
+        organization_id=task.organization_id,
     )
-    if task is None:  # pragma: no cover - it was loaded a moment ago
-        raise fastapi.HTTPException(status_code=404, detail=slug)
-    return task
+    if changed is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such scheduled task: {task.slug}'
+        )
+    return changed
 
 
 @router.post(

@@ -1442,6 +1442,9 @@ class ScopeTests(helpers.TestCase):
         scope = await dependencies.scope(self.db, auth)
         self.assertFalse(scope.everything)
         self.assertEqual({self.a: self.a}, scope.organizations)
+        # An admin reads where they can write, with no role grant too.
+        no_grants = dependencies.Scope(auth, {self.a: self.a})
+        self.assertEqual([self.a], no_grants.readable)
 
     async def test_permissions_are_those_of_the_role_in_each_org(
         self,

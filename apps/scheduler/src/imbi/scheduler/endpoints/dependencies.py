@@ -120,11 +120,11 @@ class Scope:
     @property
     def readable(self) -> list[str]:
         """Return the IDs of the organizations where the caller has
-        ``scheduled_task:read``."""
+        ``scheduled_task:read`` (see :meth:`has`)."""
         return [
             org_id
             for org_id in self.organizations.values()
-            if permissions.holds(READ, self.grants.get(org_id, set()))
+            if self.has(READ, org_id)
         ]
 
     def allows(self, organization_id: str | None) -> bool:
