@@ -40,8 +40,42 @@ POLL_SECONDS = 10
 DUE_KEY = 'imbi:ticket-handoffs:due'
 #: The stream entry of each waiting handoff, by ticket id.
 ENTRIES_KEY = 'imbi:ticket-handoffs:entries'
+#: The ``seq`` of the last change of each ticket that was scheduled,
+#: so that a commit whose hook runs late cannot undo a later change.
+SEQ_PREFIX = 'imbi:ticket-handoffs:seq'
+#: Seconds that the last ``seq`` of a ticket is kept.
+_SEQ_TTL = 86400
 #: The most handoffs that one poll takes.
 _BATCH = 100
+
+#: Keep or drop the waiting handoff of a ticket, unless a later change
+#: of the ticket (a higher event ``seq``) was scheduled already. The
+#: hooks run after the commits, so two changes can arrive out of order.
+#: ``ARGV[3]`` is the entry, or empty to drop.
+_SCHEDULE = """
+local last = tonumber(redis.call('GET', KEYS[3]) or '0')
+if tonumber(ARGV[2]) <= last then return 0 end
+redis.call('SET', KEYS[3], ARGV[2], 'EX', tonumber(ARGV[5]))
+if ARGV[3] == '' then
+  redis.call('ZREM', KEYS[1], ARGV[1])
+  redis.call('HDEL', KEYS[2], ARGV[1])
+else
+  redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
+  redis.call('ZADD', KEYS[1], tonumber(ARGV[4]), ARGV[1])
+end
+return 1
+"""
+
+#: Put back a handoff that could not be sent, unless the ticket has a
+#: newer waiting handoff or a later change.
+_RESTORE = """
+local last = tonumber(redis.call('GET', KEYS[3]) or '0')
+if last > tonumber(ARGV[2]) then return 0 end
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 0 end
+redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
+redis.call('ZADD', KEYS[1], tonumber(ARGV[4]), ARGV[1])
+return 1
+"""
 
 #: Take the handoffs that are due, atomically, so that two imbi-api
 #: instances never take the same one.
@@ -94,6 +128,7 @@ def entry(task: Row, email: str, event: Row) -> Row:
         'by': event['actor_id'],
         'by_kind': event['actor_kind'],
         'note': event['payload'].get('note'),
+        'seq': event['seq'],
     }
 
 
@@ -123,20 +158,24 @@ async def schedule(
         return
     email, event = found
     ticket_id = str(task['id'])
+    value = (
+        orjson.dumps(entry(task, email, event))
+        if email is not None and _told(email, event)
+        else b''
+    )
     try:
-        async with client.pipeline(transaction=True) as pipe:
-            if email is not None and _told(email, event):
-                due = (now or time.time()) + DEBOUNCE_SECONDS
-                pipe.hset(
-                    ENTRIES_KEY,
-                    ticket_id,
-                    orjson.dumps(entry(task, email, event)),
-                )
-                pipe.zadd(DUE_KEY, {ticket_id: due})
-            else:
-                pipe.zrem(DUE_KEY, ticket_id)
-                pipe.hdel(ENTRIES_KEY, ticket_id)
-            await pipe.execute()
+        await client.eval(
+            _SCHEDULE,
+            3,
+            DUE_KEY,
+            ENTRIES_KEY,
+            f'{SEQ_PREFIX}:{ticket_id}',
+            ticket_id,
+            event['seq'],
+            value,
+            (now or time.time()) + DEBOUNCE_SECONDS,
+            _SEQ_TTL,
+        )
     except Exception:
         LOGGER.exception('Could not keep the handoff of %s', task['short_id'])
 
@@ -156,30 +195,61 @@ async def deliver(
     sent = 0
     for raw in taken:
         value: Row = orjson.loads(raw)
-        task = await store.get(value['org_id'], value['short_id'])
-        if (
-            task is None
-            or task['status'] == 'closed'
-            or task['assignee_kind'] != 'person'
-            or task['assignee'] != value['recipient']
-        ):
-            continue
-        # ponytail: the handoff is taken before the add, so a Valkey
-        # failure here loses its message; the ticket keeps its assignee.
         try:
-            await client.xadd(
-                valkey.TICKET_REQUESTS_STREAM,
-                {'request': orjson.dumps(value)},
-                maxlen=valkey.TICKET_REQUESTS_MAXLEN,
-                approximate=True,
-            )
+            sent += await _send(store, client, value)
         except Exception:
             LOGGER.exception(
                 'Could not announce the handoff of %s', value['short_id']
             )
-            continue
-        sent += 1
+            await _restore(client, raw, value, now)
     return sent
+
+
+async def _send(
+    store: ticket_store.TicketStore, client: typing.Any, value: Row
+) -> int:
+    """Add one handoff to the stream; return 1, or 0 when it is
+    dropped."""
+    task = await store.get(value['org_id'], value['short_id'])
+    if (
+        task is None
+        or task['status'] == 'closed'
+        or task['assignee_kind'] != 'person'
+        or task['assignee'] != value['recipient']
+    ):
+        return 0
+    await client.xadd(
+        valkey.TICKET_REQUESTS_STREAM,
+        {'request': orjson.dumps(value)},
+        maxlen=valkey.TICKET_REQUESTS_MAXLEN,
+        approximate=True,
+    )
+    return 1
+
+
+async def _restore(
+    client: typing.Any, raw: bytes, value: Row, now: float | None
+) -> None:
+    """Put a handoff that failed back, to send at the next poll.
+
+    ponytail: a pod that stops between the take and the add loses the
+    handoff; the ticket keeps its assignee.
+    """
+    ticket_id = value['ticket_id']
+    try:
+        await client.eval(
+            _RESTORE,
+            3,
+            DUE_KEY,
+            ENTRIES_KEY,
+            f'{SEQ_PREFIX}:{ticket_id}',
+            ticket_id,
+            value.get('seq', 0),
+            raw,
+            (now or time.time()) + POLL_SECONDS,
+        )
+    except Exception:
+        LOGGER.exception('Could not keep the handoff of %s', value['short_id'])
 
 
 async def run(store: ticket_store.TicketStore, *, stop: asyncio.Event) -> None:

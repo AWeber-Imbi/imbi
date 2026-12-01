@@ -14,8 +14,10 @@ ticket store. Two keys hold each thread:
 - ``imbi:ticket-threads:dm:<channel>:<ts>`` names the ticket and the
   person of a thread, so the slackbot finds the ticket of a reply.
 
-A lost key starts a new thread at the next message, and a reply in a
-thread with no key goes to the assistant as any other direct message.
+Both keys expire :data:`TTL` after the last message that imbi-api or
+the slackbot posted in the thread. A lost key starts a new thread at the
+next message, and a reply in a thread with no key goes to the assistant
+as any other direct message.
 """
 
 import dataclasses
@@ -38,11 +40,14 @@ class Thread:
 
 @dataclasses.dataclass(frozen=True)
 class TicketThread:
-    """The ticket and the person of a thread."""
+    """The ticket, its organization, and the person of a thread."""
 
     ticket_id: str
     short_id: str
     email: str
+    #: The organization of the ticket. A reply is a comment only when
+    #: the workspace of the bot belongs to it.
+    org_id: str
 
 
 def _ticket_key(ticket_id: str) -> str:
@@ -64,13 +69,14 @@ async def get(client: typing.Any, ticket_id: str, email: str) -> Thread | None:
 
 async def put(
     client: typing.Any,
-    ticket_id: str,
-    short_id: str,
-    email: str,
+    ticket: TicketThread,
     thread: Thread,
 ) -> None:
-    """Keep ``thread`` as the thread of ``email`` on a ticket."""
-    email = email.lower()
+    """Keep ``thread`` as the thread of ``ticket.email`` on the ticket,
+    for :data:`TTL` from now. Call it again after each message in the
+    thread, so that a thread in use is kept."""
+    email = ticket.email.lower()
+    ticket_id = ticket.ticket_id
     ticket_key = _ticket_key(ticket_id)
     thread_key = _thread_key(thread.channel, thread.ts)
     async with client.pipeline(transaction=True) as pipe:
@@ -83,7 +89,12 @@ async def put(
         pipe.set(
             thread_key,
             orjson.dumps(
-                {'ticket_id': ticket_id, 'short_id': short_id, 'email': email}
+                {
+                    'ticket_id': ticket_id,
+                    'short_id': ticket.short_id,
+                    'email': email,
+                    'org_id': ticket.org_id,
+                }
             ),
             ex=TTL,
         )
@@ -103,4 +114,5 @@ async def find(
         ticket_id=value['ticket_id'],
         short_id=value['short_id'],
         email=value['email'],
+        org_id=value['org_id'],
     )

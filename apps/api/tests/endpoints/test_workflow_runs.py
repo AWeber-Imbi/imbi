@@ -1456,7 +1456,7 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                 client, 'D0123456789', '1700000000.000100'
             ),
             slack_threads.TicketThread(
-                str(task['id']), short_id, 'ada@example.com'
+                str(task['id']), short_id, 'ada@example.com', self.org
             ),
         )
         # The next message of the ticket is a reply in that thread.
@@ -1471,6 +1471,19 @@ class EngineSlackTestCase(WorkflowRunTestCase):
                 'unfurl_links': False,
             },
         )
+
+    async def test_user_repeat_returns_the_first_result(self) -> None:
+        """A repeat after a crash does not look the person up again: they
+        can have left Slack since the message was sent."""
+        self._slack_user()
+        first = await self._post_to_user()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        again = await self._post_to_user()
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json(), first.json())
+        self.slack.users_lookupByEmail.assert_awaited_once()
+        self.slack.chat_postMessage.assert_awaited_once()
 
     async def test_no_slack_user(self) -> None:
         self._slack_user()

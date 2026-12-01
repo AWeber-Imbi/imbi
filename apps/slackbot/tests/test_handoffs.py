@@ -116,12 +116,14 @@ class HandOffTestCase(helpers.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def keep_thread(self, channel: str = 'D-U1') -> None:
+    async def keep_thread(
+        self, channel: str = 'D-U1', org_id: str = 'org-1'
+    ) -> None:
         await slack_threads.put(
             self.valkey,
-            'id-7',
-            'T-7',
-            'ada@example.com',
+            slack_threads.TicketThread(
+                'id-7', 'T-7', 'ada@example.com', org_id
+            ),
             slack_threads.Thread(channel, '1600000000.000001'),
         )
 
@@ -148,17 +150,58 @@ class PostTests(HandOffTestCase):
             await slack_threads.get(self.valkey, 'id-7', 'ada@example.com'),
         )
         self.assertEqual(
-            slack_threads.TicketThread('id-7', 'T-7', 'ada@example.com'),
+            slack_threads.TicketThread(
+                'id-7', 'T-7', 'ada@example.com', 'org-1'
+            ),
             await slack_threads.find(self.valkey, 'D-U1', '1700000000.000001'),
         )
 
     async def test_next_hand_off_reuses_the_thread(self) -> None:
         await self.keep_thread()
+        self.valkey.values.clear()
         await handoffs.post(self.slack, entry(note=None), 'acme')
         (post,) = self.slack.posts
         self.assertEqual('1600000000.000001', post['thread_ts'])
         self.assertNotIn('Reply in this thread', post['markdown_text'])
         self.assertNotIn('\n> ', post['markdown_text'])
+        # The thread is kept again, for another TTL.
+        self.assertIsNotNone(
+            await slack_threads.find(self.valkey, 'D-U1', '1600000000.000001')
+        )
+
+    async def test_rate_limit_is_not_sent(self) -> None:
+        async def limited(**_kw: typing.Any) -> None:
+            raise errors.SlackApiError(
+                'ratelimited', {'ok': False, 'error': 'ratelimited'}
+            )
+
+        self.slack.users_lookupByEmail = limited
+        with self.assertRaises(handoffs.NotSent):
+            await handoffs.post(self.slack, entry(), 'acme')
+        self.slack.users_lookupByEmail = FakeSlack().users_lookupByEmail
+        self.slack.chat_postMessage = limited
+        with self.assertRaises(handoffs.NotSent):
+            await handoffs.post(self.slack, entry(), 'acme')
+
+    async def test_lookup_timeout_is_not_sent(self) -> None:
+        async def timeout(**_kw: typing.Any) -> None:
+            raise TimeoutError
+
+        self.slack.users_lookupByEmail = timeout
+        with self.assertRaises(handoffs.NotSent):
+            await handoffs.post(self.slack, entry(), 'acme')
+
+    async def test_refused_post_is_raised(self) -> None:
+        """Slack can have sent it: a retry could send it twice."""
+
+        async def refused(**_kw: typing.Any) -> None:
+            raise errors.SlackApiError(
+                'internal_error', {'ok': False, 'error': 'internal_error'}
+            )
+
+        self.slack.chat_postMessage = refused
+        with self.assertRaises(errors.SlackApiError):
+            await handoffs.post(self.slack, entry(), 'acme')
 
     async def test_gone_thread_starts_a_new_one(self) -> None:
         await self.keep_thread()
@@ -242,6 +285,27 @@ class ConsumeTests(HandOffTestCase):
     async def test_hand_off_of_another_org_is_skipped(self) -> None:
         post = await self.consume('org-2')
         post.assert_not_awaited()
+
+    async def test_hand_off_not_sent_is_tried_again(self) -> None:
+        with self.assertRaises(ticket_requests._Retry):
+            with (
+                mock.patch.object(
+                    ticket_requests.identity,
+                    'workspace_org_id',
+                    mock.AsyncMock(return_value='org-1'),
+                ),
+                mock.patch.object(
+                    ticket_requests.identity,
+                    'workspace_org_slug',
+                    mock.AsyncMock(return_value='acme'),
+                ),
+                mock.patch.object(
+                    handoffs,
+                    'post',
+                    mock.AsyncMock(side_effect=handoffs.NotSent('429')),
+                ),
+            ):
+                await ticket_requests._hand_off(self.slack, entry())
 
 
 class ReplyTests(HandOffTestCase):
@@ -336,6 +400,23 @@ class ReplyTests(HandOffTestCase):
             self.assertEqual('1600000000.000001', post['thread_ts'])
             self.assertIn(says, post['text'])
         self.assertEqual([], self.slack.reactions)
+
+    async def test_thread_of_another_org_is_not_a_comment(self) -> None:
+        await self.keep_thread(org_id='org-2')
+        self.assertTrue(await self.reply())
+        (post,) = self.slack.posts
+        self.assertIn('not in the organization', post['text'])
+        self.assertEqual([], self.calls)
+
+    async def test_failed_thread_read_is_not_for_the_assistant(self) -> None:
+        async def broken(_key: str) -> None:
+            raise ConnectionError
+
+        self.valkey.get = broken
+        self.assertTrue(await self.reply())
+        (post,) = self.slack.posts
+        self.assertEqual(handoffs.UNAVAILABLE, post['text'])
+        self.assertEqual([], self.calls)
 
     async def test_unknown_user_is_told(self) -> None:
         await self.keep_thread()

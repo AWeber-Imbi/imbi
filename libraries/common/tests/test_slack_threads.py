@@ -33,9 +33,9 @@ class SlackThreadsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await slack_threads.find(self.client, 'D1', self.ts))
         await slack_threads.put(
             self.client,
-            self.ticket_id,
-            'T-7',
-            'Ada@Example.com',
+            slack_threads.TicketThread(
+                self.ticket_id, 'T-7', 'Ada@Example.com', 'org-1'
+            ),
             slack_threads.Thread('D1', self.ts),
         )
         # The email is matched without case.
@@ -50,7 +50,7 @@ class SlackThreadsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             slack_threads.TicketThread(
-                self.ticket_id, 'T-7', 'ada@example.com'
+                self.ticket_id, 'T-7', 'ada@example.com', 'org-1'
             ),
             await slack_threads.find(self.client, 'D1', self.ts),
         )

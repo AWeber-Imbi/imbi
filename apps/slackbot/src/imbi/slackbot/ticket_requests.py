@@ -228,7 +228,12 @@ async def _hand_off(slack: SlackClient, entry: Entry) -> None:
             'Skipping a handoff of organization %s', entry.get('org_id')
         )
         return
-    await handoffs.post(slack, entry, org_slug)
+    try:
+        await handoffs.post(slack, entry, org_slug)
+    except handoffs.NotSent as err:
+        raise _Retry(
+            f'handoff of {entry["short_id"]} not sent: {err}'
+        ) from err
 
 
 async def _create_group(client: typing.Any, group: str) -> None:

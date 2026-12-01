@@ -29,6 +29,7 @@ type Entry = dict[str, typing.Any]
 
 LOGGER = logging.getLogger(__name__)
 
+UNAVAILABLE = 'Imbi is not available. Try again.'
 #: The reaction on a reply that became a comment.
 COMMENTED = 'white_check_mark'
 #: Slack errors of a post in a stored thread that mean the thread is
@@ -37,11 +38,35 @@ _GONE = frozenset(
     {'channel_not_found', 'is_archived', 'message_not_found', 'not_in_channel'}
 )
 
+_HTTP_TOO_MANY_REQUESTS = 429
+_HTTP_SERVER_ERROR = 500
+
+
+class NotSent(Exception):
+    """Slack sent nothing for a reason that can pass: a rate limit, or
+    a failed lookup of the person. The entry is tried again."""
+
+
+def _rate_limited(err: errors.SlackApiError) -> bool:
+    response: typing.Any = err.response
+    return (
+        getattr(response, 'status_code', None) == _HTTP_TOO_MANY_REQUESTS
+        or response.get('error') == 'ratelimited'
+    )
+
 
 async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
     """Send the handoff of ``entry`` to its person, in the thread of the
     ticket. Nothing is sent to the person who made the change, or to a
-    person with no Slack account or whose account is a bot."""
+    person with no Slack account or whose account is a bot.
+
+    Raises:
+        NotSent: Slack sent nothing and the entry can be tried again.
+            Another failure of a post is raised as it is, and the entry
+            is not tried again: Slack can have sent the message, and a
+            second one would repeat it.
+
+    """
     email: str = entry['recipient']
     if (entry.get('by') or '').lower() == email.lower():
         return
@@ -53,27 +78,53 @@ async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
     thread = await _thread(client, entry, email)
     if thread is not None and thread.channel == channel:
         try:
-            await render.post_markdown(
-                slack, channel, thread.ts, message(entry, org_slug)
-            )
+            await _post(slack, channel, thread.ts, message(entry, org_slug))
         except errors.SlackApiError as err:
             response: typing.Any = err.response
             if response.get('error') not in _GONE:
                 raise
         else:
+            # Keep the thread in use for another TTL.
+            await _keep(client, entry, email, thread)
             return
-    posted = await render.post_markdown(
+    posted = await _post(
         slack, channel, None, message(entry, org_slug, first=True)
     )
-    if not posted:
-        return
+    if posted:
+        await _keep(
+            client, entry, email, slack_threads.Thread(channel, posted[0])
+        )
+
+
+async def _post(
+    slack: SlackClient, channel: str, thread_ts: str | None, text: str
+) -> list[str]:
+    """Post ``text``; a rate limit sent nothing, so it is
+    :class:`NotSent`."""
+    try:
+        return await render.post_markdown(slack, channel, thread_ts, text)
+    except errors.SlackApiError as err:
+        if _rate_limited(err):
+            raise NotSent(str(err)) from err
+        raise
+
+
+async def _keep(
+    client: typing.Any,
+    entry: Entry,
+    email: str,
+    thread: slack_threads.Thread,
+) -> None:
     try:
         await slack_threads.put(
             client,
-            entry['ticket_id'],
-            entry['short_id'],
-            email,
-            slack_threads.Thread(channel, posted[0]),
+            slack_threads.TicketThread(
+                ticket_id=entry['ticket_id'],
+                short_id=entry['short_id'],
+                email=email,
+                org_id=entry['org_id'],
+            ),
+            thread,
         )
     except Exception:
         LOGGER.exception('Could not keep the thread of %s', entry['short_id'])
@@ -109,8 +160,13 @@ async def reply(slack: SlackClient, event: Entry) -> bool:
             valkey.get_client(), channel, thread_ts
         )
     except Exception:
+        # The thread can be of a ticket: do not answer the reply as a
+        # question to the assistant.
         LOGGER.exception('Could not read the thread %s', thread_ts)
-        return False
+        await slack.chat_postMessage(
+            channel=channel, thread_ts=thread_ts, text=UNAVAILABLE
+        )
+        return True
     if found is None:
         return False
     text = (event.get('text') or '').strip()
@@ -136,13 +192,28 @@ async def _comment(
     user = await identity.resolve(slack, str(event.get('user')))
     if user is None:
         return identity.NO_USER_MESSAGE
+    if user.org_id != found.org_id:
+        # The workspace now belongs to another organization than the
+        # ticket: a short id there names another ticket.
+        return (
+            f'{found.short_id} is not in the organization of this Slack '
+            'workspace. Comment in Imbi.'
+        )
+    return await _send_comment(user, found, text)
+
+
+async def _send_comment(
+    user: identity.ImbiUser, found: slack_threads.TicketThread, text: str
+) -> str | None:
+    """Post the comment through imbi-api as ``user``; return what went
+    wrong, or ``None``."""
     path = f'/organizations/{user.org_slug}/tickets/{found.short_id}/reply'
     try:
         async with identity.api_client(user) as client:
             response = await client.post(path, json={'body': text})
     except httpx.HTTPError:
         LOGGER.exception('Could not comment on %s', found.short_id)
-        return 'Imbi is not available. Try again.'
+        return UNAVAILABLE
     if response.is_success:
         return None
     if response.status_code == 403:
@@ -175,15 +246,22 @@ async def _direct_channel(slack: SlackClient, email: str) -> str | None:
     ``email``; ``None`` when there is none or the user is a bot."""
     try:
         found = await slack.users_lookupByEmail(email=email)
+        user: typing.Any = found['user']
+        if user.get('is_bot') or user.get('deleted'):
+            return None
+        opened = await slack.conversations_open(users=user['id'])
     except errors.SlackApiError as err:
         response: typing.Any = err.response
         if response.get('error') == 'users_not_found':
             return None
+        if _rate_limited(err) or getattr(response, 'status_code', 200) >= (
+            _HTTP_SERVER_ERROR
+        ):
+            raise NotSent(str(err)) from err
         raise
-    user: typing.Any = found['user']
-    if user.get('is_bot') or user.get('deleted'):
-        return None
-    opened = await slack.conversations_open(users=user['id'])
+    except (OSError, TimeoutError) as err:
+        # Nothing is sent before the post.
+        raise NotSent(str(err)) from err
     return str(opened['channel']['id'])
 
 

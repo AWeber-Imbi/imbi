@@ -1748,6 +1748,13 @@ async def send_step_slack(
                 status_code=422, detail={'error': 'ticket_not_found'}
             )
     if params.user is not None:
+        # A repeat returns the first result before the lookup, which can
+        # differ now (the person left Slack) or fail.
+        recorded = await runs.recorded(
+            auth.principal_name, 'step-slack', idempotency_key
+        )
+        if recorded is not None:
+            return recorded
         return await _send_step_slack_user(
             token,
             params.user,
@@ -1814,9 +1821,13 @@ async def _send_step_slack_user(
 
     async def call() -> dict[str, typing.Any]:
         posted = await _post_slack(token, channel, text, thread_ts)
-        if task is not None and thread_ts is None and posted.ts:
+        if task is not None and posted.ts:
+            # A reply keeps the thread for another TTL; a new message
+            # starts the thread.
             await _keep_ticket_thread(
-                task, email, slack_threads.Thread(channel, posted.ts)
+                task,
+                email,
+                slack_threads.Thread(channel, thread_ts or posted.ts),
             )
         return posted.model_dump()
 
@@ -1879,14 +1890,18 @@ async def _ticket_thread(
 async def _keep_ticket_thread(
     task: dict[str, typing.Any], email: str, thread: slack_threads.Thread
 ) -> None:
-    """Keep the thread that a message started. Best effort: the message
-    is posted, and the next one starts another thread."""
+    """Keep the thread of a message. Best effort: the message is
+    posted, and when the thread is lost, the next one starts another
+    thread."""
     try:
         await slack_threads.put(
             valkey.get_client(),
-            str(task['id']),
-            task['short_id'],
-            email,
+            slack_threads.TicketThread(
+                ticket_id=str(task['id']),
+                short_id=task['short_id'],
+                email=email,
+                org_id=task['organization_id'],
+            ),
             thread,
         )
     except Exception:

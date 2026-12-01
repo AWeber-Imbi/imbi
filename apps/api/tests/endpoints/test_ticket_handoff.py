@@ -712,7 +712,12 @@ class HandOffMessageTests(HandOffTestCase):
         self.ticket_id = self.task['id']
 
     async def _forget(self) -> None:
-        await self.valkey.delete(self.due_key, self.entries_key, self.stream)
+        await self.valkey.delete(
+            self.due_key,
+            self.entries_key,
+            self.stream,
+            f'{handoffs.SEQ_PREFIX}:{self.ticket_id}',
+        )
 
     async def waiting(self) -> dict[str, typing.Any] | None:
         raw = await self.valkey.hget(self.entries_key, self.ticket_id)
@@ -729,6 +734,9 @@ class HandOffMessageTests(HandOffTestCase):
         before = time.time()
         response = await self.to_person(note='Please review.')
         self.assertEqual(response.status_code, 200, response.text)
+        handed = next(
+            e for e in await self.events() if e['type'] == 'handed_off'
+        )
         self.assertEqual(
             await self.waiting(),
             {
@@ -741,6 +749,7 @@ class HandOffMessageTests(HandOffTestCase):
                 'by': self.email,
                 'by_kind': 'human',
                 'note': 'Please review.',
+                'seq': handed['seq'],
             },
         )
         due = await self.due()
@@ -849,6 +858,55 @@ class HandOffMessageTests(HandOffTestCase):
         later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
         self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
         self.assertEqual(await self.sent(), [])
+
+    async def test_late_hook_of_an_earlier_change_is_ignored(self) -> None:
+        """The hooks run after the commits, so the hook of an earlier
+        change can run after the hook of a later one."""
+        task = await self.task_row()
+
+        def handed(seq: int, email: str | None) -> dict[str, typing.Any]:
+            to = (
+                {'kind': 'person', 'assignee': email}
+                if email
+                else {'kind': 'agent', 'agent_id': 'x', 'agent_version': 1}
+            )
+            return {
+                'type': 'handed_off',
+                'seq': seq,
+                'actor_id': self.email,
+                'actor_kind': 'human',
+                'payload': {'to': to, 'note': None},
+            }
+
+        await handoffs.schedule(task, [handed(5, 'new@example.com')])
+        await handoffs.schedule(task, [handed(4, 'old@example.com')])
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], 'new@example.com')
+        # A late drop does not remove the later handoff either.
+        await handoffs.schedule(task, [handed(3, None)])
+        self.assertIsNotNone(await self.waiting())
+        await handoffs.schedule(task, [handed(6, None)])
+        self.assertIsNone(await self.waiting())
+
+    async def test_failed_send_is_kept_for_the_next_poll(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        with mock.patch.object(
+            self.store, 'get', side_effect=RuntimeError('db down')
+        ):
+            self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], self.member)
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.POLL_SECONDS
+            ),
+            1,
+        )
+        self.assertEqual(len(await self.sent()), 1)
 
     def test_change_reads_each_kind_of_event(self) -> None:
         def event(kind: str, payload: dict[str, typing.Any]) -> typing.Any:
