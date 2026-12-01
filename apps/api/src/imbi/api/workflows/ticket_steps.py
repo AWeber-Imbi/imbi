@@ -416,8 +416,13 @@ async def _login_person(
 @dataclasses.dataclass(frozen=True)
 class _Target:
     to: ticket_store.HandOff
-    #: The target is the person in a role of the ticket.
+    #: The hand-off read roles of the ticket to choose the target, also
+    #: when no role had a person: the target holds only while the
+    #: roles do.
     from_role: bool
+    #: The update changes a role that the hand-off read, so the target
+    #: holds only once the field write commits.
+    roles_changed: bool = False
 
 
 async def _target(
@@ -427,13 +432,15 @@ async def _target(
     roles: dict[str, str],
     spec: update_step.HandOff,
 ) -> _Target | None:
-    """Return who gets the ticket, or ``None`` when nobody matches."""
+    """Return who gets the ticket, or ``None`` when nobody matches.
+    ``roles`` are the roles of the ticket after the update."""
+    keys = [normalize_label(role) for role in spec.roles]
+    read: dict[str, str] = task['roles'] or {}
     to: ticket_store.HandOff | None = None
-    for role in spec.roles:
-        if email := roles.get(normalize_label(role)):
+    for key in keys:
+        if email := roles.get(key):
             to = await _person(db, org_slug, email)
             break
-    from_role = to is not None
     if to is None and spec.email:
         to = await _person(db, org_slug, spec.email)
     if to is None and spec.github_login:
@@ -451,7 +458,8 @@ async def _target(
         return None
     return _Target(
         dataclasses.replace(to, note=spec.note, notify=spec.notify),
-        from_role,
+        from_role=bool(keys),
+        roles_changed=any(read.get(k) != roles.get(k) for k in keys),
     )
 
 
@@ -552,21 +560,33 @@ async def _apply(
     # read, not with a row that a reopen returned.
     planned = progress.task
     read: dict[str, str] = dict(planned['roles'] or {})
+    # A reopen gives the ticket to the target, unless the target comes
+    # from a role change that has not committed yet: then a person
+    # ticket reopens to its person, and the hand-off after the field
+    # write gives it to the target. An agent ticket still goes to the
+    # target in the reopen: kept, it would be queued for a runner.
+    early = (
+        target
+        if target is not None
+        and not (target.roles_changed and planned['assignee_kind'] == 'person')
+        else None
+    )
+    reopened_to_target = False
     if params.reopen and progress.task['status'] == 'closed':
         progress.task = await tasks.reopen(
             org_id,
             short_id,
             reason,
             actor,
-            target.to
-            if target
+            early.to
+            if early
             else await _keep(caller.db, caller.org_slug, planned),
             roles_read=read if from_role else None,
-            # Keep the assignee that this step read, not a newer one.
-            check=None if target else _assignee_check(planned),
+            check=_reopen_check(planned, early),
         )
         progress.changed = True
-        progress.handed_off = target is not None
+        reopened_to_target = early is not None
+        progress.handed_off = reopened_to_target
     # ``changed`` comes from each locked write, not from the rows read
     # before it.
     if plan.changes:
@@ -587,7 +607,9 @@ async def _apply(
             org_id, short_id, params.comment, actor, comment_key=key
         )
         progress.changed |= wrote
-    if target is None:
+    if target is None or reopened_to_target:
+        # The reopen gave the ticket to the target under its checks.
+        # Another write could undo a change of assignee made since.
         return
     if (
         not _same_assignee(progress.task, target.to)
@@ -618,6 +640,21 @@ def _assignee_check(
     keys = ('assignee_kind', 'assignee', 'agent_id')
     read = tuple(task[k] for k in keys)
     return lambda row: tuple(row[k] for k in keys) == read
+
+
+def _reopen_check(
+    task: dict[str, typing.Any], target: _Target | None
+) -> abc.Callable[[dict[str, typing.Any]], bool] | None:
+    """Return the check of the locked row for a reopen.
+
+    A reopen that keeps the assignee keeps the one that ``task`` has,
+    not a newer one. Only a person ticket goes to an agent, as in a
+    hand-off; a reopen to a person takes any assignee."""
+    if target is None:
+        return _assignee_check(task)
+    if target.to.assignee_kind == 'agent':
+        return lambda row: bool(row['assignee_kind'] == 'person')
+    return None
 
 
 def _output(

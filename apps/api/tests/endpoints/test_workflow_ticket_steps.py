@@ -290,30 +290,24 @@ class GetTicketTestCase(TicketStepTestCase):
         short_id = task['short_id']
         actor = tickets.Actor('human', self.email, 'web')
         total = ticket_steps.MAX_PULL_REQUESTS + 5
-        for n in range(1, total + 1):
+        urls = [
+            f'https://github.com/example/app/pull/{n}'
+            for n in range(1, total + 1)
+        ]
+        # The same pull request again, before the limit, is not a
+        # second link: it does not push a link out of the response.
+        for url in [urls[0], urls[0] + '/', *urls[1:]]:
             await self.tasks.add_link(
                 self.org,
                 short_id,
-                tickets.Link(
-                    f'https://github.com/example/app/pull/{n}',
-                    kind='pull_request',
-                ),
+                tickets.Link(url, kind='pull_request'),
                 actor,
             )
-        # The same pull request again is not a second link.
-        await self.tasks.add_link(
-            self.org,
-            short_id,
-            tickets.Link(
-                'https://github.com/example/app/pull/1/',
-                kind='pull_request',
-            ),
-            actor,
-        )
         await self.step({'ticket': short_id})
         response = await self.post()
         self.assertEqual(response.status_code, 200, response.text)
         returned = [pr['url'] for pr in response.json()['pull_requests']]
+        self.assertEqual(returned, urls[: ticket_steps.MAX_PULL_REQUESTS])
         _sql, params = self.query.call_args.args
         self.assertEqual(len(params['urls']), ticket_steps.MAX_PULL_REQUESTS)
         self.assertEqual(sorted(params['urls']), sorted(returned))
@@ -621,9 +615,13 @@ class UpdateTicketTestCase(TicketStepTestCase):
     async def test_comment_key_defaults_to_the_step(self) -> None:
         task = await self.ticket()
         short_id = task['short_id']
-        await self.update({'ticket': short_id, 'comment': 'Hi'})
+        first = await self.update({'ticket': short_id, 'comment': 'Hi'})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertTrue(first.json()['changed'])
         # Another call of the same step, with a new idempotency key.
-        await self.post()
+        second = await self.post()
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertFalse(second.json()['changed'])
         turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
         self.assertEqual(len(turns), 1)
         self.assertEqual(
@@ -1001,6 +999,143 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(response.json()['detail']['error'], 'roles_changed')
         self.assertEqual((await self.get(short_id))['assignee'], self.email)
+
+    async def test_hand_off_from_an_empty_role_rechecks_it(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        real = self.tasks.hand_off_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer fills the role that the step found empty.
+            await self.tasks.set_fields(
+                self.org,
+                short_id,
+                {'roles': {'tester': self.tester}},
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'hand_off': {'roles': ['tester'], 'email': self.lead},
+                }
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'roles_changed')
+        self.assertEqual((await self.get(short_id))['assignee'], self.email)
+
+    async def test_reopen_waits_for_the_role_it_sets(self) -> None:
+        task = await self.ticket(roles={'tester': self.lead})
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        await self.tasks.set_person_status(
+            self.org, short_id, 'closed', actor, outcome='done_acted'
+        )
+        real = self.tasks.set_fields_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer changes the roles after the reopen.
+            await real(self.org, short_id, {'roles': {'qa': self.lead}}, actor)
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'reopen': True,
+                    'roles': {'tester': self.tester},
+                    'hand_off': {'roles': ['tester']},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        # The role write was refused, so the tester never got the
+        # ticket: the reopen kept its person.
+        self.assertEqual(body['error'], 'roles_changed')
+        self.assertIs(body['handed_off'], False)
+        task = await self.get(short_id)
+        self.assertEqual(task['status'], 'open')
+        self.assertEqual(task['assignee'], self.email)
+
+    async def test_reopen_hands_off_a_role_it_sets(self) -> None:
+        task = await self.ticket(roles={'tester': self.lead})
+        short_id = task['short_id']
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'reopen': True,
+                'roles': {'tester': self.tester},
+                'hand_off': {'roles': ['tester']},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertIsNone(body['error'])
+        self.assertIs(body['handed_off'], True)
+        self.assertEqual(body['assignee'], self.tester)
+
+    async def test_reopen_hand_off_is_not_written_again(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        await self.tasks.set_person_status(
+            self.org, short_id, 'closed', actor, outcome='done_acted'
+        )
+        real = self.tasks.reopen
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            row = await real(*args, **kw)
+            # Another writer gives the ticket to someone else next.
+            await self.tasks.hand_off(
+                self.org,
+                short_id,
+                tickets.HandOff('person', assignee=self.lead),
+                actor,
+            )
+            return row
+
+        with mock.patch.object(self.tasks, 'reopen', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'reopen': True,
+                    'hand_off': {'email': self.tester},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIs(response.json()['handed_off'], True)
+        self.assertEqual((await self.get(short_id))['assignee'], self.lead)
+
+    def test_reopen_to_an_agent_needs_a_person_ticket(self) -> None:
+        planned = {
+            'assignee_kind': 'person',
+            'assignee': self.email,
+            'agent_id': None,
+        }
+        target = ticket_steps._Target(
+            tickets.HandOff('agent', agent_id='a1'), from_role=False
+        )
+        check = ticket_steps._reopen_check(planned, target)
+        assert check is not None
+        self.assertTrue(check(planned))
+        self.assertFalse(
+            check(
+                {'assignee_kind': 'agent', 'assignee': None, 'agent_id': 'a2'}
+            )
+        )
+        person = ticket_steps._Target(
+            tickets.HandOff('person', assignee=self.tester), from_role=False
+        )
+        self.assertIsNone(ticket_steps._reopen_check(planned, person))
 
     async def test_hand_off_first_filled_role(self) -> None:
         task = await self.ticket(roles={'product-owner': self.lead})

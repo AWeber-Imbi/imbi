@@ -918,7 +918,7 @@ give an agent context in `hand_off.note` instead.
 |---|---|
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
-| `stage_from` | Set the stage only when the current stage is in this list, so a stage moves only forward. `""` matches a ticket with no stage. Empty means any stage |
+| `stage_from` | Set the stage only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
@@ -937,7 +937,7 @@ give an agent context in `hand_off.note` instead.
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
 | `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
 | `note` | Why, for the new assignee |
-| `notify` | `false` records on the hand-off that the new assignee gets no hand-off message, so the workflow can send its own. Defaults to `true` |
+| `notify` | `false` records on the hand-off that the new assignee gets no hand-off message, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
 The step makes its changes in this order: the reopen, the fields, the
 comment, then the hand-off. A reopen with a hand-off gives the ticket to
