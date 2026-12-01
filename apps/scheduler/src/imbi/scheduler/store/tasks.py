@@ -242,7 +242,12 @@ class Tasks:
             found = await cursor.fetchall()
         return [_as_task(row) for row in found]
 
-    async def update(self, task: models.Task) -> models.Task | None:
+    async def update(
+        self,
+        task: models.Task,
+        *,
+        organization_id: str | None | types.EllipsisType = ...,
+    ) -> models.Task | None:
         """Replace the stored task with `task`, refreshing `updated_at`.
 
         Raises `UnresolvableIdentity` on the same terms as :meth:`create`.
@@ -251,6 +256,11 @@ class Tasks:
         path. `patch_task` checks this too, but that made the guarantee a
         property of one caller rather than of the store -- so a second caller,
         or a future one, would silently not have it.
+
+        ``organization_id``, when given, must be the organization of the
+        stored task when the statement runs (as in :meth:`set_enabled`),
+        else nothing changes and the return is ``None``. It is not the
+        organization that `task` writes: a patch can move the task.
         """
         reason = identity.unresolvable(task.identity, self._settings)
         if reason is not None:
@@ -262,6 +272,7 @@ class Tasks:
         )
         statement = sql.SQL(
             'UPDATE {table} SET {assignments} WHERE id = %s'
+            ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
             ' RETURNING {columns}'
         ).format(
             table=self._table,
@@ -271,14 +282,30 @@ class Tasks:
         updated = task.model_copy(
             update={'updated_at': datetime.datetime.now(datetime.UTC)}
         )
-        params = [*_as_params(updated)[1:], updated.id]
+        any_org = organization_id is ...
+        params = [
+            *_as_params(updated)[1:],
+            updated.id,
+            any_org,
+            None if any_org else organization_id,
+        ]
         async with self._pool.connection() as conn:
             row = await self._fetch_one(conn, statement, params)
             await self._notify(conn)
         return row
 
-    async def delete(self, slug: str) -> bool:
+    async def delete(
+        self,
+        slug: str,
+        *,
+        organization_id: str | None | types.EllipsisType = ...,
+    ) -> bool:
         """Delete the task with `slug`, reporting whether it existed.
+
+        ``organization_id``, when given, must be the organization of the
+        task (as in :meth:`set_enabled`), else nothing is deleted and the
+        return is ``False``. The row lock holds a concurrent move until
+        the delete commits.
 
         The task's leases go with it. There is no foreign key to cascade —
         the tables are created `IF NOT EXISTS`, so adding one would not reach
@@ -299,11 +326,14 @@ class Tasks:
             conn.transaction(),
             conn.cursor() as cursor,
         ):
+            any_org = organization_id is ...
             await cursor.execute(
-                sql.SQL('SELECT id FROM {table} WHERE slug = %s').format(
-                    table=self._table
-                ),
-                (slug,),
+                sql.SQL(
+                    'SELECT id FROM {table} WHERE slug = %s'
+                    ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+                    ' FOR UPDATE'
+                ).format(table=self._table),
+                (slug, any_org, None if any_org else organization_id),
             )
             row = await cursor.fetchone()
             if row is None:

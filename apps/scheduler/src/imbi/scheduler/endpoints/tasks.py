@@ -271,8 +271,10 @@ async def patch_task(
         )
     if _reschedules(task, updated):
         updated = _scheduled(updated)
-    stored = await tasks.update(updated)
-    if stored is None:  # pragma: no cover - it was loaded a moment ago
+    # Only while the task is still in the organization where the caller
+    # was authorized: a task that moved since then is not found.
+    stored = await tasks.update(updated, organization_id=task.organization_id)
+    if stored is None:
         raise fastapi.HTTPException(status_code=404, detail=slug)
     return stored
 
@@ -335,10 +337,15 @@ async def delete_task(
     scope: dependencies.Scoped,
 ) -> fastapi.Response:
     """Delete a task. Its run history in ClickHouse is left alone."""
-    await dependencies.load_for_management(
+    task = await dependencies.load_for_management(
         tasks, slug, scope, dependencies.DELETE
     )
-    await tasks.delete(slug)
+    # A task that moved to a different organization since then is not
+    # deleted.
+    if not await tasks.delete(slug, organization_id=task.organization_id):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such scheduled task: {slug}'
+        )
     return fastapi.Response(status_code=204)
 
 

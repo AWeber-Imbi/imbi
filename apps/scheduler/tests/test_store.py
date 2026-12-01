@@ -347,6 +347,30 @@ class CrudTests(StoreTestCase):
     async def test_update_unknown_task(self) -> None:
         self.assertIsNone(await self.tasks.update(helpers.build_task()))
 
+    async def test_update_in_a_different_organization(self) -> None:
+        task = await self.tasks.create(helpers.build_task())
+        changed = task.model_copy(update={'name': 'Renamed'})
+        self.assertIsNone(
+            await self.tasks.update(changed, organization_id='other-org')
+        )
+        updated = await self.tasks.update(
+            changed, organization_id=task.organization_id
+        )
+        assert updated is not None
+        self.assertEqual('Renamed', updated.name)
+
+    async def test_delete_in_a_different_organization(self) -> None:
+        task = await self.tasks.create(helpers.build_task())
+        self.assertFalse(
+            await self.tasks.delete(task.slug, organization_id='other-org')
+        )
+        self.assertIsNotNone(await self.tasks.get(task.slug))
+        self.assertTrue(
+            await self.tasks.delete(
+                task.slug, organization_id=task.organization_id
+            )
+        )
+
     async def test_delete(self) -> None:
         task = await self.tasks.create(helpers.build_task())
         self.assertTrue(await self.tasks.delete(task.slug))
