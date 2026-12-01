@@ -109,9 +109,10 @@ class Params(pydantic.BaseModel):
         default=None,
         min_length=1,
         max_length=200,
-        description='A repeat with this key returns the first ticket of '
-        'the workflow, also from another run. Defaults to a key of the '
-        'run and the step.',
+        description='A repeat with this key returns the ticket that the '
+        'workflow made with it for the same run origin, also in another '
+        'run: the same scheduler task, webhook, or person. Defaults to a '
+        'key of the run and the step.',
     )
 
     @pydantic.model_validator(mode='after')

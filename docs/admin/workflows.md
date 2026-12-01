@@ -1055,7 +1055,7 @@ outlives the run.
 | `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
 | `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |
 | `custom_fields` | The custom fields of the ticket, such as `{"stage": "triage"}`. Templates are allowed. The Ticket blueprints that match the ticket check them, as for a ticket that a person makes. See [Custom fields](tickets.md#custom-fields) | None |
-| `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it, also in another run | The run and the step, so a retry makes no second ticket |
+| `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it for the same run origin, also in another run: the same scheduler task, webhook, or person. A run of another origin, such as another deployment or another ticket of a trigger, makes its own ticket | The run and the step, so a retry makes no second ticket |
 
 The ticket keeps the origin of the run, so a ticket of a webhook run is
 untrusted text for an agent, as the tickets of its agent steps are, and

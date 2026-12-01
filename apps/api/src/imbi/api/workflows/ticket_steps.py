@@ -967,9 +967,12 @@ async def create(
 
     A ticket with the key that a ``create_ticket`` step of the same
     workflow made is returned as it is, so a retry, or a run that
-    repeats a custom key, makes no second ticket. The ticket has the
-    origin of the run, so it is not the work of the step: the run does
-    not cancel it when it ends.
+    repeats a custom key, makes no second ticket. The key is unique
+    per run origin (kind and id), as for every ticket: a run of another
+    origin, such as another deployment or another ticket of a
+    ``ticket_state_changed`` trigger, makes its own ticket with it. The
+    ticket has the origin of the run, so it is not the work of the
+    step: the run does not cancel it when it ends.
 
     Raises:
         403: ``owner_forbidden``: the person who activated the workflow
