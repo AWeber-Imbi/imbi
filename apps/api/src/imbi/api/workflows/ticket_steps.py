@@ -4,7 +4,9 @@
 The engine-only routes of :mod:`imbi.api.endpoints.workflow_runs` call
 these. Each write goes through :class:`imbi.api.tickets.TicketStore`,
 as the ticket routes do for a person, so it writes the same events and
-starts the same workflow runs.
+starts the same ``ticket_state_changed`` runs. One exception: the
+actor of a workflow comment is the ``system`` service account, so
+:meth:`TicketStore.reply` starts no ``ticket_commented`` run for it.
 """
 
 import asyncio
@@ -15,6 +17,7 @@ import logging
 import re
 import typing
 import uuid
+from collections import abc
 
 import fastapi
 import pydantic
@@ -183,7 +186,9 @@ async def pull_requests(
                 ' WHERE project_id IN (SELECT project_id FROM project_ids)'
                 ' AND (match(title, {pattern:String})'
                 ' OR lower(url) IN {urls:Array(String)})'
-                ' ORDER BY created_at, pr_id LIMIT {limit:UInt32}',
+                # Linked pull requests first, so the limit keeps them.
+                ' ORDER BY lower(url) IN {urls:Array(String)} DESC,'
+                ' created_at, pr_id LIMIT {limit:UInt32}',
                 {
                     'pattern': key_pattern(task['short_id']),
                     'urls': [_link_url(url) for url in links],
@@ -272,6 +277,8 @@ _WRITE_ERRORS: dict[type[Exception], str] = {
     ticket_store.CancelPending: 'cancel_pending',
     ticket_store.RolesChanged: 'roles_changed',
     ticket_store.WrongAssigneeKind: 'agent_ticket',
+    ticket_store.TaskChanged: 'ticket_changed',
+    ticket_store.TaskOpen: 'not_closed',
 }
 
 
@@ -384,27 +391,45 @@ async def _agent(
         raise _unprocessable('agent_not_found', str(e.detail)) from e
 
 
+async def _login_person(
+    db: graph.Graph, org_slug: str, login: str
+) -> ticket_store.HandOff | None:
+    """Return the member of the org with the GitHub ``login``, or
+    ``None``: a login of nobody, or of a person who left the org."""
+    email = await pr_endpoints.person_for_login(db, org_slug, login)
+    if not email:
+        return None
+    try:
+        return await ticket_routes.person_assignee(db, org_slug, email)
+    except fastapi.HTTPException:
+        return None
+
+
+@dataclasses.dataclass(frozen=True)
+class _Target:
+    to: ticket_store.HandOff
+    #: The target is the person in a role of the ticket.
+    from_role: bool
+
+
 async def _target(
     db: graph.Graph,
     org_slug: str,
     task: dict[str, typing.Any],
     roles: dict[str, str],
     spec: update_step.HandOff,
-) -> ticket_store.HandOff | None:
+) -> _Target | None:
     """Return who gets the ticket, or ``None`` when nobody matches."""
     to: ticket_store.HandOff | None = None
     for role in spec.roles:
         if email := roles.get(normalize_label(role)):
             to = await _person(db, org_slug, email)
             break
+    from_role = to is not None
     if to is None and spec.email:
         to = await _person(db, org_slug, spec.email)
     if to is None and spec.github_login:
-        email = await pr_endpoints.person_for_login(
-            db, org_slug, spec.github_login
-        )
-        if email:
-            to = await _person(db, org_slug, email)
+        to = await _login_person(db, org_slug, spec.github_login)
     if to is None and spec.agent_id:
         if task['assignee_kind'] == 'agent':
             raise _conflict(
@@ -416,7 +441,10 @@ async def _target(
         to = await _person(db, org_slug, task['owner'])
     if to is None:
         return None
-    return dataclasses.replace(to, note=spec.note, notify=spec.notify)
+    return _Target(
+        dataclasses.replace(to, note=spec.note, notify=spec.notify),
+        from_role,
+    )
 
 
 def _same_assignee(
@@ -450,6 +478,124 @@ class Caller:
     actor: ticket_store.Actor
 
 
+class _Refused(Exception):
+    """A ticket write refused the change."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclasses.dataclass
+class _Progress:
+    """The writes of one update, in order."""
+
+    task: dict[str, typing.Any]
+    #: A write of this update committed.
+    changed: bool = False
+
+
+def _stale_check(
+    task: dict[str, typing.Any], plan: _Plan
+) -> abc.Callable[[dict[str, typing.Any]], bool]:
+    """Return the check of the locked row for :meth:`set_fields`: the
+    labels and the stage that the plan read are still there."""
+    labels = list(task['labels'] or [])
+    stage = stage_of(task)
+
+    def check(row: dict[str, typing.Any]) -> bool:
+        if 'labels' in plan.changes and list(row['labels'] or []) != labels:
+            return False
+        return 'custom_fields' not in plan.changes or stage_of(row) == stage
+
+    return check
+
+
+async def _apply(
+    caller: Caller,
+    params: update_step.Params,
+    plan: _Plan,
+    target: _Target | None,
+    progress: _Progress,
+    *,
+    reason: str,
+    comment_key: str,
+) -> None:
+    """Make the writes of :func:`update`, and record them in
+    ``progress``."""
+    tasks, org_id, actor = caller.tasks, caller.org_id, caller.actor
+    short_id: str = progress.task['short_id']
+    # A role target gets the ticket only while the role holds them:
+    # the roles as read before the field write, and as it left them.
+    from_role = target is not None and target.from_role
+    read: dict[str, str] = dict(progress.task['roles'] or {})
+    if params.reopen and progress.task['status'] == 'closed':
+        to = (
+            target.to
+            if target
+            else await _keep(caller.db, caller.org_slug, progress.task)
+        )
+        progress.task = await tasks.reopen(
+            org_id,
+            short_id,
+            reason,
+            actor,
+            to,
+            roles_read=read if from_role else None,
+        )
+        progress.changed = True
+    if plan.changes:
+        before = progress.task
+        progress.task = await tasks.set_fields(
+            org_id,
+            short_id,
+            plan.changes,
+            actor,
+            roles_read=plan.roles_read,
+            check=_stale_check(before, plan),
+        )
+        progress.changed |= any(
+            before[f] != progress.task[f] for f in plan.changes
+        )
+    key = params.comment_key or comment_key
+    if params.comment and not await tasks.has_comment(
+        progress.task['id'], key
+    ):
+        progress.task = await tasks.reply(
+            org_id, short_id, params.comment, actor, comment_key=key
+        )
+        progress.changed = True
+    if target is not None and not _same_assignee(progress.task, target.to):
+        progress.task = await tasks.hand_off(
+            org_id,
+            short_id,
+            target.to,
+            actor,
+            roles_read=plan.roles if from_role else None,
+        )
+        progress.changed = True
+
+
+def _output(
+    progress: _Progress,
+    params: update_step.Params,
+    target: _Target | None,
+    error: str | None = None,
+) -> dict[str, typing.Any]:
+    task = progress.task
+    return update_step.Output(
+        task_id=task['short_id'],
+        stage=stage_of(task),
+        assignee=task['assignee'],
+        assignee_kind=task['assignee_kind'],
+        roles=task['roles'] or {},
+        labels=list(task['labels'] or []),
+        changed=progress.changed,
+        handed_off=None if params.hand_off is None else target is not None,
+        error=error,
+    ).model_dump(mode='json')
+
+
 async def update(
     caller: Caller,
     params: update_step.Params,
@@ -465,76 +611,57 @@ async def update(
     ``reason`` is the reason of a reopen. ``comment_key`` is the key of
     a comment when ``params`` gives none.
 
+    A write that is refused after an earlier write of the step
+    committed is not an error here: the output has its code in
+    ``error``, so the result is kept with the idempotency key and a
+    repeat does not make the earlier changes again.
+
     Raises:
         409: The ticket cannot change now (see :data:`_WRITE_ERRORS`),
             ``owner_forbidden``, ``agent_disabled``, or a reopen that is
-            refused (``chain_pinned``, ``triggers_pending``).
+            refused (``chain_pinned``, ``triggers_pending``,
+            ``not_closed``).
         422: ``ticket_not_found``, ``assignee_not_member``,
             ``agent_not_found``, or a change that is not valid (see
             :func:`_plan`).
 
     """
-    db, tasks, org_id, actor = (
-        caller.db,
-        caller.tasks,
-        caller.org_id,
-        caller.actor,
-    )
-    org_slug = caller.org_slug
-    task = await tasks.get(org_id, params.ticket.upper())
+    task = await caller.tasks.get(caller.org_id, params.ticket.upper())
     if task is None:
         raise not_found(params.ticket)
-    short_id: str = task['short_id']
-    before = task['last_seq']
-    plan = await _plan(db, org_slug, task, params)
-    to = (
-        await _target(db, org_slug, task, plan.roles, params.hand_off)
+    plan = await _plan(caller.db, caller.org_slug, task, params)
+    target = (
+        await _target(
+            caller.db, caller.org_slug, task, plan.roles, params.hand_off
+        )
         if params.hand_off is not None
         else None
     )
+    progress = _Progress(task)
     try:
-        if params.reopen and task['status'] == 'closed':
-            task = await tasks.reopen(
-                org_id,
-                short_id,
-                reason,
-                actor,
-                to if to is not None else await _keep(db, org_slug, task),
+        try:
+            await _apply(
+                caller,
+                params,
+                plan,
+                target,
+                progress,
+                reason=reason,
+                comment_key=comment_key,
             )
-        if plan.changes:
-            task = await tasks.set_fields(
-                org_id,
-                short_id,
-                plan.changes,
-                actor,
-                roles_read=plan.roles_read,
-            )
-        if params.comment:
-            task = await tasks.reply(
-                org_id,
-                short_id,
-                params.comment,
-                actor,
-                comment_key=params.comment_key or comment_key,
-            )
-        if to is not None and not _same_assignee(task, to):
-            task = await tasks.hand_off(org_id, short_id, to, actor)
-    except ticket_store.TaskNotFound as e:
-        raise not_found(params.ticket) from e
-    except ticket_store.ReopenRefused as e:
-        raise _conflict(e.reason, str(e)) from e
-    except tuple(_WRITE_ERRORS) as e:
-        raise _conflict(_WRITE_ERRORS[type(e)], str(e)) from e
-    return update_step.Output(
-        task_id=short_id,
-        stage=stage_of(task),
-        assignee=task['assignee'],
-        assignee_kind=task['assignee_kind'],
-        roles=task['roles'] or {},
-        labels=list(task['labels'] or []),
-        changed=task['last_seq'] != before,
-        handed_off=None if params.hand_off is None else to is not None,
-    ).model_dump(mode='json')
+        except ticket_store.TaskNotFound as e:
+            raise _Refused('ticket_not_found', str(e)) from e
+        except ticket_store.ReopenRefused as e:
+            raise _Refused(e.reason, str(e)) from e
+        except tuple(_WRITE_ERRORS) as e:
+            raise _Refused(_WRITE_ERRORS[type(e)], str(e)) from e
+    except _Refused as e:
+        if progress.changed:
+            return _output(progress, params, target, e.code)
+        if e.code == 'ticket_not_found':
+            raise not_found(params.ticket) from e
+        raise _conflict(e.code, str(e)) from e
+    return _output(progress, params, target)
 
 
 def default_comment_key(run_id: uuid.UUID, node_key: str) -> str:

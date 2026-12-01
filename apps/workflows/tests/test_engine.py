@@ -1357,6 +1357,22 @@ class CrashTestCase(EngineTestCase):
             self.assertEqual(step['port'], port, handed_off)
             self.assertEqual(step['output'], output)
 
+    async def test_update_ticket_refused_after_a_change_fails(self) -> None:
+        self.api.ticket_step = lambda _request: httpx.Response(
+            200, json={'task_id': 'T-1', 'error': 'session_open'}
+        )
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'update_ticket', {'ticket': 'T-1'}),
+            ],
+            [_edge('start', 'ticket')],
+            {'on_failure': 'none'},
+        )
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'failed', run)
+        self.assertEqual(run['steps']['ticket']['error'], 'session_open')
+
     async def test_update_ticket_not_found_takes_third_port(self) -> None:
         step = await self._ticket_run(
             'update_ticket',

@@ -139,6 +139,9 @@ class Output(pydantic.BaseModel):
     #: ``None`` when the step has no ``hand_off``. ``False`` when nobody
     #: matched it: the step takes the ``Nobody`` port.
     handed_off: bool | None = None
+    #: The code of a write that the ticket refused after an earlier
+    #: write of the step changed it. The step fails with it.
+    error: str | None = None
 
 
 def required_permissions(params: dict[str, typing.Any]) -> set[str]:

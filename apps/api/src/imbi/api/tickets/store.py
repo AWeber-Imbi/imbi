@@ -589,6 +589,11 @@ class RolesChanged(ValueError):
     """The roles of the task are not the roles that the caller read."""
 
 
+class TaskChanged(ValueError):
+    """The task changed after the caller read it: a ``check`` of
+    :meth:`TicketStore.set_fields` failed under the lock."""
+
+
 class TaskOpen(ValueError):
     """The task, or a task that it delegated to, is not closed."""
 
@@ -2184,6 +2189,7 @@ class TicketStore:
         actor: Actor,
         *,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
         """Change ``type``, ``due_date``, ``labels``, ``roles``,
         ``team_id``, or ``custom_fields`` of the task. Each value that
@@ -2198,6 +2204,7 @@ class TicketStore:
             TaskClosed: The task is closed.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -2205,6 +2212,8 @@ class TicketStore:
                 roles_read
             ):
                 raise RolesChanged(short_id)
+            if check is not None and not check(write.task):
+                raise TaskChanged(short_id)
             changed: Row = {}
             for field, value in changes.items():
                 old = write.task[field]
@@ -2570,6 +2579,12 @@ class TicketStore:
                     'project.dissociated', lambda _: _json_row(row), actor
                 )
         return row is not None
+
+    async def has_comment(self, task_id: uuid.UUID, key: str) -> bool:
+        """Return whether the ticket has a turn with ``comment_key``
+        ``key`` in its log in Postgres."""
+        async with self._pool.connection() as conn:
+            return await _has_comment(conn, task_id, key)
 
     async def session_open(self, task_id: uuid.UUID) -> bool:
         """Return whether an agent session is open on the ticket."""
@@ -3676,6 +3691,8 @@ class TicketStore:
         reason: str,
         actor: Actor,
         to: HandOff,
+        *,
+        roles_read: Row | None = None,
     ) -> Row:
         """Reopen a closed ticket (ADR 0028).
 
@@ -3702,12 +3719,16 @@ class TicketStore:
             ReopenRefused: The chain of the ticket is pinned, or the
                 workflow runs of an earlier change or comment have not
                 all started.
+            RolesChanged: ``roles_read`` is given and the task has other
+                roles now.
 
         """
         async with self._write(
             organization_id, short_id, closed=True
         ) as write:
             task = write.task
+            if roles_read is not None and (task['roles'] or {}) != roles_read:
+                raise RolesChanged(short_id)
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'

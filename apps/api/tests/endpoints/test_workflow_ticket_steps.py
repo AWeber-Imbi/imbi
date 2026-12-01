@@ -268,7 +268,7 @@ class GetTicketTestCase(TicketStepTestCase):
             ],
         )
         sql, params = self.query.call_args.args
-        self.assertIn('pull_requests', sql)
+        self.assertIn('ORDER BY lower(url) IN {urls:Array(String)} DESC', sql)
         self.assertEqual(
             sorted(params['urls']),
             [
@@ -408,6 +408,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'labels': [label, 'new-one'],
                 'changed': True,
                 'handed_off': None,
+                'error': None,
             },
         )
         task = await self.get(short_id)
@@ -517,6 +518,8 @@ class UpdateTicketTestCase(TicketStepTestCase):
         short_id = task['short_id']
         params = {'ticket': short_id, 'labels_add': ['one']}
         first = await self.update(params, key='same')
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual((await self.get(short_id))['labels'], ['one'])
         await self.tasks.set_fields(
             self.org,
             short_id,
@@ -524,8 +527,100 @@ class UpdateTicketTestCase(TicketStepTestCase):
             tickets.Actor('human', self.email, 'web'),
         )
         second = await self.post('same')
+        self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(second.json(), first.json())
         self.assertEqual((await self.get(short_id))['labels'], [])
+
+    async def test_refusal_after_a_write_is_kept(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        short_id = task['short_id']
+        params = {
+            'ticket': short_id,
+            'labels_add': ['one'],
+            'hand_off': {'email': self.tester},
+        }
+        with mock.patch.object(
+            self.tasks,
+            'hand_off',
+            mock.AsyncMock(side_effect=tickets.SessionOpen(short_id)),
+        ):
+            first = await self.update(params, key='partial')
+        self.assertEqual(first.status_code, 200, first.text)
+        body = first.json()
+        self.assertEqual(body['error'], 'session_open')
+        self.assertTrue(body['changed'])
+        self.assertEqual(body['labels'], ['one'])
+        # A repeat with the key gets the same result and writes nothing.
+        await self.tasks.set_fields(
+            self.org,
+            short_id,
+            {'labels': []},
+            tickets.Actor('human', self.email, 'web'),
+        )
+        second = await self.post('partial')
+        self.assertEqual(second.json(), body)
+        self.assertEqual((await self.get(short_id))['labels'], [])
+
+    async def test_refusal_before_a_write_is_an_error(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        with mock.patch.object(
+            self.tasks,
+            'hand_off',
+            mock.AsyncMock(side_effect=tickets.SessionOpen(task['short_id'])),
+        ):
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'hand_off': {'email': self.tester},
+                }
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'session_open')
+
+    async def test_stale_labels_are_refused(self) -> None:
+        task = await self.ticket(labels=['base'])
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.set_fields
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer adds a label after the step read the ticket.
+            await real(
+                self.org, short_id, {'labels': ['base', 'urgent']}, actor
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields', racing):
+            response = await self.update(
+                {'ticket': short_id, 'labels_add': ['qa']}
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual(
+            (await self.get(short_id))['labels'], ['base', 'urgent']
+        )
+
+    async def test_hand_off_rechecks_the_role(self) -> None:
+        task = await self.ticket(roles={'tester': self.tester})
+        short_id = task['short_id']
+        real = self.tasks.hand_off
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            await self.tasks.set_fields(
+                self.org,
+                short_id,
+                {'roles': {'tester': self.lead}},
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off', racing):
+            response = await self.update(
+                {'ticket': short_id, 'hand_off': {'roles': ['tester']}}
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'roles_changed')
+        self.assertEqual((await self.get(short_id))['assignee'], self.email)
 
     async def test_hand_off_first_filled_role(self) -> None:
         task = await self.ticket(roles={'product-owner': self.lead})
@@ -612,6 +707,22 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['assignee'], self.tester)
         self.assertEqual(found.call_args.args[2], 'Octo')
+
+    async def test_hand_off_github_login_of_a_former_member(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        with mock.patch.object(
+            pr_endpoints,
+            'person_for_login',
+            mock.AsyncMock(return_value='gone@example.com'),
+        ):
+            response = await self.update(
+                {
+                    'ticket': task['short_id'],
+                    'hand_off': {'github_login': 'gone'},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['assignee'], self.email)
 
     async def test_person_for_login(self) -> None:
         integration = f'gh-{uuid.uuid4().hex[:8]}'

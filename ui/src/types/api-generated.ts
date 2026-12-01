@@ -7558,14 +7558,17 @@ export interface paths {
          *     workflow service account as the actor (see
          *     :func:`ticket_steps.update`). A repeat with the same
          *     ``Idempotency-Key`` returns the first result and changes nothing.
+         *     A refusal after an earlier write of the step is that result, with
+         *     its code in ``error``.
          *
          *     Raises:
          *         404: No such workflow, run, or step.
          *         409: The step is not a running update_ticket step, the ticket
          *             cannot change now (``ticket_closed``, ``session_open``,
          *             ``chain_pinned``, ``cancel_pending``, ``agent_ticket``,
-         *             ``triggers_pending``), its roles changed
-         *             (``roles_changed``), the owner cannot make agent tickets
+         *             ``triggers_pending``, ``not_closed``), its roles, labels,
+         *             or stage changed (``roles_changed``, ``ticket_changed``),
+         *             the owner cannot make agent tickets
          *             (``owner_forbidden``), the agent is disabled
          *             (``agent_disabled``), or a call with this key did not
          *             finish (``outcome_unknown``).
@@ -25884,6 +25887,8 @@ export interface components {
             changed: boolean;
             /** Handed Off */
             handed_off?: boolean | null;
+            /** Error */
+            error?: string | null;
         };
         /** Environment */
         EnvironmentBlueprintRequest: {

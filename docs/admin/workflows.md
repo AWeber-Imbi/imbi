@@ -776,7 +776,8 @@ comment on the ticket, reopen it, and hand it to someone. Each change
 goes through the same ticket writes that people use, with the workflow
 service account as the actor, so the ticket activity shows each one,
 and a change of status starts `Ticket state changed` runs. A comment of a
-workflow starts no `Ticket commented` run.
+workflow starts no `Ticket commented` run, and an agent does not read it:
+give an agent context in `hand_off.note` instead.
 
 | Parameter | What to enter |
 |---|---|
@@ -787,7 +788,7 @@ workflow starts no `Ticket commented` run.
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
 | `comment` | A comment on the ticket |
-| `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice |
+| `comment_key` | Skip the comment when the ticket already has a comment with this key, for example `merged:{{ trigger.sha }}`. Without it, the key is the run and the step, so a repeat of the step does not comment twice. Imbi does not see the keys of a ticket whose activity was archived after it closed |
 | `reopen` | `true` reopens the ticket when it is closed |
 | `hand_off` | Give the ticket to someone. See below |
 
@@ -797,7 +798,7 @@ workflow starts no `Ticket commented` run.
 |---|---|
 | `roles` | Role names, in order. The first role that has a person wins, for example `["tester", "product-owner"]` |
 | `email` | A person of the organization |
-| `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login with no person is skipped |
+| `github_login` | A GitHub login. Imbi finds the person through the GitHub identity that they connected to the organization. A login of nobody, or of a person who left the organization, is skipped |
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
 | `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
 | `note` | Why, for the new assignee |
@@ -824,6 +825,8 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
+| `ticket_changed` | The labels or the stage of the ticket changed while the step ran. Start the run again |
+| `not_closed` | Someone else reopened the ticket while the step ran |
 | `assignee_not_member`, `role_not_member` | A person is not in the organization |
 | `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |
 | `invalid_labels`, `invalid_roles`, `invalid_due_date`, `custom_fields_invalid` | A value is not valid |
@@ -831,14 +834,18 @@ Errors:
 
 A failed step is not retried in the same run, for the reason given for
 [Assign ticket to role](#assign-ticket-to-role). Each change is its own
-write, so a step that fails can leave the changes before the failure.
+write. When the ticket refuses a change after an earlier change of the
+step was made, the step fails with the code of the refusal, and the
+ticket keeps the earlier changes. A repeat of the call with the same
+key returns that failure and changes nothing.
 
 A workflow with this step needs `ticket:manage` to activate, and
 `ticket:create` too when `hand_off.agent_id` is set.
 
 **Output:** `task_id`, `stage`, `assignee`, `assignee_kind`, `roles`,
-`labels`, `changed` (`true` when the step changed the ticket), and
-`handed_off` (`null` without `hand_off`, `false` when nobody matched).
+`labels`, `changed` (`true` when the step changed the ticket),
+`handed_off` (`null` without `hand_off`, `false` when nobody matched),
+and `error` (`null` unless the step failed after a change).
 
 ### Deploy
 

@@ -652,6 +652,10 @@ class Executors:
         )
         if result is None:
             return Outcome(output={'task_id': params.ticket}, port=2)
+        if result.get('error'):
+            # Not retried: imbi-api stored this result with the key, and
+            # the ticket has the changes before the refusal.
+            raise StepError(str(result['error']), retry=False, detail=result)
         return Outcome(
             output=result, port=1 if result.get('handed_off') is False else 0
         )
