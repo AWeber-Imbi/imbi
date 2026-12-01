@@ -1882,6 +1882,230 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             [p['project_id'] for p in task['projects']], [self.project]
         )
 
+    async def _parent(self, org: str | None = None) -> dict[str, typing.Any]:
+        """Make a ticket that is not a task of a run."""
+        task, _ = await self.tasks.create(
+            tickets.NewTask(
+                organization_id=org or self.org,
+                agent_id=self.agent,
+                agent_version=1,
+                prompt_version=None,
+                service_account_id='sa',
+                title='Deliver it',
+                description='Deliver it',
+                origin_kind='human',
+                origin_id=self.admin,
+                origin={'kind': 'human', 'user': self.admin},
+                idempotency_key=None,
+                owner=self.admin,
+                budget=None,
+            ),
+            tickets.Actor('human', self.admin, 'web'),
+            {},
+        )
+        return task
+
+    def _with_parent(self, parent: str) -> dict[str, typing.Any]:
+        return {
+            'agent_id': self.agent,
+            'instruction': 'Go.',
+            'parent_ticket': parent,
+        }
+
+    async def test_parent_ticket_makes_a_child_of_the_run(self) -> None:
+        parent = await self._parent()
+        pinned = self._with_parent(parent['short_id'])
+        await self._agent_run(pinned)
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        child = await self.tasks.get(self.org, response.json()['task_id'])
+        assert child is not None
+        self.assertEqual(child['parent_id'], parent['id'])
+        # The origin, key, and chain stay those of a task of the run.
+        self.assertEqual(child['origin']['workflow_run_id'], self.run_id)
+        self.assertEqual(child['origin']['node_key'], 'ask')
+        self.assertEqual(child['idempotency_key'], f'{self.run_id}:ask')
+        self.assertEqual(child['chain_id'], child['id'])
+        # Related tickets of both.
+        related = await self.tasks.relations(parent)
+        self.assertEqual(
+            [c['short_id'] for c in related['children']],
+            [child['short_id']],
+        )
+        related = await self.tasks.relations(child)
+        assert related['parent'] is not None
+        self.assertEqual(related['parent']['short_id'], parent['short_id'])
+        # The history of both.
+        created = (await self.tasks.events(child['id'], 0, 10))[0]
+        self.assertEqual(created['type'], 'ticket.created')
+        self.assertEqual(created['payload']['parent'], parent['short_id'])
+        events = await self.tasks.events(parent['id'], 0, 10)
+        self.assertEqual(
+            [(e['type'], e['payload']) for e in events[1:]],
+            [
+                (
+                    'child.created',
+                    {'child': child['short_id'], 'title': 'Agent guard: Ask'},
+                )
+            ],
+        )
+        # A repeat returns the task and writes no event.
+        again = await self.client.post(self.step_url)
+        self.assertEqual(again.json()['task_id'], child['short_id'])
+        self.assertEqual(len(await self.tasks.events(parent['id'], 0, 10)), 2)
+        # The run still gets the outcome of the task.
+        await self.tasks.set_outcome(
+            self.org,
+            child['short_id'],
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(
+            (response.json()['status'], response.json()['outcome']),
+            ('closed', 'done_acted'),
+        )
+        # The parent is still open: a run does not close it.
+        found = await self.tasks.get(self.org, parent['short_id'])
+        assert found is not None
+        self.assertNotEqual(found['status'], 'closed')
+
+    async def test_referenced_parent_ticket_comes_from_the_step_input(
+        self,
+    ) -> None:
+        parent = await self._parent()
+        other = await self._parent()
+        pinned = self._with_parent('{{ trigger.task_id }}')
+        # The engine did not render it, or it rendered to nothing.
+        for rendered in (pinned, {**pinned, 'parent_ticket': None}):
+            await self._agent_run(pinned, rendered)
+            response = await self.client.post(self.step_url)
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertEqual(
+                response.json()['detail'],
+                {'error': 'parent_ticket_not_rendered'},
+            )
+        self.assertEqual(await self._count(), 2)
+        await self._agent_run(
+            pinned, {**pinned, 'parent_ticket': parent['short_id']}
+        )
+        task = await self._step_task(
+            {**pinned, 'parent_ticket': parent['short_id']}
+        )
+        self.assertEqual(task['parent_id'], parent['id'])
+        # A literal parent ignores the step input.
+        await self._agent_run(
+            self._with_parent(other['short_id']),
+            self._with_parent(parent['short_id']),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(task['parent_id'], other['id'])
+
+    async def test_parent_ticket_refusals(self) -> None:
+        # A ticket of another organization: this one has no tickets.
+        other_org = f'other-{uuid.uuid4().hex[:8]}'
+        self.addAsyncCleanup(self._cleanup_org_tickets, other_org)
+        foreign = await self._parent(other_org)
+        for short_id in (foreign['short_id'], 'T-999'):
+            with self.subTest(short_id):
+                await self._agent_run(self._with_parent(short_id))
+                response = await self.client.post(self.step_url)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(
+                    response.json()['detail'],
+                    {'error': 'parent_ticket_not_found'},
+                )
+        self.assertEqual(await self._count(), 0)
+        foreign_row = await self.tasks.get(other_org, foreign['short_id'])
+        assert foreign_row is not None
+        self.assertEqual(
+            len(await self.tasks.events(foreign_row['id'], 0, 10)), 1
+        )
+        # The activator cannot read tickets.
+        parent = await self._parent()
+        await self._agent_run(self._with_parent(parent['short_id']))
+        with mock.patch.object(
+            workflow_runs.tickets, 'may_read', return_value=False
+        ) as may_read:
+            response = await self.client.post(self.step_url)
+        may_read.assert_awaited_once_with(mock.ANY, mock.ANY, self.admin)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail'], {'error': 'parent_ticket_forbidden'}
+        )
+        self.assertEqual(await self._count(), 1)
+        may_read = workflow_runs.tickets.may_read
+        self.assertTrue(await may_read(self.graph, self.org, self.admin))
+        self.assertFalse(await may_read(self.graph, self.org, self.plain))
+        # A child origin takes its parent from the origin, not both.
+        with self.assertRaises(ValueError):
+            await self.tasks.create(
+                tickets.NewTask(
+                    organization_id=self.org,
+                    agent_id=self.agent,
+                    agent_version=1,
+                    prompt_version=None,
+                    service_account_id='sa',
+                    title='Child',
+                    description='Child',
+                    origin_kind='task',
+                    origin_id=str(parent['id']),
+                    origin={},
+                    idempotency_key=None,
+                    owner=self.admin,
+                    budget=None,
+                    parent=parent['short_id'],
+                ),
+                tickets.Actor('human', self.admin, 'web'),
+                {},
+            )
+
+    async def test_closed_parent_or_one_with_a_cancel_takes_the_child(
+        self,
+    ) -> None:
+        closed = await self._parent()
+        await self.tasks.set_outcome(
+            self.org,
+            closed['short_id'],
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        cancelling = await self._parent()
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET control = 'cancel' WHERE id = %s",
+                (cancelling['id'],),
+            )
+        for parent in (closed, cancelling):
+            with self.subTest(parent['short_id']):
+                await self._agent_run(self._with_parent(parent['short_id']))
+                response = await self.client.post(self.step_url)
+                self.assertEqual(response.status_code, 200, response.text)
+                child = await self.tasks.get(
+                    self.org, response.json()['task_id']
+                )
+                assert child is not None
+                self.assertEqual(child['parent_id'], parent['id'])
+                self.assertEqual(child['status'], 'queued')
+                self.assertEqual(child['control'], 'run')
+
+    async def _cleanup_org_tickets(self, org: str) -> None:
+        async with self.task_pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.tickets WHERE organization_id = %s',
+                (org,),
+            )
+            await conn.execute(
+                'DELETE FROM tickets.ticket_id_sequences'
+                ' WHERE organization_id = %s',
+                (org,),
+            )
+
     async def _plant(self, origin: dict[str, typing.Any], agent: str) -> str:
         """Make a task with the step's origin and key, not by the step."""
         task, _ = await self.tasks.create(

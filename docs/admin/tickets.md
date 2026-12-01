@@ -809,6 +809,9 @@ children, and the tree: its root and how many of its tickets are open.
 - Open and closed tickets can move. A move changes no status, assignee,
   dependency, or chain. The ticket gets a `parent.changed` event.
 - When you delete a ticket, its children become roots.
+- An agent step of a workflow can make its task under a ticket, with
+  `parent_ticket` (see [Workflows](workflows.md#parent-ticket)). The run
+  still owns that task. The parent gets a `child.created` event.
 
 With the API: `PUT /organizations/{org}/tickets/{short_id}/parent` with
 `{"parent": "T-5"}`, or `{"parent": null}` to make the ticket a root.

@@ -499,6 +499,12 @@ class RegistryTestCase(unittest.TestCase):
             registry.STEP_TYPES['agent'].required_permissions({}),
             {'ticket:create'},
         )
+        self.assertEqual(
+            registry.STEP_TYPES['agent'].required_permissions(
+                {'parent_ticket': '{{ trigger.task_id }}'}
+            ),
+            {'ticket:create', 'ticket:read'},
+        )
         slack = registry.STEP_TYPES['slack'].required_permissions
         self.assertEqual(slack({'channel': 'C0123456789'}), set())
         self.assertEqual(slack({'ticket': 'T-12'}), {'ticket:read'})
@@ -528,6 +534,32 @@ class RegistryTestCase(unittest.TestCase):
                 [('start', 0, 'ask')],
             )
             self.assertEqual(_codes(issues), codes, budget)
+
+    def test_agent_parent_ticket(self) -> None:
+        for parent, codes in (
+            ('T-12', set()),
+            ('{{ trigger.task_id }}', set()),
+            ('12', {'invalid_param'}),
+            ('t-12', {'invalid_param'}),
+            ('T-{{ trigger.number }}', {'invalid_param'}),
+            ("{{ trigger.task_id | default('T-1') }}", {'invalid_param'}),
+        ):
+            issues = _check(
+                [
+                    _node('start', 'manual'),
+                    _node(
+                        'ask',
+                        'agent',
+                        {
+                            'agent_id': 'a1',
+                            'instruction': 'Go.',
+                            'parent_ticket': parent,
+                        },
+                    ),
+                ],
+                [('start', 0, 'ask')],
+            )
+            self.assertEqual(_codes(issues), codes, parent)
 
     def test_slack_params(self) -> None:
         for params, codes in (

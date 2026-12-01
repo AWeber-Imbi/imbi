@@ -21,6 +21,8 @@ export function systemText(e: TicketEvent): string {
   switch (e.type) {
     case 'check.reported':
       return `Check ${p.name}: ${p.verdict ?? 'reported'}${p.value != null ? ` (${typeof p.value === 'string' ? p.value : JSON.stringify(p.value)})` : ''}`
+    case 'child.created':
+      return `Ticket ${p.child} created under this ticket`
     case 'control.changed':
       return `Control ${p.from} → ${p.to} by ${e.actor_id ?? 'system'}`
     case 'custom_fields.changed':
@@ -79,7 +81,7 @@ export function systemText(e: TicketEvent): string {
       return stateText(String(p.from), String(p.to), p.reason)
     case 'task.created':
     case 'ticket.created':
-      return 'Ticket created'
+      return p.parent ? `Ticket created under ${p.parent}` : 'Ticket created'
     case 'team.changed':
       return p.to ? 'Team changed' : 'Team removed'
     case 'todos.updated':

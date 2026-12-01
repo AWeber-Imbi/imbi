@@ -645,6 +645,10 @@ class ParentCycle(ValueError):
     """The move makes a ticket its own ancestor."""
 
 
+class ParentNotFound(LookupError):
+    """The parent of a new ticket is not in the organization."""
+
+
 class SelfDependency(ValueError):
     """A task cannot depend on itself."""
 
@@ -726,6 +730,11 @@ class NewTask:
     #: The root task of the chain of a child task. ``None`` makes the
     #: task the root of its own chain.
     chain_id: uuid.UUID | None = None
+    #: The short id of the parent of a ticket whose origin is not a
+    #: ticket, such as the task of a workflow agent step. It sets only
+    #: ``parent_id``: the origin, the chain, and the projects stay. A
+    #: child origin (``task``) takes its parent from the origin.
+    parent: str | None = None
     #: The JSON Schema of the structured output that the agent must
     #: return. ``None``: the task asks for none.
     output_schema: Row | None = None
@@ -1180,9 +1189,15 @@ class TicketStore:
         on both tickets, as :meth:`add_dependency` writes it. An open
         gating prerequisite makes the ticket start ``held``.
 
+        A ticket with ``task.parent`` is made under that ticket, which
+        can be closed or have a cancel: the parent is a relation only.
+        The parent gets ``child.created``, unless its log is archived.
+        The new ticket has no descendants, so it cannot make a cycle.
+
         Raises:
             TaskClosed: The origin is a task that is closed or gone.
             TaskNotFound: A prerequisite is not in the organization.
+            ParentNotFound: ``task.parent`` is not in the organization.
 
         """
         task_id = uuid.uuid4()
@@ -1192,6 +1207,7 @@ class TicketStore:
                 await relational.lock_organization_shared(
                     conn, task.organization_id
                 )
+                parent = await _lock_parent(conn, task)
                 if task.origin_kind in CHILD_ORIGIN_KINDS:
                     # The lock conflicts with the lock in delete, so a
                     # parent cannot go while its child is made.
@@ -1252,7 +1268,7 @@ class TicketStore:
                         _jsonb(task.output_schema),
                         task.origin_id
                         if task.origin_kind in CHILD_ORIGIN_KINDS
-                        else None,
+                        else parent and parent['id'],
                         task.priority,
                         task.assignee_kind,
                         task.assignee,
@@ -1310,6 +1326,7 @@ class TicketStore:
                 )
                 row = await _fetch_task(conn, task_id)
                 outbox = await _write_outbox(conn, row, None)
+                linked += await _note_child(conn, parent, row, actor)
                 for prerequisite in prerequisites:
                     relate = _Relate(conn, [prerequisite, row])
                     link = await _fetch_one(
@@ -4436,6 +4453,53 @@ async def _fetch_one(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(query, params)
         return await cursor.fetchone()
+
+
+async def _lock_parent(conn: Conn, task: NewTask) -> Row | None:
+    """Lock and return the parent that ``task.parent`` names, if any.
+
+    It is locked as a parent move locks it: it cannot go while its
+    child is made, and its events stay in order.
+
+    Raises:
+        ParentNotFound: The parent is not in the organization.
+        ValueError: The origin of ``task`` is a ticket too.
+
+    """
+    if task.parent is None:
+        return None
+    if task.origin_kind in CHILD_ORIGIN_KINDS:
+        raise ValueError('a child origin takes its parent from it')
+    parent = await _fetch_one(
+        conn,
+        _SELECT_TASKS + ' WHERE organization_id = %s AND short_id = %s'
+        ' FOR UPDATE',
+        (task.organization_id, task.parent),
+    )
+    if parent is None:
+        raise ParentNotFound(task.parent)
+    return parent
+
+
+async def _note_child(
+    conn: Conn, parent: Row | None, child: Row, actor: Actor
+) -> list[tuple[Row, list[Row]]]:
+    """Write ``child.created`` on the locked ``parent`` of a new ticket.
+
+    Return the parent with its new ``last_seq`` and the event, to
+    publish after the commit. A parent whose log is archived is sealed
+    and gets no event.
+    """
+    if parent is None or parent['log_archived_at'] is not None:
+        return []
+    event = await _append_event(
+        conn,
+        parent['id'],
+        'child.created',
+        {'child': child['short_id'], 'title': child['title']},
+        actor,
+    )
+    return [(await _fetch_task(conn, parent['id']), [event])]
 
 
 async def _fetch_task(
