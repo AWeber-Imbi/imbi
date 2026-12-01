@@ -186,7 +186,13 @@ async def pull_requests(
         try:
             rows = await clickhouse.query(
                 'SELECT project_id, pr_number, url, state, draft, merged,'
-                ' merged_at FROM pull_requests FINAL'
+                ' merged_at,'
+                # Projects that share a repository each have a row of
+                # its pull requests: keep every project of the URL for
+                # the environments.
+                ' groupUniqArray(project_id)'
+                ' OVER (PARTITION BY lower(url)) AS project_ids'
+                ' FROM pull_requests FINAL'
                 ' WHERE project_id IN (SELECT project_id FROM project_ids)'
                 ' AND (match(title, {pattern:String})'
                 ' OR match(head_ref, {pattern:String})'
@@ -194,8 +200,7 @@ async def pull_requests(
                 # Linked pull requests first, so the limit keeps them.
                 ' ORDER BY lower(url) IN {urls:Array(String)} DESC,'
                 ' created_at, pr_id'
-                # One row per URL: projects that share a repository each
-                # have a row of its pull requests.
+                # One row per URL, so the limit counts pull requests.
                 ' LIMIT 1 BY lower(url) LIMIT {limit:UInt32}',
                 {
                     'pattern': key_pattern(task['short_id']),
@@ -242,6 +247,12 @@ def _merged_at(row: dict[str, typing.Any]) -> datetime.datetime | None:
     return deployment_nodes.as_utc(value)
 
 
+def _projects_of(row: dict[str, typing.Any]) -> set[str]:
+    """Return the projects that store the pull request of ``row``."""
+    projects: list[typing.Any] = row.get('project_ids') or []
+    return {str(p) for p in projects} | {str(row['project_id'])}
+
+
 async def _environments(
     db: graph.Graph, rows: list[dict[str, typing.Any]]
 ) -> dict[str, list[str]]:
@@ -251,21 +262,25 @@ async def _environments(
     Imbi stores no merge commit, so this is by time, as the pending
     deploy view reads it: an environment holds a merge when its
     current deployment (the newest success) of the project started at
-    or after the merge.
+    or after the merge. A pull request of a repository that several
+    projects share reaches the environments of each of them
+    (``project_ids``).
     """
-    merged = [(row, at) for row in rows if (at := _merged_at(row))]
+    merged = [
+        (row, _projects_of(row), at) for row in rows if (at := _merged_at(row))
+    ]
     if not merged:
         return {}
     states = await deployment_nodes.current_and_latest_from_state(
-        db, sorted({str(row['project_id']) for row, _ in merged})
+        db, sorted({p for _, projects, _ in merged for p in projects})
     )
     reached: dict[str, list[str]] = {}
-    for row, at in merged:
+    for row, projects, at in merged:
         slugs = sorted(
             {
                 str(state.environment.get('slug'))
                 for state in states
-                if state.project_id == str(row['project_id'])
+                if state.project_id in projects
                 and state.current is not None
                 and state.environment.get('slug')
                 and deployment_nodes.started_at(state.current) >= at
@@ -423,6 +438,9 @@ class _Target:
     #: The update changes a role that the hand-off read, so the target
     #: holds only once the field write commits.
     roles_changed: bool = False
+    #: The owner that ``fallback_owner`` chose: the target holds only
+    #: while the ticket has this owner.
+    owner: str | None = None
 
 
 async def _target(
@@ -452,14 +470,17 @@ async def _target(
                 f'{task["short_id"]} is an agent ticket; hand it to a person',
             )
         to = await _agent(db, org_slug, task['owner'], spec.agent_id)
+    owner: str | None = None
     if to is None and spec.fallback_owner:
-        to = await _person(db, org_slug, task['owner'])
+        owner = str(task['owner'])
+        to = await _person(db, org_slug, owner)
     if to is None:
         return None
     return _Target(
         dataclasses.replace(to, note=spec.note, notify=spec.notify),
         from_role=bool(keys),
         roles_changed=any(read.get(k) != roles.get(k) for k in keys),
+        owner=owner,
     )
 
 
@@ -582,7 +603,7 @@ async def _apply(
             if early
             else await _keep(caller.db, caller.org_slug, planned),
             roles_read=read if from_role else None,
-            check=_reopen_check(planned, early),
+            check=_all(_reopen_check(planned, early), _owner_check(early)),
         )
         progress.changed = True
         reopened_to_target = early is not None
@@ -611,25 +632,43 @@ async def _apply(
         # The reopen gave the ticket to the target under its checks.
         # Another write could undo a change of assignee made since.
         return
-    if (
-        not _same_assignee(progress.task, target.to)
-        or target.to.assignee_kind == 'person'
-        or progress.task['status'] == 'closed'
+    roles_read = plan.roles if from_role else None
+    if target.to.assignee_kind == 'agent' and _same_assignee(
+        progress.task, target.to
     ):
-        # A person target goes through the store also when it has the
-        # ticket: the role and the assignee are checked under the lock,
-        # and a hand-off to the assignee writes nothing. A closed ticket
-        # goes through it too, so that the store refuses it with
-        # ``ticket_closed``. ``changed`` comes from the locked row, not
-        # the row read before it.
-        progress.task, wrote = await tasks.hand_off_changed(
-            org_id,
-            short_id,
-            target.to,
-            actor,
-            roles_read=plan.roles if from_role else None,
-        )
-        progress.changed |= wrote
+        # The store refuses a hand-off of an agent ticket to an agent,
+        # so check under the lock that the ticket is open and still has
+        # the target and the roles that chose it: a write since the row
+        # above could have given it back to a person.
+        try:
+            progress.task, _ = await tasks.set_fields_changed(
+                org_id,
+                short_id,
+                {},
+                actor,
+                roles_read=roles_read,
+                check=lambda row: _same_assignee(row, target.to),
+            )
+        except ticket_store.TaskChanged:
+            pass
+        else:
+            progress.handed_off = True
+            return
+    # A person target goes through the store also when it has the
+    # ticket: the role and the assignee are checked under the lock, and
+    # a hand-off to the assignee writes nothing. A closed ticket goes
+    # through it too, so that the store refuses it with
+    # ``ticket_closed``. ``changed`` comes from the locked row, not the
+    # row read before it.
+    progress.task, wrote = await tasks.hand_off_changed(
+        org_id,
+        short_id,
+        target.to,
+        actor,
+        roles_read=roles_read,
+        check=_owner_check(target),
+    )
+    progress.changed |= wrote
     progress.handed_off = True
 
 
@@ -640,6 +679,27 @@ def _assignee_check(
     keys = ('assignee_kind', 'assignee', 'agent_id')
     read = tuple(task[k] for k in keys)
     return lambda row: tuple(row[k] for k in keys) == read
+
+
+def _owner_check(
+    target: _Target | None,
+) -> abc.Callable[[dict[str, typing.Any]], bool] | None:
+    """Return a check that the locked row has the owner that chose
+    ``target``, or ``None`` when no owner chose it."""
+    if target is None or target.owner is None:
+        return None
+    owner = target.owner
+    return lambda row: bool(row['owner'] == owner)
+
+
+def _all(
+    *checks: abc.Callable[[dict[str, typing.Any]], bool] | None,
+) -> abc.Callable[[dict[str, typing.Any]], bool] | None:
+    """Return a check that passes when each of ``checks`` passes."""
+    found = [check for check in checks if check is not None]
+    if not found:
+        return None
+    return lambda row: all(check(row) for check in found)
 
 
 def _reopen_check(
@@ -688,7 +748,11 @@ async def update(
 
     The changes are made in this order, each in its own write: a
     reopen, the fields, the comment, the hand-off. A reopen with a
-    hand-off gives the ticket to the new assignee in the reopen.
+    hand-off gives the ticket to the new assignee in the reopen, except
+    on a person ticket whose hand-off reads a role that the same update
+    changes: that reopen keeps the assignee, and the hand-off is its
+    own write after the fields. A hand-off to the owner
+    (``fallback_owner``) holds only while the ticket has that owner.
     ``reason`` is the reason of a reopen. ``comment_key`` is the key of
     a comment when ``params`` gives none.
 

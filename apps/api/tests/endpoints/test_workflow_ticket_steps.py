@@ -406,7 +406,14 @@ class GetTicketClickhouseTestCase(TicketStepTestCase):
         with support.sink_to_clickhouse():
             await iggy.publish('pull_requests', 'github', records)
         await self.step({'ticket': short_id})
-        with mock.patch.object(ticket_steps, 'MAX_PULL_REQUESTS', 2):
+        with (
+            mock.patch.object(ticket_steps, 'MAX_PULL_REQUESTS', 2),
+            mock.patch.object(
+                ticket_steps,
+                '_environments',
+                wraps=ticket_steps._environments,
+            ) as environments,
+        ):
             response = await self.post()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
@@ -415,6 +422,12 @@ class GetTicketClickhouseTestCase(TicketStepTestCase):
                 for pr in response.json()['pull_requests']
             ],
             [(f'{repo}/pull/1', 'open'), (f'{repo}/pull/2', 'open')],
+        )
+        # The environments read every project of each pull request.
+        _, rows = environments.await_args.args
+        self.assertEqual(
+            [sorted(row['project_ids']) for row in rows],
+            [sorted([self.project, other]), [self.project]],
         )
 
 
@@ -452,6 +465,48 @@ class KeyPatternTestCase(TicketStepTestCase):
         self.assertEqual(
             reached, {'https://github.com/example/app/pull/1': ['testing']}
         )
+
+    async def test_environments_of_each_project_of_a_repository(
+        self,
+    ) -> None:
+        def state(
+            project: str, slug: str
+        ) -> deployment_nodes.EnvironmentReleaseState:
+            node = mock.Mock(
+                started_at=MERGED_AT + datetime.timedelta(hours=1)
+            )
+            return deployment_nodes.EnvironmentReleaseState(
+                project, {'slug': slug}, node, node
+            )
+
+        load = mock.AsyncMock(
+            return_value=[state('p1', 'testing'), state('p2', 'production')]
+        )
+        with mock.patch.object(
+            deployment_nodes, 'current_and_latest_from_state', load
+        ):
+            reached = await ticket_steps._environments(
+                self.graph,
+                [
+                    _pr(
+                        1,
+                        merged=True,
+                        merged_at=MERGED_AT,
+                        project_ids=['p1', 'p2'],
+                    )
+                ],
+            )
+        self.assertEqual(
+            reached,
+            {
+                'https://github.com/example/app/pull/1': [
+                    'production',
+                    'testing',
+                ]
+            },
+        )
+        _, projects = load.await_args.args
+        self.assertEqual(projects, ['p1', 'p2'])
 
 
 class UpdateTicketTestCase(TicketStepTestCase):
@@ -1137,6 +1192,83 @@ class UpdateTicketTestCase(TicketStepTestCase):
         )
         self.assertIsNone(ticket_steps._reopen_check(planned, person))
 
+    async def apply_to_the_agent(
+        self, check: typing.Any
+    ) -> tuple[ticket_steps._Progress, mock.AsyncMock, mock.AsyncMock]:
+        """Hand a person ticket to agent ``a1`` while its label write
+        returns a row that ``a1`` has already. ``check`` is the result
+        of the locked check that follows."""
+        person = {
+            'short_id': 'T-1',
+            'status': 'open',
+            'assignee_kind': 'person',
+            'assignee': self.email,
+            'agent_id': None,
+            'roles': {},
+            'labels': [],
+        }
+        agent = {
+            **person,
+            'assignee_kind': 'agent',
+            'assignee': None,
+            'agent_id': 'a1',
+            'labels': ['x'],
+        }
+        set_fields = mock.AsyncMock(side_effect=[(agent, True), check])
+        hand_off = mock.AsyncMock(return_value=(agent, True))
+        tasks = mock.Mock(
+            set_fields_changed=set_fields, hand_off_changed=hand_off
+        )
+        caller = ticket_steps.Caller(
+            self.graph,
+            tasks,
+            self.org,
+            self.slug,
+            tickets.Actor('system', 'workflows', 'api'),
+        )
+        progress = ticket_steps._Progress(person)
+        await ticket_steps._apply(
+            caller,
+            ticket_steps.update_step.Params(ticket='T-1'),
+            ticket_steps._Plan({'labels': ['x']}, None, {}),
+            ticket_steps._Target(
+                tickets.HandOff('agent', agent_id='a1'), from_role=False
+            ),
+            progress,
+            reason='Reopened',
+            comment_key='key',
+        )
+        return progress, set_fields, hand_off
+
+    async def test_same_agent_is_checked_under_the_lock(self) -> None:
+        progress, set_fields, hand_off = await self.apply_to_the_agent(
+            ({'agent_id': 'a1'}, False)
+        )
+        self.assertTrue(progress.handed_off)
+        hand_off.assert_not_awaited()
+        _, _, changes, _ = set_fields.await_args.args
+        self.assertEqual(changes, {})
+        check = set_fields.await_args.kwargs['check']
+        self.assertTrue(check({'assignee_kind': 'agent', 'agent_id': 'a1'}))
+        self.assertFalse(
+            check(
+                {
+                    'assignee_kind': 'person',
+                    'assignee': self.email,
+                    'agent_id': None,
+                }
+            )
+        )
+
+    async def test_same_agent_given_back_is_handed_off(self) -> None:
+        # A writer gave the ticket back to a person after the label
+        # write.
+        progress, _, hand_off = await self.apply_to_the_agent(
+            tickets.TaskChanged('T-1')
+        )
+        self.assertTrue(progress.handed_off)
+        hand_off.assert_awaited_once()
+
     async def test_hand_off_first_filled_role(self) -> None:
         task = await self.ticket(roles={'product-owner': self.lead})
         short_id = task['short_id']
@@ -1258,6 +1390,73 @@ class UpdateTicketTestCase(TicketStepTestCase):
             if e['type'] == 'assignee.changed'
         ]
         self.assertEqual(len(changes), 1)
+
+    async def owner_changes_before_the_hand_off(
+        self, short_id: str, hand_off: dict[str, typing.Any]
+    ) -> httpx.Response:
+        real = self.tasks.hand_off_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer gives the ticket a new owner first.
+            await self.tasks.set_owner(
+                self.org,
+                short_id,
+                self.tester,
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
+            return await self.update(
+                {'ticket': short_id, 'hand_off': hand_off}
+            )
+
+    async def test_owner_hand_off_rechecks_the_owner(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        short_id = task['short_id']
+        # No role has a person, so the owner gets the ticket.
+        response = await self.owner_changes_before_the_hand_off(
+            short_id, {'roles': ['tester']}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        self.assertEqual((await self.get(short_id))['assignee'], self.lead)
+
+    async def test_email_hand_off_ignores_the_owner(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        short_id = task['short_id']
+        response = await self.owner_changes_before_the_hand_off(
+            short_id, {'email': self.lead, 'fallback_owner': True}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['handed_off'])
+        self.assertEqual((await self.get(short_id))['owner'], self.tester)
+
+    async def test_closed_ticket_repeats_a_recorded_comment(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        actor = tickets.Actor('system', 'workflows', 'api')
+        _, wrote = await self.tasks.reply_changed(
+            self.org, short_id, 'Merged', actor, comment_key='merged:1'
+        )
+        self.assertTrue(wrote)
+        await self.tasks.set_person_status(
+            self.org,
+            short_id,
+            'closed',
+            tickets.Actor('human', self.email, 'web'),
+            outcome='done_acted',
+        )
+        # A repeat that missed the key before the close is not refused.
+        row, wrote = await self.tasks.reply_changed(
+            self.org, short_id, 'Merged', actor, comment_key='merged:1'
+        )
+        self.assertFalse(wrote)
+        self.assertEqual(row['status'], 'closed')
+        with self.assertRaises(tickets.TaskClosed):
+            await self.tasks.reply_changed(
+                self.org, short_id, 'Again', actor, comment_key='merged:2'
+            )
 
     async def test_reopen_keeps_the_assignee_it_read(self) -> None:
         task = await self.ticket(assignee=self.tester)

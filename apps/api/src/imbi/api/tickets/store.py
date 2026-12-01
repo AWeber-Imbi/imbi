@@ -1095,13 +1095,14 @@ class TicketStore:
         organization_id: str,
         short_id: str,
         *,
-        closed: bool = False,
+        closed: bool | None = False,
         advisory: str | None = None,
     ) -> abc.AsyncGenerator[_Write]:
         """Lock an open task for a change, then publish what changed.
 
-        With ``closed``, lock a closed task instead (a reopen). With
-        ``advisory``, take that advisory lock before the task row lock.
+        With ``closed``, lock a closed task instead (a reopen); with
+        ``None``, lock the task in any status. With ``advisory``, take
+        that advisory lock before the task row lock.
 
         Raises:
             TaskNotFound: No such task.
@@ -2209,23 +2210,32 @@ class TicketStore:
         (H7). The turn and the pause commit together.
 
         A ``comment_key`` is stored in the turn. When the ticket has a
-        turn with the same key, nothing is written. Only the events in
-        Postgres are checked: an archived log is not.
+        turn with the same key, nothing is written, also on a closed
+        ticket: a repeat of a comment that committed before the close
+        is not refused. Only the events in Postgres are checked: an
+        archived log is not.
 
         Raises:
             TaskNotFound: No such task.
-            TaskClosed: The task is closed.
+            TaskClosed: The task is closed, and has no turn with
+                ``comment_key``.
             CancelPending: ``hold`` and a cancel waits for the harness.
             WrongAssigneeKind: ``hold`` on a person ticket.
 
         """
-        async with self._write(organization_id, short_id) as write:
+        async with self._write(
+            organization_id,
+            short_id,
+            closed=None if comment_key is not None else False,
+        ) as write:
             payload: Row = {'body': body}
             if comment_key is not None:
                 if await _has_comment(
                     write.conn, write.task['id'], comment_key
                 ):
                     return write.task, False
+                if write.task['status'] == 'closed':
+                    raise TaskClosed(short_id)
                 payload['comment_key'] = comment_key
             turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
@@ -3967,6 +3977,7 @@ class TicketStore:
         *,
         session_id: uuid.UUID | None = None,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> tuple[Row, bool]:
         """Give the ticket to another assignee (ADR 0028).
 
@@ -4006,12 +4017,15 @@ class TicketStore:
             CancelPending: A cancel waits for the harness.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(organization_id, short_id) as write:
             task = write.task
             if roles_read is not None and (task['roles'] or {}) != roles_read:
                 raise RolesChanged(short_id)
+            if check is not None and not check(task):
+                raise TaskChanged(short_id)
             if to.assignee_kind == 'agent' == task['assignee_kind']:
                 raise WrongAssigneeKind(short_id)
             if task['control'] == 'cancel':
@@ -4665,11 +4679,12 @@ async def _lock_task(
     organization_id: str,
     short_id: str,
     *,
-    closed: bool = False,
+    closed: bool | None = False,
 ) -> Row:
     """Lock and return an open task, for a change in this transaction.
 
-    With ``closed``, the task must be closed instead.
+    With ``closed``, the task must be closed instead; with ``None``, it
+    can have any status.
     """
     task = await _fetch_one(
         conn,
@@ -4681,7 +4696,7 @@ async def _lock_task(
         raise TaskNotFound(short_id)
     if closed and task['status'] != 'closed':
         raise TaskOpen(short_id)
-    if not closed and task['status'] == 'closed':
+    if closed is False and task['status'] == 'closed':
         raise TaskClosed(short_id)
     return task
 

@@ -980,8 +980,13 @@ give an agent context in `hand_off.note` instead.
 
 The step makes its changes in this order: the reopen, the fields, the
 comment, then the hand-off. A reopen with a hand-off gives the ticket to
-the new assignee in the reopen. When the person has the ticket already,
-the hand-off changes nothing.
+the new assignee in the reopen when that person or agent is the target
+before the step changes anything. A person ticket whose `hand_off.roles`
+reads a role that the same step sets in `roles` reopens under its
+current assignee instead, and the hand-off is a separate write after
+the fields. If that write is refused, the ticket stays reopened under
+the previous assignee and the step returns the refusal code in `error`.
+When the person has the ticket already, the hand-off changes nothing.
 
 The step takes the `Nobody` port when `hand_off` matches no one: no role
 has a person, no other field names someone, and `fallback_owner` is
@@ -999,7 +1004,7 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
-| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, or (before a reopen with no `hand_off`) the assignee changed. Start the run again |
+| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, (before a reopen with no `hand_off`) the assignee changed, or (for a `fallback_owner` hand-off) the owner changed. Start the run again |
 | `not_closed` | Someone else reopened the ticket while the step ran |
 | `assignee_not_member`, `role_not_member` | A person is not in the organization |
 | `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |
