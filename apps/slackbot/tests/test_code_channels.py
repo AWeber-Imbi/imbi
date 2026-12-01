@@ -219,6 +219,59 @@ class PostTests(ValkeyTestCase):
         )
         self.assertEqual(slack.names(), [])
 
+    async def test_connected_sets_the_context_bar(self) -> None:
+        slack = FakeSlack()
+        with mock.patch.object(
+            code_channels.links, 'ticket_url', return_value='https://i/T-7'
+        ):
+            await code_channels.post(
+                slack, entry(event('slack_channel.connected'))
+            )
+        name, body = slack.calls[-1]
+        self.assertEqual(name, 'agents.conversations.setProperties')
+        items = body['code_channel']['context_bar_items']
+        self.assertEqual(
+            items[0],
+            {
+                'key': 'ticket',
+                'label': 'T-7',
+                'icon': 'link',
+                'url': 'https://i/T-7',
+            },
+        )
+        self.assertEqual(items[1]['label'], 'Status: in_progress')
+
+    async def test_a_pull_request_link_is_a_view(self) -> None:
+        slack = FakeSlack()
+        url = 'https://github.com/acme/app/pull/12'
+        other = event('link.added', payload={'url': 'https://example.com'})
+        pr = event('link.added', payload={'url': url})
+        await code_channels.post(slack, entry(other, pr))
+        views = [
+            b for n, b in slack.calls if n == 'agents.conversations.setView'
+        ]
+        self.assertEqual(
+            views,
+            [
+                {
+                    'channel_id': 'C1',
+                    'type': 'pull_request',
+                    'view_key': url,
+                    'pr_url': url,
+                }
+            ],
+        )
+
+    async def test_a_refused_view_does_not_stop_the_post(self) -> None:
+        slack = FakeSlack({'agents.conversations.setView': 'invalid_pr_url'})
+        pr = event(
+            'link.added', payload={'url': 'https://github.com/a/b/pull/1'}
+        )
+        await code_channels.post(
+            slack, entry(pr, event('turn', payload={'body': 'x'}))
+        )
+        self.assertEqual(slack.names()[-1], 'chat.postMessage')
+
     async def test_another_organization_is_skipped(self) -> None:
         slack = FakeSlack()
         await code_channels.post(

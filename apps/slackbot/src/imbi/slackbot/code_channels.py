@@ -30,7 +30,7 @@ from slack_sdk import errors
 from slackwright import render
 
 from imbi.common import slack_threads, valkey
-from imbi.slackbot import handoffs, identity, streams
+from imbi.slackbot import handoffs, identity, links, streams
 
 SlackClient = typing.Any
 type Entry = dict[str, typing.Any]
@@ -55,6 +55,17 @@ _STATUS: dict[str, str] = {
     'request.withdrawn': 'active',
     'session.closed': 'active',
 }
+#: The events that change what the context bar shows.
+_CONTEXT_EVENTS = frozenset(
+    {
+        'slack_channel.connected',
+        'state.changed',
+        'handed_off',
+        'assignee.changed',
+        'owner.changed',
+    }
+)
+_PULL_REQUEST = re.compile(r'^https://github\.com/[^/]+/[^/]+/pull/\d+')
 #: The changes that the channel shows as ``label: from → to``.
 _CHANGES = {
     'state.changed': 'Status',
@@ -215,6 +226,8 @@ async def post(slack: SlackClient, entry: Entry) -> None:
             if text:
                 await render.post_markdown(slack, channel, None, text)
             status = _STATUS.get(event['type']) or status
+            if event['type'] == 'link.added':
+                await _pr_view(slack, channel, event['payload'])
             if (
                 event['type'] == 'state.changed'
                 and event['payload'].get('to') == 'closed'
@@ -223,6 +236,8 @@ async def post(slack: SlackClient, entry: Entry) -> None:
                 return
         if status:
             await _set_status(slack, channel, status)
+        if any(e['type'] in _CONTEXT_EVENTS for e in events):
+            await _context_bar(slack, entry)
     except errors.SlackApiError as err:
         if not handoffs.gone(err):
             raise
@@ -234,6 +249,61 @@ async def _set_status(slack: SlackClient, channel: str, status: str) -> None:
         'agents.sessions.setStatus',
         json={'channel_id': channel, 'status': status},
     )
+
+
+async def _context_bar(slack: SlackClient, entry: Entry) -> None:
+    """Show the ticket link, status, assignee and owner above the
+    composer of the channel."""
+    ticket: Entry = entry['ticket']
+    org = await identity.workspace_org_slug() or ''
+    url = links.ticket_url(org, entry['short_id'])
+    assignee = (
+        ticket.get('assignee')
+        if ticket.get('assignee_kind') == 'person'
+        else 'Agent'
+    )
+    items: list[Entry] = [
+        {'key': 'ticket', 'label': entry['short_id'], 'icon': 'link'}
+        | ({'url': url} if url else {}),
+        {'key': 'status', 'label': f'Status: {ticket.get("status")}'},
+        {'key': 'assignee', 'label': f'Assignee: {assignee}'},
+        {'key': 'owner', 'label': f'Owner: {ticket.get("owner")}'},
+    ]
+    await _optional(
+        slack,
+        'agents.conversations.setProperties',
+        {
+            'channel_id': entry['channel_id'],
+            'code_channel': {'context_bar_items': items},
+        },
+    )
+
+
+async def _pr_view(slack: SlackClient, channel: str, link: Entry) -> None:
+    """Add a GitHub pull request link of the ticket as a view tab."""
+    url = str(link.get('url') or '')
+    if _PULL_REQUEST.match(url):
+        await _optional(
+            slack,
+            'agents.conversations.setView',
+            {
+                'channel_id': channel,
+                'type': 'pull_request',
+                'view_key': url,
+                'pr_url': url,
+            },
+        )
+
+
+async def _optional(slack: SlackClient, method: str, body: Entry) -> None:
+    """Call ``method``; a refusal is logged, so that the conversation
+    still posts."""
+    try:
+        await slack.api_call(method, json=body)
+    except errors.SlackApiError as err:
+        LOGGER.warning(
+            '%s refused for %s: %s', method, body['channel_id'], err
+        )
 
 
 async def _close(slack: SlackClient, channel: str) -> None:
