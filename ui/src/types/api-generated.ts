@@ -11916,8 +11916,8 @@ export interface paths {
          * @description Return per-day contribution counts for the user.
          *
          *     Aggregates ClickHouse opslog/events with graph-authored items (Document,
-         *     Release, Upload, Conversation) into one daily map keyed by the
-         *     requested ``tz``.
+         *     Release, Conversation) into one daily map keyed by the requested
+         *     ``tz``.
          */
         get: operations["get_user_contributions_api_users__email__contributions_get"];
         put?: never;
