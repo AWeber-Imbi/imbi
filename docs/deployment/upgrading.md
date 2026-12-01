@@ -130,22 +130,27 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    Scheduled Jobs** (`scheduler-org-backfill`). It fills in
    `organization_id` on each job from the organization slug of the
    job, and then on its runs in `scheduler_runs`. Until it runs, only
-   a platform admin sees the jobs from before the upgrade. It logs each
-   job that has no organization, or the slug of a deleted
-   organization: only a platform admin sees such a job, so give it an
-   organization or make it again. A run that starts before this
+   the callers that see all jobs (a platform admin, `imbi-scheduler`
+   and `imbi-workflows`, as above) see the jobs from before the
+   upgrade. It logs each job that has no organization, or the slug of
+   a deleted organization: only these callers see such a job, so give
+   it an organization or make it again. A run that starts before this
    operation and ends after it, and a run row that Iggy queued before
    it, can arrive with no organization ID. Thus, when each run that
    started before the operation has ended and the ClickHouse sink
-   consumer of `scheduler_runs` has no lag, run the operation again. The
-   `org-purge` operation of step 1 now also deletes the
-   `scheduler_runs` rows of a deleted organization. It finds the rows
-   only by organization ID. The operation does not change the runs of a
-   job that was deleted before it ran, so these runs keep no
-   organization ID and `org-purge` does not delete them. Only a
-   platform admin sees them, and ClickHouse deletes them 90 days after
-   they fired. To delete them before then, delete their rows from
-   `scheduler_runs` in ClickHouse by `task_id`.
+   consumer of `scheduler_runs` has no lag, run the operation again.
+   The second run gives each of these runs the organization that its
+   job has at that time. Thus, do not move a job to a different
+   organization between the two runs of the operation, or its late
+   runs go to the new organization. The `org-purge` operation of step
+   1 now also deletes the `scheduler_runs` rows of a deleted
+   organization. It finds the rows only by organization ID. The
+   operation does not change the runs of a job that was deleted before
+   it ran, or of a job that it logged with no organization, so these
+   runs keep no organization ID and `org-purge` does not delete them.
+   Only the callers that see all jobs see these runs, and ClickHouse
+   deletes them 90 days after they fired. To delete them before then,
+   delete their rows from `scheduler_runs` in ClickHouse by `task_id`.
 
 ## 2.69.0
 
