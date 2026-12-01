@@ -732,9 +732,7 @@ class Executors:
             'run_id': str(child['run_id']),
         }
         if not params.wait:
-            return Outcome(
-                output={**state, 'status': str(child['status'])}, state=state
-            )
+            return Outcome(output={**state, 'status': 'queued'}, state=state)
         return self._child_outcome(state, str(child['status']))
 
     async def _child_run(self, call: Call) -> Outcome:

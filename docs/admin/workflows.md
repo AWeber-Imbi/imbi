@@ -1294,8 +1294,10 @@ when that port has a connection. The step does not retry these errors:
 | `forbidden` | The activator of this workflow does not pass the `who` of the target's manual trigger |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 
-A retry of the step never starts a second child run. It gets the child
-run that the first attempt created.
+An automatic retry of the step never starts a second child run. It gets
+the child run that the first attempt created. **Retry step** on a failed
+run (see [Runs](#runs)) is different: when the failure cancelled this
+step, the step runs again with a new key and starts a new child run.
 
 **Authorization.** The child run is authorized as the person who activated
 this workflow, not as the person who started this run. To activate a
@@ -1332,8 +1334,8 @@ out. Imbi never cancels a child run that the step started without `wait`.
 
 **Output:** `workflow`, `run_id`, and `status`. With `wait`, `status` is
 the status that the child run closed with. Without `wait`, it is
-`queued`. The step does not return the outputs of the steps of the child
-run.
+`queued`, even when a retry finds that the child run has moved on. The
+step does not return the outputs of the steps of the child run.
 
 ## References
 

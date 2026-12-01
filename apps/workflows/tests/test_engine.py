@@ -3787,6 +3787,25 @@ class RunWorkflowStepTestCase(EngineTestCase):
         )
         self.assertEqual(run['steps']['bad']['status'], 'skipped')
 
+    async def test_no_wait_retry_outputs_queued_for_a_closed_child(
+        self,
+    ) -> None:
+        run_id = await self._start(await self._parent(wait=False))
+        self.lost = [503]
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            await self._drive(
+                run_id,
+                until=lambda r: r['steps'].get('go', {}).get('attempt') == 2,
+            )
+            (child,) = await self._children()
+            await self._close_child(str(child['id']), 'succeeded')
+            run = await self._drive(run_id)
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['attempt'], go['output']['status']),
+            ('succeeded', 2, 'queued'),
+        )
+
     async def test_parent_does_not_cancel_a_child_it_does_not_wait_on(
         self,
     ) -> None:
