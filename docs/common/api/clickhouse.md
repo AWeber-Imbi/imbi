@@ -58,7 +58,7 @@ to its table. See [Iggy](iggy.md) for `TOPICS` and the publish API.
 | `pull_request_review_requests` | table | `ReplacingMergeTree` | `(project_id, pr_id)` | `github` |
 | `pull_request_reviews` | table | `ReplacingMergeTree` | `(project_id, pr_id, review_id)` | `github` |
 | `score_history` | table | `MergeTree` | `(project_id, timestamp)` | `scoring` |
-| `score_latest_data` | materialized view | `AggregatingMergeTree` | `project_id` |  |
+| `score_latest_org_data` | materialized view | `AggregatingMergeTree` | `project_id` |  |
 | `score_latest` | view |  |  |  |
 | `commits` | table | `ReplacingMergeTree` | `(project_id, sha)` | `github`, `maintenance` |
 | `commit_drift` | table | `ReplacingMergeTree` | `(project_id, sha)` | `drift` |
