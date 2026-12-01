@@ -6698,6 +6698,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/tickets/{short_id}/slack-channel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Ticket Slack Channel
+         * @description Connect the Slack code channel of a ticket. The slackbot calls it,
+         *     as the person who asked for the channel, after it made the channel.
+         *     The same channel again changes nothing.
+         *
+         *     Raises:
+         *         403: The caller is not a person, has no ``ticket:manage``, or
+         *             is not a member of the org.
+         *         404: No such task.
+         *         409: The task is closed, or it has a different code channel.
+         */
+        put: operations["set_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/slack-channel/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Ticket Slack Channel
+         * @description Ask the slackbot to make the Slack code channel of a ticket and
+         *     to invite the caller. The slackbot connects the channel with
+         *     ``PUT /slack-channel`` when it is made.
+         *
+         *     Raises:
+         *         403: The caller is not a person, or has no ``ticket:manage``.
+         *         404: No such task.
+         *         409: The task is closed, or it has a code channel.
+         *         503: The request could not be sent to the slackbot.
+         */
+        post: operations["start_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/tickets/{short_id}/relations": {
         parameters: {
             query?: never;
@@ -13231,6 +13287,8 @@ export interface components {
             closed_at?: string | null;
             /** Log Archived At */
             log_archived_at?: string | null;
+            /** Slack Channel Id */
+            slack_channel_id?: string | null;
             /** Chain Id */
             chain_id?: string | null;
             /** Acknowledged At */
@@ -13403,6 +13461,8 @@ export interface components {
             closed_at?: string | null;
             /** Log Archived At */
             log_archived_at?: string | null;
+            /** Slack Channel Id */
+            slack_channel_id?: string | null;
             /** Chain Id */
             chain_id?: string | null;
             /** Acknowledged At */
@@ -13665,6 +13725,8 @@ export interface components {
             closed_at?: string | null;
             /** Log Archived At */
             log_archived_at?: string | null;
+            /** Slack Channel Id */
+            slack_channel_id?: string | null;
             /** Chain Id */
             chain_id?: string | null;
             /** Acknowledged At */
@@ -24684,6 +24746,17 @@ export interface components {
             sections: components["schemas"]["BlueprintSection"][];
             /** Filterable */
             filterable: components["schemas"]["FilterableAttribute"][];
+        };
+        /**
+         * TicketSlackChannel
+         * @description The Slack code channel of a ticket.
+         */
+        TicketSlackChannel: {
+            /**
+             * Channel Id
+             * @description The Slack channel id.
+             */
+            channel_id: string;
         };
         /**
          * TicketStatusSet
@@ -37196,6 +37269,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                short_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketSlackChannel"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentTaskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_ticket_slack_channel_api_organizations__org_slug__tickets__short_id__slack_channel_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

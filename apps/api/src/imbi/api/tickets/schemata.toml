@@ -551,6 +551,10 @@ backlog_rank = "DOUBLE PRECISION"
 # model key of the runner use them. NULL before the first claim.
 ai_model_id = "TEXT"
 ai_provider_id = "TEXT"
+# The Slack code channel of the ticket, in the Slack workspace of the
+# organization. The slackbot posts the conversation of the ticket to it.
+# NULL: no code channel.
+slack_channel_id = "TEXT"
 
 [tables.primary_key]
 columns = ["id"]

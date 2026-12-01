@@ -53,7 +53,7 @@ from imbi.api.endpoints._pagination import (
 )
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
-from imbi.api.tickets import custom_fields
+from imbi.api.tickets import code_channel, custom_fields
 from imbi.api.tickets.store import (
     MAX_LABEL_LENGTH,
     ActorKind,
@@ -303,6 +303,14 @@ class AgentTaskPriority(pydantic.BaseModel):
     priority: Priority
 
 
+class TicketSlackChannel(pydantic.BaseModel):
+    """The Slack code channel of a ticket."""
+
+    channel_id: str = pydantic.Field(
+        pattern=r'^[CG][A-Z0-9]+$', description='The Slack channel id.'
+    )
+
+
 class TicketUpdate(pydantic.BaseModel):
     """The fields to change; a field that is not sent stays."""
 
@@ -516,6 +524,8 @@ class AgentTaskResponse(pydantic.BaseModel):
     updated_at: datetime.datetime
     closed_at: datetime.datetime | None = None
     log_archived_at: datetime.datetime | None = None
+    #: The Slack code channel of the ticket. ``None``: no code channel.
+    slack_channel_id: str | None = None
     #: The id of the root task of the chain (ADR 0022).
     chain_id: uuid.UUID | None = None
     #: When a person marked the closed task as needing no more
@@ -3347,6 +3357,78 @@ async def reply_agent_task(
         ) from e
     except tickets.WrongAssigneeKind as e:
         raise _person_ticket(short_id) from e
+
+
+@tickets_router.put(
+    '/{short_id}/slack-channel', response_model=AgentTaskResponse
+)
+async def set_ticket_slack_channel(
+    org_id: OrgId,
+    short_id: str,
+    data: TicketSlackChannel,
+    store: tickets.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> dict[str, typing.Any]:
+    """Connect the Slack code channel of a ticket. The slackbot calls it,
+    as the person who asked for the channel, after it made the channel.
+    The same channel again changes nothing.
+
+    Raises:
+        403: The caller is not a person, has no ``ticket:manage``, or
+            is not a member of the org.
+        404: No such task.
+        409: The task is closed, or it has a different code channel.
+
+    """
+    _ = auth.require_user  # raises 403 for a caller that is not a person
+    try:
+        with write_errors(short_id):
+            return await store.set_slack_channel(
+                org_id, short_id.upper(), data.channel_id, _actor(auth)
+            )
+    except tickets.SlackChannelSet as e:
+        raise _slack_channel_set(short_id) from e
+
+
+def _slack_channel_set(short_id: str) -> fastapi.HTTPException:
+    return _conflict(
+        'slack_channel_set', f'Task {short_id!r} has a Slack code channel'
+    )
+
+
+@tickets_router.post('/{short_id}/slack-channel/start', status_code=202)
+async def start_ticket_slack_channel(
+    org_slug: str,
+    task: ReadableTask,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('ticket:manage')),
+    ],
+) -> None:
+    """Ask the slackbot to make the Slack code channel of a ticket and
+    to invite the caller. The slackbot connects the channel with
+    ``PUT /slack-channel`` when it is made.
+
+    Raises:
+        403: The caller is not a person, or has no ``ticket:manage``.
+        404: No such task.
+        409: The task is closed, or it has a code channel.
+        503: The request could not be sent to the slackbot.
+
+    """
+    user = auth.require_user  # raises 403 for a caller that is not a person
+    short_id = task['short_id']
+    if task['status'] == 'closed':
+        raise _conflict('task_closed', f'Task {short_id!r} is closed')
+    if task['slack_channel_id']:
+        raise _slack_channel_set(short_id)
+    if not await code_channel.start(org_slug, short_id, user.email):
+        raise fastapi.HTTPException(
+            status_code=503, detail='The Slack bot cannot be reached'
+        )
 
 
 @tickets_router.get('/{short_id}/relations', response_model=AgentTaskRelations)

@@ -324,10 +324,12 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/tickets/{short_id}/requests/{request_id}/resolve',
         'POST /organizations/{org_slug}/tickets/{short_id}/resume',
         'POST /organizations/{org_slug}/tickets/{short_id}/retry',
+        'POST /organizations/{org_slug}/tickets/{short_id}/slack-channel/start',
         'POST /organizations/{org_slug}/tickets/{short_id}/status',
         'PUT /organizations/{org_slug}/tickets/{short_id}/parent',
         'PUT /organizations/{org_slug}/tickets/{short_id}/projects/{project_id}',
         'PUT /organizations/{org_slug}/tickets/{short_id}/requires/{prerequisite}',
+        'PUT /organizations/{org_slug}/tickets/{short_id}/slack-channel',
         # Credentials and data outside Imbi: integrations, project integration assignments, webhooks, project configuration stores (values:fetch and history:fetch return secret values)
         'DELETE /organizations/{org_slug}/integrations/{slug}',
         'DELETE /organizations/{org_slug}/projects/{project_id}/configuration/{key:path}',

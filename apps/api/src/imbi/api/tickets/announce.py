@@ -103,6 +103,6 @@ async def publish(client: valkey_asyncio.Valkey | None, value: Row) -> None:
     except Exception:
         LOGGER.exception(
             'Could not announce request %s of %s',
-            value['request_id'],
+            value.get('request_id'),
             value['short_id'],
         )

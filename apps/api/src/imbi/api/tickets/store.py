@@ -34,7 +34,7 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
-from imbi.api.tickets import announce, handoffs, log
+from imbi.api.tickets import announce, code_channel, handoffs, log
 from imbi.common import relational
 from imbi.common.labels import (
     normalize_label as normalize_label,
@@ -125,12 +125,14 @@ async def after_commit(
     outbox: bool = False,
 ) -> None:
     """Publish the events of a commit, tell the slackbot about closed
-    requests and handoffs, then call every change hook when the events
-    created the ticket or changed its status, or the commit wrote an
-    outbox row. A hook failure is logged; the change stays."""
+    requests, handoffs and the events of a code channel, then call every
+    change hook when the events created the ticket or changed its status,
+    or the commit wrote an outbox row. A hook failure is logged; the
+    change stays."""
     await log.publish(task, events, ledger)
     await announce.publish_closed(task['short_id'], events)
     await handoffs.schedule(task, events)
+    await code_channel.publish(task, events)
     if not outbox and not any(
         event['type'] in _CHANGE_EVENTS for event in events
     ):
@@ -685,6 +687,10 @@ class ReopenRefused(ValueError):
 
 class SessionOpen(ValueError):
     """A harness session is open on the ticket."""
+
+
+class SlackChannelSet(ValueError):
+    """The ticket has a different Slack code channel already."""
 
 
 class ChainPinned(ValueError):
@@ -2218,6 +2224,35 @@ class TicketStore:
                     actor,
                 )
                 await write.update({'owner': owner})
+        return write.task
+
+    async def set_slack_channel(
+        self,
+        organization_id: str,
+        short_id: str,
+        channel_id: str,
+        actor: Actor,
+    ) -> Row:
+        """Connect the Slack code channel of the task and write
+        ``slack_channel.connected``. The same channel again changes
+        nothing.
+
+        Raises:
+            TaskNotFound: No such task.
+            TaskClosed: The task is closed.
+            SlackChannelSet: The task has a different channel.
+
+        """
+        async with self._write(organization_id, short_id) as write:
+            existing = write.task['slack_channel_id']
+            if existing == channel_id:
+                return write.task
+            if existing:
+                raise SlackChannelSet(short_id)
+            await write.event(
+                'slack_channel.connected', {'channel_id': channel_id}, actor
+            )
+            await write.update({'slack_channel_id': channel_id})
         return write.task
 
     async def set_priority(

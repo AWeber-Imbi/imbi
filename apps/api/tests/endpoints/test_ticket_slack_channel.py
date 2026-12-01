@@ -1,0 +1,175 @@
+"""Tests for the Slack code channel of a ticket.
+
+These run against the live Postgres that ``root:services`` boots.
+"""
+
+import typing
+import unittest
+from unittest import mock
+
+import httpx
+import orjson
+
+from apps.api.tests.endpoints import test_agent_task_actions
+from imbi.api.tickets import code_channel
+from imbi.common import valkey
+
+CHANNEL = {'channel_id': 'C0456'}
+
+
+class SlackChannelTests(test_agent_task_actions.ActionTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.valkey = mock.AsyncMock()
+        patcher = mock.patch.object(
+            code_channel.valkey, 'get_client', return_value=self.valkey
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def connect(self, body: typing.Any = None) -> httpx.Response:
+        return await self.as_user(
+            'PUT', 'T-1/slack-channel', json=body or CHANNEL
+        )
+
+    def entries(
+        self, stream: str = valkey.TICKET_CONVERSATIONS_STREAM
+    ) -> list[dict[str, typing.Any]]:
+        values = []
+        for call in self.valkey.xadd.await_args_list:
+            name, fields = call.args
+            if name == stream:
+                values.append(orjson.loads(next(iter(fields.values()))))
+        return values
+
+    async def test_connect_sets_the_channel_and_posts_the_event(
+        self,
+    ) -> None:
+        response = await self.connect()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['slack_channel_id'], 'C0456')
+        (entry,) = self.entries()
+        self.assertEqual(entry['channel_id'], 'C0456')
+        self.assertEqual(entry['short_id'], 'T-1')
+        self.assertEqual(
+            [e['type'] for e in entry['events']], ['slack_channel.connected']
+        )
+
+    async def test_same_channel_again_changes_nothing(self) -> None:
+        await self.connect()
+        last_seq = (await self.task_row())['last_seq']
+        response = await self.connect()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((await self.task_row())['last_seq'], last_seq)
+
+    async def test_a_different_channel_is_a_conflict(self) -> None:
+        await self.connect()
+        response = await self.connect({**CHANNEL, 'channel_id': 'C0789'})
+        self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_connect_needs_a_person(self) -> None:
+        response = await self.client.put(
+            self.url('T-1/slack-channel'), json=CHANNEL
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_connect_checks_the_ids(self) -> None:
+        response = await self.connect({**CHANNEL, 'channel_id': 'x'})
+        self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_reply_goes_to_the_channel(self) -> None:
+        await self.connect()
+        await self.as_user('POST', 'T-1/reply', json={'body': 'Hello.'})
+        entry = self.entries()[-1]
+        (event,) = entry['events']
+        self.assertEqual(event['type'], 'turn')
+        self.assertEqual(event['payload'], {'body': 'Hello.'})
+        self.assertEqual(entry['ticket']['owner'], self.email)
+
+    async def test_no_channel_no_entry(self) -> None:
+        await self.as_user('POST', 'T-1/reply', json={'body': 'Hello.'})
+        self.assertEqual(self.entries(), [])
+
+    async def test_start_asks_the_slackbot(self) -> None:
+        response = await self.as_user('POST', 'T-1/slack-channel/start')
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(
+            self.entries(valkey.TICKET_REQUESTS_STREAM),
+            [
+                {
+                    'code_channel': True,
+                    'org_slug': self.org,
+                    'short_id': 'T-1',
+                    'email': self.email,
+                }
+            ],
+        )
+
+    async def test_start_with_a_channel_is_a_conflict(self) -> None:
+        await self.connect()
+        response = await self.as_user('POST', 'T-1/slack-channel/start')
+        self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_start_without_valkey(self) -> None:
+        with mock.patch.object(
+            code_channel.valkey, 'get_client', side_effect=RuntimeError
+        ):
+            response = await self.as_user('POST', 'T-1/slack-channel/start')
+        self.assertEqual(response.status_code, 503, response.text)
+
+
+def _event(type_: str, **kwargs: typing.Any) -> dict[str, typing.Any]:
+    return {
+        'seq': 1,
+        'type': type_,
+        'actor_kind': 'agent',
+        'actor_id': 'sa',
+        'channel': 'harness',
+        'at': None,
+        'payload': {},
+        **kwargs,
+    }
+
+
+TICKET = {
+    'id': 'id-1',
+    'organization_id': 'o',
+    'short_id': 'T-1',
+    'slack_channel_id': 'C1',
+}
+
+
+class PublishTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.client = mock.AsyncMock()
+        patcher = mock.patch.object(
+            code_channel.valkey, 'get_client', return_value=self.client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        code_channel._tool_calls.clear()
+
+    async def test_other_events_are_not_sent(self) -> None:
+        await code_channel.publish(TICKET, [_event('phase.changed')])
+        self.client.xadd.assert_not_awaited()
+
+    async def test_tool_calls_are_throttled(self) -> None:
+        await code_channel.publish(TICKET, [_event('tool.called')] * 3)
+        await code_channel.publish(TICKET, [_event('tool.called')])
+        self.client.xadd.assert_awaited_once()
+        entry = orjson.loads(self.client.xadd.await_args.args[1]['entry'])
+        self.assertEqual(len(entry['events']), 1)
+
+    async def test_tool_calls_with_a_turn_are_dropped(self) -> None:
+        turn = _event('turn', payload={'body': 'Done.', 'extra': 1})
+        await code_channel.publish(TICKET, [_event('tool.called'), turn])
+        entry = orjson.loads(self.client.xadd.await_args.args[1]['entry'])
+        self.assertEqual(
+            [(e['type'], e['payload']) for e in entry['events']],
+            [('turn', {'body': 'Done.'})],
+        )
+
+    async def test_an_add_failure_is_logged(self) -> None:
+        self.client.xadd.side_effect = ConnectionError
+        with self.assertLogs(code_channel.LOGGER, 'ERROR'):
+            await code_channel.publish(TICKET, [_event('turn')])
