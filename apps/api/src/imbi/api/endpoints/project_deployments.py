@@ -3043,7 +3043,7 @@ async def record_unattached_deployment(
     body: UnattachedDeploymentBody,
     db: graph.Pool,
     valkey_client: OptionalValkeyClient,
-    _auth: typing.Annotated[
+    auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
             permissions.require_permission('project:deployment:write'),
@@ -3099,6 +3099,7 @@ async def record_unattached_deployment(
         release_tag=body.tag,
         release_committish=committish,
         source='gateway',
+        announce=auth.principal_name != principals.DEPLOYMENT_SYNC,
     )
     if result is None:
         raise fastapi.HTTPException(

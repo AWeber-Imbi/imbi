@@ -7594,11 +7594,15 @@ export interface paths {
         put?: never;
         /**
          * Cancel Step Agent Task
-         * @description Cancel the task of an agent step, when it is open. Engine only.
+         * @description Cancel the task of an agent step and its open descendants.
+         *     Engine only.
          *
          *     The engine calls this when it closes a run whose agent step is
-         *     running. A step with no task, or with a closed task, is not an
-         *     error.
+         *     running. The child tickets that the task made run in their own
+         *     sessions, so they are cancelled too, or they go on (and open pull
+         *     requests) after the run is cancelled. A step with no task, or with
+         *     a closed task, is not an error; the open descendants of a closed
+         *     task are still cancelled.
          *
          *     Raises:
          *         404: No such workflow, run, or step.
@@ -13430,14 +13434,15 @@ export interface components {
          *     origin also has ``webhook_id`` and ``delivery_id``. A
          *     ``ticket_state_changed`` or ``ticket_commented`` origin is a
          *     workflow run that a ticket change or comment started; it also has
-         *     ``task_id``.
+         *     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
+         *     a finished deployment started; it also has ``deployment_id``.
          */
         AgentTaskOrigin: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "service_account";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "deployment_recorded" | "service_account";
             /** User */
             user?: string | null;
         } & {

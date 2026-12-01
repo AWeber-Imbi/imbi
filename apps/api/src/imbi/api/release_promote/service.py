@@ -586,6 +586,7 @@ async def _write_close_out(
                 external_run_id=run_id or None,
                 performed_by=job.requested_by or None,
                 source='promote-watcher',
+                announce=True,
             )
         except Exception as exc:
             if _is_write_conflict(exc) and attempt + 1 < _STATUS_WRITE_RETRIES:

@@ -25,7 +25,7 @@ import nanoid
 import pydantic
 
 from imbi.api import sbom
-from imbi.api.auth import permissions
+from imbi.api.auth import permissions, principals
 from imbi.api.domain.models import User
 from imbi.api.endpoints import _search_index
 from imbi.api.endpoints._helpers import fetch_or_404
@@ -559,6 +559,9 @@ async def _reconcile_in_flight_run(
             else event.note,
             external_run_id=event.external_run_id,
             external_run_url=run_url,
+            # The live status of the run: when this pass sees the end
+            # first, the gateway's later report changes nothing.
+            announce=status_changed,
         )
     except Exception:
         LOGGER.exception(
@@ -1497,6 +1500,7 @@ async def append_deployment_event(
     performed_by: str | None = None,
     credential: str | None = None,
     source: str = 'api',
+    announce: bool = False,
 ) -> (
     tuple[ReleaseEnvironmentEdgeResponse, AppendOutcome]
     | typing.Literal['no_release', 'no_env']
@@ -1547,6 +1551,10 @@ async def append_deployment_event(
     ``source`` names the writer on the node's ``history`` entry, so a
     late webhook landing after the sweeper expired a deployment is
     auditable rather than a silent overwrite.
+
+    ``announce`` lets the ``deployment_recorded`` workflow trigger see
+    the write (:func:`imbi.common.deployments.upsert_deployment`). Pass
+    it for a live report of a rollout, not for a backfill.
     """
     release = await _fetch_release(
         db.execute, org_slug, project_id, release_id
@@ -1572,6 +1580,7 @@ async def append_deployment_event(
         credential=credential,
         timestamp=timestamp,
         source=source,
+        announce=announce,
     )
     if result is None:
         # The release or the environment vanished between the read
@@ -1884,7 +1893,7 @@ async def record_deployment(
     data: DeploymentEventInput,
     db: graph.Pool,
     valkey_client: OptionalValkeyClient,
-    _auth: typing.Annotated[
+    auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
             permissions.require_permission('project:write'),
@@ -1913,6 +1922,7 @@ async def record_deployment(
         note=data.note,
         external_run_id=data.external_run_id,
         external_run_url=data.external_run_url,
+        announce=auth.principal_name != principals.DEPLOYMENT_SYNC,
     )
     if result == 'no_release':
         raise fastapi.HTTPException(

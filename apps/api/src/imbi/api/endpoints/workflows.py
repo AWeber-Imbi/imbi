@@ -50,12 +50,13 @@ from imbi.common.workflows import (
     validation,
 )
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import (
+    deployment_recorded,
     model_decision,
     ticket_commented,
     ticket_state_changed,
 )
+from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import script as script_step
 
 LOGGER = logging.getLogger(__name__)
@@ -65,13 +66,15 @@ OrgId = organizations.MemberOrgId
 Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
-#: or (``ticket_state_changed``, ``ticket_commented``) only the binding,
-#: which the change hook reads.
+#: or (``ticket_state_changed``, ``ticket_commented``,
+#: ``deployment_recorded``) only the binding, which imbi-api reads when
+#: a ticket changes or a deployment finishes.
 BOUND_TRIGGERS = (
     'schedule',
     'webhook',
     ticket_state_changed.TYPE,
     ticket_commented.TYPE,
+    deployment_recorded.TYPE,
 )
 
 
@@ -313,6 +316,14 @@ def _resource_ids(
             add('project', node.id, params.get('project_id'))
         elif node.type == 'webhook':
             add('webhook', node.id, params.get('webhook_id'))
+        elif node.type == deployment_recorded.TYPE:
+            # A trigger's project filter cannot be a template.
+            # A non-list value is an invalid_param issue already.
+            projects: typing.Any = params.get('projects')
+            if not isinstance(projects, list):
+                continue
+            for project_id in typing.cast(abc.Iterable[typing.Any], projects):
+                add('project', node.id, project_id, literal=True)
         elif node.type in ('agent', ticket_state_changed.TYPE):
             # A trigger's agent filter cannot be a template.
             add(
@@ -324,15 +335,23 @@ def _resource_ids(
             if node.type == 'agent':
                 add('project', node.id, params.get('project_id'))
         elif node.type == 'email':
-            raw: typing.Any = params.get('to')
-            if not isinstance(raw, list):
-                continue
-            for recipient in typing.cast(abc.Iterable[typing.Any], raw):
-                if isinstance(recipient, dict):
-                    item = typing.cast(dict[str, typing.Any], recipient)
-                    if item.get('kind') in ('user', 'team'):
-                        add(str(item['kind']), node.id, item.get('id'))
+            for kind, value in _email_recipients(params.get('to')):
+                add(kind, node.id, value)
     return found, invalid
+
+
+def _email_recipients(raw: typing.Any) -> list[tuple[str, typing.Any]]:
+    """Return the ``(kind, id)`` of each user and team recipient of an
+    email step."""
+    if not isinstance(raw, list):
+        return []
+    found: list[tuple[str, typing.Any]] = []
+    for recipient in typing.cast(abc.Iterable[typing.Any], raw):
+        if isinstance(recipient, dict):
+            item = typing.cast(dict[str, typing.Any], recipient)
+            if item.get('kind') in ('user', 'team'):
+                found.append((str(item['kind']), item.get('id')))
+    return found
 
 
 async def _validate(

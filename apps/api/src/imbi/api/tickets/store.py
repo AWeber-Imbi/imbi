@@ -593,6 +593,12 @@ class TaskOpen(ValueError):
     """The task, or a task that it delegated to, is not closed."""
 
 
+#: The most walks of :meth:`TicketStore.cancel_tree`. Each walk after
+#: the first only finds children made while the walk before ran, so a
+#: second walk almost always ends it.
+_CANCEL_TREE_WALKS = 10
+
+
 class CancelPending(ValueError):
     """A cancel waits for the harness; the control cannot change."""
 
@@ -1194,10 +1200,14 @@ class TicketStore:
                 )
                 if task.origin_kind in CHILD_ORIGIN_KINDS:
                     # The lock conflicts with the lock in delete, so a
-                    # parent cannot go while its child is made.
+                    # parent cannot go while its child is made. It also
+                    # conflicts with the lock of a cancel: a parent with
+                    # a cancel makes no more children, so cancel_tree
+                    # reaches every child that the parent made.
                     cursor = await conn.execute(
                         'SELECT 1 FROM tickets.tickets WHERE id = %s::uuid'
-                        " AND status <> 'closed' FOR KEY SHARE",
+                        " AND status <> 'closed' AND control <> 'cancel'"
+                        ' FOR KEY SHARE',
                         (task.origin_id,),
                     )
                     if await cursor.fetchone() is None:
@@ -1770,11 +1780,12 @@ class TicketStore:
         )
 
     async def last_agent_turn(self, task: Row) -> str | None:
-        """Return the body of the newest ``turn`` of the agent.
+        """Return the body of the newest ``text`` turn of the agent.
 
-        It reads ClickHouse when the log of the task is archived, or
-        when Postgres has no turn and an earlier log is archived.
-        ``None`` when the agent wrote no turn.
+        A ``thinking`` or ``warning`` turn is never returned. It reads
+        ClickHouse when the log of the task is archived, or when
+        Postgres has no turn and an earlier log is archived. ``None``
+        when the agent wrote no text turn.
         """
         if task['log_archived_at'] is not None:
             return await log.last_archived_agent_turn(task)
@@ -1786,7 +1797,10 @@ class TicketStore:
                 'SELECT t.log_archived_at IS NOT NULL,'
                 " (SELECT e.payload->>'body' FROM tickets.events AS e"
                 "   WHERE e.ticket_id = t.id AND e.type = 'turn'"
-                "   AND e.actor_kind = 'agent' ORDER BY e.seq DESC LIMIT 1)"
+                "   AND e.actor_kind = 'agent'"
+                # A turn with no kind is text (an older client).
+                "   AND COALESCE(e.payload->>'kind', 'text') = 'text'"
+                '   ORDER BY e.seq DESC LIMIT 1)'
                 ' FROM tickets.tickets AS t WHERE t.id = %s',
                 (task['id'],),
             )
@@ -2081,6 +2095,71 @@ class TicketStore:
         async with self._write(organization_id, short_id) as write:
             await _apply_control(write, control, actor, short_id)
         return write.task
+
+    async def cancel_tree(self, task: Row, actor: Actor) -> list[str]:
+        """Cancel ``task`` and each of its open agent descendants.
+
+        The task goes first, then its descendants, parents before their
+        children, so that a parent cannot wait on a child that it then
+        makes again. A closed ticket is left alone, but its descendants
+        are still cancelled. A ticket that closes, gets a cancel, or
+        goes to a person while the walk runs is not an error.
+
+        A ticket with a cancel makes no more children (:meth:`create`).
+        A child that an agent made after a walk read the tree, before
+        its parent's cancel, is found by the next walk, so the walks
+        repeat until one finds no ticket to cancel.
+
+        Returns:
+            The short ids of the tickets that got the cancel.
+
+        """
+        cancelled: list[str] = []
+        for _ in range(_CANCEL_TREE_WALKS):
+            found = False
+            for short_id in await self._uncancelled_tree(task):
+                found = True
+                try:
+                    await self.set_control(
+                        task['organization_id'], short_id, 'cancel', actor
+                    )
+                except (
+                    TaskNotFound,
+                    TaskClosed,
+                    CancelPending,
+                    WrongAssigneeKind,
+                ):
+                    continue
+                cancelled.append(short_id)
+            if not found:
+                return cancelled
+        LOGGER.warning(
+            'Ticket %s: the cancel walk stopped after %d walks',
+            task['short_id'],
+            _CANCEL_TREE_WALKS,
+        )
+        return cancelled
+
+    async def _uncancelled_tree(self, task: Row) -> list[str]:
+        """Return the short ids of ``task`` and its descendants that
+        are open agent tickets without a cancel, parents first."""
+        async with self._pool.connection() as conn:
+            cursor = await conn.execute(
+                'WITH RECURSIVE down (organization_id, id, depth) AS ('
+                ' SELECT organization_id, id, 0 FROM tickets.tickets'
+                ' WHERE id = %s'
+                ' UNION SELECT t.organization_id, t.id, down.depth + 1'
+                ' FROM tickets.tickets AS t JOIN down'
+                ' ON t.organization_id = down.organization_id'
+                ' AND t.parent_id = down.id)'
+                ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
+                ' ON t.id = down.id'
+                " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
+                " AND t.control <> 'cancel'"
+                ' ORDER BY down.depth, t.created_at, t.id',
+                (task['id'],),
+            )
+            return [str(row[0]) for row in await cursor.fetchall()]
 
     async def reply(
         self,

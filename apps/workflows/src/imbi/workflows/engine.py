@@ -181,7 +181,9 @@ class Engine:
         wf_graph = wf.Graph.model_validate(version['graph'])
         wf_settings = wf.Settings.model_validate(version['settings'])
         if run['cancel_requested']:
-            await self._cancel_agent_tasks(run, steps, version['slug'])
+            await self._cancel_agent_tasks(
+                run, steps, version['slug'], every=True
+            )
             await self._close(run, steps, 'cancelled')
             return None
         unknown = next(
@@ -206,7 +208,9 @@ class Engine:
             datetime.timedelta(seconds=wf_settings.max_run_time_seconds)
         )
         if _now() > deadline:
-            await self._cancel_agent_tasks(run, steps, version['slug'])
+            await self._cancel_agent_tasks(
+                run, steps, version['slug'], every=True
+            )
             await self._close(run, steps, 'timed_out')
             return None
         # A failure with no Failed port, or with a Failed port that has no
@@ -876,16 +880,30 @@ class Engine:
     # --- Close ---------------------------------------------------------
 
     async def _cancel_agent_tasks(
-        self, run: store.Row, steps: dict[str, store.Row], slug: str
+        self,
+        run: store.Row,
+        steps: dict[str, store.Row],
+        slug: str,
+        *,
+        every: bool = False,
     ) -> None:
-        """Cancel the task of each running agent step. Best effort.
+        """Cancel the task of each running agent step, and its open
+        child tickets. Best effort.
+
+        With ``every``, when the whole run closes (a cancel or the max
+        run time), cancel the tickets of every agent step: a step that
+        finished can leave child tickets open, and imbi-api walks the
+        descendants of a closed task. A step that made no task gets a
+        ``204`` and nothing happens.
 
         An error is logged and never stops the close of the step or the
         run. The reconcile in imbi-api cancels a task that is still open
         (:func:`imbi.api.workflows.sweeper.cancel_orphan_agent_tasks`).
         """
         for step in steps.values():
-            if step['node_type'] != 'agent' or step['status'] != 'running':
+            if step['node_type'] != 'agent':
+                continue
+            if not every and step['status'] != 'running':
                 continue
             try:
                 await self.steps.cancel_agent_task(
