@@ -94,10 +94,18 @@ body.
 
 ## Differences from the imbi-automations CLI
 
-- A `shell` action quotes each `{{ }}` value with `shlex.quote`. Do not
-  put quotes around a value in the command: `echo '{{ name }}'` breaks
-  when the value has a space. Use `{{ value | raw }}` to insert a value
-  with no quotes. File templates and prompts do not change.
+- A `shell` action does not put `{{ }}` values into the command text.
+  Each value goes into an environment variable for that command
+  (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...), and the command gets
+  `"${IMBI_SWARM_<n>}"` in its place. The shell does not parse the
+  value, so `$(...)`, backticks, and `;` in a value do not run. This is
+  correct with no quotes, inside `"..."`, and inside
+  `bash -c '... {{ v }} ...'` (the inner shell reads the variable).
+  Inside plain single quotes with no inner shell, for example
+  `echo '{{ name }}'`, the command shows the literal text
+  `"${IMBI_SWARM_0}"`. Move the placeholder out of the single quotes,
+  or use `{{ value | raw }}` to insert the plain value. File templates
+  and prompts do not change.
 
 ## Not available
 

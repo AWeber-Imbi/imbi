@@ -87,6 +87,7 @@ class ShellTestCase(base.AsyncTestCase):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.repository_dir,
+            env=None,
         )
 
     @mock.patch('asyncio.create_subprocess_shell')
@@ -181,11 +182,13 @@ class ShellTestCase(base.AsyncTestCase):
         await self.shell_executor.execute(action)
 
         # Verify the command was templated and executed
-        mock_subprocess.assert_called_once_with(
-            'echo "Project: test-project"',
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=self.repository_dir,
+        mock_subprocess.assert_called_once()
+        call_args = mock_subprocess.call_args
+        self.assertEqual(
+            call_args.args[0], 'echo "Project: "${IMBI_SWARM_0}""'
+        )
+        self.assertEqual(
+            call_args.kwargs['env']['IMBI_SWARM_0'], 'test-project'
         )
 
     @mock.patch('asyncio.create_subprocess_shell')
@@ -213,13 +216,14 @@ class ShellTestCase(base.AsyncTestCase):
         # Verify the command was properly templated
         expected_command = (
             'curl -H "Authorization: Bearer token" '
-            '"https://api.example.com/projects/proj_123/test-project"'
+            '"https://api.example.com/projects/"${IMBI_SWARM_0}"/'
+            '"${IMBI_SWARM_1}""'
         )
-        mock_subprocess.assert_called_once_with(
-            expected_command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=self.repository_dir,
+        call_args = mock_subprocess.call_args
+        self.assertEqual(call_args.args[0], expected_command)
+        self.assertEqual(call_args.kwargs['env']['IMBI_SWARM_0'], 'proj_123')
+        self.assertEqual(
+            call_args.kwargs['env']['IMBI_SWARM_1'], 'test-project'
         )
 
     def test_has_template_syntax_detection(self) -> None:
@@ -255,7 +259,7 @@ class ShellTestCase(base.AsyncTestCase):
             name='test-action', command=command
         )
         result = self.shell_executor._render_command(action, self.context)
-        self.assertEqual(result, command)
+        self.assertEqual(result, (command, {}))
 
     def test_render_command_with_templating(self) -> None:
         """Test command rendering with Jinja2 templating."""
@@ -264,28 +268,51 @@ class ShellTestCase(base.AsyncTestCase):
             name='test-action', command=command
         )
         result = self.shell_executor._render_command(action, self.context)
-        self.assertEqual(result, 'echo "Project: test-project"')
+        self.assertEqual(
+            result,
+            (
+                'echo "Project: "${IMBI_SWARM_0}""',
+                {'IMBI_SWARM_0': 'test-project'},
+            ),
+        )
 
-    def test_render_command_quotes_values(self) -> None:
-        """Each inserted value is shell quoted unless marked raw."""
-        self.context.variables = {
-            'evil': 'x; $(rm -rf /)',
-            'repo': 'owner/repo',
-            'flags': '-l -a',
-        }
+    def test_render_command_raw_inserts_plain_value(self) -> None:
+        """A value marked raw goes into the command as plain text."""
+        self.context.variables = {'flags': '-l -a'}
+        action = models.WorkflowShellAction(
+            name='test-action', command='ls {{ flags | raw }}'
+        )
+        self.assertEqual(
+            self.shell_executor._render_command(action, self.context),
+            ('ls -l -a', {}),
+        )
+
+    async def _run(self, command: str) -> str:
+        """Run a real shell action and return its stdout."""
+        action = models.WorkflowShellAction(
+            name='test-action', command=f'{command} > out.txt'
+        )
+        await self.shell_executor.execute(action)
+        return (self.repository_dir / 'out.txt').read_text()
+
+    async def test_values_are_not_parsed_by_the_shell(self) -> None:
+        """A value with shell syntax does not run, in each quote form."""
+        self.context.variables = {'v': '$(touch pwned); x'}
         for command, expected in (
-            ('echo {{ evil }}', "echo 'x; $(rm -rf /)'"),
-            ('gh repo view {{ repo }}', 'gh repo view owner/repo'),
-            ('ls {{ flags | raw }}', 'ls -l -a'),
+            ('echo {{ v }}', '$(touch pwned); x\n'),
+            ('echo "a {{ v }} b"', 'a $(touch pwned); x b\n'),
+            ("bash -c 'echo a {{ v }} b'", 'a $(touch pwned); x b\n'),
         ):
             with self.subTest(command=command):
-                action = models.WorkflowShellAction(
-                    name='test-action', command=command
-                )
-                self.assertEqual(
-                    self.shell_executor._render_command(action, self.context),
-                    expected,
-                )
+                output = await self._run(command)
+                self.assertEqual(output, expected)
+                self.assertFalse((self.repository_dir / 'pwned').exists())
+
+    async def test_value_reaches_inner_shell(self) -> None:
+        """A value inside bash -c '...' reaches the inner command."""
+        self.context.variables = {'v': 'owner/repo'}
+        output = await self._run("bash -c 'echo --repo {{ v }}'")
+        self.assertEqual(output, '--repo owner/repo\n')
 
     def test_render_command_template_error(self) -> None:
         """Test command rendering with template error."""

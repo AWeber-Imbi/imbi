@@ -194,6 +194,45 @@ class ClaudeActionTestCase(base.AsyncTestCase):
 
     @mock.patch('imbi.swarm.claude.Claude.agent_query')
     @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
+    async def test_execute_cycle_skip_task_without_plan(
+        self,
+        mock_get_agent_prompt: mock.Mock,
+        mock_agent_query: mock.AsyncMock,
+    ) -> None:
+        """A planning skip with no plan stops before the task agent."""
+        mock_agent_query.side_effect = [
+            models.ClaudeAgentResponse(skip_task=True),
+        ]
+        mock_get_agent_prompt.return_value = '# AGENT\n\nDo the work.'
+
+        with (
+            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
+            mock.patch(
+                'builtins.open',
+                new_callable=mock.mock_open,
+                read_data='Mock system prompt',
+            ),
+        ):
+            claude_action = claude.ClaudeAction(
+                self.config, self.context, verbose=True
+            )
+
+        action = models.WorkflowClaudeAction(
+            name='test-action',
+            type='claude',
+            planning_prompt='test-planning.md',
+            task_prompt='test-prompt.md',
+        )
+        for name in ('test-planning.md', 'test-prompt.md'):
+            (self.working_directory / 'workflow' / name).write_text('Prompt')
+
+        result = await claude_action._execute_cycle(action, cycle=1)
+
+        self.assertTrue(result)
+        self.assertEqual(mock_agent_query.call_count, 1)  # planner only
+
+    @mock.patch('imbi.swarm.claude.Claude.agent_query')
+    @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
     async def test_execute_cycle_validation_failure(
         self,
         mock_get_agent_prompt: mock.Mock,
