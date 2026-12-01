@@ -2,31 +2,16 @@
 that is not the caller's do not count (#1162)."""
 
 import datetime
-import unittest
 import uuid
 import zoneinfo
 from unittest import mock
 
 from apps.api.tests import support
 from imbi.api.endpoints import dashboard
-from imbi.common import clickhouse, graph, iggy
-from imbi.common.clickhouse import client
+from imbi.common import graph, iggy
 
 
-class DashboardOrgReadsTestCase(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self) -> None:
-        # The client binds to the loop that opened it; take a private
-        # instance, as test_clickhouse_orgs does.
-        self._previous = client.Clickhouse._instance
-        client.Clickhouse._instance = None
-        self.addAsyncCleanup(self._restore_singleton)
-        await clickhouse.initialize()
-        await clickhouse.setup_schema()
-
-    async def _restore_singleton(self) -> None:
-        await clickhouse.aclose()
-        client.Clickhouse._instance = self._previous
-
+class DashboardOrgReadsTestCase(support.LiveClickhouseTestCase):
     async def test_counts_only_the_caller_orgs(self) -> None:
         suffix = uuid.uuid4().hex
         own_org, other_org = f'org-{suffix}', f'other-{suffix}'

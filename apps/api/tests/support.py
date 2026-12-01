@@ -240,3 +240,22 @@ def sink_to_clickhouse() -> collections.abc.Generator[None]:
         ),
     ):
         yield
+
+
+class LiveClickhouseTestCase(unittest.IsolatedAsyncioTestCase):
+    """A test against the live ClickHouse that ``root:services`` boots.
+
+    The client binds to the loop that opened it, so each test opens a
+    private instance and puts the earlier one back after.
+    """
+
+    async def asyncSetUp(self) -> None:
+        self._previous = clickhouse.client.Clickhouse._instance
+        clickhouse.client.Clickhouse._instance = None
+        self.addAsyncCleanup(self._restore_singleton)
+        await clickhouse.initialize()
+        await clickhouse.setup_schema()
+
+    async def _restore_singleton(self) -> None:
+        await clickhouse.aclose()
+        clickhouse.client.Clickhouse._instance = self._previous

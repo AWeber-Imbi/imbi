@@ -248,6 +248,11 @@ async def _opslog_buckets(
     return {row['d']: int(row['c']) for row in rows if row.get('d')}
 
 
+# ponytail: ``events`` is ORDER BY (project_id, id), so the
+# ``organization_id IN`` filter of the three events reads cannot skip
+# granules. Each read scans the time window and filters by
+# ``attributed_to``. If they get slow, add
+# ``INDEX organization_id TYPE set(0)`` in schemata.toml.
 async def _events_buckets(
     *,
     subjects: list[str],
