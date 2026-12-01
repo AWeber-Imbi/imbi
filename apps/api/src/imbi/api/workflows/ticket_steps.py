@@ -589,15 +589,16 @@ async def _apply(
     ):
         # A person target goes through the store also when it has the
         # ticket: the role and the assignee are checked under the lock,
-        # and a hand-off to the assignee writes nothing.
-        progress.task = await tasks.hand_off(
+        # and a hand-off to the assignee writes nothing. ``changed``
+        # comes from the locked row, not the row read before it.
+        progress.task, wrote = await tasks.hand_off_changed(
             org_id,
             short_id,
             target.to,
             actor,
             roles_read=plan.roles if from_role else None,
         )
-        progress.changed |= not same
+        progress.changed |= wrote
     progress.handed_off = True
 
 

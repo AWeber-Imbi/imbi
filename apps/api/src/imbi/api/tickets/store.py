@@ -3898,7 +3898,32 @@ class TicketStore:
         session_id: uuid.UUID | None = None,
         roles_read: Row | None = None,
     ) -> Row:
+        """Give the ticket to another assignee; see
+        :meth:`hand_off_changed`. Return the new row."""
+        row, _ = await self.hand_off_changed(
+            organization_id,
+            short_id,
+            to,
+            actor,
+            session_id=session_id,
+            roles_read=roles_read,
+        )
+        return row
+
+    async def hand_off_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        to: HandOff,
+        actor: Actor,
+        *,
+        session_id: uuid.UUID | None = None,
+        roles_read: Row | None = None,
+    ) -> tuple[Row, bool]:
         """Give the ticket to another assignee (ADR 0028).
+
+        Return the new row, and whether the write changed the ticket: a
+        hand-off to the assignee that the locked row has writes nothing.
 
         A change of kind writes ``handed_off`` and changes the status in
         the same write: ``held`` stays ``held``, every other status
@@ -3967,7 +3992,8 @@ class TicketStore:
                     await write.update({'assignee': to.assignee})
             else:
                 await _hand_off(write, to, actor)
-        return write.task
+        # Every change of the hand-off writes an event.
+        return write.task, bool(write.events)
 
 
 async def requeue_chain(

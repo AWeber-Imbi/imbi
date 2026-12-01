@@ -542,7 +542,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         }
         with mock.patch.object(
             self.tasks,
-            'hand_off',
+            'hand_off_changed',
             mock.AsyncMock(side_effect=tickets.SessionOpen(short_id)),
         ):
             first = await self.update(params, key='partial')
@@ -567,7 +567,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         task = await self.ticket(assignee=self.lead)
         with mock.patch.object(
             self.tasks,
-            'hand_off',
+            'hand_off_changed',
             mock.AsyncMock(side_effect=tickets.SessionOpen(task['short_id'])),
         ):
             response = await self.update(
@@ -605,7 +605,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
     async def test_hand_off_rechecks_the_role(self) -> None:
         task = await self.ticket(roles={'tester': self.tester})
         short_id = task['short_id']
-        real = self.tasks.hand_off
+        real = self.tasks.hand_off_changed
 
         async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
             await self.tasks.set_fields(
@@ -616,7 +616,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
             )
             return await real(*args, **kw)
 
-        with mock.patch.object(self.tasks, 'hand_off', racing):
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
             response = await self.update(
                 {'ticket': short_id, 'hand_off': {'roles': ['tester']}}
             )
@@ -690,7 +690,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
     async def test_same_assignee_checks_the_locked_assignee(self) -> None:
         task = await self.ticket(assignee=self.tester)
         short_id = task['short_id']
-        real = self.tasks.hand_off
+        real = self.tasks.hand_off_changed
 
         async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
             # Another writer gives the ticket to someone else first.
@@ -702,13 +702,49 @@ class UpdateTicketTestCase(TicketStepTestCase):
             )
             return await real(*args, **kw)
 
-        with mock.patch.object(self.tasks, 'hand_off', racing):
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
             response = await self.update(
                 {'ticket': short_id, 'hand_off': {'email': self.tester}}
             )
         self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()['assignee'], self.tester)
-        self.assertTrue(response.json()['handed_off'])
+        body = response.json()
+        self.assertEqual(body['assignee'], self.tester)
+        self.assertTrue(body['handed_off'])
+        # The step read the target as the assignee, but its write gave
+        # the ticket back from the other writer.
+        self.assertTrue(body['changed'])
+
+    async def test_changed_comes_from_the_locked_assignee(self) -> None:
+        task = await self.ticket(assignee=self.lead)
+        short_id = task['short_id']
+        real = self.tasks.hand_off_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer gives the ticket to the target first.
+            await real(
+                self.org,
+                short_id,
+                tickets.HandOff('person', assignee=self.tester),
+                tickets.Actor('human', self.email, 'web'),
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'hand_off_changed', racing):
+            response = await self.update(
+                {'ticket': short_id, 'hand_off': {'email': self.tester}}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['assignee'], self.tester)
+        self.assertTrue(body['handed_off'])
+        # The step's own write found the target there and wrote nothing.
+        self.assertFalse(body['changed'])
+        changes = [
+            e
+            for e in await self.events(short_id)
+            if e['type'] == 'assignee.changed'
+        ]
+        self.assertEqual(len(changes), 1)
 
     async def test_reopen_keeps_the_assignee_it_read(self) -> None:
         task = await self.ticket(assignee=self.tester)
