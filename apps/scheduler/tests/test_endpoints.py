@@ -20,7 +20,7 @@ import httpx
 
 import imbi.scheduler.app
 from apps.scheduler.tests import helpers, test_engine, test_store
-from imbi.common import clickhouse
+from imbi.common import clickhouse, graph
 from imbi.common import models as common_models
 from imbi.common.auth import permissions
 from imbi.scheduler import engine as engine_module
@@ -47,12 +47,20 @@ ALL_PERMISSIONS = frozenset(
 OWNER = 'owner@example.com'
 OTHER = 'other@example.com'
 
+#: The organizations of the caller, unless a case sets others.
+MEMBER_ORGS = {
+    'acme': 'org-acme',
+    'aweber': 'org-aweber',
+    'other': 'org-other',
+}
+
 
 def task_body(**overrides: typing.Any) -> dict[str, typing.Any]:
     """Return a valid ``POST /tasks`` body."""
     body: dict[str, typing.Any] = {
         'slug': 'nightly-recompute',
         'name': 'Nightly recompute',
+        'organization': 'acme',
         'trigger': {'kind': 'cron', 'expression': '0 6 * * *'},
         'identity': {'kind': 'service_account', 'subject': 'imbi-scheduler'},
         'target': {
@@ -87,6 +95,7 @@ class EndpointTestCase(test_store.StoreTestCase):
             lambda: self.engine
         )
         self.as_user(OWNER, ALL_PERMISSIONS)
+        self.in_scope(MEMBER_ORGS)
         # ASGITransport rather than TestClient: TestClient drives the app from
         # a worker thread with its own event loop, and the psycopg pool these
         # cases assert against belongs to this one. Nothing enters the app's
@@ -132,10 +141,21 @@ class EndpointTestCase(test_store.StoreTestCase):
             lambda: context
         )
 
+    def in_scope(
+        self, organizations: dict[str, str], *, everything: bool = False
+    ) -> None:
+        """Make every subsequent request see these organizations."""
+        scope = dependencies.Scope(dict(organizations), everything)
+        self.app.dependency_overrides[dependencies.scope] = lambda: scope
+
     async def given_task(self, **overrides: typing.Any) -> models.Task:
-        """Store a task owned by ``OWNER``."""
+        """Store a task owned by ``OWNER``, in ``acme`` by default."""
         overrides.setdefault('created_by', OWNER)
         overrides.setdefault('kind', 'user')
+        overrides.setdefault('organization', 'acme')
+        overrides.setdefault(
+            'organization_id', MEMBER_ORGS.get(overrides['organization'])
+        )
         return await self.tasks.create(helpers.build_task(**overrides))
 
 
@@ -1015,3 +1035,193 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         leases = await self._lease_rows(task_id)
         self.assertEqual(1, len(leases))
         return leases[0]
+
+
+class OrganizationScopeTests(EndpointTestCase):
+    """A caller sees and makes only the tasks of their organizations."""
+
+    async def test_a_task_of_another_organization_is_hidden(self) -> None:
+        await self.given_task(slug='mine')
+        theirs = await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+        run = runs.start(theirs, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        for method, path in (
+            ('GET', '/api/tasks/theirs'),
+            ('GET', '/api/tasks/theirs/runs'),
+            ('POST', '/api/tasks/theirs/dry-run'),
+            ('POST', '/api/tasks/theirs/pause'),
+            ('POST', '/api/tasks/theirs/run'),
+            ('DELETE', '/api/tasks/theirs'),
+            ('GET', f'/api/runs/{run.run_id}'),
+            ('POST', f'/api/runs/{run.run_id}/cancel'),
+        ):
+            with self.subTest(route=f'{method} {path}'):
+                response = await self.client.request(method, path)
+                self.assertEqual(404, response.status_code)
+        self.assertIsNotNone(await self.tasks.get('theirs'))
+
+    async def test_a_platform_admin_sees_every_task(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        self.in_scope({}, everything=True)
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(
+            ['global', 'mine', 'theirs'],
+            [row['slug'] for row in response.json()],
+        )
+
+    async def test_create_in_another_organization_is_refused(self) -> None:
+        for body in (
+            task_body(organization='elsewhere'),
+            task_body(
+                organization=None,
+                target={
+                    'kind': 'api',
+                    'method': 'POST',
+                    'path': '/scoring/recompute-all',
+                    'organization': 'elsewhere',
+                },
+            ),
+        ):
+            with self.subTest(body=body):
+                response = await self.client.post('/api/tasks', json=body)
+                self.assertEqual(403, response.status_code)
+        self.assertIsNone(await self.tasks.get('nightly-recompute'))
+
+    async def test_create_with_no_organization_needs_a_platform_admin(
+        self,
+    ) -> None:
+        body = task_body(organization=None)
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(422, response.status_code)
+        self.in_scope({}, everything=True)
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(201, response.status_code)
+        self.assertIsNone(response.json()['organization_id'])
+
+    async def test_create_writes_the_organization_id(self) -> None:
+        response = await self.client.post('/api/tasks', json=task_body())
+        self.assertEqual('org-acme', response.json()['organization_id'])
+        # The organization of the target comes first, as at fire time.
+        response = await self.client.post(
+            '/api/tasks',
+            json=task_body(
+                slug='by-target',
+                target={
+                    'kind': 'api',
+                    'method': 'POST',
+                    'path': '/scoring/recompute-all',
+                    'organization': 'aweber',
+                },
+            ),
+        )
+        self.assertEqual(201, response.status_code)
+        stored = await self.tasks.get('by-target')
+        assert stored is not None
+        self.assertEqual('org-aweber', stored.organization_id)
+
+    async def test_a_patch_that_moves_the_task_needs_membership(
+        self,
+    ) -> None:
+        task = await self.given_task()
+        refused = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[{'op': 'replace', 'path': '/organization', 'value': 'nope'}],
+        )
+        self.assertEqual(403, refused.status_code)
+        moved = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(200, moved.status_code)
+        self.assertEqual('org-aweber', moved.json()['organization_id'])
+        readonly = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/organization_id',
+                    'value': 'org-x',
+                }
+            ],
+        )
+        self.assertEqual(400, readonly.status_code)
+
+    async def test_a_run_records_the_organization_id(self) -> None:
+        task = await self.given_task()
+        response = await self.client.post(f'/api/tasks/{task.slug}/run')
+        self.assertEqual('org-acme', response.json()['organization_id'])
+        (run,) = await runs.for_task(task.id)
+        self.assertEqual('org-acme', run.organization_id)
+
+
+class ScopeTests(helpers.TestCase):
+    """`dependencies.scope` against the real graph."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await graph.initialize()
+        self.db = graph.Graph()
+        await self.db.open()
+        self.addAsyncCleanup(self.db.close)
+        suffix = uuid.uuid4().hex[:10]
+        self.a, self.b = f'sa-{suffix}', f'sb-{suffix}'
+        self.email = f'scope-{suffix}@example.com'
+        await self.db.execute(
+            'CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})'
+            ' CREATE (:Organization {{id: {b}, slug: {b}, name: {b}}})'
+            ' CREATE (:User {{email: {email}}})-[:MEMBER_OF]->(a)'
+            ' RETURN 1 AS ok',
+            {'a': self.a, 'b': self.b, 'email': self.email},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (n) WHERE n.id IN [{a}, {b}] OR n.email = {email}'
+            ' DETACH DELETE n RETURN 1 AS ok',
+            {'a': self.a, 'b': self.b, 'email': self.email},
+            ['ok'],
+        )
+
+    def _auth(self, *, admin: bool = False) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            user=common_models.User(
+                email=self.email, display_name=self.email, is_admin=admin
+            ),
+            auth_method='jwt',
+        )
+
+    async def test_a_member_gets_only_their_organizations(self) -> None:
+        scope = await dependencies.scope(self.db, self._auth())
+        self.assertEqual({self.a: self.a}, scope.organizations)
+        self.assertFalse(scope.everything)
+
+    async def test_a_platform_admin_gets_every_organization(self) -> None:
+        scope = await dependencies.scope(self.db, self._auth(admin=True))
+        self.assertTrue(scope.everything)
+        self.assertEqual(self.b, scope.organizations[self.b])
+
+    async def test_imbi_workflows_gets_every_organization(self) -> None:
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=permissions.WORKFLOWS_ACCOUNT,
+                display_name='Imbi Workflows',
+            ),
+            auth_method='client_credentials',
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertTrue(scope.everything)

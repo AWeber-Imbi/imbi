@@ -54,6 +54,7 @@ COLUMNS = (
     'name',
     'description',
     'organization',
+    'organization_id',
     'enabled',
     'kind',
     'trigger',
@@ -173,10 +174,18 @@ class Tasks:
         kind: str | None = None,
         enabled: bool | None = None,
         tag: str | None = None,
+        organization_ids: abc.Collection[str] | None = None,
     ) -> list[models.Task]:
-        """Return tasks matching every filter supplied."""
+        """Return tasks matching every filter supplied.
+
+        `organization_ids`, when given, limits the result to the tasks of
+        these organizations.
+        """
         conditions: list[sql.Composable] = []
         params: list[typing.Any] = []
+        if organization_ids is not None:
+            conditions.append(sql.SQL('organization_id = ANY(%s)'))
+            params.append(list(organization_ids))
         for column, value in (
             ('organization', organization),
             ('kind', kind),

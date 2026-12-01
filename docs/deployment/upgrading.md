@@ -186,6 +186,22 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     rows that have the ID of an organization deleted more than that
     many days ago can go sooner, on the first `org-purge` run. The `organizations.orphans` table is created at the start of
     imbi-api.
+11. Scheduled jobs are now per organization. A caller sees and changes
+    only the jobs of the organizations that they are a member of, and
+    must give an organization (of the job or of its API target) when
+    they make a job. Only a platform admin, `imbi-scheduler` and
+    `imbi-workflows` see all jobs, also the jobs with no organization
+    (the system tasks). The `setup-clickhouse` run of step 1 also adds
+    the `organization_id` column to `scheduler_runs`. imbi-scheduler
+    adds the `organization_id` column to its `tasks` table at startup.
+    Right after you deploy imbi-scheduler, run **Backfill Organization
+    IDs to Scheduled Jobs** (`scheduler-org-backfill`). It fills in
+    `organization_id` on each job from the organization slug of the job,
+    and then on its runs in `scheduler_runs`. Until it runs, only a
+    platform admin sees the jobs from before the upgrade. It logs each
+    job that has no organization, or the slug of a deleted
+    organization: only a platform admin sees such a job, so give it an
+    organization or make it again.
 
 ## 2.68.0
 

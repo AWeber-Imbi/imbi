@@ -49,6 +49,7 @@ MaintenanceSlug = typing.Literal[
     'document-org-backfill',
     'document-clickhouse-org-backfill',
     'clickhouse-org-backfill',
+    'scheduler-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -532,6 +533,26 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_clickhouse_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='scheduler-org-backfill',
+            label='Backfill Organization IDs to Scheduled Jobs',
+            description=(
+                'Fill the organization ID in on the scheduled jobs made '
+                'before jobs recorded it, from the organization slug of '
+                'the job (of its API target first). A user sees only '
+                'the jobs of their organizations, so a job without one '
+                'is shown only to platform admins; each such job is '
+                'logged. Then each run in ClickHouse gets the '
+                'organization ID of its job. Runs of a deleted job are '
+                'not changed. Run it right after imbi-scheduler is '
+                'deployed, before any organization is renamed. Safe to '
+                're-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_scheduler_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

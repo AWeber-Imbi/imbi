@@ -127,6 +127,12 @@ scheduler adds that prefix. So `"path": "/tickets/"` with
 `"organization": "acme"` calls `/organizations/acme/tickets/`. A path
 that names a different organization also gets the prefix.
 
+The same organization owns the task. You must be a member of it to make
+the task or to move the task to it, and the scheduler stores its ID in
+`organization_id`. A caller sees only the tasks and runs of their
+organizations. Only a platform admin can make a task with no
+organization, and only a platform admin sees one.
+
 Every request has headers that the task cannot change:
 `X-Imbi-Scheduled-Task` (the task id), `X-Imbi-Scheduled-Task-Accountable`
 (who last patched or resumed the task, else who made it; a patch that only
