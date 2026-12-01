@@ -74,6 +74,67 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.70.0
+
+1. The analytics data of a deleted organization (its ClickHouse rows,
+   the `operations_log`, `email_audit`, and `secret_audit_events`
+   audit rows included) is now deleted
+   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
+   organization delete, by the new **Purge Deleted Organizations**
+   (`org-purge`) maintenance operation. Run `imbi-api
+   setup-permissions` after you deploy imbi-api: it adds the
+   `admin:maintenance:org-purge` permission and gives it to the
+   `imbi-scheduler` role. The new `org-purge` system task of
+   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
+   also purges each organization deleted before this release more
+   than the grace period ago. The purge finds rows by organization ID
+   only. It does not delete a row with no organization ID, so run
+   **Backfill Organization IDs to Project Analytics**
+   (`clickhouse-org-backfill`, 2.69.0 step 4) and **Backfill
+   Organization IDs to Document Analytics**
+   (`document-clickhouse-org-backfill`) before you delete an
+   organization. `organizations.deleted` gets the `purged_at` column at
+   the start of imbi-api.
+2. The analytics data of deleted projects and documents is now deleted
+   too, by the new **Purge Deleted Projects and Documents**
+   (`orphan-purge`) maintenance operation. It deletes the project rows
+   (events, pull requests and their reviews, commits, commit drift,
+   tags, scores, operations log, maintenance log, release components)
+   and the document rows (versions and reads) of each project or
+   document that the graph does not have,
+   `IMBI_PURGE_GRACE_DAYS` days after the first run that
+   found it. It also deletes rows with no organization ID, so it
+   reaches the rows that step 1 does not. The `setup-permissions` run
+   of step 1 also adds `admin:maintenance:orphan-purge` to the
+   `imbi-scheduler` role, and the new `orphan-purge` system task runs
+   the operation daily at 03:30 UTC. So the rows of the projects and
+   documents deleted before this release go about
+   `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
+   rows that have the ID of an organization deleted more than that
+   many days ago can go sooner, on the first `org-purge` run. The
+   `organizations.orphans` table is created at the start of imbi-api.
+3. Scheduled jobs are now per organization. A caller sees and changes
+   only the jobs of the organizations that they are a member of, and
+   must give an organization (of the job or of its API target) when
+   they make a job. The `scheduled_task:*` permissions count only in
+   the organization of the role that gives them. A token bound to one
+   organization works only in that organization. Only a platform
+   admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
+   jobs with no organization (the system tasks). **Before you deploy**,
+   run `imbi-api setup-clickhouse`. It adds the `organization_id`
+   column to `scheduler_runs`. imbi-scheduler adds the
+   `organization_id` column to its `tasks` table at startup. Right
+   after you deploy imbi-scheduler, run **Backfill Organization IDs to
+   Scheduled Jobs** (`scheduler-org-backfill`). It fills in
+   `organization_id` on each job from the organization slug of the
+   job, and then on its runs in `scheduler_runs`. Until it runs, only
+   a platform admin sees the jobs from before the upgrade. It logs each
+   job that has no organization, or the slug of a deleted
+   organization: only a platform admin sees such a job, so give it an
+   organization or make it again. The `org-purge` operation of step 1
+   now also deletes the `scheduler_runs` rows of a deleted
+   organization.
+
 ## 2.69.0
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a
@@ -151,58 +212,6 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
    reinstall the app. Deploy imbi-api before imbi-slackbot. imbi-api
    adds the `tickets.slack_channel_id` column at startup.
-9. The analytics data of a deleted organization (its ClickHouse rows,
-   the `operations_log`, `email_audit`, and `secret_audit_events`
-   audit rows included) is now deleted
-   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
-   organization delete, by the new **Purge Deleted Organizations**
-   (`org-purge`) maintenance operation. Run `imbi-api
-   setup-permissions` after you deploy imbi-api: it adds the
-   `admin:maintenance:org-purge` permission and gives it to the
-   `imbi-scheduler` role. The new `org-purge` system task of
-   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
-   also purges each organization deleted before this release more
-   than the grace period ago. The purge finds rows by organization ID
-   only. It does not delete a row with no organization ID, so run step
-   4 and **Backfill Organization IDs to Document Analytics**
-   (`document-clickhouse-org-backfill`) before you delete an
-   organization. `organizations.deleted` gets the `purged_at` column at
-   the start of imbi-api.
-10. The analytics data of deleted projects and documents is now deleted
-    too, by the new **Purge Deleted Projects and Documents**
-    (`orphan-purge`) maintenance operation. It deletes the project rows
-    (events, pull requests and their reviews, commits, commit drift,
-    tags, scores, operations log, maintenance log, release components)
-    and the document rows (versions and reads) of each project or
-    document that the graph does not have,
-    `IMBI_PURGE_GRACE_DAYS` days after the first run that
-    found it. It also deletes rows with no organization ID, so it
-    reaches the rows that step 9 does not. The `setup-permissions` run
-    of step 9 also adds `admin:maintenance:orphan-purge` to the
-    `imbi-scheduler` role, and the new `orphan-purge` system task runs
-    the operation daily at 03:30 UTC. So the rows of the projects and
-    documents deleted before this release go about
-    `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
-    rows that have the ID of an organization deleted more than that
-    many days ago can go sooner, on the first `org-purge` run. The `organizations.orphans` table is created at the start of
-    imbi-api.
-11. Scheduled jobs are now per organization. A caller sees and changes
-    only the jobs of the organizations that they are a member of, and
-    must give an organization (of the job or of its API target) when
-    they make a job. The `scheduled_task:*` permissions count only in
-    the organization of the role that gives them. Only a platform admin, `imbi-scheduler` and
-    `imbi-workflows` see all jobs, also the jobs with no organization
-    (the system tasks). The `setup-clickhouse` run of step 1 also adds
-    the `organization_id` column to `scheduler_runs`. imbi-scheduler
-    adds the `organization_id` column to its `tasks` table at startup.
-    Right after you deploy imbi-scheduler, run **Backfill Organization
-    IDs to Scheduled Jobs** (`scheduler-org-backfill`). It fills in
-    `organization_id` on each job from the organization slug of the job,
-    and then on its runs in `scheduler_runs`. Until it runs, only a
-    platform admin sees the jobs from before the upgrade. It logs each
-    job that has no organization, or the slug of a deleted
-    organization: only a platform admin sees such a job, so give it an
-    organization or make it again.
 
 ## 2.68.0
 
