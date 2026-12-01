@@ -274,7 +274,7 @@ _Avoid_: delegation, child task
 An Imbi agent that another agent may hand work to through a child ticket. A subagent that Claude Code starts inside a session is a Claude Code subagent.
 
 **Memory**:
-The folder of markdown files that agents, workflows and people keep about one person, project, team or organization between sessions.
+The folder of markdown files that agents, workflows and people keep about one person, project, team, organization or agent between sessions.
 _Avoid_: knowledge, context
 
 **Memory File**:
