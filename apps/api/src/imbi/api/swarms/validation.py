@@ -8,6 +8,7 @@ library (``imbi.swarm.models``). Every save and every activation calls
 import typing
 
 from imbi.swarm import validation as swarm_validation
+from imbi.swarm.models import workflow
 
 #: The largest file of a version, and the largest version, in bytes.
 MAX_FILE_BYTES = 1024 * 1024
@@ -50,3 +51,18 @@ def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
     return bool(git.get('clone', True)) and not github.get(
         'create_pull_request', True
     )
+
+
+def enabled_plugins(
+    definition: dict[str, typing.Any],
+) -> list[tuple[str, str]]:
+    """Return ``(marketplace, plugin)`` for each enabled plugin of a
+    valid definition."""
+    plugins = workflow.WorkflowConfiguration.model_validate(definition).plugins
+    return [
+        (marketplace, plugin)
+        for spec, on in plugins.enabled_plugins.items()
+        if on
+        for plugin, _, marketplace in [spec.rpartition('@')]
+        if plugin and marketplace
+    ]

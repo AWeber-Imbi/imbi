@@ -34,7 +34,7 @@ from imbi.api.endpoints._helpers import (
 from imbi.api.harness import platform
 from imbi.api.swarms import service, validation
 from imbi.api.swarms import store as swarm_store
-from imbi.common import graph
+from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
 
 OrgId = organizations.MemberOrgId
@@ -84,12 +84,14 @@ class SwarmWrite(pydantic.BaseModel):
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
         for path, content in files.items():
-            parts = pathlib.PurePosixPath(path).parts
+            pure = pathlib.PurePosixPath(path)
             if (
-                not parts
+                not pure.parts
+                or '\\' in path
                 or path.startswith('/')
-                or '..' in parts
-                or path == 'workflow.toml'
+                or str(pure) != path
+                or any(part in ('.', '..') for part in pure.parts)
+                or path.lower() == 'workflow.toml'
             ):
                 raise ValueError(f'File path {path!r} is not valid')
             if len(content.encode()) > validation.MAX_FILE_BYTES:
@@ -360,6 +362,66 @@ async def _validated(
         ) from err
 
 
+async def _check_runnable(
+    db: graph.Graph,
+    runners: harness.HarnessStore,
+    org_id: str,
+    swarm: Row,
+    version: Row,
+    auth: permissions.AuthContext,
+) -> list[models.AgentPlugin]:
+    """The gates of a version that is about to run shell commands as
+    the agent: an activation, or a dry run of a version that is not
+    active. Return the plugins of the definition, pinned.
+
+    Raises:
+        403: ``owner_team_forbidden``, or the version pushes to the
+            default branch and the caller lacks
+            ``swarm:push_default_branch``.
+        422: ``invalid_definition``, or a plugin cannot be pinned.
+
+    """
+    await _require_owner(db, auth, swarm['owner_team_id'])
+    await _validated(runners, org_id, version['definition'])
+    if validation.pushes_default_branch(version['definition']) and not (
+        auth.is_admin
+        or permissions.holds('swarm:push_default_branch', auth.permissions)
+    ):
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Permission denied: swarm:push_default_branch required '
+            'to run a version that pushes to the default branch',
+        )
+    return await _pinned_plugins(runners, org_id, version['definition'])
+
+
+async def _pinned_plugins(
+    runners: harness.HarnessStore, org_id: str, definition: Row
+) -> list[models.AgentPlugin]:
+    """Pin the ``enabled_plugins`` of a definition to the synced
+    marketplaces of the org, as an agent version pins its plugins. The
+    claim gives them to the runner, so the engine clones no marketplace.
+
+    Raises:
+        422: A marketplace or a plugin is missing, or not synced.
+
+    """
+    requested = [
+        models.AgentPlugin(marketplace=marketplace, plugin=plugin)
+        for marketplace, plugin in validation.enabled_plugins(definition)
+    ]
+    if not requested:
+        return []
+    _, config = await platform.load(runners, org_id)
+    found = {row['slug']: row for row in await runners.marketplaces(org_id)}
+    try:
+        return platform.pin_plugins(
+            requested, [], found, config.default_plugins
+        )
+    except ValueError as err:
+        raise _unprocessable(str(err)) from err
+
+
 async def _version(
     runners: harness.HarnessStore,
     org_id: str,
@@ -491,15 +553,25 @@ async def save_swarm(
 
 @swarms_router.delete('/{slug}', status_code=204)
 async def delete_swarm(
-    org_id: OrgId, slug: str, store: swarms.Store, _: WriteAuth
+    org_id: OrgId,
+    slug: str,
+    db: graph.Pool,
+    store: swarms.Store,
+    auth: WriteAuth,
 ) -> None:
     """Delete a swarm and its ended runs. Its tickets stay.
 
     Raises:
+        403: ``owner_team_forbidden``.
         404: No such swarm.
-        409: ``open_runs``: a run of the swarm has not ended.
+        409: ``sourced``: remove a sourced swarm from its source;
+            ``open_runs``: a run of the swarm has not ended.
 
     """
+    swarm = await _swarm(store, org_id, slug)
+    if swarm['origin'] != 'imbi':
+        raise conflict('sourced', 'A sourced swarm is read-only')
+    await _require_owner(db, auth, swarm['owner_team_id'])
     result = await store.delete(org_id, slug)
     if result == 'missing':
         raise fastapi.HTTPException(
@@ -558,11 +630,11 @@ async def activate_swarm(
         404: No such swarm or version.
         409: ``not_draft``: the version is not the draft.
         422: ``invalid_definition``: the definition is not valid now
-            (for example a marketplace is no longer allowed).
+            (for example a marketplace is no longer allowed), or a plugin
+            cannot be pinned.
 
     """
     swarm = await _swarm(store, org_id, slug)
-    await _require_owner(db, auth, swarm['owner_team_id'])
     row = await store.version(org_id, swarm['id'], data.version)
     if row is None:
         raise fastapi.HTTPException(
@@ -570,16 +642,7 @@ async def activate_swarm(
         )
     if row['state'] != 'draft':
         raise conflict('not_draft', f'Version {data.version} is not a draft')
-    await _validated(runners, org_id, row['definition'])
-    if validation.pushes_default_branch(row['definition']) and not (
-        auth.is_admin
-        or permissions.holds('swarm:push_default_branch', auth.permissions)
-    ):
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Permission denied: swarm:push_default_branch required '
-            'to activate a version that pushes to the default branch',
-        )
+    await _check_runnable(db, runners, org_id, swarm, row, auth)
     if not await store.activate(
         org_id, swarm['id'], data.version, auth.principal_name
     ):
@@ -614,20 +677,24 @@ async def start_swarm_run(
     data: RunStart,
     db: graph.Pool,
     store: swarms.Store,
+    runners: harness.Store,
     tasks: tickets.Store,
     auth: RunAuth,
 ) -> Row:
     """Start a run in ``selecting``, with its planner ticket.
 
-    The planner sees only the projects that the starter can read. The
-    project runs act for the person who activated the version (the
-    starter, for a dry run of the draft).
+    The planner acts for the starter, so it sees only the projects that
+    the starter can read. The project runs act for the person who
+    activated the version. A dry run can use the draft: the starter then
+    passes the gates of an activation (``swarm:write``, the owner team,
+    the validation, ``swarm:push_default_branch``), and the project runs
+    act for the starter.
 
     Raises:
         403: The caller cannot read projects.
         404: No such swarm or version.
         409: ``no_active_version``; ``version_not_active`` (only a dry
-            run can name a draft or a retired version);
+            run can name the draft; no run can name a retired version);
             ``unsupported_driver`` or another model error (see
             :func:`_check_model`); or the agent is disabled.
         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
@@ -643,17 +710,23 @@ async def start_swarm_run(
         raise fastapi.HTTPException(
             status_code=404, detail=f'Version {number} not found'
         )
-    if version['state'] != 'active' and not data.options.dry_run:
+    active = version['state'] == 'active'
+    if version['state'] == 'retired' or not (active or data.options.dry_run):
         raise conflict(
             'version_not_active',
-            f'Version {number} is not active; only a dry run can use it',
+            f'Version {number} is {version["state"]}; a dry run can use '
+            'the draft',
         )
-    if not (
-        auth.is_admin or permissions.holds('project:read', auth.permissions)
-    ):
-        raise fastapi.HTTPException(
-            status_code=403, detail='Permission denied: project:read required'
-        )
+    for needed in ('project:read', *(() if active else ('swarm:write',))):
+        if not (auth.is_admin or permissions.holds(needed, auth.permissions)):
+            raise fastapi.HTTPException(
+                status_code=403, detail=f'Permission denied: {needed} required'
+            )
+    plugins = (
+        await _pinned_plugins(runners, org_id, version['definition'])
+        if active
+        else await _check_runnable(db, runners, org_id, swarm, version, auth)
+    )
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit
@@ -699,9 +772,12 @@ async def start_swarm_run(
                 'cost_limit': None if cost_limit is None else str(cost_limit),
             },
             'started_by': auth.principal_name,
-            'accountable': version['activated_by'] or auth.principal_name,
+            'accountable': version['activated_by']
+            if active
+            else auth.principal_name,
             'cost_limit': cost_limit,
             'candidates': candidates,
+            'plugins': [p.model_dump(mode='json') for p in plugins],
         }
     )
     try:

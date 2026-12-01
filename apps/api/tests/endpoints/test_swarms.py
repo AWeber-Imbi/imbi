@@ -6,6 +6,7 @@ agent ``triage``, its service account, and its ticket ``T-1``.
 """
 
 import typing
+import unittest
 import uuid
 from unittest import mock
 
@@ -13,8 +14,10 @@ import httpx
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
+from imbi.api.endpoints import harness as harness_api
 from imbi.api.swarms import service
 from imbi.api.tickets import store as ticket_store
+from imbi.common import models
 
 SWARM_PERMISSIONS = frozenset(
     {'swarm:read', 'swarm:write', 'swarm:run', 'project:read'}
@@ -276,8 +279,129 @@ class DefinitionTests(SwarmTestCase):
         self.permissions -= {'swarm:write'}
         self.assertEqual((await self.create_swarm()).status_code, 403)
 
+    async def test_file_paths_must_be_normal(self) -> None:
+        for path in (
+            '',
+            '.',
+            './a',
+            'a/./b',
+            'a//b',
+            'a/',
+            'a\\b',
+            '/a',
+            '../a',
+            'a/../b',
+            'WORKFLOW.TOML',
+        ):
+            with self.subTest(path=path):
+                response = await self.create_swarm(files={path: 'x'})
+                self.assertEqual(response.status_code, 422, response.text)
+        response = await self.create_swarm(files={'prompts/a.md': 'x'})
+        self.assertEqual(response.status_code, 201, response.text)
+
+    async def test_delete_needs_owner_and_imbi_origin(self) -> None:
+        await self.create_swarm()
+        await self.graph.execute(
+            'MATCH (:User {{id: {user}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS ok',
+            {'user': self.user_id},
+            ['ok'],
+        )
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 403, response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.swarms SET origin = 'source'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.json()['detail']['error'], 'sourced')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.swarms SET origin = 'imbi'"
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        self.user = self.user.model_copy(update={'is_admin': True})
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+
 
 class RunTests(SwarmTestCase):
+    async def test_dry_run_of_draft_has_the_activation_gates(self) -> None:
+        response = await self.create_swarm(
+            definition={
+                'name': 'bump',
+                'github': {'create_pull_request': False},
+            }
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        dry = {'options': {'dry_run': True}, 'version': 1}
+        response = await self.start(version=1)
+        self.assertEqual(
+            response.json()['detail']['error'], 'version_not_active'
+        )
+        self.permissions -= {'swarm:write'}
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions.add('swarm:write')
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('push_default_branch', response.text)
+        self.permissions.add('swarm:push_default_branch')
+        response = await self.start(**dry)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['accountable'], self.email)
+
+        # A retired version cannot run, not even as a dry run.
+        await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': DEFINITION,
+            },
+        )
+        await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 2}
+        )
+        response = await self.start(**dry)
+        self.assertEqual(
+            response.json()['detail']['error'], 'version_not_active'
+        )
+
+    async def test_dry_run_of_draft_needs_the_owner_team(self) -> None:
+        await self.create_swarm()
+        await self.graph.execute(
+            'MATCH (:User {{id: {user}}})-[m:MEMBER_OF]->(:Team)'
+            ' DELETE m RETURN 1 AS ok',
+            {'user': self.user_id},
+            ['ok'],
+        )
+        response = await self.start(options={'dry_run': True}, version=1)
+        self.assertEqual(
+            response.json()['detail']['error'], 'owner_team_forbidden'
+        )
+
+    async def test_starter_must_read_projects(self) -> None:
+        """The planner acts for the starter: its agent API token has
+        only the rights that the starter has too."""
+        await self.active_swarm()
+        self.permissions -= {'project:read'}
+        response = await self.start()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.permissions.add('project:read')
+        await self.start()
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(planner['origin']['accountable'], self.email)
+        self.assertEqual(planner['origin']['plugins'], [])
+
     async def test_start_select_and_dispatch(self) -> None:
         await self.create_swarm()
         response = await self.start()
@@ -315,6 +439,8 @@ class RunTests(SwarmTestCase):
         self.assertEqual(body['definition'], DEFINITION)
         self.assertEqual(body['settings']['max_projects_per_run'], 500)
         self.assertIsNone(body['project_run'])
+        self.assertEqual(body['files'], {})
+        self.assertIsNone(body['source'])
         response = await self.runner('GET', 'T-1', '')
         self.assertEqual(response.status_code, 404, response.text)
 
@@ -619,3 +745,20 @@ class GraphTests(SwarmTestCase):
         self.assertEqual(slug, self.org)
         self.assertEqual(settings.max_concurrent_project_runs, 5)
         self.assertFalse(settings.ai_commits)
+
+
+class ClaimPluginTests(unittest.TestCase):
+    def test_swarm_ticket_adds_its_pinned_plugins(self) -> None:
+        own = models.AgentPlugin(marketplace='m', plugin='a', sha='1')
+        pinned = {'marketplace': 'm', 'plugin': 'b', 'url': 'u', 'sha': '2'}
+        same = {'marketplace': 'm', 'plugin': 'a', 'sha': '9'}
+        task = {
+            'origin_kind': 'swarm_run',
+            'origin': {'plugins': [pinned, same]},
+        }
+        merged = harness_api._with_swarm_plugins(task, [own])
+        self.assertEqual(
+            [(p.plugin, p.sha) for p in merged], [('a', '1'), ('b', '2')]
+        )
+        task['origin_kind'] = 'human'
+        self.assertEqual(harness_api._with_swarm_plugins(task, [own]), [own])

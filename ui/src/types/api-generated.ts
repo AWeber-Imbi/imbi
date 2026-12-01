@@ -8166,8 +8166,10 @@ export interface paths {
          * @description Delete a swarm and its ended runs. Its tickets stay.
          *
          *     Raises:
+         *         403: ``owner_team_forbidden``.
          *         404: No such swarm.
-         *         409: ``open_runs``: a run of the swarm has not ended.
+         *         409: ``sourced``: remove a sourced swarm from its source;
+         *             ``open_runs``: a run of the swarm has not ended.
          */
         delete: operations["delete_swarm_api_organizations__org_slug__swarms__slug__delete"];
         options?: never;
@@ -8240,7 +8242,8 @@ export interface paths {
          *         404: No such swarm or version.
          *         409: ``not_draft``: the version is not the draft.
          *         422: ``invalid_definition``: the definition is not valid now
-         *             (for example a marketplace is no longer allowed).
+         *             (for example a marketplace is no longer allowed), or a plugin
+         *             cannot be pinned.
          */
         post: operations["activate_swarm_api_organizations__org_slug__swarms__slug__activate_post"];
         delete?: never;
@@ -8266,15 +8269,18 @@ export interface paths {
          * Start Swarm Run
          * @description Start a run in ``selecting``, with its planner ticket.
          *
-         *     The planner sees only the projects that the starter can read. The
-         *     project runs act for the person who activated the version (the
-         *     starter, for a dry run of the draft).
+         *     The planner acts for the starter, so it sees only the projects that
+         *     the starter can read. The project runs act for the person who
+         *     activated the version. A dry run can use the draft: the starter then
+         *     passes the gates of an activation (``swarm:write``, the owner team,
+         *     the validation, ``swarm:push_default_branch``), and the project runs
+         *     act for the starter.
          *
          *     Raises:
          *         403: The caller cannot read projects.
          *         404: No such swarm or version.
          *         409: ``no_active_version``; ``version_not_active`` (only a dry
-         *             run can name a draft or a retired version);
+         *             run can name the draft; no run can name a retired version);
          *             ``unsupported_driver`` or another model error (see
          *             :func:`_check_model`); or the agent is disabled.
          *         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
@@ -25507,6 +25513,19 @@ export interface components {
             };
         };
         /**
+         * SwarmSource
+         * @description The source of a sourced version: clone ``url`` at ``sha`` and
+         *     read the directory ``path``.
+         */
+        SwarmSource: {
+            /** Url */
+            url: string | null;
+            /** Sha */
+            sha: string;
+            /** Path */
+            path: string;
+        };
+        /**
          * SwarmTicket
          * @description What the runner of a swarm ticket needs from the API.
          */
@@ -25531,6 +25550,11 @@ export interface components {
             definition: {
                 [key: string]: unknown;
             };
+            /** Files */
+            files: {
+                [key: string]: string;
+            };
+            source: components["schemas"]["SwarmSource"] | null;
             /** Target */
             target: {
                 [key: string]: unknown;

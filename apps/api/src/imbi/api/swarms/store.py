@@ -321,14 +321,15 @@ class SwarmStore:
                 conn,
                 'INSERT INTO swarms.runs (id, organization_id, swarm_id,'
                 ' version, target, options, started_by, accountable,'
-                ' cost_limit, candidates) VALUES (%(id)s,'
+                ' cost_limit, candidates, plugins) VALUES (%(id)s,'
                 ' %(organization_id)s, %(swarm_id)s, %(version)s,'
                 ' %(target)s, %(options)s, %(started_by)s, %(accountable)s,'
-                ' %(cost_limit)s, %(candidates)s) RETURNING *',
+                ' %(cost_limit)s, %(candidates)s, %(plugins)s) RETURNING *',
                 {
                     **values,
                     'target': pg_json.Jsonb(values['target']),
                     'options': pg_json.Jsonb(values['options']),
+                    'plugins': pg_json.Jsonb(values['plugins']),
                 },
             )
         if row is None:  # pragma: no cover - RETURNING

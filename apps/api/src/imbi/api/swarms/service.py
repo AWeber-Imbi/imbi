@@ -44,6 +44,10 @@ PROJECT_RUN_OUTPUT: Row = {
         'pushed_commit': {'type': ['string', 'null']},
         'no_change': {'type': 'boolean'},
         'detail': {'type': ['string', 'null']},
+        # A dry run returns its change here: the harness has no upload
+        # path. The runner cuts the patch to 192 KiB.
+        'patch': {'type': ['string', 'null']},
+        'diff_stat': {'type': ['string', 'null']},
     },
     'required': ['result'],
     'additionalProperties': False,
@@ -137,6 +141,7 @@ async def make_ticket(
         'swarm_run_id': str(run['id']),
         'version': run['version'],
         'accountable': accountable,
+        'plugins': run['plugins'],
         **(extra or {}),
     }
     description = (

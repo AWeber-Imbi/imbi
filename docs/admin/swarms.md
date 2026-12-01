@@ -19,8 +19,9 @@ Until P3, no runner works a swarm ticket.
 | Project run | One attempt for one selected project. It has one ticket |
 
 The agent and the owner team must be in the organization of the swarm.
-Only an admin or a member of the owner team can change or activate a
-swarm.
+Only an admin or a member of the owner team can change, activate, or
+delete a swarm. A sourced swarm is read-only: it cannot be changed or
+deleted in Imbi.
 
 ## Versions
 
@@ -36,7 +37,9 @@ A version that clones and has `create_pull_request = false` pushes to
 the default branch. To activate it, a person needs
 `swarm:push_default_branch` too.
 
-Limits: 1 MiB for each file, 10 MiB for each version.
+Limits: 1 MiB for each file, 10 MiB for each version. A file path must
+be relative and normal: no `.` or `..` part, no `//`, no backslash, and
+not `workflow.toml` (in any case).
 
 ## Runs
 
@@ -44,7 +47,11 @@ Limits: 1 MiB for each file, 10 MiB for each version.
 one target (`project_ids`, `project_type`, `all_projects`, or
 `repository_url`) and the options (`concurrency`, `exit_on_error`,
 `cost_limit`, `dry_run`, `include_archived`, `keep_workspace_on_failure`,
-`log_level`). A dry run can use the draft.
+`log_level`). A dry run can use the draft. Because the draft then runs
+shell commands as the agent, the starter needs the gates of an
+activation too: `swarm:write`, the owner team (or admin), a valid
+definition, and `swarm:push_default_branch` for a version that pushes
+to the default branch. No run can use a retired version.
 
 1. The run starts in `selecting`, with a planner ticket.
 2. The planner sends the candidate projects, then a selection row for
@@ -57,8 +64,14 @@ one target (`project_ids`, `project_type`, `all_projects`, or
 5. The run is `finished` when the selection is done and each project run
    has ended.
 
-The starter must be able to read projects. The project runs act for the
-person who activated the version.
+The starter must be able to read projects, and the planner acts for the
+starter, so it selects only projects that the starter can read. The
+project runs act for the person who activated the version (the starter,
+for a dry run of the draft).
+
+The start pins the enabled plugins of the definition to the synced
+marketplaces of the organization. The claim gives them to the runner
+with the plugins of the agent and the organization.
 
 | Action | Route | Effect |
 |---|---|---|

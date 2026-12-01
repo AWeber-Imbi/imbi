@@ -120,6 +120,15 @@ class ProjectRunState(pydantic.BaseModel):
     branch_heads: dict[str, BranchHeadState]
 
 
+class SwarmSource(pydantic.BaseModel):
+    """The source of a sourced version: clone ``url`` at ``sha`` and
+    read the directory ``path``."""
+
+    url: str | None
+    sha: str
+    path: str
+
+
 class SwarmTicket(pydantic.BaseModel):
     """What the runner of a swarm ticket needs from the API."""
 
@@ -129,6 +138,11 @@ class SwarmTicket(pydantic.BaseModel):
     swarm_slug: str
     version: int
     definition: dict[str, typing.Any]
+    #: The other files of the version, ``{path: content}``. The runner
+    #: writes them next to the definition.
+    files: dict[str, str]
+    #: ``None`` for a version that was saved in Imbi.
+    source: SwarmSource | None
     target: dict[str, typing.Any]
     options: dict[str, typing.Any]
     accountable: str
@@ -209,6 +223,17 @@ async def get_swarm_ticket(
         'swarm_slug': task['origin']['swarm_slug'],
         'version': run['version'],
         'definition': (version or {}).get('definition') or {},
+        'files': {
+            f['path']: f['content'] for f in (version or {}).get('files', [])
+        },
+        # ponytail: url is None until swarm sources (P5) store it.
+        'source': {
+            'url': None,
+            'sha': version['source_commit_sha'],
+            'path': version['source_path'] or '.',
+        }
+        if version and version['source_commit_sha']
+        else None,
         'target': run['target'],
         'options': run['options'],
         'accountable': run['accountable'],

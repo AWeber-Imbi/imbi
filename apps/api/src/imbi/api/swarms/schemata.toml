@@ -150,6 +150,10 @@ cost_limit = "NUMERIC(14, 6)"
 planner_ticket_id = "UUID"
 # The project ids that the planner listed before its checks.
 candidates = "TEXT[]"
+# The enabled plugins of the definition, pinned at the start
+# (imbi.common.models.AgentPlugin). Each ticket of the run copies them
+# into its origin record; the claim gives them to the runner.
+plugins = "JSONB NOT NULL DEFAULT '[]'"
 selection_done_at = "TIMESTAMP WITH TIME ZONE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
