@@ -74,16 +74,6 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
-
-1. Slack code channels of tickets: in the Slack app, turn on
-   `features.code_channels`, add the `code_channels:manage`,
-   `channels:write.invites` and `groups:write.invites` bot scopes and
-   the `message.groups` and `agent_session_stopped` bot events (see
-   [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
-   reinstall the app. Deploy imbi-api before imbi-slackbot. The
-   `tickets.slack_channel_id` column is added at the start of imbi-api.
-
 ## 2.69.0
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a
@@ -145,6 +135,22 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    the second run of step 4 (when the ClickHouse sink consumers have
    no lag) ends, they do not show the rows that Iggy queued before the
    upgrade.
+7. **Before you deploy**, when the consumers of the
+   `document_read_events` and `document_read_sessions` topics have no
+   lag, run **Backfill Organization IDs to Document Analytics**
+   (`document-clickhouse-org-backfill`) again. Document analytics now
+   read rows by organization ID only, so a row with no `org_id` does
+   not show. If you skip 2.68.0, run `imbi-api setup-clickhouse` before
+   you deploy and the operation right after the deploy; until it runs,
+   reads from before 2.68.0 do not show.
+8. **Before you deploy imbi-slackbot**, change the Slack app for the
+   code channels of tickets: turn on `features.code_channels`, add the
+   `code_channels:manage`, `channels:write.invites` and
+   `groups:write.invites` bot scopes and the `message.groups` and
+   `agent_session_stopped` bot events (see
+   [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
+   reinstall the app. Deploy imbi-api before imbi-slackbot. imbi-api
+   adds the `tickets.slack_channel_id` column at startup.
 
 ## 2.68.0
 
