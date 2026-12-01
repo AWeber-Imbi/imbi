@@ -225,6 +225,35 @@ class SweepTests(ClickHouseTestCase):
             'I could not read the secret.',
         )
 
+    async def test_archived_last_agent_turn_skips_thinking(self) -> None:
+        await self.without_review()
+        actor = tickets.Actor('agent', 'triage', 'harness')
+        turns = [
+            tickets.NewEvent(
+                event_id=uuid.uuid4(),
+                type='turn',
+                payload={'kind': kind, 'body': body},
+                actor=actor,
+            )
+            for kind, body in (
+                ('text', 'I opened the pull request.'),
+                ('thinking', 'I am checking what the writer returned.'),
+            )
+        ]
+        await self.store.append_events(self.org, 'T-1', turns, None)
+        await self.store.set_outcome(
+            self.org, 'T-1', 'done_acted', None, actor
+        )
+        await sweeper.sweep_once(self.store)
+        await sweeper.sweep_once(self.store)
+        task = await self.store.get(self.org, 'T-1')
+        assert task is not None
+        self.assertIsNotNone(task['log_archived_at'])
+        self.assertEqual(
+            await self.store.last_agent_turn(task),
+            'I opened the pull request.',
+        )
+
     async def test_sweep_republishes_usage_rows(self) -> None:
         actor = tickets.Actor('agent', 'agent-1', 'harness')
         prices: dict[str, decimal.Decimal | None] = {

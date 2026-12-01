@@ -848,7 +848,10 @@ no default, and `custom_fields` does not give it, the step fails with
 names the fields.
 
 When you cancel the run, or the run passes its max run time, Imbi cancels
-the task. A step timeout does not cancel the task.
+the task and every open child ticket under it that an agent holds, also
+the children of a child that already closed. A child ticket that a person
+holds stays open. A ticket that is being cancelled makes no new child
+tickets. A step timeout does not cancel the task.
 
 You cannot retry the task of an agent step from its ticket. A copy of the
 task would not belong to the run, so the run would not see its outcome and
@@ -860,8 +863,9 @@ failed run (see [Runs](#runs)).
 You cannot delete an agent that a workflow uses. The delete returns `409`
 with "used in N workflow(s)".
 
-**Output:** `task_id`, `outcome`, `reason`, `summary` (the last message
-of the agent), `result` (the structured output), and the attributes of
+**Output:** `task_id`, `outcome`, `reason`, `summary` (the last text message
+of the agent, or the outcome reason when it wrote none; never its
+thinking), `result` (the structured output), and the attributes of
 the task: `title`, `url`, `project`, `agent`, `cost_usd`, `type`,
 `priority`, `due_date`, `labels`, `roles`, `team`, and `custom_fields`. These
 attributes are the same as in the output of a
@@ -1202,8 +1206,9 @@ available, run detail of an old run returns `503`, and **Runs 30d** and
 
 Open the run and click **Cancel run**. The engine stops the run before its
 next step. Steps that did not finish become `cancelled`. Imbi cancels the
-task of an agent step. Imbi does not stop a deployment that already
-started.
+task of an agent step and the open child tickets under it that an agent
+holds; a child ticket that a person holds stays open. Imbi does not stop a
+deployment that already started.
 
 To cancel, you need `workflow:run` and the same `who` as the trigger that
 started the run. A schedule or webhook run allows the owner team.
