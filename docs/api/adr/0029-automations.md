@@ -168,7 +168,11 @@ Rules:
   project run ends as `interrupted` and a person decides. The runner
   records each external write in the API before it sends the request,
   so a pod that is lost during a write is not taken for one that is
-  lost before it.
+  lost before it. The runner cannot see a send that a shell action or
+  a callable makes to a host that the egress rules of the pod allow.
+  Thus the runner records the start of each shell action and each
+  callable action in the API as a possible external write. A pod that
+  is lost after such a start ends the project run as `interrupted`.
 - The limit on project runs in a run, and the limit on concurrent
   project runs in an organization, are organization settings.
 - The cost limit is for one run. It adds the costs of the project runs
@@ -292,10 +296,13 @@ The GitHub App of a swarm agent must hold these permissions.
   definition has such an action.
 - The runner does the push itself: a fixed remote URL, a fixed refspec,
   no hooks, and a git configuration that the workspace cannot change.
-  It records the head of each branch when it makes the clone, and each
-  head that it pushes. The record is kept in the API on the project
-  run, not in the pod, so that a second attempt in a new pod can read
-  it. Before a push or a branch delete it compares the
+  It records each head that it pushes. The record is kept in the API on
+  the project run, not in the pod, so that a second attempt in a new
+  pod can read it. When it makes the clone, it records the head of a
+  branch only if no earlier attempt recorded a push or a delete for
+  that branch. Thus the last head that the runner pushed stays the
+  expected head across attempts, and a change that a person made
+  between attempts is a conflict. Before a push or a branch delete it compares the
   remote head with the last head that it recorded for that branch. An
   earlier recorded head is not sufficient: a person can reset the
   branch to it. A branch delete is a git push of an empty ref, not an
