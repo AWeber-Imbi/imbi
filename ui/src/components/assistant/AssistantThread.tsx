@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { ArrowUp, CircleCheck, Sparkles, Square } from 'lucide-react'
+import { ArrowUp, CircleCheck, Sparkles, Square, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { SkText } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { stopAssistant, useAssistantChat } from '@/hooks/useAssistantChat'
 import { cn } from '@/lib/utils'
-import { useAssistantStore } from '@/stores/assistantStore'
+import { selectPageContext, useAssistantStore } from '@/stores/assistantStore'
 
 import { ImbiMark, SessionEntry } from './MessageBubble'
 import { toolLabel } from './toolLabels'
@@ -24,6 +24,10 @@ export function AssistantComposer({
 }) {
   const { send } = useAssistantChat()
   const isStreaming = useAssistantStore((s) => s.isStreaming)
+  const pageContext = useAssistantStore(selectPageContext)
+  // The context goes with the first message of a new conversation, so
+  // show it until one exists, also after a failed create.
+  const isNewChat = !useAssistantStore((s) => s.currentConversationId)
   const [input, setInput] = useState('')
 
   const submit = () => {
@@ -41,6 +45,23 @@ export function AssistantComposer({
         submit()
       }}
     >
+      {pageContext && isNewChat && !isStreaming && (
+        <div className="px-1 pb-1">
+          <span className="border-tertiary bg-secondary text-secondary inline-flex max-w-full items-center gap-1 rounded border-[0.5px] py-0.5 pr-0.5 pl-2 text-xs">
+            <span className="truncate">
+              {pageContext.type}: {pageContext.name}
+            </span>
+            <button
+              aria-label={`Remove ${pageContext.type} context`}
+              className="hover:text-primary rounded p-0.5"
+              onClick={() => useAssistantStore.getState().dismissPageContext()}
+              type="button"
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        </div>
+      )}
       <Textarea
         aria-label="Message the assistant"
         autoFocus={autoFocus}

@@ -53,6 +53,7 @@ import { RichMarkdown } from '@/components/ui/rich-markdown'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { UserIdentity } from '@/components/ui/user-identity'
+import { useAssistantPageContext } from '@/hooks/useAssistantChat'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
@@ -156,6 +157,11 @@ export function TaskDetail({
   const navigate = useNavigate()
   const { hash, search } = useLocation()
   const task = useTicket(orgSlug, shortId)
+  useAssistantPageContext(
+    task.data
+      ? { id: task.data.short_id, name: task.data.title, type: 'Ticket' }
+      : null,
+  )
   const live = !!task.data && task.data.status !== 'closed'
   const events = useTicketEvents(orgSlug, shortId, live)
   const relations = useTicketRelations(orgSlug, shortId)
