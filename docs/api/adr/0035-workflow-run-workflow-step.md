@@ -79,12 +79,16 @@ in imbi-api, like the `agent-task` route of the agent step:
 The route reads the rendered input of the running step from the
 database, not from the request body. Then it:
 
-1. Loads the target and its active version, and finds the manual
+1. Returns the child run that has the idempotency key
+   `<parent run id>:<node key>`, when one exists, with no other checks.
+   A retry after a lost response then gets the run that the first call
+   created, even when the target or the lineage changed since.
+2. Loads the target and its active version, and finds the manual
    trigger, with the same rules as a manual start.
-2. Checks the target's `who` against the parent workflow's activator.
-3. Checks the inputs against the trigger.
-4. Checks the depth and lineage limits.
-5. Creates the run with `RunStore.create`.
+3. Checks the target's `who` against the parent workflow's activator.
+4. Checks the inputs against the trigger.
+5. Checks the depth and lineage limits.
+6. Creates the run with `RunStore.create`.
 
 The manual start endpoint runs these checks itself today, in
 `_manual_trigger`, `_check_who`, and `_check_inputs` in
@@ -189,6 +193,12 @@ has `MAX_LINEAGE_RUNS` (25) runs. Because the fields are shared, a
 chain that mixes ticket changes and `run_workflow` steps counts
 against one limit. `RunStore.lineage_runs` counts runs of both origin
 kinds.
+
+No lock holds the lineage count and the insert together, the same as
+for runs started by ticket changes. Starts of one lineage at the same
+time can each read a count under the cap, so the lineage can go past 25
+by the number of starts in flight. The cap stops a chain that runs
+without end. It is not an exact quota.
 
 ### The parent cancels a child run it waits on
 
