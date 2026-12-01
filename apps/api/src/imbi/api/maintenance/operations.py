@@ -1400,6 +1400,34 @@ async def execute_plugin_step_calls_prune(
     return 'succeeded'
 
 
+async def enumerate_org_purge(db: graph.Graph) -> list[str]:
+    """The deleted organizations whose grace period ended, not purged."""
+    from imbi.api import org_purge, settings
+
+    return await org_purge.due(db, settings.OrganizationPurge().grace_days)
+
+
+async def execute_org_purge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Delete the ClickHouse rows of one deleted organization."""
+    from imbi.api import org_purge
+
+    deleted = await org_purge.purge(item_id)
+    await org_purge.mark_purged(db, item_id)
+    ctx.log.record(
+        'succeeded',
+        'org-purge',
+        f'Deleted {deleted} analytics rows of deleted organization {item_id}',
+        deleted=deleted,
+    )
+    return 'succeeded'
+
+
 #: Deployments were once JSON entries in this array property.  They are
 #: ``Deployment`` nodes now, and nothing reads the array.  The edges
 #: stay: :mod:`imbi.api.orphan_releases` counts them.

@@ -41,6 +41,7 @@ MaintenanceSlug = typing.Literal[
     'cve-sync',
     'ai-model-calls-prune',
     'plugin-step-calls-prune',
+    'org-purge',
     'mcp-server-org-backfill',
     'prompt-org-backfill',
     'conversation-org-backfill',
@@ -382,6 +383,23 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_ai_model_calls_prune,
             execute=operations.execute_plugin_step_calls_prune,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='org-purge',
+            label='Purge Deleted Organizations',
+            description=(
+                'Delete the analytics data (ClickHouse rows, audit rows '
+                'included) of each organization deleted more than '
+                'IMBI_ORGANIZATION_PURGE_GRACE_DAYS days ago (default 30). '
+                'It finds rows by organization ID only, so a row with no '
+                'organization ID stays. Each organization is purged one '
+                'time. Safe to re-run. The scheduler runs this daily at '
+                '03:15 UTC.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_org_purge,
+            execute=operations.execute_org_purge,
             items_are_projects=False,
         ),
         OperationDefinition(

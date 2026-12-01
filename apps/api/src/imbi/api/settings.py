@@ -394,6 +394,28 @@ class DriftClassifier(pydantic_settings.BaseSettings):
     )
 
 
+class OrganizationPurge(pydantic_settings.BaseSettings):
+    """The purge of the data of deleted organizations.
+
+    The ``org-purge`` maintenance operation reads it on each run, so it
+    has no singleton.
+    """
+
+    model_config = settings.base_settings_config(
+        env_prefix='IMBI_ORGANIZATION_PURGE_'
+    )
+
+    grace_days: int = pydantic.Field(
+        default=30,
+        ge=0,
+        description=(
+            'Days that the analytics data of a deleted organization stays '
+            'before the `org-purge` maintenance operation deletes it. See '
+            '[Maintenance](../admin/maintenance.md).'
+        ),
+    )
+
+
 # Module-level singletons for extended settings
 _auth_settings: Auth | None = None
 _server_config: ServerConfig | None = None

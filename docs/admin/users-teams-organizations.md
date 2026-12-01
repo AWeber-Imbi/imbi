@@ -79,6 +79,13 @@ rename moves the `workflows/<org>.*` and `agents/<org>.*` prompts to the
 new slug. So the delete removes the prompts that a rename moved, and a
 later organization with the same slug does not get them.
 
+The analytics data of the organization (its ClickHouse rows, the
+operations log and the email and secret audit rows included) stays for
+`IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
+delete. Then the `org-purge` maintenance operation, which the scheduler
+runs daily, deletes it. A row with no organization ID stays. See
+[Maintenance](maintenance.md).
+
 A rename before Imbi moved the prompts left them under the earlier slug.
 The delete does not remove these prompts. An organization that later
 gets that earlier slug gets these prompts, and its delete removes them.
