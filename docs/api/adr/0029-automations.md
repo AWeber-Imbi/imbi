@@ -15,6 +15,10 @@ drivers, plugins, MCP servers, built-in prompts, token purposes, and
 organization scope. The agent no longer gives the model or MCP
 servers. It still gives the default task budget.
 
+Revised on 2026-12-01 for the execution contract: the cost limit of a
+run, the record of external writes and branch heads in the API, and
+the dry-run answer of a write.
+
 Related: [ADR 0020](0020-agent-task-contract.md) (agent tasks; a project
 run is an agent task), [ADR 0021](0021-workflow-contract.md) (workflows;
 one new step), [ADR 0022](0022-agent-harness-and-secrets-broker.md)
@@ -161,9 +165,16 @@ Rules:
 - A swarm has at most one active project run for one project.
 - A lost pod starts the project run again from a clean clone only when
   the first attempt reported no external write. If it reported one, the
-  project run ends as `interrupted` and a person decides.
+  project run ends as `interrupted` and a person decides. The runner
+  records each external write in the API before it sends the request,
+  so a pod that is lost during a write is not taken for one that is
+  lost before it.
 - The limit on project runs in a run, and the limit on concurrent
   project runs in an organization, are organization settings.
+- The cost limit is for one run. It adds the costs of the project runs
+  of that run, and when the sum gets to the limit it pauses that run.
+  The organization setting is the maximum; a starter cannot set a
+  higher limit.
 - The task lists of ADR 0020 do not show tasks of the origin kind
   `swarm_run` unless a person asks for them.
 
@@ -282,7 +293,9 @@ The GitHub App of a swarm agent must hold these permissions.
 - The runner does the push itself: a fixed remote URL, a fixed refspec,
   no hooks, and a git configuration that the workspace cannot change.
   It records the head of each branch when it makes the clone, and each
-  head that it pushes. Before a push or a branch delete it compares the
+  head that it pushes. The record is kept in the API on the project
+  run, not in the pod, so that a second attempt in a new pod can read
+  it. Before a push or a branch delete it compares the
   remote head with the last head that it recorded for that branch. An
   earlier recorded head is not sufficient: a person can reset the
   branch to it. A branch delete is a git push of an empty ref, not an
@@ -297,8 +310,11 @@ The GitHub App of a swarm agent must hold these permissions.
 - The planner task gets the read operations only.
 - A dry run makes no external write. Its project runs get the read
   operations and the model call only. The broker does not do a write;
-  it records it as "would write", and the action continues. This
-  includes the dry run of a draft. The rule covers the broker only: a
+  it records it as "would write", and it gives no made-up answer. The
+  write action ends as "would write". Each later action that uses the
+  answer of that write (for example the key of a Jira ticket, or the
+  pull request of a `followup` stage) is skipped with the result
+  "skipped in a dry run". This includes the dry run of a draft. The rule covers the broker only: a
   shell action or a callable can still send data to a host that the
   egress rules of the pod allow.
 - The accountable principal of each Imbi API request is the person who
