@@ -1494,11 +1494,17 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         ``params`` is the rendered input of the step; it defaults to
         ``pinned``. ``origin`` is added to the run's origin record.
         With ``for_each``, the agent step is the body of a for_each
-        step, and its step is the one of item 0, ``ask.0``.
+        step, and its step is the one of item 0, ``ask.0``. Its node
+        has the key ``ask_step``, so the item's key, ``ask_step.0``,
+        differs from its id.
         """
         slug = f'agent-{uuid.uuid4().hex[:8]}'
         self.node_id = 'ask.0' if for_each else 'ask'
-        nodes = [_node('start', 'manual'), _node('ask', 'agent', pinned)]
+        self.node_key = 'ask_step.0' if for_each else 'ask'
+        ask = _node('ask', 'agent', pinned)
+        if for_each:
+            ask['key'] = 'ask_step'
+        nodes = [_node('start', 'manual'), ask]
         edges = [{'source': 'start', 'port': 0, 'target': 'ask'}]
         if for_each:
             nodes.append(_node('each', 'for_each', {'items': '{{ x.y }}'}))
@@ -1565,7 +1571,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 (
                     self.run_id,
                     self.node_id,
-                    self.node_id,
+                    self.node_key,
                     workflows.runs.pg_json.Jsonb(params),
                 ),
             )
@@ -1672,8 +1678,8 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         task = await self.tasks.get(self.org, response.json()['task_id'])
         assert task is not None
-        self.assertEqual(task['idempotency_key'], f'{self.run_id}:ask.0')
-        self.assertEqual(task['origin']['node_key'], 'ask.0')
+        self.assertEqual(task['idempotency_key'], f'{self.run_id}:ask_step.0')
+        self.assertEqual(task['origin']['node_key'], 'ask_step.0')
 
     async def _child(self, parent: str, title: str) -> str:
         """Make an open agent child ticket of ``parent``."""
