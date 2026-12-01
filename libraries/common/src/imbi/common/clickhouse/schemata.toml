@@ -212,8 +212,11 @@ enabled = true
 # materialized view cannot get a column, so this replaced
 # `score_latest_data` when `organization_id` was added.
 #
-# `organization_id` is a `max` state: a project is in one organization,
-# and `max` keeps it over the '' of a row written before the column.
+# `organization_id` is the organization of the latest row, so a project
+# moved to another organization shows the new one. The key is
+# `(timestamp, organization_id)`: when the '' state of a row written
+# before the column and its backfilled state have the same timestamp,
+# the non-empty organization wins.
 # There is no average: an average state counts a row again each time
 # the populate step below runs. Nothing read it.
 [score_latest_org_data]
@@ -225,7 +228,8 @@ AS SELECT
     project_id,
     argMaxState(score, timestamp)     AS latest_score,
     maxState(timestamp)               AS last_updated,
-    maxState(organization_id)         AS organization_id
+    argMaxState(organization_id, (timestamp, organization_id))
+                                      AS organization_id
 FROM imbi.score_history
 GROUP BY project_id;
 """
@@ -233,7 +237,7 @@ enabled = true
 
 # Copies the score history that the view did not see into
 # `score_latest_org_data`: all of it on the first run. Each run writes
-# the states again, and because they are `argMax` and `max` states the
+# the states again, and because they are `argMax` and `max` states, the
 # result does not change. The `clickhouse-org-backfill` maintenance
 # operation runs the same statement after it fills in
 # `score_history.organization_id`, because a mutation does not go
@@ -242,7 +246,8 @@ enabled = true
 query = """
 INSERT INTO imbi.score_latest_org_data
 SELECT project_id, argMaxState(score, timestamp),
-       maxState(timestamp), maxState(organization_id)
+       maxState(timestamp),
+       argMaxState(organization_id, (timestamp, organization_id))
 FROM imbi.score_history GROUP BY project_id;
 """
 enabled = true
@@ -257,7 +262,7 @@ SELECT
     project_id,
     argMaxMerge(latest_score)  AS latest_score,
     maxMerge(last_updated)     AS last_updated,
-    maxMerge(organization_id)  AS organization_id
+    argMaxMerge(organization_id) AS organization_id
 FROM imbi.score_latest_org_data
 GROUP BY project_id;
 """

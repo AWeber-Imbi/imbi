@@ -47,7 +47,8 @@ _PROJECTS: typing.LiteralString = (
 SCORE_LATEST_POPULATE = (
     'INSERT INTO imbi.score_latest_org_data'
     ' SELECT project_id, argMaxState(score, timestamp),'
-    ' maxState(timestamp), maxState(organization_id)'
+    ' maxState(timestamp),'
+    ' argMaxState(organization_id, (timestamp, organization_id))'
     ' FROM imbi.score_history GROUP BY project_id'
 )
 

@@ -124,6 +124,32 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([{'latest_score': 80.0}], latest)
 
+    async def test_score_latest_has_the_latest_organization(self) -> None:
+        # A project that moved from org A to org B shows B, whichever
+        # org ID sorts first.
+        now = datetime.datetime.now(datetime.UTC)
+        with support.sink_to_clickhouse():
+            await iggy.publish_rows(
+                'score_history',
+                'scoring',
+                [
+                    {
+                        'project_id': self.gone_id,
+                        'timestamp': now + datetime.timedelta(seconds=age),
+                        'score': 50.0,
+                        'previous_score': 0.0,
+                        'change_reason': 'attribute_change',
+                        'breakdown': {},
+                        'organization_id': org_id,
+                    }
+                    for age, org_id in ((0, 'zzz-org-a'), (1, 'aaa-org-b'))
+                ],
+            )
+        await clickhouse_orgs.backfill(self.db)
+        self.assertEqual(
+            {self.gone_id: 'aaa-org-b'}, await self._org_ids('score_latest')
+        )
+
     async def test_deletes_only_workflow_email_rows_with_no_org(self) -> None:
         entity = uuid.uuid4().hex
         now = datetime.datetime.now(datetime.UTC)
