@@ -537,6 +537,7 @@ Runs `imbi-automations` definitions on the server. A swarm is a new entity whose
 - A planner task selects the projects; each selected project gets a project run, which is an agent task of the origin kind `swarm_run`
 - The engine holds no token: a broker in the runner does each GitHub, Imbi, Jira, and model operation inside the scope of the task
 - A new token purpose, `swarm_write`, adds `workflows: write`
+- imbi-api selects the model at claim, as for agent tasks; the agent gives no model, budget, or MCP servers, and definition plugins come only from allowed marketplaces
 - A sourced swarm is read-only, and a person activates each new version after a review of the diff
 
 ---

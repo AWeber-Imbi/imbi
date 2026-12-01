@@ -10,6 +10,11 @@ Renamed on 2026-12-01: the feature is **Swarm**, and one definition is
 a swarm. Earlier text called it an "automation". The `imbi-automations`
 CLI, its package, and its branch and pull request names do not change.
 
+Revised on 2026-12-01 for model selection at claim, spend caps, model
+drivers, plugins, MCP servers, built-in prompts, token purposes, and
+organization scope. The agent no longer gives the model or MCP
+servers. It still gives the default task budget.
+
 Related: [ADR 0020](0020-agent-task-contract.md) (agent tasks; a project
 run is an agent task), [ADR 0021](0021-workflow-contract.md) (workflows;
 one new step), [ADR 0022](0022-agent-harness-and-secrets-broker.md)
@@ -67,9 +72,20 @@ and versions.
   with `_` changed to `-`. The branch name
   `imbi-automations/<slug>` uses it.
 - The agent gives the identity of each run: the GitHub App binding, the
-  model and its budget, the pool labels, plugins, and MCP servers. The
-  `plugins` and `mcp_servers` sections of the definition are added to
-  those of the agent.
+  pool labels, and its plugins. It gives no model and no MCP servers.
+- The budget of each project run and of the planner is the
+  `AgentSettings.task_budget` of the agent, as for each agent task of
+  ADR 0020. The model proxy refuses a call when it is spent.
+- The `plugins` section of the definition is added to the plugins of
+  the agent and the default plugins of the organization. Validation
+  refuses a marketplace that is not in the `allowed_marketplaces` of
+  the organization, as for agents. Each plugin is pinned to a
+  marketplace commit.
+- Validation refuses the `mcp_servers` section. Agents have no MCP
+  servers; a plugin can bring them.
+- The swarm, its agent, its owner team, and its source are in one
+  organization. Each table below has the organization id, and the
+  slug is unique in an organization.
 
 Storage is Postgres, for both origins:
 
@@ -163,6 +179,10 @@ Differences from the CLI, on purpose:
   has no Docker daemon. `docker extract` uses a daemonless tool.
 - There is no local configuration: no token fields, no `.env` file, no
   SSH clone, no local signing.
+- There is no Bedrock path, and no `mcp_servers` section. The model
+  proxy forwards only to an `anthropic` or `openai_compatible`
+  upstream. A run in an organization whose model has a different
+  driver stops with `unsupported_driver` before the planner starts.
 
 ### The swarm engine in the harness
 
@@ -179,16 +199,25 @@ SDK session.
   engine as one long command in the executor, as uid `agent`. The task
   timeout is the limit of the command.
 - The engine code is a workspace library in this repository. It is the
-  source of `imbi-automations` 2.0.0b6, moved, with these changes:
+  source of `imbi-automations` 2.0.0b7, moved, with these changes:
   typed entry points for selection and for one project, a structured
   result, a reporter callback, a cancel check, no credentials in the
   configuration, and broker transports for its clients.
 - The reporter callback becomes task events: action started, action
   finished, commit, external write, pull request, followup cycle, error
   handler.
+- imbi-api selects the model at claim, as for each agent task: the
+  default of the owner team of the swarm, else the default of the
+  organization. A project run has no prompt version. The engine uses
+  the pinned model for each of its model settings.
 - `claude` actions, AI commit messages, and pull request bodies use the
   model proxy of the task. All of them count against the budget of the
-  task.
+  task and the monthly spend cap of the model. A spent cap pauses the
+  run; it does not fail each project run that remains.
+- The built-in prompts of the engine (commit message, pull request
+  summary, the planning, task, and validation agents, and the retry
+  prompts) stay package files. They are not prompts of the prompt CMS.
+  The prompts of a definition do not change.
 - `claude` actions use the session code of the engine, not
   `TaskRun.run_sdk`. The tool policy and the approval hooks of the
   agent do not apply to them. The egress rules of the pod and the
@@ -228,8 +257,10 @@ others:
   (`sync_environments`) and `PATCH /repos/{owner}/{repo}`
   (`update_repository`).
 
-Three new token purposes. The permission names are to be verified
-against GitHub in the first phase:
+Three new token purposes. They use the optional-permission pattern of
+the GitHub plugin: a permission that the App does not hold is left
+out of the request. Only `administration` is to be verified against
+GitHub in the first phase:
 
 - `swarm_read`: `contents: read`, `pull_requests: read`,
   `actions: read`, `checks: read`.
@@ -296,7 +327,10 @@ callables in each selected repository. The UI says so at activation.
 
 - A new workflow step, `run_swarm`, starts a run and waits for it.
   Ports `Succeeded` and `Failed`. It gives swarms the triggers of
-  ADR 0021.
+  ADR 0021. It has the checks of `run_workflow`: the `who` of the
+  workflow against the activator of the swarm version, and the depth
+  and lineage limits. The swarm must be in the organization of the
+  workflow.
 - The CLI client is a set of commands in `imbi-cli`: start a run,
   follow it, read results, and send a local directory to the server as
   a draft for a dry run. `imbi-automations` gets a last release that
