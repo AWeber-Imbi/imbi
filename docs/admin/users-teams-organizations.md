@@ -84,8 +84,10 @@ operations log and the email and secret audit rows included) stays for
 `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
 delete. Then the `org-purge` maintenance operation, which the scheduler
 runs daily, deletes it. A row with no organization ID stays. When it
-belongs to a deleted project or document, the `orphan-purge` operation
-deletes it.
+is in a project or document table of the `orphan-purge` operation (see
+below) and belongs to a deleted project or document, that operation
+deletes it. The ticket, agent usage, and secret audit rows are not in
+those tables.
 
 The analytics data of a deleted project or document (project events,
 pull requests, commits, scores, operations log, release components,

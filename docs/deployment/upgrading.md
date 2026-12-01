@@ -181,8 +181,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     of step 9 also adds `admin:maintenance:orphan-purge` to the
     `imbi-scheduler` role, and the new `orphan-purge` system task runs
     the operation daily at 03:30 UTC. So the rows of the projects and
-    documents deleted before this release go about 30 days after the
-    deploy. The `organizations.orphans` table is created at the start of
+    documents deleted before this release go about
+    `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
+    rows that have the ID of an organization deleted more than that
+    many days ago can go sooner, on the first `org-purge` run. The `organizations.orphans` table is created at the start of
     imbi-api.
 
 ## 2.68.0

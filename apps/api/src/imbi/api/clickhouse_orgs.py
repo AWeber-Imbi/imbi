@@ -60,7 +60,9 @@ async def delete_rows(
             else f'DELETE FROM imbi.{table}'  # noqa: S608
         )
         await clickhouse.command(
-            f'{statement} WHERE {where} SETTINGS mutations_sync = 2', params
+            f'{statement} WHERE {where} SETTINGS mutations_sync = 2,'
+            ' lightweight_deletes_sync = 2',
+            params,
         )
     return count
 
