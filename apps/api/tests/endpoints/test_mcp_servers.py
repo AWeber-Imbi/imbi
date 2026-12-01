@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.tests import support
 from imbi.api import models, secret_broker
-from imbi.api.auth import organizations, permissions
+from imbi.api.auth import permissions
 from imbi.api.mcp_test import ConnectionTestResult
 from imbi.common import graph
 
@@ -48,9 +48,7 @@ class MCPServerEndpointsTestCase(support.SharedAppTestCase):
             self.mock_db
         )
 
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.mock_secrets = mock.AsyncMock()
         self.mock_broker = mock.AsyncMock()
         self.test_app.dependency_overrides[secret_broker._inject_store] = (
@@ -708,9 +706,7 @@ class MCPServerPermissionTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
         )
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.mock_secrets = mock.AsyncMock()
         self.mock_broker = mock.AsyncMock()
         self.test_app.dependency_overrides[secret_broker._inject_store] = (

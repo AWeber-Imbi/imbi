@@ -209,6 +209,17 @@ export function runResults(
   )
 }
 
+/**
+ * The graph node of a step row. A step of one item of a For each step
+ * has the row id `<node id>.<index>`.
+ */
+export function stepNodeId(rowId: string, nodeIds: Set<string>): string {
+  const match = /^(.*)\.\d+$/.exec(rowId)
+  return match && !nodeIds.has(rowId) && nodeIds.has(match[1])
+    ? match[1]
+    : rowId
+}
+
 /** The step results of a test run, by node id. Skipped nodes included. */
 export function testResults(result: TestRunResult): Record<string, StepResult> {
   const found: Record<string, StepResult> = {}

@@ -142,13 +142,16 @@ with one output port has no port name.
 | `schedule` | Schedule | Triggers | One |
 | `webhook` | Webhook | Triggers | One |
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
+| `ticket_commented` | Ticket commented | Triggers | One |
+| `deployment_recorded` | Deployment recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
 | `condition` | Condition | Logic | `True`, `False` |
+| `for_each` | For each | Logic | `Each`, `Done`, `Failed` |
 | `script` | Script | Logic | One, or one for each branch |
 | `llm_call` | LLM Call | Logic | One |
 | `email` | Send email | Actions | One |
-| `slack` | Slack message | Actions | One |
+| `slack` | Slack message | Actions | `Posted`, `No Slack user` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
@@ -164,10 +167,11 @@ count:
 | `wait` | None | 0 |
 | `model_decision` | 60 seconds | 2 |
 | `condition` | 10 seconds | 0 |
+| `for_each` | None. Each step of its body has its own, and the max run time limits the whole run | 0 |
 | `script` | 30 seconds. The script itself stops at 5 seconds | 0 |
 | `llm_call` | 5 minutes. One model call stops at 165 seconds, which includes the time to get provider credentials | 2 |
 | `email` | 2 minutes | 0 |
-| `slack` | 2 minutes | 3, for a Slack rate limit only |
+| `slack` | 2 minutes | 3, for a Slack rate limit or a failed user lookup only |
 | `assign_ticket` | 1 minute | 0 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
@@ -252,8 +256,8 @@ status starts no run.
 | Parameter | What to enter | Default |
 |---|---|---|
 | `agent_id` | Start a run only for the tickets of this agent | None (any agent) |
-| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
-| `outcomes` | Start a run for a close only when the ticket closes with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
+| `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
+| `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
@@ -275,10 +279,18 @@ before its runs start.
 | Field | Value |
 |---|---|
 | `task_id` | The short id of the ticket, for example `T-12` |
-| `agent_id` | The id of the agent |
+| `agent_id` | The id of the agent that held the ticket at the change. After a hand-off to a person, the agent that handed it off. `null` on a person ticket |
 | `from_state` | The status before the change. `null` when the ticket was created |
 | `to_state` | The status after the change. On creation, the first status of the ticket |
-| `outcome` | The outcome of the ticket when `to_state` is `closed`, else `null` |
+| `outcome` | The outcome when `to_state` is `closed`, or the outcome of the agent when `to_state` is `needs_review`. Else `null` |
+| `reason` | The reason of `outcome`, for example `pr_opened`, or `null` |
+| `origin_kind` | How the ticket was made: `human` (a person, in the UI, Slack, or the API), `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who held the ticket right after the change. `null` on a change recorded before 2.67.0 |
+| `assignee` | The email of the person who held the ticket right after the change, or `null` when an agent held it |
+| `from_assignee_kind` | `agent` or `person`: who held the ticket before the change. `null` on creation |
+| `from_assignee` | The email of the person, or the id of the agent, that held the ticket before the change. `null` on creation |
+| `description` | The description of the ticket |
 | `title` | The title of the task |
 | `url` | The link to the task in the UI. `null` when `IMBI_UI_URL` is not set |
 | `project` | The slug of the first project of the task. `null` when the task has no project |
@@ -291,6 +303,104 @@ before its runs start.
 | `roles` | The people in named roles, as `{role: email}`. Use `{{ trigger.roles.reviewer }}` |
 | `team` | The slug of the team of the ticket, or `null` |
 | `custom_fields` | The values of the custom fields of the ticket, as `{field: value}`. Use `{{ trigger.custom_fields.severity }}`. See [Custom fields](tickets.md#custom-fields) |
+
+### Ticket commented
+
+Starts a run when a person comments on a ticket: a reply in the ticket
+page, in Slack, or through the API. Comments of agents, workflows, and
+the system start no run. The trigger has no agent filter; use the
+`agent` field of the output in a later step.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `states` | Start a run only for a comment on a ticket in one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`. Leave out `running` when the agent of a running ticket should read the comment itself | None (any status) |
+
+Runs that comments start count in the same chain limits as `Ticket
+state changed` runs: five levels, and 25 runs for the tickets of one
+first ticket.
+
+**Output:** the comment and the attributes of the ticket. Use
+`{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket, for example `T-12` |
+| `comment` | The text of the comment |
+| `author` | The email of the person who wrote it |
+| `channel` | `web`, `slack`, `mcp`, or `api` |
+| `seq` | The number of the comment in the ticket's activity |
+| `status` | The status of the ticket when the comment was written |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `description` | The description of the ticket |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
+`cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
+and `custom_fields`.
+
+A person who cannot read tickets sees only `task_id` and `status` of a
+run that a comment started.
+
+### Deployment recorded
+
+Starts a run when Imbi records a finished deployment: a GitHub
+`deployment_status` that the gateway reports, or the end of an Imbi
+promote. Imbi also records the end of a deploy or a promote that it sees
+when the release train reads the live status of the run. A deployment
+starts no run when:
+
+- a resync records it (**Resync deployments**, or the `deployment-sync`
+  service account);
+- the deployment event is more than 3 hours old;
+- it is not finished (`pending` or `in_progress`);
+- the workflow was activated after the deployment was recorded.
+
+A deployment starts at most one run of each `Deployment recorded` trigger
+for each status, also when the gateway and the promote both report it. A
+workflow with two such triggers that both match a deployment starts two
+runs, unless its dedupe key makes the second a duplicate.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `environments` | Start a run only for a deployment to one of these environments (slugs, for example `staging`, `production`) | None (any environment) |
+| `statuses` | Start a run only for these statuses: `success`, `failure`. A `failed` or `rolled_back` deployment is a `failure` | None (any status) |
+| `projects` | Start a run only for a deployment of one of these projects (ids) | None (any project) |
+
+**Output:** use `{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `project` | The id of the project |
+| `project_slug` | The slug of the project |
+| `environment` | The slug of the environment |
+| `status` | `success` or `failure` |
+| `version` | The tag of the release, or its commit when it has no tag |
+| `sha` | The commit of the release, as Imbi stores it (often the 7-character form) |
+| `previous_sha` | The commit of the previous successful deployment of the project to the environment, or `null` when there is none |
+| `performed_by` | The person who deployed it, or `null` when Imbi does not know |
+| `is_rollback` | `true` when `sha` is not `previous_sha` but is the commit of an older successful deployment to the environment |
+| `pull_requests` | The pull requests that the deployment shipped, oldest merge first. See below |
+| `ticket_keys` | The Imbi ticket keys of all the pull requests, sorted, for example `["T-12", "T-40"]` |
+
+Each pull request has `url`, `number`, `title`, `branch` (the head
+branch), `author` and `merged_by` (GitHub logins), and `ticket_keys`.
+The `ticket_keys` of a pull request are each `T-<n>` in its title or
+its branch (any case, written upper case), and the tickets that link
+the pull request. Imbi does not read the description of the pull
+request.
+
+Imbi does not store the parents of a commit, so the pull requests are the
+ones that pr-sync recorded as merged after the commit time of
+`previous_sha` and at or before the commit time of `sha`. The list is
+empty when there is no `previous_sha`, when Imbi has not synced one of the
+two commits, or when `sha` is older than `previous_sha` (a rollback). It
+has at most 100 pull requests. `branch` is empty for a pull request that
+pr-sync recorded before 2.69.0 and has not synced again. `merged_by` is
+filled only from a webhook event of the pull request, so it is empty for
+a pull request that only a history resync recorded.
 
 ### Wait
 
@@ -381,6 +491,79 @@ value that does not fit fails the step when the workflow runs.
 
 **Output:** `result`, and `conditions`: each row with its values and its
 `result`.
+
+### For each
+
+Runs a set of steps once for each item of a list. The steps that you
+connect after the **Each** port, and every step after them, are the
+body. When every item is done, the step takes **Done**, or **Failed**
+when an item failed.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `items` | One reference to a list, for example `{{ find.result.items }}` | Required |
+| `max_items` | The most items, 1 to 100. A longer list fails the step with `too_many_items`, and no item runs | 50 |
+| `concurrency` | How many items run at once. Only 1: the engine runs one step of a run at a time | 1 |
+
+The steps of the body can use `{{ item }}`, the item itself, and
+`{{ index }}`, its position from 0. An item can be text, a number, or an
+object: `{{ item.email }}`. They can also reference steps before the For
+each step, and earlier steps of the body for the same item.
+
+How a run goes:
+
+- Items run one after another, in list order. Each item has its own step
+  records, with the id `<step id>.<index>`, the key `<key>.<index>`, and
+  the title `<title> [<index>]`. The run page lists them in that order,
+  for example `Notify [0]`, `Notify [1]`.
+- Each step of an item has its own timeout, retries, and idempotency key
+  `<run id>:<key>.<index>`, so a retry or a repeat after a crash never
+  acts for another item.
+- An item fails when one of its steps fails and that step does not take
+  a `Failed` connection, the same rule that fails a run. The rest of the
+  item's steps are `cancelled`, and the next item starts. A failed item
+  does not stop the others.
+- Branches in the body work as usual: the steps of a port that an item
+  did not take are `skipped` for that item.
+- When every item is done, the step takes **Failed** if an item failed,
+  else **Done**. With no **Failed** connection, a failed item fails the
+  run with `item_failed`, after all the items ran.
+- An empty list takes **Done** at once, with no results.
+- A cancel or the max run time closes the run as usual: the For each
+  step and every open step of every item, a running one too, are
+  `cancelled`.
+
+The steps after **Done** and **Failed** cannot reference the steps of
+the body. They use `results` instead.
+
+**Output:** `results`, one per item, in list order. Each has `index`,
+`item`, `status` (`succeeded` or `failed`), and `outputs`: the output of
+each body step that ran for the item, by its key.
+
+| Error | Cause |
+|---|---|
+| `items_not_list` | `items` is not a list when the step starts |
+| `too_many_items` | The list has more items than `max_items` |
+| `item_failed` | An item failed |
+
+Limits:
+
+- A For each step cannot be in the body of another one
+  (`nested_for_each`).
+- Only the **Each** port and the steps after it can connect to a step of
+  the body (`for_each_body_entry`).
+- No step can have the key `item` or `index` in a workflow with a For
+  each step (`reserved_key`).
+- An operator cannot retry a failed step of an item. Its item failed,
+  not the run. **Retry run** works for a manual run only, and it runs
+  every item again with new idempotency keys, so the items that
+  succeeded repeat their side effects, such as an email. Check what they
+  did before you retry.
+
+The editor shows the three ports and the parameters. The reference picker
+does not offer `item` and `index` yet: type them. The canvas shows the
+result of the For each step, not of each item; the run page lists every
+item's steps.
 
 ### Script
 
@@ -548,14 +731,16 @@ recipients already have the message.
 
 ### Slack message
 
-Posts a message to a Slack channel as the Imbi bot.
+Posts a message to a Slack channel, or to a person as a direct message,
+as the Imbi bot. Set `channel` or `user`, not both.
 
 | Parameter | What to enter |
 |---|---|
 | `channel` | The channel ID, for example `C0123456789`, or one plain reference such as `{{ trigger.channel }}`. Not the channel name |
+| `user` | A person to send a direct message to: an email address, or one plain reference such as `{{ trigger.assignee }}` |
 | `text` | The message, in Slack mrkdwn, up to 40,000 characters. Templates are allowed |
-| `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}` |
-| `thread_ts` | Optional. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
+| `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}`. With `user`, it also picks the thread (see below) |
+| `thread_ts` | Optional, with `channel` only. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
 
 To find a channel ID in Slack, open the channel details. The ID is at the
 bottom of the **About** tab.
@@ -583,7 +768,8 @@ Errors:
 | `slack_failed: <code>` | Slack refused the message with another [error code](https://docs.slack.dev/reference/methods/chat.postMessage#errors) |
 | `slack_ratelimited` | Slack rate-limited the post after every retry |
 | `outcome_unknown` | The call to Slack failed, Slack answered with a 5xx, or Slack answered `internal_error`, `fatal_error`, `request_timeout`, or `service_unavailable`. Slack may have posted the message. See [unknown outcome](#calls-with-an-unknown-outcome) |
-| `invalid_params`, `invalid_channel`, `invalid_thread_ts` | The rendered channel is not a channel ID, the rendered ticket is not a short id, or the `thread_ts` reference has no value or is not a message timestamp |
+| `invalid_params`, `invalid_channel`, `invalid_user`, `invalid_thread_ts` | The rendered channel is not a channel ID, the rendered user is not an email address, the rendered ticket is not a short id, or the `thread_ts` reference has no value or is not a message timestamp |
+| `slack_lookup_failed` | The lookup of the Slack user of `user` failed. Nothing was posted, and the step tries again up to 3 times |
 | `ticket_not_found` | The organization has no task with this short id |
 
 When Slack refuses a message, it posts nothing, and Imbi does not retry
@@ -618,8 +804,44 @@ step done, because that step then has no `ts`. To post to the channel
 when there is no thread, put a [Condition](#condition) step with
 `is_empty` before the step.
 
-**Output:** `channel`, `ts` (the message timestamp), and `permalink` (a
-link to the message, or empty when Slack did not return one).
+With `user`, the bot finds the Slack user with that email address and
+sends the message as a direct message. When the person has no Slack
+account, or the account is a bot or is deactivated, the step sends
+nothing and takes its `No Slack user` port, so an agent never gets a
+message. A step saved before this port existed keeps its edges on
+`Posted`.
+
+With `user` and `ticket`, the message goes in the person's thread for
+the ticket: the same thread as the
+[handoff messages](tickets.md#handoff-messages-in-slack) of the ticket.
+When the person has no thread for the ticket yet, the message starts one,
+with the ticket block. A reply of the person in the thread becomes a
+comment on the ticket.
+
+Imbi keeps the thread in Valkey, for 180 days after its last message. A
+message starts a new thread only when Imbi cannot read a thread of the
+person for the ticket as it sends the message, or when the thread it
+reads is in another channel than the person's direct message channel
+now. The new thread then takes the place of the old one. When Slack
+reports that a thread it read is gone, the step fails and sends
+nothing. When Valkey fails as the
+message is sent, the message is still sent. If it went in a thread
+that Imbi read, that thread stays as it was, and a reply to the message
+is still a comment. If it started a new thread, Imbi could not keep
+that thread: a reply to the message goes to the assistant and is not a
+comment, and the next message joins the earlier thread of the ticket,
+or starts another one when there is none. When Valkey fails later, as
+a reply comes in, the bot answers "Imbi is not available. Try again." in the thread and does
+not pass the reply to the assistant, because the thread can be a
+ticket's.
+
+The direct messages need the `users:read.email` and `im:write` scopes,
+which the bot already has for ticket requests.
+
+**Output:** `channel` (with `user`, the direct message channel), `ts`
+(the message timestamp), and `permalink` (a link to the message, or
+empty when Slack did not return one). On `No Slack user`, `channel` is
+empty and `ts` and `permalink` are `null`.
 
 ### Assign ticket to role
 
@@ -799,7 +1021,10 @@ no default, and `custom_fields` does not give it, the step fails with
 names the fields.
 
 When you cancel the run, or the run passes its max run time, Imbi cancels
-the task. A step timeout does not cancel the task.
+the task and every open child ticket under it that an agent holds, also
+the children of a child that already closed. A child ticket that a person
+holds stays open. A ticket that is being cancelled makes no new child
+tickets. A step timeout does not cancel the task.
 
 You cannot retry the task of an agent step from its ticket. A copy of the
 task would not belong to the run, so the run would not see its outcome and
@@ -811,8 +1036,9 @@ failed run (see [Runs](#runs)).
 You cannot delete an agent that a workflow uses. The delete returns `409`
 with "used in N workflow(s)".
 
-**Output:** `task_id`, `outcome`, `reason`, `summary` (the last message
-of the agent), `result` (the structured output), and the attributes of
+**Output:** `task_id`, `outcome`, `reason`, `summary` (the last text message
+of the agent, or the outcome reason when it wrote none; never its
+thinking), `result` (the structured output), and the attributes of
 the task: `title`, `url`, `project`, `agent`, `cost_usd`, `type`,
 `priority`, `due_date`, `labels`, `roles`, `team`, and `custom_fields`. These
 attributes are the same as in the output of a
@@ -828,6 +1054,7 @@ is the sandboxed Jinja of [Prompts](prompts.md).
 |---|---|
 | `{{ trigger.<name> }}` | A manual input, `fired_at` of a schedule, `payload` of a webhook, or a field of a ticket state changed trigger |
 | `{{ <key>.<field> }}` | An output field of a step before this one, by its key |
+| `{{ item }}`, `{{ index }}` | In the body of a For each step, the item and its position from 0. See [For each](#for-each) |
 
 Examples:
 
@@ -859,6 +1086,9 @@ A literal id must exist in the organization. Otherwise validation shows
 
 The Slack `channel` takes a literal channel ID or one plain reference, but
 a channel is not a resource of an organization, so Imbi does not check it.
+The Slack `user` takes a literal email address or one plain reference.
+Imbi does not check that the person is in the organization; the bot finds
+them in its own Slack workspace only.
 The bot can post only to the channels that it was invited to. Invite it
 only to the channels that workflows may post to. The Slack `thread_ts`
 takes a literal message timestamp or one plain reference, and Imbi does
@@ -1000,10 +1230,12 @@ graph is too large.
 | Each step can be reached from a trigger | `unreachable` |
 | Templates are valid, and references name earlier steps | `invalid_template`, `unknown_reference` |
 | Ids are literal where required, and exist in the organization | `invalid_reference`, `resource_not_in_organization` |
+| The model of a **Model decision** step is an enabled decision model of the organization | `model_not_found`, `model_disabled`, `model_not_decision` |
 | Concurrency key rules | `missing_concurrency_key` (warning), `invalid_concurrency_key`, `concurrency_key_with_schedule`, `concurrency_key_input_missing` |
 | Dedupe key rules | `invalid_dedupe_key`, `dedupe_key_with_schedule`, `dedupe_window_without_key` |
 | An **Any input arrives** step can get two inputs | `any_join_overlap` (warning) |
 | A condition row references an output whose type does not suit its operator | `condition_type_mismatch` (warning) |
+| For each rules. See [For each](#for-each) | `nested_for_each`, `for_each_body_entry`, `reserved_key`, `item_id_conflict` |
 
 ## Delete a workflow
 
@@ -1044,6 +1276,7 @@ only. The permissions that steps need:
 | Deploy, Release, Rollback | `project:deployment:write` |
 | Search logs | `project:logs:read` |
 | Ticket state changed | `ticket:read` |
+| Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |
@@ -1103,6 +1336,7 @@ sample output. Nothing is sent, deployed, or written.
 
 - Save first. The button is off while there are unsaved changes.
 - A branching step takes its first port.
+- A For each step runs its body for one sample item, then takes **Done**.
 - Errors stop the test run with `422 validation_failed`. Warnings do not.
 
 The **Test log** tab of the bottom panel shows each step, its port, and its
@@ -1152,8 +1386,9 @@ available, run detail of an old run returns `503`, and **Runs 30d** and
 
 Open the run and click **Cancel run**. The engine stops the run before its
 next step. Steps that did not finish become `cancelled`. Imbi cancels the
-task of an agent step. Imbi does not stop a deployment that already
-started.
+task of an agent step and the open child tickets under it that an agent
+holds; a child ticket that a person holds stays open. Imbi does not stop a
+deployment that already started.
 
 To cancel, you need `workflow:run` and the same `who` as the trigger that
 started the run. A schedule or webhook run allows the owner team.

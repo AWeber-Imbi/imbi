@@ -35,7 +35,7 @@ from mcp.client import session as mcp_session
 from mcp.client import sse, streamable_http
 from mcp.shared import exceptions as mcp_exceptions
 
-from imbi.harness import outbound, redact, safeguards
+from imbi.harness import outbound, redact, relay, safeguards
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -316,7 +316,9 @@ class Server:
                     )
                 )
             session = await stack.enter_async_context(
-                mcp_session.ClientSession(read, write)
+                mcp_session.ClientSession(
+                    read, write, client_info=relay.CLIENT_INFO
+                )
             )
             await session.initialize()
             yield session, write

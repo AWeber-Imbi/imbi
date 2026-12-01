@@ -14,6 +14,9 @@ from imbi.common import graph
 
 ORG = provider_tests.ORG
 BASE = '/prompts'
+#: The org routes serve an organization's prompts (ADR 0035).
+ORG_BASE = f'/organizations/{ORG}/prompts'
+ENG_BASE = '/organizations/engineering/prompts'
 #: Rendering stays org-scoped: ``project()`` reads organization data.
 RENDER_URL = f'/organizations/{ORG}/prompts/render'
 
@@ -35,6 +38,8 @@ STAMP = '2026-10-01T12:00:00Z'
 
 #: An agent prompt of the ``engineering`` organization.
 AGENT_PROMPT = {'namespace': 'agents', 'slug': 'engineering.core'}
+#: The id of the route's organization (``check_member`` in setUp).
+OWNED = {'org_id': 'org-1'}
 
 
 class Router(provider_tests.QueryRouter):
@@ -139,9 +144,19 @@ class PromptTestBase(provider_tests.AIProviderTestBase):
         self.test_app.dependency_overrides[workflows._inject_store] = (
             lambda: self.workflow_store
         )
+        # The org routes (render, run) read the id of the route's org.
+        member = mock.patch.object(
+            prompts.organizations,
+            'check_member',
+            mock.AsyncMock(return_value='org-1'),
+        )
+        member.start()
+        self.addCleanup(member.stop)
 
     def route(self, *rules: tuple[str, typing.Any]) -> Router:
-        router = Router(*rules)
+        # Every organization a test names exists, unless a rule says
+        # otherwise first.
+        router = Router(*rules, (prompts._ORG_ID_QUERY, [{'id': 'org-1'}]))
         self.mock_db.execute.side_effect = router
         return router
 
@@ -149,16 +164,6 @@ class PromptTestBase(provider_tests.AIProviderTestBase):
         """Act as a non-admin holding only ``grants``."""
         self.user.is_admin = False
         self.auth_context.permissions = set(grants)
-
-    def in_orgs(self, *orgs: str) -> None:
-        """Make the caller a member of ``orgs`` only."""
-        patcher = mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value=set(orgs)),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
 
 class ReadPromptTestCase(PromptTestBase):
@@ -256,12 +261,11 @@ class CreatePromptTestCase(PromptTestBase):
         # A developer may create a prompt, but pointing a label at a
         # version changes what consumers run, which needs promote.
         self.as_principal('prompt:create', 'prompt:update')
-        self.in_orgs('engineering')
         router = self.route(
             (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
         )
         response = self.client.post(
-            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+            ENG_BASE + '/', json={**self._body(), **AGENT_PROMPT}
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['labels'], [])
@@ -283,12 +287,7 @@ class CreatePromptTestCase(PromptTestBase):
             'namespace': 'agents',
             'slug': 'engineering.triage',
         }
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={'engineering'}),
-        ):
-            response = self.client.post(BASE + '/', json=body)
+        response = self.client.post(ENG_BASE + '/', json=body)
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(
             [(lb['name'], lb['version']) for lb in response.json()['labels']],
@@ -297,18 +296,74 @@ class CreatePromptTestCase(PromptTestBase):
 
     def test_create_with_promote_labels_version_one(self) -> None:
         self.as_principal('prompt:create', 'prompt:promote')
-        self.in_orgs('engineering')
         self.route(
             (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
         )
         response = self.client.post(
-            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+            ENG_BASE + '/', json={**self._body(), **AGENT_PROMPT}
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(
             [(lb['name'], lb['version']) for lb in response.json()['labels']],
             [('stable', 1)],
         )
+
+    def test_create_links_an_org_prompt_to_its_org(self) -> None:
+        router = self.route(
+            (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
+        )
+        response = self.client.post(
+            ENG_BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        query, params = router.calls[-1]
+        self.assertIn('MATCH (o:Organization', query)
+        self.assertIn('CREATE (p)-[:BELONGS_TO]->(o)', query)
+        self.assertEqual(params['org_slug'], 'engineering')
+        # The write matches the organization that the checks read.
+        self.assertIn('{id: {org_id}, slug: {org_slug}}', query)
+        self.assertEqual(params['org_id'], 'org-1')
+
+    def test_create_when_org_changes_after_lookup_is_409(self) -> None:
+        # The organization was deleted or renamed after the lookup, so
+        # the create statement matches nothing.
+        self.route((MODEL, MODEL_ROW), (CREATE_PROMPT, []))
+        response = self.client.post(
+            ENG_BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+
+    def test_create_in_a_missing_org_is_422(self) -> None:
+        router = self.route(
+            (MODEL, MODEL_ROW),
+            (prompts._ORG_ID_QUERY, []),
+            (CREATE_PROMPT, [{'p': prompt_props()}]),
+        )
+        response = self.client.post(
+            ENG_BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertFalse(
+            any(CREATE_PROMPT in query for query, _ in router.calls)
+        )
+
+    def test_create_with_org_prefix_is_422(self) -> None:
+        # An organization's prompt is created on its org route.
+        router = self.route()
+        response = self.client.post(
+            BASE + '/', json={**self._body(), **AGENT_PROMPT}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('/organizations/engineering/prompts', response.text)
+        self.assertEqual(router.calls, [])
+
+    def test_create_default_prompt_has_no_org(self) -> None:
+        router = self.route(
+            (MODEL, MODEL_ROW), (CREATE_PROMPT, [{'p': prompt_props()}])
+        )
+        response = self.client.post(BASE + '/', json=self._body())
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertNotIn('Organization', router.calls[-1][0])
 
     def test_unlabelled_prompt_does_not_resolve(self) -> None:
         self.route((GET_PROMPT, prompt_row(1, labels=json.dumps([]))))
@@ -467,6 +522,26 @@ class CreateVersionTestCase(PromptTestBase):
         response = self.client.post(self.URL, json=self.BODY)
         self.assertEqual(response.status_code, 409)
 
+    def test_prompt_moved_during_save_is_409(self) -> None:
+        # A rename moved the prompt after the read, so the match on the
+        # authorized reference finds nothing and no version is saved.
+        router = self.route(
+            (GET_PROMPT, prompt_row(3)),
+            (GET_VERSION, version_row(3)),
+            (MODEL, MODEL_ROW),
+            (CREATE_VERSION, []),
+        )
+        response = self.client.post(self.URL, json=self.BODY)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail'], prompts.PROMPT_CHANGED_DETAIL
+        )
+        params = router.params_for(CREATE_VERSION)
+        self.assertEqual(
+            (params['read_namespace'], params['read_slug']),
+            ('mender', 'core'),
+        )
+
     def test_requires_update_permission(self) -> None:
         self.as_principal('prompt:read')
         response = self.client.post(self.URL, json=self.BODY)
@@ -474,14 +549,13 @@ class CreateVersionTestCase(PromptTestBase):
 
     def test_update_permission_is_enough(self) -> None:
         self.as_principal('prompt:update')
-        self.in_orgs('engineering')
         self.route(
-            (GET_PROMPT, prompt_row(0, **AGENT_PROMPT)),
+            (GET_PROMPT, prompt_row(0, **AGENT_PROMPT, **OWNED)),
             (MODEL, MODEL_ROW),
             (CREATE_VERSION, [{'v': version_props(1)}]),
         )
         response = self.client.post(
-            BASE + '/agents/engineering.core/versions', json=self.BODY
+            ENG_BASE + '/agents/engineering.core/versions', json=self.BODY
         )
         self.assertEqual(response.status_code, 201, response.text)
 
@@ -548,35 +622,28 @@ class LabelTestCase(PromptTestBase):
         self.as_principal('prompt:update', 'agent:write')
         agent_prompt = {'namespace': 'agents', 'slug': 'engineering.triage'}
         router = self.route(
-            (GET_PROMPT, prompt_row(2, **agent_prompt)),
+            (GET_PROMPT, prompt_row(2, **agent_prompt, **OWNED)),
             (GET_VERSION, version_row(2)),
-            (SET_LABELS, [{'p': prompt_props(**agent_prompt)}]),
+            (SET_LABELS, [{'p': prompt_props(**agent_prompt, **OWNED)}]),
         )
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={'engineering'}),
-        ):
-            response = self.client.put(
-                BASE + '/agents/engineering.triage/labels/stable',
-                json={'version': 2},
-            )
+        response = self.client.put(
+            ENG_BASE + '/agents/engineering.triage/labels/stable',
+            json={'version': 2},
+        )
         self.assertEqual(response.status_code, 200, response.text)
         (written,) = json.loads(router.params_for(SET_LABELS)['labels'])
         self.assertEqual((written['name'], written['version']), ('stable', 2))
 
-    def test_agent_write_needs_membership_of_the_prompt_org(self) -> None:
-        self.as_principal('prompt:update', 'agent:write')
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={'marketing'}),
-        ):
-            response = self.client.put(
-                BASE + '/agents/engineering.triage/labels/stable',
-                json={'version': 2},
-            )
-        self.assertEqual(response.status_code, 404)
+    def test_global_route_does_not_serve_an_org_prompt(self) -> None:
+        # /prompts serves only default prompts: an org-prefixed slug is
+        # not found, before any read.
+        router = self.route()
+        response = self.client.put(
+            BASE + '/agents/engineering.triage/labels/stable',
+            json={'version': 2},
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(router.calls, [])
 
     def test_delete_default_label_is_409(self) -> None:
         self.route((GET_PROMPT, prompt_row()))
@@ -618,12 +685,10 @@ class PatchPromptTestCase(PromptTestBase):
     URL = BASE + '/mender/core'
 
     def test_update_can_change_name(self) -> None:
-        self.as_principal('prompt:update')
-        self.in_orgs('engineering')
-        row = prompt_row(**AGENT_PROMPT)
+        row = prompt_row()
         router = self.route((GET_PROMPT, row), (UPDATE, row))
         response = self.client.patch(
-            BASE + '/agents/engineering.core',
+            self.URL,
             json=[{'op': 'replace', 'path': '/name', 'value': 'X'}],
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -631,21 +696,18 @@ class PatchPromptTestCase(PromptTestBase):
         params = router.params_for(UPDATE)
         self.assertEqual(
             (params['read_namespace'], params['read_slug']),
-            ('agents', 'engineering.core'),
+            ('mender', 'core'),
         )
 
-    def test_org_promoter_cannot_rename_into_a_default_prompt(self) -> None:
-        self.as_principal('prompt:update', 'prompt:promote')
-        self.in_orgs('engineering')
-        self.route((GET_PROMPT, prompt_row(**AGENT_PROMPT)))
+    def test_org_prompt_is_not_found(self) -> None:
+        # /prompts serves only default prompts.
+        router = self.route((GET_PROMPT, prompt_row(**AGENT_PROMPT)))
         response = self.client.patch(
             BASE + '/agents/engineering.core',
-            json=[
-                {'op': 'replace', 'path': '/namespace', 'value': 'mender'},
-                {'op': 'replace', 'path': '/slug', 'value': 'core'},
-            ],
+            json=[{'op': 'replace', 'path': '/name', 'value': 'X'}],
         )
-        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(router.calls, [])
 
     def test_update_after_a_move_is_409(self) -> None:
         # #780: the prompt moved (an organization rename) after the
@@ -659,46 +721,19 @@ class PatchPromptTestCase(PromptTestBase):
             response.json()['detail'], prompts.PROMPT_CHANGED_DETAIL
         )
 
-    def _rename_into_org(self) -> typing.Any:
-        self.route(
-            (GET_PROMPT, prompt_row()),
-            (prompts._ORG_ID_QUERY, [{'id': 'org-1'}]),
-        )
-        return self.client.patch(
+    def test_rename_into_org_prefix_is_422(self) -> None:
+        # A default prompt stays a default prompt.
+        router = self.route((GET_PROMPT, prompt_row()))
+        response = self.client.patch(
             self.URL,
             json=[
                 {'op': 'replace', 'path': '/namespace', 'value': 'agents'},
                 {'op': 'replace', 'path': '/slug', 'value': 'eng.core'},
             ],
         )
-
-    def test_rename_into_org_prefix_holds_org_lock(self) -> None:
-        response = self._rename_into_org()
-        self.assertEqual(response.status_code, 200, response.text)
-        call = self.mock_db._execute_batch.await_args
-        guard, write = call.args[0]
-        self.assertEqual(guard.params, {'org_id': 'org-1', 'org_slug': 'eng'})
-        self.assertTrue(guard.expect_rows)
-        self.assertTrue(write.expect_rows)
-        self.assertEqual(
-            (write.params['namespace'], write.params['slug']),
-            ('agents', 'eng.core'),
-        )
-        self.assertEqual(
-            call.kwargs['shared_lock'], 'organization-delete:org-1'
-        )
-
-    def test_rename_into_renamed_org_is_409(self) -> None:
-        # The destination organization was renamed after the read, so
-        # the guard matches nothing and the batch rolls back.
-        self.mock_db._execute_batch.side_effect = (
-            graph.StatementMatchedNothing(prompts._ORG_GUARD_QUERY)
-        )
-        response = self._rename_into_org()
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(
-            response.json()['detail'], prompts.PROMPT_CHANGED_DETAIL
-        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('names an organization', response.text)
+        self.assertFalse(any(UPDATE in q for q, _ in router.calls))
 
     def test_rename_needs_promote(self) -> None:
         self.as_principal('prompt:update')
@@ -925,6 +960,44 @@ class EvaluationAndDeleteTestCase(PromptTestBase):
         )
 
 
+class GlobalRoutesServeDefaultsTestCase(PromptTestBase):
+    """``/prompts`` serves only default prompts (ADR 0035): an
+    organization's prompt is on its org route."""
+
+    def test_by_name_skips_an_org_prompt(self) -> None:
+        # An older agent prompt with no prefix, linked to an
+        # organization: not found by name, also for an admin.
+        self.route(
+            (
+                GET_PROMPT,
+                prompt_row(namespace='agents', slug='triage', org_id='org-9'),
+            )
+        )
+        response = self.client.get(BASE + '/agents/triage')
+        self.assertEqual(response.status_code, 404, response.text)
+
+    def test_list_excludes_org_prompts(self) -> None:
+        self.route(
+            (
+                LIST_PROMPTS,
+                [
+                    {'p': prompt_props(), 'latest': 1},
+                    {
+                        'p': prompt_props(id='override', org_id='org-1'),
+                        'latest': 1,
+                    },
+                    {
+                        'p': prompt_props(id='agent', **AGENT_PROMPT),
+                        'latest': 1,
+                    },
+                ],
+            )
+        )
+        response = self.client.get(BASE + '/')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([r['id'] for r in response.json()], ['prm-1'])
+
+
 class DefaultPromptTestCase(PromptTestBase):
     """Every organization uses a default prompt, so only an installation
     admin changes it: a role in one organization is not enough."""
@@ -973,18 +1046,30 @@ class DefaultPromptTestCase(PromptTestBase):
         response = self.client.get(BASE + '/imbi-assistant/system')
         self.assertEqual(response.status_code, 200, response.text)
 
+    def test_agent_prompt_without_org_is_a_default_prompt(self) -> None:
+        # An older agent prompt with no prefix and no organization: the
+        # roles of the caller in their organizations give no write.
+        self.as_principal('prompt:read', 'prompt:run', 'prompt:update')
+        self.route((GET_PROMPT, prompt_row(namespace='agents', slug='triage')))
+        url = BASE + '/agents/triage'
+        response = self.client.post(
+            url + '/versions', json={'system': 'x', 'model': 'default-chat'}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_org_prompt_uses_the_role_in_its_org_only(self) -> None:
         # The caller has prompt:update from a role in another
         # organization, and no role in the organization of the prompt.
         self.as_principal('prompt:update')
-        self.in_orgs('engineering')
         with mock.patch.object(
             prompts.organizations,
             'org_permissions',
             mock.AsyncMock(return_value=set()),
         ):
             response = self.client.post(
-                BASE + '/agents/engineering.core/versions',
+                ENG_BASE + '/agents/engineering.core/versions',
                 json={'system': 'x', 'model': 'default-chat'},
             )
         self.assertEqual(response.status_code, 403, response.text)
@@ -995,10 +1080,11 @@ class WorkflowPromptTestCase(PromptTestBase):
     never deleted or renamed, no tools, and archived with its node."""
 
     SLUG = f'{ORG}.deploy.summary'
-    URL = f'{BASE}/workflows/{SLUG}'
+    URL = f'{ORG_BASE}/workflows/{SLUG}'
     WF: typing.ClassVar[dict[str, str]] = {
         'namespace': 'workflows',
         'slug': SLUG,
+        **OWNED,
     }
     BODY: typing.ClassVar[dict[str, typing.Any]] = {
         'system': 'Summarize {{ diff }}.',
@@ -1006,21 +1092,12 @@ class WorkflowPromptTestCase(PromptTestBase):
         'variable_schema': {'diff': {'type': 'str', 'required': True}},
     }
 
-    def setUp(self) -> None:
-        super().setUp()
-        members = mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={ORG}),
-        )
-        members.start()
-        self.addCleanup(members.stop)
-
     def _create(self, **body: typing.Any) -> typing.Any:
         return self.client.post(
-            BASE + '/',
+            ORG_BASE + '/',
             json={
-                **self.WF,
+                'namespace': 'workflows',
+                'slug': self.SLUG,
                 'name': 'Deploy summary',
                 'version': self.BODY,
                 **body,
@@ -1066,7 +1143,7 @@ class WorkflowPromptTestCase(PromptTestBase):
             self.URL,
             self.URL + '/versions',
             self.URL + '/versions/1',
-            f'{BASE}/resolve?ref=workflows/{self.SLUG}@1',
+            f'{ORG_BASE}/resolve?ref=workflows/{self.SLUG}@1',
         ):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200, url)
@@ -1084,13 +1161,14 @@ class WorkflowPromptTestCase(PromptTestBase):
         self.assertEqual(response.status_code, 403)
 
     def test_other_org_prefix_is_refused(self) -> None:
-        # The caller is a member of ORG only: the prompt of another
-        # organization is not found, so its name is not confirmed.
+        # The org route never makes or serves a prompt of another
+        # organization.
         self.as_principal('prompt:read', 'workflow:write')
         response = self._create(slug='other.deploy.summary')
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 422)
         response = self.client.post(
-            BASE + '/workflows/other.deploy.summary/versions', json=self.BODY
+            ORG_BASE + '/workflows/other.deploy.summary/versions',
+            json=self.BODY,
         )
         self.assertEqual(response.status_code, 404)
 
@@ -1123,19 +1201,15 @@ class WorkflowPromptTestCase(PromptTestBase):
         self.assertIn('cannot be deleted', response.json()['detail'])
         self.assertNotIn(DELETE_VERSIONS, [q for q, _ in router.calls])
 
-    def test_rename_is_409(self) -> None:
-        row = prompt_row(**self.WF)
-        self.route((GET_PROMPT, row), (UPDATE, row))
-        for path, value in (('/slug', f'{ORG}.x.y'), ('/namespace', 'x')):
-            response = self.client.patch(
-                self.URL,
-                json=[{'op': 'replace', 'path': path, 'value': value}],
-            )
-            self.assertEqual(response.status_code, 409, path)
+    def test_global_patch_is_404(self) -> None:
+        # A workflows prompt always has an org prefix, so /prompts does
+        # not serve it.
+        self.route((GET_PROMPT, prompt_row(**self.WF)))
         response = self.client.patch(
-            self.URL, json=[{'op': 'replace', 'path': '/name', 'value': 'X'}]
+            f'{BASE}/workflows/{self.SLUG}',
+            json=[{'op': 'replace', 'path': '/name', 'value': 'X'}],
         )
-        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.status_code, 404, response.text)
 
     def test_rename_into_workflows_is_409(self) -> None:
         self.route((GET_PROMPT, prompt_row()))
@@ -1222,13 +1296,10 @@ class ArchiveTestCase(PromptTestBase):
             (MODEL, MODEL_ROW),
             (CREATE_VERSION, [{'v': version_props(2)}]),
         )
-        with mock.patch.object(
-            prompts, 'caller_org_slugs', mock.AsyncMock(return_value={ORG})
-        ):
-            response = self.client.post(
-                WorkflowPromptTestCase.URL + '/versions',
-                json=WorkflowPromptTestCase.BODY,
-            )
+        response = self.client.post(
+            WorkflowPromptTestCase.URL + '/versions',
+            json=WorkflowPromptTestCase.BODY,
+        )
         self.assertEqual(response.status_code, 201, response.text)
         # One statement un-archives and writes the version.
         create = next(q for q, _ in router.calls if CREATE_VERSION in q)
@@ -1245,13 +1316,10 @@ class ArchiveTestCase(PromptTestBase):
             (GET_PROMPT, prompt_row(1, **wf, **self.ARCHIVED)),
             (GET_VERSION, version_row(1)),
         )
-        with mock.patch.object(
-            prompts, 'caller_org_slugs', mock.AsyncMock(return_value={ORG})
-        ):
-            response = self.client.post(
-                WorkflowPromptTestCase.URL + '/versions',
-                json=WorkflowPromptTestCase.BODY,
-            )
+        response = self.client.post(
+            WorkflowPromptTestCase.URL + '/versions',
+            json=WorkflowPromptTestCase.BODY,
+        )
         self.assertEqual(response.status_code, 422, response.text)
         self.assertFalse(
             any(
@@ -1269,12 +1337,9 @@ class ArchiveTestCase(PromptTestBase):
             (GET_PROMPT, prompt_row(1, **wf, **self.ARCHIVED)),
             (GET_VERSION, version_row(1, content_sha256=sha)),
         )
-        with mock.patch.object(
-            prompts, 'caller_org_slugs', mock.AsyncMock(return_value={ORG})
-        ):
-            response = self.client.post(
-                WorkflowPromptTestCase.URL + '/versions', json=body
-            )
+        response = self.client.post(
+            WorkflowPromptTestCase.URL + '/versions', json=body
+        )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             router.params_for(prompts._UNARCHIVE_QUERY)['id'], 'prm-1'
@@ -1290,3 +1355,248 @@ class ArchiveTestCase(PromptTestBase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['version']['n'], 2)
+
+
+def org_row(pid: str, org_id: str | None, latest: int = 1, **kw: typing.Any):
+    return {
+        'p': prompt_props(
+            id=pid,
+            namespace='imbi-assistant',
+            slug='system',
+            org_id=org_id,
+            **kw,
+        ),
+        'latest': latest,
+    }
+
+
+class OrgPromptRoutesTestCase(PromptTestBase):
+    """ADR 0035: /organizations/{org_slug}/prompts."""
+
+    URL = ORG_BASE + '/imbi-assistant/system'
+
+    def test_list_shows_the_override_in_place_of_the_default(self) -> None:
+        self.route(
+            (
+                LIST_PROMPTS,
+                [
+                    org_row('default', None, latest=4),
+                    org_row('mine', 'org-1', based_on_version=2),
+                    org_row('theirs', 'org-2', based_on_version=1),
+                    {'p': prompt_props(id='skill', slug='z'), 'latest': 1},
+                    {
+                        'p': prompt_props(
+                            id='beta-agent', namespace='agents', slug='beta.x'
+                        ),
+                        'latest': 1,
+                    },
+                ],
+            )
+        )
+        response = self.client.get(ORG_BASE + '/')
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = {r['id']: r for r in response.json()}
+        self.assertEqual(set(rows), {'mine', 'skill'})
+        self.assertEqual(rows['mine']['scope'], 'override')
+        self.assertEqual(rows['mine']['based_on_version'], 2)
+        self.assertEqual(rows['mine']['default_version'], 4)
+        self.assertEqual(rows['skill']['scope'], 'default')
+
+    def test_read_uses_the_override(self) -> None:
+        self.route(
+            (
+                GET_PROMPT,
+                [org_row('default', None), org_row('mine', 'org-1')],
+            )
+        )
+        response = self.client.get(self.URL)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['id'], 'mine')
+
+    def test_resolve_reads_the_org_prompt(self) -> None:
+        router = self.route(
+            (
+                GET_PROMPT,
+                prompt_row(namespace='agents', slug=f'{ORG}.x', **OWNED),
+            ),
+            (GET_VERSION, lambda params: version_row(params['n'])),
+        )
+        response = self.client.get(
+            ORG_BASE + '/resolve', params={'ref': f'agents/{ORG}.x@stable'}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['label'], 'stable')
+        self.assertEqual(response.json()['version']['n'], 1)
+        self.assertEqual(router.params_for(GET_PROMPT)['slug'], f'{ORG}.x')
+
+    def test_records_evaluation_of_the_org_prompt(self) -> None:
+        router = self.route(
+            (
+                GET_PROMPT,
+                prompt_row(namespace='agents', slug=f'{ORG}.x', **OWNED),
+            ),
+            (GET_VERSION, version_row(1)),
+        )
+        response = self.client.put(
+            f'{ORG_BASE}/agents/{ORG}.x/versions/1/evaluation',
+            json={'verdict': 'pass'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        stored = json.loads(router.params_for(SET_EVAL)['eval_summary'])
+        self.assertEqual(stored['verdict'], 'pass')
+
+    def test_write_never_changes_the_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('default', None)]))
+        response = self.client.put(
+            self.URL + '/labels/stable', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertIn('create an override first', response.text)
+
+    def test_write_on_the_override_uses_the_org_role(self) -> None:
+        # prompt:update in this organization is enough for the
+        # override; for the default prompt it is not (P1).
+        self.as_principal('prompt:read', 'prompt:update')
+        self.route(
+            (GET_PROMPT, [org_row('mine', 'org-1')]),
+            (MODEL, MODEL_ROW),
+            (CREATE_VERSION, [{'v': version_props(2)}]),
+            (GET_VERSION, version_row(1, system='old')),
+        )
+        response = self.client.post(
+            self.URL + '/versions',
+            json={'system': 'new', 'model': 'default-chat'},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
+    def test_draft_run_of_the_override_uses_the_org_role(self) -> None:
+        # prompt:update in this organization lets a member run a draft
+        # of its override; the default prompt gives only read and run.
+        self.as_principal('prompt:read', 'prompt:run', 'prompt:update')
+        prompt = typing.cast(
+            'typing.Any',
+            mock.Mock(namespace='imbi-assistant', slug='system'),
+        )
+        draft = typing.cast('typing.Any', mock.Mock(ref=None))
+        with mock.patch.object(
+            prompts.organizations,
+            'org_permissions',
+            mock.AsyncMock(return_value={'prompt:update'}),
+        ):
+            asyncio.run(
+                prompts._check_run_permission(
+                    self.mock_db, self.auth_context, draft, prompt, ORG
+                )
+            )
+            with self.assertRaises(prompts.fastapi.HTTPException) as ctx:
+                asyncio.run(
+                    prompts._check_run_permission(
+                        self.mock_db, self.auth_context, draft, prompt
+                    )
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+
+    def test_org_role_is_needed(self) -> None:
+        self.as_principal('prompt:update')
+        with mock.patch.object(
+            prompts.organizations,
+            'org_permissions',
+            mock.AsyncMock(return_value=set()),
+        ):
+            response = self.client.post(
+                self.URL + '/versions',
+                json={'system': 'new', 'model': 'default-chat'},
+            )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    def test_create_override_copies_the_default_version(self) -> None:
+        router = self.route(
+            (GET_PROMPT, [org_row('default', None, latest=3)]),
+            (GET_VERSION, version_row(1, system='Be brief.')),
+            (MODEL, MODEL_ROW),
+            (CREATE_PROMPT, [{'p': prompt_props()}]),
+        )
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        data = response.json()
+        self.assertEqual(data['scope'], 'override')
+        self.assertEqual(data['based_on_version'], 1)
+        query, params = router.calls[-1]
+        self.assertIn('CREATE (p)-[:BELONGS_TO]->(o)', query)
+        self.assertEqual(params['org_slug'], ORG)
+        self.assertEqual(params['org_id'], 'org-1')
+        self.assertEqual(params['v_system'], 'Be brief.')
+
+    def test_create_override_can_set_the_model(self) -> None:
+        # The default names a model that this organization does not
+        # have, so the caller picks one of its own.
+        router = self.route(
+            (GET_PROMPT, [org_row('default', None, latest=3)]),
+            (GET_VERSION, version_row(1, model='other-org-model')),
+            (MODEL, MODEL_ROW),
+            (CREATE_PROMPT, [{'p': prompt_props()}]),
+        )
+        response = self.client.post(
+            self.URL + '/override', json={'model': 'default-chat'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(router.params_for(MODEL)['slug'], 'default-chat')
+        _query, params = router.calls[-1]
+        self.assertEqual(params['v_model'], 'default-chat')
+
+    def test_override_needs_a_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('theirs', 'org-2')]))
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 404, response.text)
+        response = self.client.post(ORG_BASE + '/agents/x/override', json={})
+        self.assertEqual(response.status_code, 422, response.text)
+
+    def test_second_override_is_409(self) -> None:
+        self.route(
+            (
+                GET_PROMPT,
+                [org_row('default', None), org_row('mine', 'org-1')],
+            ),
+            (GET_VERSION, version_row(1)),
+            (MODEL, MODEL_ROW),
+        )
+        response = self.client.post(self.URL + '/override', json={})
+        self.assertEqual(response.status_code, 409, response.text)
+
+    def test_delete_reverts_to_the_default(self) -> None:
+        self.route((GET_PROMPT, [org_row('mine', 'org-1')]))
+        response = self.client.delete(self.URL)
+        self.assertEqual(response.status_code, 204, response.text)
+        _versions, prompt = self.mock_db._execute_batch.await_args.args[0]
+        self.assertEqual(prompt.params['id'], 'mine')
+
+    def test_openapi_declares_org_slug(self) -> None:
+        schema = self.client.get('/openapi.json').json()
+        operation = schema['paths'][
+            '/organizations/{org_slug}/prompts/{namespace}/{slug}/override'
+        ]['post']
+        self.assertIn('org_slug', [p['name'] for p in operation['parameters']])
+
+
+class OrgRoutePrefixTestCase(PromptTestBase):
+    """An org route never serves or makes a prompt whose slug names
+    another organization, or an agent prompt with no prefix."""
+
+    def test_other_org_prefix_is_404(self) -> None:
+        self.route((GET_PROMPT, prompt_row(namespace='agents', slug='beta.x')))
+        response = self.client.get(ORG_BASE + '/agents/beta.x')
+        self.assertEqual(response.status_code, 404, response.text)
+
+    def test_agent_prompt_needs_the_org_prefix(self) -> None:
+        self.route((MODEL, MODEL_ROW))
+        body = {
+            'namespace': 'agents',
+            'name': 'X',
+            'version': {'system': 'x', 'model': 'default-chat'},
+        }
+        for slug in ('x', 'beta.x'):
+            with self.subTest(slug=slug):
+                response = self.client.post(
+                    ORG_BASE + '/', json={**body, 'slug': slug}
+                )
+                self.assertEqual(response.status_code, 422, response.text)

@@ -85,19 +85,33 @@ export const queryKeys = {
   projectTypes: (orgSlug: string) => ['projectTypes', orgSlug] as const,
   // Nested under `prompts` so invalidating the list also refreshes
   // every open prompt.
-  prompt: (namespace: string, slug: string) =>
-    ['prompts', namespace, slug] as const,
+  // With an organization, the prompt that organization uses (ADR 0035).
+  prompt: (namespace: string, slug: string, orgSlug?: null | string) =>
+    orgSlug
+      ? (['prompts', 'org', orgSlug, namespace, slug] as const)
+      : (['prompts', 'default', namespace, slug] as const),
   // Nested under `prompts` so a prompt write refreshes it too.
-  promptResolution: (ref: string) => ['prompts', 'resolve', ref] as const,
-  prompts: () => ['prompts'] as const,
-  promptVersions: (namespace: string, slug: string) =>
-    ['promptVersions', namespace, slug] as const,
+  promptResolution: (ref: string, orgSlug: string) =>
+    ['prompts', 'resolve', orgSlug, ref] as const,
+  // Without an organization, also the prefix of every prompt key.
+  prompts: (orgSlug?: null | string) =>
+    orgSlug ? (['prompts', 'org', orgSlug] as const) : (['prompts'] as const),
+  // Nested under `prompts` so a prompt write (an override made or
+  // reverted) refreshes the versions too.
+  promptVersions: (namespace: string, slug: string, orgSlug?: null | string) =>
+    orgSlug
+      ? (['prompts', 'versions', 'org', orgSlug, namespace, slug] as const)
+      : (['prompts', 'versions', namespace, slug] as const),
   // Login form's view of providers (/auth/providers, public payload with
   // default_redirect). Distinct from adminAuthProviders, which lists admin
   // metadata from /admin/auth-providers — different endpoint, different shape,
   // different consumers. Mutations on the admin list must invalidate both so
   // the LoginPage picker stays in sync.
   publicAuthProviders: () => ['authProviders'] as const,
+  /** Admin page data and every project's hold status: one prefix. */
+  releasePeriods: (orgSlug: string) => ['releasePeriods', orgSlug] as const,
+  releasePeriodStatus: (orgSlug: string, projectId: string) =>
+    ['releasePeriods', orgSlug, 'status', projectId] as const,
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.
@@ -107,6 +121,8 @@ export const queryKeys = {
     ['ticketEvents', orgSlug, ...shortId] as const,
   ticketLabels: (orgSlug: string, q: string) =>
     ['ticketLabels', orgSlug, q] as const,
+  ticketLinks: (orgSlug: string, ...shortId: string[]) =>
+    ['ticketLinks', orgSlug, ...shortId] as const,
   ticketProjects: (orgSlug: string, ...shortId: string[]) =>
     ['ticketProjects', orgSlug, ...shortId] as const,
   ticketRelations: (orgSlug: string, ...shortId: string[]) =>

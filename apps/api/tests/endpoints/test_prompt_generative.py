@@ -249,12 +249,7 @@ class GenerativeRunTestCase(base.PromptTestBase):
         router.rules.insert(
             0, (prompt_resolve.ALLOWED_TEAM_QUERY, [{'id': 'team-1'}])
         )
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={base.ORG}),
-        ):
-            response = self.run_ref(ref=f'workflows/{WF_PROMPT}@1')
+        response = self.run_ref(ref=f'workflows/{WF_PROMPT}@1')
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(
             response.json()['detail'],
@@ -274,23 +269,18 @@ class GenerativeRunTestCase(base.PromptTestBase):
         router = self.run_workflow_prompt_as(
             common_permissions.WORKFLOWS_ACCOUNT
         )
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={base.ORG}),
-        ):
-            response = self.run_ref(ref=f'workflows/{slug}@1')
-            self.assertEqual(response.status_code, 403, response.text)
-            self.workflow_store.get.assert_awaited_with('org-1', 'deploy')
-            self.assertEqual(
-                router.params_for(prompt_resolve.ALLOWED_TEAM_QUERY)['team'],
-                'team-1',
-            )
-            router.rules.insert(
-                0, (prompt_resolve.ALLOWED_TEAM_QUERY, [{'id': 'team-1'}])
-            )
-            response = self.run_ref(ref=f'workflows/{slug}@1')
-            self.assertEqual(response.status_code, 200, response.text)
+        response = self.run_ref(ref=f'workflows/{slug}@1')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.workflow_store.get.assert_awaited_with('org-1', 'deploy')
+        self.assertEqual(
+            router.params_for(prompt_resolve.ALLOWED_TEAM_QUERY)['team'],
+            'team-1',
+        )
+        router.rules.insert(
+            0, (prompt_resolve.ALLOWED_TEAM_QUERY, [{'id': 'team-1'}])
+        )
+        response = self.run_ref(ref=f'workflows/{slug}@1')
+        self.assertEqual(response.status_code, 200, response.text)
 
     def test_structured_result(self) -> None:
         self.generate.return_value = generate.Result(
@@ -327,6 +317,11 @@ class GenerativeRunTestCase(base.PromptTestBase):
             auth.permissions = set()
             return 'org-1'
 
+        # Run the membership check of the router, which the base case
+        # skips, so that ``narrow`` sets the permissions of this org.
+        del self.test_app.dependency_overrides[
+            prompts.organizations.member_org_id
+        ]
         self._patch(
             prompts.organizations,
             'check_member',
@@ -353,21 +348,16 @@ class GenerativeRunTestCase(base.PromptTestBase):
                 namespace='workflows', slug=slug, archived_at=base.STAMP
             ),
         )
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={base.ORG}),
-        ):
-            response = self.run_ref(ref=f'workflows/{slug}@1')
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()['ref'], f'workflows/{slug}@1')
-            other = self.client.post(
-                '/organizations/other/prompts/run',
-                json={
-                    'ref': f'workflows/{slug}@1',
-                    'variables': {'project_slug': 'billing'},
-                },
-            )
+        response = self.run_ref(ref=f'workflows/{slug}@1')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['ref'], f'workflows/{slug}@1')
+        other = self.client.post(
+            '/organizations/other/prompts/run',
+            json={
+                'ref': f'workflows/{slug}@1',
+                'variables': {'project_slug': 'billing'},
+            },
+        )
         self.assertEqual(other.status_code, 422)
 
     def test_run_permission_cannot_run_a_draft(self) -> None:
@@ -393,29 +383,22 @@ class GenerativeRunTestCase(base.PromptTestBase):
             'slug': slug,
             'version': {'system': 'Hi', 'model': 'default-chat'},
         }
-        with mock.patch.object(
-            prompts,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={base.ORG}),
-        ):
-            # Not for another namespace.
-            self.as_principal('workflow:write')
-            response = self.client.post(
-                RUN_URL,
-                json={
-                    'draft': {**draft, 'namespace': 'mender', 'slug': 'core'}
-                },
-            )
-            self.assertEqual(response.status_code, 403)
-            self.mock_db.execute.side_effect.rules[0] = (
-                base.GET_PROMPT,
-                base.prompt_row(namespace='workflows', slug=slug),
-            )
-            response = self.client.post(RUN_URL, json={'draft': draft})
-            self.assertEqual(response.status_code, 200, response.text)
-            self.as_principal('prompt:read')
-            response = self.client.post(RUN_URL, json={'draft': draft})
-            self.assertEqual(response.status_code, 403)
+        # Not for another namespace.
+        self.as_principal('workflow:write')
+        response = self.client.post(
+            RUN_URL,
+            json={'draft': {**draft, 'namespace': 'mender', 'slug': 'core'}},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.mock_db.execute.side_effect.rules[0] = (
+            base.GET_PROMPT,
+            base.prompt_row(namespace='workflows', slug=slug),
+        )
+        response = self.client.post(RUN_URL, json={'draft': draft})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.as_principal('prompt:read')
+        response = self.client.post(RUN_URL, json={'draft': draft})
+        self.assertEqual(response.status_code, 403)
 
     def test_read_permission_is_not_enough(self) -> None:
         self.as_principal('prompt:read')

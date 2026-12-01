@@ -13,7 +13,6 @@ import fastapi.testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import projects, releases
 from imbi.common import deployments as deployment_nodes
 from imbi.common import graph
@@ -99,9 +98,7 @@ class _ReleasesTestBase(support.SharedAppTestCase):
         async def _current_user() -> permissions.AuthContext:
             return self.auth_context
 
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             _current_user
         )
@@ -1637,6 +1634,49 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         )
 
 
+class RecordDeploymentAnnounceTestCase(_ReleasesTestBase):
+    """Which writes the ``deployment_recorded`` trigger sees."""
+
+    def _record(self) -> mock.AsyncMock:
+        self.mock_db.execute.side_effect = [
+            [{'release': _release_row()}],  # _fetch_release
+            [{'env': {'slug': 'production', 'name': 'P'}, 'nodes': []}],
+            [{'current_release': RELEASE_ID}],  # current_release write
+        ]
+        upsert = mock.AsyncMock(
+            return_value=deployment_nodes.UpsertResult('d1', 'created')
+        )
+        with (
+            mock.patch.object(deployment_nodes, 'upsert_deployment', upsert),
+            mock.patch(
+                'imbi.common.graph.parse_agtype', side_effect=lambda x: x
+            ),
+        ):
+            response = self.client.post(
+                self._url(f'/{RELEASE_ID}/environments/production'),
+                json={'status': 'success', 'external_run_id': '42'},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        return upsert
+
+    def test_gateway_report_is_announced(self) -> None:
+        upsert = self._record()
+        self.assertTrue(upsert.await_args.kwargs['announce'])
+
+    def test_deployment_sync_report_is_not_announced(self) -> None:
+        from imbi.api.auth import permissions, principals
+
+        self.auth_context = permissions.AuthContext(
+            auth_method='client_credentials',
+            service_account=models.ServiceAccount(
+                slug=principals.DEPLOYMENT_SYNC, display_name='Sync'
+            ),
+            permissions=self.permissions_granted,
+        )
+        upsert = self._record()
+        self.assertFalse(upsert.await_args.kwargs['announce'])
+
+
 class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
     """Direct coverage for ``append_deployment_event`` dedupe semantics."""
 
@@ -2510,6 +2550,9 @@ class CurrentReleasesHydrationTestCase(_CurrentReleasesTestBase):
             append_mock.call_args.kwargs['note'],
             'via release-train hydration',
         )
+        # A status the pass observed first reaches the
+        # deployment_recorded workflow trigger.
+        self.assertTrue(append_mock.call_args.kwargs['announce'])
 
     def test_run_url_backfilled_while_still_in_progress(self) -> None:
         # A run URL can surface before the run finishes; persist it

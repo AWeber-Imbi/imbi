@@ -38,6 +38,7 @@ import {
   RunPanel,
 } from './DecisionEditor'
 import { PromptBodyEditor } from './PromptBodyEditor'
+import { usePromptOrg } from './promptOrg'
 
 const VARIABLE_TYPES: PromptVariable['type'][] = [
   'str',
@@ -191,12 +192,14 @@ export function VersionWorkspace({
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((d) => ({ ...d, [key]: value }))
 
+  const orgSlug = usePromptOrg()
   const save = useMutation({
     mutationFn: () =>
       createPromptVersion(
         prompt.namespace,
         prompt.slug,
         toVersion(draft, version, summary.trim(), decision),
+        orgSlug,
       ),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: async (saved) => {
@@ -209,7 +212,11 @@ export function VersionWorkspace({
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.prompts() }),
         queryClient.invalidateQueries({
-          queryKey: queryKeys.promptVersions(prompt.namespace, prompt.slug),
+          queryKey: queryKeys.promptVersions(
+            prompt.namespace,
+            prompt.slug,
+            orgSlug,
+          ),
         }),
       ])
       onSaved(saved.n)

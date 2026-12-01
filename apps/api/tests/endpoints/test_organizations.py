@@ -331,14 +331,19 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
             [],
             [],
             [],
-            [{'deleted': 1}],
+            # A rename since the lookup: the purge uses this slug.
+            [{'deleted': '"renamed"'}],
         ]
 
-        response = self.client.delete(
-            '/organizations/engineering',
-        )
+        with mock.patch(
+            'imbi.api.auth.organizations.forget_member_cache'
+        ) as forget:
+            response = self.client.delete(
+                '/organizations/engineering',
+            )
 
         self.assertEqual(response.status_code, 204)
+        forget.assert_awaited_once_with('renamed')
         self.mock_db.locked_with_connection.assert_awaited_once_with(
             'organization-delete:org-1', mock.ANY
         )
@@ -356,6 +361,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         ):
             self.assertIn(needle, call.args[0])
             self.assertIn("p.slug STARTS WITH (o.slug + '.')", call.args[0])
+            # Only unlinked prompts match by prefix.
+            self.assertIn('p.org_id IS NULL', call.args[0])
             self.assertEqual(
                 call.args[1],
                 {'org_id': 'org-1', 'namespaces': ['agents', 'workflows']},
@@ -614,12 +621,21 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
             ],
         ]
 
-        response = self.client.patch(
-            '/organizations/engineering',
-            json=[{'op': 'replace', 'path': '/slug', 'value': 'eng'}],
-        )
+        # The purge runs after the rename commits, before the count
+        # query, so a failed count query does not skip it.
+        with mock.patch(
+            'imbi.api.auth.organizations.forget_member_cache',
+            side_effect=lambda _: self.assertEqual(
+                self.mock_db.execute.await_count, 6
+            ),
+        ) as forget:
+            response = self.client.patch(
+                '/organizations/engineering',
+                json=[{'op': 'replace', 'path': '/slug', 'value': 'eng'}],
+            )
 
         self.assertEqual(response.status_code, 200)
+        forget.assert_awaited_once_with('engineering')
         # The SET call gets the history read under the lock, with the
         # original slug added.
         set_call = self.mock_db.execute.call_args_list[2]

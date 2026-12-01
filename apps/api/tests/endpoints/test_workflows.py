@@ -49,6 +49,25 @@ def _node(
     }
 
 
+def _decide(model_id: str) -> dict[str, typing.Any]:
+    """A manual trigger, then a model decision on ``model_id``."""
+    return {
+        'nodes': [
+            _node('start', 'manual'),
+            _node(
+                'x',
+                'model_decision',
+                {
+                    'model_id': model_id,
+                    'prompt': 'Ship it?',
+                    'branches': ['yes', 'no'],
+                },
+            ),
+        ],
+        'edges': [{'source': 'start', 'port': 0, 'target': 'x'}],
+    }
+
+
 DEPLOY_GRAPH = {
     'nodes': [
         _node('start', 'manual'),
@@ -644,6 +663,23 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
                 )
                 self.assertEqual(len(issues), expected, (step, project))
 
+    async def test_deployment_trigger_projects_must_be_in_org(self) -> None:
+        issues = await self._resource_issues(
+            'deployment_recorded',
+            {'projects': [self.project, self.foreign['project']]},
+        )
+        self.assertEqual(len(issues), 1)
+        self.assertIn(self.foreign['project'], issues[0])
+
+    async def test_deployment_trigger_projects_not_a_list(self) -> None:
+        """A bad value is a param issue, not a server error."""
+        self.assertEqual(
+            await self._resource_issues(
+                'deployment_recorded', {'projects': 42}
+            ),
+            [],
+        )
+
     async def test_webhook_must_be_in_org(self) -> None:
         for webhook, expected in (
             (self.webhook, 0),
@@ -1073,6 +1109,126 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(await self.store.agent_references(self.org, agent), 2)
+
+    async def _models(self) -> dict[str, str]:
+        """Create AI models in the org and one in the foreign org."""
+        suffix = uuid.uuid4().hex[:10]
+        ids = {
+            'decision': f'dec-{suffix}',
+            'disabled': f'off-{suffix}',
+            'generative': f'gen-{suffix}',
+            'foreign': f'fdec-{suffix}',
+            # The slug of the ``decision`` model.
+            'slug': f'jev-{suffix}',
+        }
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{id: {org}}}),
+                  (fo:Organization {{id: {f_org}}})
+            CREATE (d:AIModel {{id: {decision}, slug: {slug},
+                                model_type: 'decision', enabled: true}})
+            CREATE (d)-[:BELONGS_TO]->(o)
+            CREATE (x:AIModel {{id: {disabled}, slug: {disabled},
+                                model_type: 'decision', enabled: false}})
+            CREATE (x)-[:BELONGS_TO]->(o)
+            CREATE (g:AIModel {{id: {generative}, slug: {generative},
+                                model_type: 'generative', enabled: true}})
+            CREATE (g)-[:BELONGS_TO]->(o)
+            CREATE (f:AIModel {{id: {foreign}, slug: {foreign},
+                                model_type: 'decision', enabled: true}})
+            CREATE (f)-[:BELONGS_TO]->(fo)
+            RETURN d.id AS id
+            """,
+            {'org': self.org, 'f_org': self.foreign['org'], **ids},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (m:AIModel) WHERE m.id IN {ids} DETACH DELETE m'
+            ' RETURN 1 AS ok',
+            {'ids': [v for k, v in ids.items() if k != 'slug']},
+            ['ok'],
+        )
+        return ids
+
+    async def test_model_decision_model_must_be_usable(self) -> None:
+        ids = await self._models()
+        model_codes = {
+            'model_not_found',
+            'model_disabled',
+            'model_not_decision',
+        }
+        for model_id, expected in (
+            (ids['decision'], set[str]()),
+            (ids['slug'], set[str]()),
+            ('{{ trigger.model }}', set[str]()),
+            ('missing', {'model_not_found'}),
+            (ids['foreign'], {'model_not_found'}),
+            (ids['disabled'], {'model_disabled'}),
+            (ids['generative'], {'model_not_decision'}),
+        ):
+            codes = await self._codes(
+                'model_decision',
+                {
+                    'model_id': model_id,
+                    'prompt': 'Ship it?',
+                    'branches': ['yes', 'no'],
+                },
+            )
+            self.assertEqual(codes & model_codes, expected, model_id)
+
+    async def test_activation_refuses_a_missing_model(self) -> None:
+        response = await self._create(graph=_decide('missing'))
+        self.assertEqual(response.status_code, 201, response.text)
+        issues = response.json()['version']['validation']['issues']
+        self.assertIn('model_not_found', {i['code'] for i in issues})
+        slug = response.json()['slug']
+        response = await self.client.post(f'{self.base}/{slug}/activate')
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn(
+            'model_not_found',
+            {i['code'] for i in response.json()['detail']['issues']},
+        )
+
+    async def test_model_references(self) -> None:
+        ids = await self._models()
+        names = [ids['decision'], ids['slug']]
+        self.assertEqual(
+            await self.store.model_references(self.org, names), []
+        )
+        # One step names the model by id, the other by slug.
+        response = await self._create(
+            name='Guard B', graph=_decide(ids['decision'])
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        guard_b = response.json()['slug']
+        response = await self._create(
+            name='Guard A', graph=_decide(ids['slug'])
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        guard_a = response.json()['slug']
+        self.assertEqual(
+            await self.store.model_references(self.org, names),
+            sorted([guard_a, guard_b]),
+        )
+        self.assertEqual(
+            await self.store.model_references(self.foreign['org'], names),
+            [],
+        )
+        # A save that drops the step frees the model: the old version
+        # is neither latest nor active, and no run pins it.
+        response = await self.client.put(
+            f'{self.base}/{guard_b}',
+            json={
+                'name': 'Guard B',
+                'owner_team_slug': self.team,
+                'graph': {'nodes': [_node('start', 'manual')], 'edges': []},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            await self.store.model_references(self.org, names), [guard_a]
+        )
 
 
 class ScriptPreviewTestCase(WorkflowTestCase):

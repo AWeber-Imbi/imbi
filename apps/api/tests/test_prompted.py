@@ -29,6 +29,7 @@ class CompleteTestCase(unittest.IsolatedAsyncioTestCase):
                 permissions.AuthContext(
                     user=None, session_id=None, auth_method='jwt'
                 ),
+                org_id='org-1',
             )
         self.assertTrue(result.degraded)
         self.assertEqual(result.data, fallback)

@@ -4,7 +4,7 @@ Two admin pages configure the AI assistant (imbi-assistant):
 
 | Page | What it configures | Scope |
 |---|---|---|
-| **Admin > Global Admin > Assistant** | The system prompt, the model, and the model parameters of the assistant | Every organization |
+| **Admin > &lt;Org&gt; Admin > Assistant** | The system prompt, the model, and the model parameters of the assistant: the default prompt, or the organization's customized copy | One organization |
 | **Admin > &lt;Org&gt; Admin > MCP Servers** | The external MCP servers. The assistant and the Slack bot use their tools | One organization |
 
 An MCP server belongs to one organization. Its slug is unique in that

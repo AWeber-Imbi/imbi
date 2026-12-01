@@ -17,7 +17,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.api.auth import organizations, password, permissions
+from imbi.api.auth import password, permissions
 from imbi.api.endpoints import _helpers, project_deployments, releases
 from imbi.api.endpoints.project_deployments import (
     DraftReleaseNotes,
@@ -318,6 +318,15 @@ _UPDATE_LINK = 'imbi.api.endpoints._helpers.update_project_link'
 
 class ProjectDeploymentsTestCase(support.SharedAppTestCase):
     def setUp(self) -> None:
+        # The release-period gate has its own graph tests; here it
+        # must not consume the scripted ``execute`` results.
+        for target in ('assert_not_in_release_period', 'resolve_sha'):
+            gate = mock.patch(
+                f'imbi.api.release_periods.{target}',
+                new=mock.AsyncMock(return_value=None),
+            )
+            gate.start()
+            self.addCleanup(gate.stop)
         self.test_user = models.User(
             email='admin@example.com',
             display_name='Admin User',
@@ -353,9 +362,7 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
             self.mock_db
         )
         # Org scoping has its own real-graph tests (test_organizations).
-        self.test_app.dependency_overrides[
-            organizations.member_project_org_id
-        ] = lambda: 'org-id'
+        support.as_org_member(self.test_app, 'org-id')
 
         self.mock_anthropic = mock.MagicMock(spec=AnthropicClient)
         self.mock_anthropic.complete_json = mock.AsyncMock(
@@ -1310,6 +1317,49 @@ class ProjectDeploymentsTestCase(support.SharedAppTestCase):
         # Trigger was dispatched -- run id and url are present.
         self.assertEqual(call.kwargs['external_run_id'], '42')
         self.assertEqual(call.kwargs['external_run_url'], 'https://gh/runs/42')
+
+    def test_promote_refused_by_release_period_cuts_no_tag(self) -> None:
+        cut: dict[str, bool] = {'tag': False}
+
+        class _WatchTag(_FakeDeploymentPlugin):
+            async def create_tag(self, *args, **kwargs):  # type: ignore[override]
+                cut['tag'] = True
+                return await super().create_tag(*args, **kwargs)
+
+        self.mocks['resolve_capability'].return_value = _make_resolved(
+            _WatchTag
+        )
+        refusal = fastapi.HTTPException(
+            status_code=409,
+            detail={'error': 'release_period_blocked', 'message': 'held'},
+        )
+        with (
+            mock.patch(
+                'imbi.api.release_periods.assert_not_in_release_period',
+                new=mock.AsyncMock(side_effect=refusal),
+            ) as gate,
+            testclient.TestClient(self.test_app) as client,
+        ):
+            response = client.post(
+                '/organizations/myorg/projects/proj1/deployments',
+                json={
+                    'action': 'promote',
+                    'from_environment': 'staging',
+                    'to_environment': 'production',
+                    'from_committish': '1a9c610',
+                    'tag': '1a9c610abcdef',
+                },
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()['detail']['error'], 'release_period_blocked'
+        )
+        gate.assert_awaited_once()
+        self.assertEqual(
+            gate.await_args.args[2:], ('proj1', 'production', ['1a9c610'])
+        )
+        self.assertEqual(gate.await_args.kwargs, {'new_tag': '1a9c610abcdef'})
+        self.assertFalse(cut['tag'])
 
     def test_promote_semver_tag_dispatches_without_publishing(self) -> None:
         # Promote target is a semver tag -- the handler attempts create_tag
@@ -3223,17 +3273,33 @@ class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
 
     def test_enqueues_a_watch_job_carrying_the_promoter(self) -> None:
         self._enable_dispatch()
-        self._promote()
+        with mock.patch(
+            'imbi.api.release_periods.resolve_sha',
+            new=mock.AsyncMock(return_value='e6a13a0' + 'a' * 33),
+        ):
+            self._promote()
         self.enqueue.assert_awaited_once()
         job = self.enqueue.await_args.args[1]
         self.assertEqual('0.1.5', job.tag)
         self.assertEqual('e6a13a0', job.committish)
+        # The full sha the dispatch gate re-checks (#1119).
+        self.assertEqual('e6a13a0' + 'a' * 33, job.approved_sha)
         self.assertEqual('staging', job.to_environment)
         self.assertEqual('testing', job.from_environment)
         self.assertEqual('4242', job.run_id)
         self.assertEqual('rel1', job.release_id)
         self.assertTrue(job.deploy)
         self.assertEqual('admin@example.com', job.requested_by)
+
+    def test_a_failed_approved_sha_lookup_still_dispatches(self) -> None:
+        """A ClickHouse error leaves the dispatch gate the short sha."""
+        self._enable_dispatch()
+        with mock.patch(
+            'imbi.api.release_periods.resolve_sha',
+            new=mock.AsyncMock(side_effect=RuntimeError('clickhouse down')),
+        ):
+            self._promote()
+        self.assertEqual('', self.enqueue.await_args.args[1].approved_sha)
 
     def test_releasable_only_project_queues_a_build_only_job(self) -> None:
         self._enable_dispatch()
@@ -4185,6 +4251,67 @@ class BuildFailureBlockScopeTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ResolveDriftBlockerTestCase(unittest.IsolatedAsyncioTestCase):
+    """A CI drift note never blocks a release; it clears an old block."""
+
+    def setUp(self) -> None:
+        self.db = mock.AsyncMock(spec=graph.Graph)
+        self.list_blockers = self._patch('_list_blockers')
+        self.resolve = self._patch('_resolve_open_blockers')
+        self.create = self._patch('_create_blocker')
+
+    def _patch(self, name: str) -> mock.AsyncMock:
+        patcher = mock.patch.object(
+            project_deployments, name, new_callable=mock.AsyncMock
+        )
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    async def _resolve(self) -> None:
+        await project_deployments.resolve_drift_blocker(
+            self.db,
+            org_slug='octo',
+            project_id='p1',
+            tag='4.1.0',
+            requested_by='drift-sync',
+        )
+
+    async def test_never_files_a_blocker(self) -> None:
+        self.list_blockers.return_value = []
+        await self._resolve()
+        self.create.assert_not_awaited()
+        self.resolve.assert_not_awaited()
+
+    async def test_resolves_a_blocker_an_earlier_note_filed(self) -> None:
+        self.list_blockers.return_value = [
+            mock.Mock(id='b1'),
+            mock.Mock(id='b2'),
+        ]
+        await self._resolve()
+        self.create.assert_not_awaited()
+        lookup = self.list_blockers.await_args.kwargs
+        self.assertEqual('open', lookup['status'])
+        # Only the note's own blocker: a person's ``drift`` blocker has
+        # no external reference and stays open.
+        self.assertEqual(
+            project_deployments.DRIFT_BLOCKER_REF, lookup['external_ref']
+        )
+        self.assertEqual(
+            ['b1', 'b2'],
+            [
+                call.kwargs['blocker_id']
+                for call in self.resolve.await_args_list
+            ],
+        )
+        for call in self.resolve.await_args_list:
+            self.assertEqual('4.1.0', call.kwargs['tag'])
+            self.assertEqual('drift-sync', call.kwargs['resolved_by'])
+            self.assertEqual(
+                'CI drift notes no longer block releases',
+                call.kwargs['note'],
+            )
+
+
 class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
     """A tagged release is looked up by tag, not by commit.
 
@@ -4296,6 +4423,10 @@ class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
         schedule.assert_not_called()
 
 
+#: The full sha that the promoted short sha ``3c1ea7b`` resolves to.
+_APPROVED_SHA = '3c1ea7b' + 'f' * 33
+
+
 class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     """The Release adopts the commit its tag actually points at.
 
@@ -4307,6 +4438,11 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.tagged = mock.Mock(sha='27f2f81abcdef')
+        # The real release-period gate runs; no period is active unless
+        # a test sets ``self.periods``.
+        self.periods: list[mock.Mock] = []
+        self.approved: list[mock.Mock] = []
+        self.resolve_sha = mock.AsyncMock(return_value=_APPROVED_SHA)
         for target, replacement in (
             ('_resolve_and_context', mock.AsyncMock()),
             (
@@ -4323,6 +4459,28 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             ('_get_release', mock.AsyncMock(return_value=None)),
             ('persist_link_writeback', mock.AsyncMock()),
             ('_sync_promoted_tag', mock.AsyncMock()),
+            ('_record_deployment_audit', mock.AsyncMock()),
+            (
+                '_release_ci_override',
+                mock.AsyncMock(return_value=(None, False)),
+            ),
+            (
+                'append_deployment_event',
+                mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
+            ),
+            (
+                'release_periods.load',
+                mock.AsyncMock(
+                    return_value=mock.Mock(
+                        org_id='o1', active=lambda _env: self.periods
+                    )
+                ),
+            ),
+            (
+                'release_periods.approvals',
+                mock.AsyncMock(return_value=self.approved),
+            ),
+            ('release_periods.resolve_sha', self.resolve_sha),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)
             self.addCleanup(patcher.stop)
@@ -4332,6 +4490,11 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             mock.Mock(environment_config=None),
             {},
         )
+
+    def _start_period(self) -> None:
+        period = mock.Mock(slug='freeze', end_date=datetime.date(2026, 12, 31))
+        period.name = 'Freeze'
+        self.periods.append(period)
 
     async def _complete(self, db: mock.AsyncMock) -> None:
         await project_deployments.complete_promote_build(
@@ -4460,6 +4623,82 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         audit.assert_awaited_once()
         self.assertEqual('27f2f81', audit.await_args.kwargs['committish'])
 
+    async def _promote_to_production(self, approved_sha: str = '') -> None:
+        """Finish a promote of 3c1ea7b whose build tagged 27f2f81."""
+        self.trigger = mock.AsyncMock(
+            return_value=DeploymentRun(run_id='run-1', status='queued')
+        )
+        handler = project_deployments._handler.return_value
+        handler.trigger_deployment = self.trigger
+        await project_deployments.complete_promote_build(
+            self._db_recording('27f2f81'),
+            org_slug='octo',
+            project_id='p1',
+            release_id='rel1',
+            tag='2.45.3',
+            committish='3c1ea7b',
+            approved_sha=approved_sha,
+            to_environment='production',
+        )
+
+    def _assert_shipped_the_tag(self) -> None:
+        """The tag deploys, not the commit the gate approved."""
+        self.trigger.assert_awaited_once()
+        self.assertEqual(
+            '2.45.3', self.trigger.await_args.kwargs['ref_or_sha']
+        )
+
+    def _approve(self) -> None:
+        self._start_period()
+        self.approved.append(
+            mock.Mock(environment='production', committish=_APPROVED_SHA)
+        )
+
+    async def test_a_period_started_after_the_request_refuses(self) -> None:
+        """#1119: the gate runs again at dispatch, not only at request."""
+        self._start_period()
+        with self.assertRaises(fastapi.HTTPException) as refused:
+            await self._promote_to_production(_APPROVED_SHA)
+        self.assertEqual(409, refused.exception.status_code)
+        self.trigger.assert_not_awaited()
+
+    async def test_an_approved_commit_ships_its_version_bump_tag(
+        self,
+    ) -> None:
+        """The build tags a bump commit; the approval names the request."""
+        self._approve()
+        await self._promote_to_production(_APPROVED_SHA)
+        self._assert_shipped_the_tag()
+        # The approved full sha is gated, not the bump commit 27f2f81.
+        self.resolve_sha.assert_awaited_once_with('p1', _APPROVED_SHA)
+
+    async def test_a_job_without_approved_sha_gates_the_short_sha(
+        self,
+    ) -> None:
+        """A job queued before ``approved_sha`` existed still ships."""
+        self._approve()
+        await self._promote_to_production()
+        self._assert_shipped_the_tag()
+        self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')
+
+    async def test_an_unresolved_tag_is_refused_during_a_period(
+        self,
+    ) -> None:
+        """Approved, but the tag names no known commit: fail closed."""
+        self._approve()
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.return_value = None
+        with self.assertRaises(fastapi.HTTPException) as refused:
+            await self._promote_to_production(_APPROVED_SHA)
+        self.assertEqual(409, refused.exception.status_code)
+        self.trigger.assert_not_awaited()
+
+    async def test_an_unresolved_tag_ships_outside_a_period(self) -> None:
+        handler = project_deployments._handler.return_value
+        handler.resolve_committish.return_value = None
+        await self._promote_to_production(_APPROVED_SHA)
+        self._assert_shipped_the_tag()
+
 
 class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
     """Recording a deployment whose release is not known yet."""
@@ -4482,6 +4721,7 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         *,
         in_org: bool = True,
         committish: str | None = 'abc1234',
+        principal: str = 'gateway',
     ) -> typing.Any:
         db = mock.AsyncMock()
         with (
@@ -4505,7 +4745,7 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
                 self._body(committish=committish),
                 db,
                 None,
-                mock.Mock(),
+                mock.Mock(principal_name=principal),
             )
         self.upsert = upsert
         self.lookup = lookup
@@ -4524,6 +4764,16 @@ class UnattachedDeploymentTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('1.2.3', kwargs['release_tag'])
         self.assertEqual('abc1234', kwargs['release_committish'])
         self.assertEqual('gateway', kwargs['source'])
+        # The deployment_recorded workflow trigger sees the report.
+        self.assertTrue(kwargs['announce'])
+
+    async def test_deployment_sync_report_is_not_announced(self) -> None:
+        await self._record(
+            None,
+            common_deployments.UpsertResult('dep-1', 'created'),
+            principal='deployment-sync',
+        )
+        self.assertFalse(self.upsert.await_args.kwargs['announce'])
 
     async def test_attaches_a_release_that_does_resolve(self) -> None:
         response = await self._record(
@@ -4853,6 +5103,13 @@ class PromoteReclaimGuardTestCase(unittest.IsolatedAsyncioTestCase):
             (
                 'append_deployment_event',
                 mock.AsyncMock(return_value=(mock.Mock(), 'appended')),
+            ),
+            ('release_periods.assert_not_in_release_period', mock.AsyncMock()),
+            (
+                'release_periods.load',
+                mock.AsyncMock(
+                    return_value=mock.Mock(active=mock.Mock(return_value=[]))
+                ),
             ),
         ):
             patcher = mock.patch(f'{_MODULE}.{target}', replacement)

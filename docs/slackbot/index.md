@@ -230,9 +230,11 @@ thread of the message:
 
 The bot reads its prompt from the [prompt CMS](../admin/prompts.md), at
 `IMBI_SLACKBOT_PROMPT_REF` (default `imbi-slackbot/system@stable`).
-To change the prompt or the model, open **Admin > Global Admin >
-Slackbot**. Select the model on the version, then point the `stable`
-label at that version.
+To change the prompt or the model for one organization, open **Admin >
+&lt;Org&gt; Admin > Slackbot** and **Customize** the default prompt.
+Select the model on the version, then point the `stable` label at that
+version. An installation administrator changes the default prompt at
+**Admin > Global Admin > Default Prompts**.
 
 - When the CMS has no usable version, the bot uses the prompt in the
   `imbi-common` package.

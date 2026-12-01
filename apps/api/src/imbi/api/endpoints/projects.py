@@ -23,7 +23,12 @@ from imbi.api import blueprint_attributes, blueprint_sections, secret_broker
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
 from imbi.api.domain.models import ExistsInResponse
-from imbi.api.endpoints import _search_index, project_stars, pull_requests
+from imbi.api.endpoints import (
+    _search_index,
+    documents,
+    project_stars,
+    pull_requests,
+)
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.endpoints._json_fields import (
     JSONFields,
@@ -874,6 +879,8 @@ def _shadow_state_read(
 async def _fetch_current_releases(
     db: graph.Graph,
     project_ids: list[str],
+    *,
+    strict: bool = False,
 ) -> CurrentReleaseState:
     """Return the current release and latest attempt per environment.
 
@@ -892,7 +899,8 @@ async def _fetch_current_releases(
     version)`` -- where ``version`` is ``tag if tag else committish``,
     matching the audit writer.
 
-    Errors are swallowed -- release data is best-effort.
+    Errors are swallowed -- release data is best-effort -- unless
+    ``strict`` is set: then a failed read of the deployment state raises.
     """
     if not project_ids:
         return CurrentReleaseState({}, {})
@@ -900,7 +908,9 @@ async def _fetch_current_releases(
         states = await deployment_nodes.current_and_latest_by_project(
             db, project_ids
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
+        if strict:
+            raise
         LOGGER.warning(
             'Failed to fetch deployment nodes for projects', exc_info=True
         )
@@ -2509,6 +2519,115 @@ async def list_projects(
             _apply_drift_verdict(project_data, release_summaries.get(pid))
         return [ProjectListItem.model_validate(p) for p in project_data_list]
     return [ProjectResponse.model_validate(p) for p in project_data_list]
+
+
+async def promotion_drift(
+    db: graph.Graph, org_slug: str
+) -> list[dict[str, typing.Any]]:
+    """The deployable projects of an org with their drifted pairs.
+
+    The same rule as the slim projects list: each project carries
+    ``team``, ``current_releases`` and ``drift_pairs`` (the promotion
+    steps that need action). The release-period approval queue reads it.
+    """
+    query: typing.LiteralString = (
+        """
+    MATCH (p:Project)-[:OWNED_BY]->(owner:Team)
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+    WHERE coalesce(p.archived, false) = false
+    WITH DISTINCT p, o
+    """
+        + _SLIM_RETURN_FRAGMENT
+    )
+    records = await db.execute(query, {'org_slug': org_slug}, ['project'])
+    projects: list[dict[str, typing.Any]] = []
+    for record in records:
+        data = graph.parse_agtype(record['project'])
+        for key in ('project_types', 'environments'):
+            raw: list[typing.Any] = data.get(key) or []
+            data[key] = [i for i in raw if isinstance(i, dict) and i]
+        if _delivery_of(data).deployable:
+            projects.append(data)
+    ids = [str(p['id']) for p in projects]
+    try:
+        # Strict: an empty queue must mean no pending change, not a
+        # failed read.
+        releases = await _fetch_current_releases(db, ids, strict=True)
+    except Exception as err:
+        LOGGER.warning('Failed to read the deployment state', exc_info=True)
+        raise fastapi.HTTPException(
+            status_code=503,
+            detail='The deployment state cannot be read; try again',
+        ) from err
+    for data in projects:
+        data['current_releases'] = releases.current.get(str(data['id']), {})
+    drift = await _evaluate_environment_drift(projects)
+    for data in projects:
+        pid = str(data['id'])
+        data['drift_ranges'] = drift.ranges.get(pid, {})
+        data['drift_range_oldest'] = drift.oldest.get(pid, {})
+        _apply_drift_verdict(data, None)
+    return projects
+
+
+async def range_commit_counts(
+    ranges: list[tuple[str, str, str]],
+) -> dict[tuple[str, str, str], tuple[int, int]]:
+    """``(commits, commits without a verdict)`` per ``(pid, base, head)``.
+
+    For display only: the rule itself is :func:`_apply_drift_verdict`.
+    Ranges whose endpoints cannot be dated are left out.
+    """
+    times = await _fetch_commit_times(
+        sorted({pid for pid, _, _ in ranges}),
+        sorted({sha for _, b, h in ranges for sha in (b, h)}),
+    )
+    bounds = [
+        (pid, lo, hi, base, head)
+        for pid, base, head in dict.fromkeys(ranges)
+        if (lo := times.get((pid, base))) is not None
+        and (hi := times.get((pid, head))) is not None
+        and lo < hi
+    ]
+    if not bounds:
+        return {}
+    try:
+        rows = await clickhouse.query(
+            'SELECT w.project_id AS project_id, w.base AS base,'
+            ' w.head AS head, count() AS commits,'
+            " countIf(d.sha = '') AS unanswered"
+            ' FROM commits AS c FINAL'
+            ' INNER JOIN project_ids AS w ON w.project_id = c.project_id'
+            ' LEFT JOIN (SELECT project_id, sha FROM commit_drift FINAL'
+            ' WHERE project_id IN (SELECT project_id FROM project_ids)) AS d'
+            ' ON d.project_id = c.project_id AND d.sha = c.sha'
+            ' WHERE c.project_id IN (SELECT project_id FROM project_ids)'
+            ' AND COALESCE(c.committed_at, c.authored_at) >= w.lo'
+            ' AND COALESCE(c.committed_at, c.authored_at) <= w.hi'
+            ' AND c.short_sha != w.base'
+            ' GROUP BY w.project_id, w.base, w.head',
+            project_ids=[
+                (pid, clickhouse.ch_time(lo), clickhouse.ch_time(hi), b, h)
+                for pid, lo, hi, b, h in bounds
+            ],
+            columns=(
+                'project_id String',
+                "lo DateTime64(3, 'UTC')",
+                "hi DateTime64(3, 'UTC')",
+                'base String',
+                'head String',
+            ),
+        )
+    except Exception:  # noqa: BLE001
+        LOGGER.warning('Failed to count range commits', exc_info=True)
+        return {}
+    return {
+        (str(r['project_id']), str(r['base']), str(r['head'])): (
+            int(r['commits']),
+            int(r['unanswered']),
+        )
+        for r in rows
+    }
 
 
 class ProjectSchemaResponse(pydantic.BaseModel):
@@ -4442,19 +4561,22 @@ async def delete_project(
             bundle = None
             resolved_lifecycle = None
 
-    query: typing.LiteralString = """
+    params = {'project_id': project_id, 'org_slug': org_slug}
+    records = await documents.delete_attached(
+        db,
+        """
+    MATCH (target:Project {{id: {project_id}}})
+          -[:OWNED_BY]->(:Team)
+          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+    """,
+        params,
+        """
     MATCH (p:Project {{id: {project_id}}})
           -[:OWNED_BY]->(:Team)
           -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     DETACH DELETE p
     RETURN o.id AS org_id
-    """
-    records = await db.execute(
-        query,
-        {
-            'project_id': project_id,
-            'org_slug': org_slug,
-        },
+    """,
         ['org_id'],
     )
 

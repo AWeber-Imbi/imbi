@@ -139,7 +139,9 @@ async def _execute(
         result = await toolkit.call(name, tool_input)
         return result.text, result.is_error
     if name == skills.TOOL_NAME:
-        return await skills.execute(identity.get_graph(), tool_input)
+        return await skills.execute(
+            identity.get_graph(), tool_input, org_id=external.org_id
+        )
     if external.has_tool(name):
         return await external.execute_tool(name, tool_input)
     return await manager.execute_tool(name, tool_input, auth_token)

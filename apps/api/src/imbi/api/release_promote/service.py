@@ -35,6 +35,7 @@ import typing
 
 import pydantic
 
+from imbi.api import release_periods
 from imbi.api.auth import permissions, principals
 from imbi.common import graph
 
@@ -290,6 +291,9 @@ class WatchJob(pydantic.BaseModel):
     requested_by: str = ''
     #: ``false`` for releasable-only projects: build and release, no deploy.
     deploy: bool = True
+    #: Full sha of the promoted commit, resolved at request time; the
+    #: dispatch gate checks it.  Empty in jobs queued before the field.
+    approved_sha: str = ''
 
 
 async def run_watch(
@@ -442,6 +446,7 @@ async def run_watch(
             release_id=job.release_id,
             tag=job.tag,
             committish=job.committish,
+            approved_sha=job.approved_sha,
             to_environment=job.to_environment,
             from_environment=job.from_environment,
             requested_by=job.requested_by,
@@ -451,6 +456,22 @@ async def run_watch(
             valkey_client=valkey_client,
         )
     except Exception as exc:
+        detail: object = getattr(exc, 'detail', None)
+        if not isinstance(detail, dict):
+            detail = {}
+        detail = typing.cast('dict[str, object]', detail)
+        if detail.get('error') == release_periods.BLOCKED_ERROR:
+            # Refused at dispatch: the tag exists, nothing was deployed.
+            await mark(
+                'failed',
+                error=(
+                    f'Release built, but the deployment was refused. '
+                    f'{detail.get("message", "")} Deploy the tag once it '
+                    f'is approved or the period ends.'
+                ),
+                run_url=run_url or '',
+            )
+            return 'failed'
         LOGGER.exception(
             'release-promote completion failed for project %s tag %s',
             job.project_id,
@@ -565,6 +586,7 @@ async def _write_close_out(
                 external_run_id=run_id or None,
                 performed_by=job.requested_by or None,
                 source='promote-watcher',
+                announce=True,
             )
         except Exception as exc:
             if _is_write_conflict(exc) and attempt + 1 < _STATUS_WRITE_RETRIES:

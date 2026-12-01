@@ -89,11 +89,12 @@ reason. The reason is a short slug, for example `project_not_found`.
 
 The agent reports its own outcome with the `report_outcome` tool:
 `done_acted`, `done_nothing_to_act_on`, `failed_external`, or
-`failed_at_gate`. The last report wins. When the agent stops without a
-report, the runner asks it once more to report. A ticket whose agent
-still does not report fails with `failed_external` and the reason
-`no_outcome_reported`, even when the agent changed something: Imbi cannot
-tell whether the work is done. Tell the agent to call `report_outcome` in
+`failed_at_gate`. The last report wins. The runner turns the reason
+into a slug: `Merged PR-12` becomes `merged_pr-12`. When the agent stops
+without a report, the runner asks it once more to report. A ticket whose
+agent still does not report fails with `failed_external` and the reason
+`no_outcome_reported`, even when the agent changed something: Imbi
+cannot tell whether the work is done. Tell the agent to call `report_outcome` in
 its prompt if it often forgets.
 
 When a ticket is created or changes its status, Imbi starts each active
@@ -194,6 +195,39 @@ a note. The default person is the owner. The tool ends the session; the
 ticket does not get an outcome. Use it when a person must do the rest of
 the work, or must decide something that can take days. A new session of
 an agent reads the handoffs and their notes in the ticket history.
+
+### Handoff messages in Slack
+
+When a ticket goes to a person, the Imbi Slack bot sends them a direct
+message: the ticket id and title as a link, who handed it over, and the
+handoff note. This covers every handoff to a person: from the ticket
+page, the API, an agent's `hand_off` tool, a workflow, a reopen with a
+new assignee, and an agent ticket that goes back to its owner as
+`needs_review`.
+
+- Each person has one thread for each ticket. The first message starts
+  it; a later handoff of the same ticket to the same person is a reply in
+  it. A [Slack message](workflows.md#slack-message) step with `user` and
+  `ticket` posts in the same thread.
+- The message waits 2 minutes. When the ticket goes to someone else in
+  that time, only the last person gets a message, and a ticket that went
+  to an agent or closed sends nothing. So a workflow that moves a ticket
+  on right after the owner gets it back does not message the owner.
+- Nobody gets a message for a handoff that they made themselves, and the
+  bot never messages an agent, a Slack bot, or a person with no Slack
+  account. A handoff with `notify` set to `false` sends no message, so
+  that a workflow can send one message for many tickets.
+- A reply in the thread becomes a comment on the ticket, as the person
+  who wrote it, with the `slack` channel. It starts
+  [Ticket commented](workflows.md#ticket-commented) workflows like any
+  other comment. The bot marks the reply with a check mark. You need
+  `ticket:manage`; when Imbi refuses the comment, the bot says why in the
+  thread.
+
+The threads are kept in Valkey for 180 days after the last message that
+the bot or a step posts in them. When a thread is lost, the next message
+starts a new one, and a reply in the old thread goes to the assistant as
+any other direct message.
 
 ## Create a ticket
 
@@ -824,6 +858,26 @@ GitHub App installation.
 
 When the log of a closed ticket moves to the archive, its relations and
 projects cannot change.
+
+## Links
+
+A ticket has a list of links: the pull requests that an agent opened, and
+reference URLs that people add. Each link has a URL (`http` or `https`), an
+optional title, and a kind, `pull_request` or `reference`. A ticket has
+each URL one time.
+
+- A running agent adds a link with the `add_link` tool.
+- A person with `ticket:manage` adds and removes links on the ticket page,
+  or with the API:
+
+```text
+GET    /organizations/{org}/tickets/{id}/links
+POST   /organizations/{org}/tickets/{id}/links   {"url": "https://...", "title": "Runbook", "kind": "reference"}
+DELETE /organizations/{org}/tickets/{id}/links?url=https://...
+```
+
+A new link writes `link.added`, and a removal writes `link.removed`. A
+repeat of a URL that the ticket has returns `200` and changes nothing.
 
 ## Budgets
 

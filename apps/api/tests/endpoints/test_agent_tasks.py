@@ -371,12 +371,23 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
                 (uuid.UUID(task_id),),
             )
 
-    async def bind(self, **params: typing.Any) -> None:
-        """Activate a workflow of the org with a ``ticket_state_changed``
-        trigger, and register the outbox filter."""
+    async def bind(
+        self, kind: str = ticket_trigger.KIND, **params: typing.Any
+    ) -> None:
+        """Activate a workflow of the org with a ``kind`` trigger
+        (``ticket_state_changed`` or ``ticket_commented``), and register
+        its outbox filter."""
         await workflows.initialize()
-        filter_patch = mock.patch.object(
-            tickets.store, '_outbox_filter', ticket_trigger.has_bindings
+        filter_patch = (
+            mock.patch.object(
+                tickets.store,
+                '_comment_filter',
+                ticket_trigger.has_comment_bindings,
+            )
+            if kind == ticket_trigger.COMMENT_KIND
+            else mock.patch.object(
+                tickets.store, '_outbox_filter', ticket_trigger.has_bindings
+            )
         )
         filter_patch.start()
         self.addCleanup(filter_patch.stop)
@@ -399,7 +410,7 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
             'follow-up',
             1,
             'ops@example.com',
-            [workflows.Trigger('start', 'ticket_state_changed', params)],
+            [workflows.Trigger('start', kind, params)],
         )
 
         async def cleanup() -> None:
@@ -1414,9 +1425,12 @@ class ControlTests(AgentTaskTestCase):
                 'status': 'paused',
                 'outcome': None,
                 'agent_id': None,
+                'assignee_kind': 'agent',
+                'assignee': None,
             }
+            before = {**task, 'status': 'queued'}
             self.assertTrue(
-                await tickets.store._write_outbox(conn, task, 'queued')
+                await tickets.store._write_outbox(conn, task, before)
             )
         async with self.pool.connection() as conn:
             cursor = await conn.execute(
@@ -1844,6 +1858,32 @@ class DeleteTests(AgentTaskTestCase):
         self.assertEqual(response.status_code, 409, response.text)
         rows = await self.store.state_changes(uuid.UUID(child['id']))
         await self.store.triggers_started([r['id'] for r in rows])
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_root_with_pending_chain_comment_is_refused(self) -> None:
+        """A comment run reads its depth from the root too, so the root
+        stays while a closed chain task still has a comment_outbox
+        row."""
+        child = (await self.create_task()).json()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET chain_id = %s WHERE id = %s',
+                (uuid.UUID(self.task['id']), uuid.UUID(child['id'])),
+            )
+        await self.cancel('T-1')
+        await self.cancel('T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.comment_outbox'
+                ' (ticket_id, seq, status, body, author, channel)'
+                " VALUES (%s, 1, 'closed', 'x', 'a@example.com', 'web')",
+                (uuid.UUID(child['id']),),
+            )
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 409, response.text)
+        rows = await self.store.comments(uuid.UUID(child['id']))
+        await self.store.comments_started([r['id'] for r in rows])
         response = await self.client.delete(self.url('T-1'))
         self.assertEqual(response.status_code, 204, response.text)
 

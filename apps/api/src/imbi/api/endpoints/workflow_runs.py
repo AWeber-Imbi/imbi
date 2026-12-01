@@ -35,6 +35,7 @@ import logging
 import re
 import typing
 import uuid
+from collections import abc
 
 import aiohttp
 import fastapi
@@ -51,7 +52,7 @@ from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.tickets import store as ticket_rows
 from imbi.api.workflows import tickets as workflow_tickets
-from imbi.common import graph, lifespan
+from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins.base import DeploymentRun
 from imbi.common.workflows import graph as wf
@@ -60,7 +61,10 @@ from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import slack as slack_step
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_commented,
+    ticket_state_changed,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -862,7 +866,8 @@ async def _pinned_agent_ids(
 
     """
     wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
-    node_id = step['node_id']
+    # The step of an item of a for_each step has the params of its node.
+    node_id = walk.node_of(step['node_id'], wf_graph)
     node = next((n for n in wf_graph.nodes if n.id == node_id), None)
     params = node.params if node is not None else {}
     agent_id, project_id = params.get('agent_id'), params.get('project_id')
@@ -918,12 +923,17 @@ def _can_read_tasks(auth: permissions.AuthContext) -> bool:
     )
 
 
+#: The payload keys of a ticket-started run that a caller without
+#: ``ticket:read`` can see: what changed, not what the ticket says or
+#: who works on it. An allowlist, so a field added to the trigger
+#: output stays hidden until it is listed here.
+_TICKET_PAYLOAD_PUBLIC = frozenset(
+    {'task_id', 'agent_id', 'outcome', 'from_state', 'to_state', 'status'}
+)
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
-    return {
-        k: v
-        for k, v in output.items()
-        if k not in agent_step.TicketAttributes.model_fields
-    }
+    return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
 
 _ERROR_CODE = re.compile(r'[a-z][a-z0-9_]*')
@@ -949,15 +959,19 @@ def _run_for(
     hold task content in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
-    the code of the run and step errors. Remove the ticket attributes
-    from the payload of a run that a task started. The keys come only
+    the code of the run and step errors. Keep only the keys in
+    :data:`_TICKET_PAYLOAD_PUBLIC` in the payload of a run that a task
+    started. The keys come only
     from the payload (:func:`validation.dedupe_key`), so a list
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list
     keeps only the code of the run error of each run.
     """
     found = list(steps or [])
-    from_task = run['origin_kind'] == ticket_state_changed.TYPE
+    from_task = run['origin_kind'] in (
+        ticket_state_changed.TYPE,
+        ticket_commented.TYPE,
+    )
     task_content = from_task or any(s['node_type'] == 'agent' for s in found)
     if _can_read_tasks(auth) or (steps is not None and not task_content):
         return run if steps is None else {**run, 'steps': found}
@@ -997,7 +1011,6 @@ def _step_agent_task(
 
 workflow_runs_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 ReadAuth = typing.Annotated[
@@ -1292,7 +1305,6 @@ async def cancel_run(
 
 workflow_attention_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -1681,18 +1693,23 @@ async def send_step_slack(
         409: The step is not a running slack step, or
             ``outcome_unknown``: a call with the key did not finish.
         422: ``invalid_channel``: the channel is not a Slack channel id,
-            or ``invalid_thread_ts``: the thread is not a Slack message
+            or ``invalid_user``: the user is not an email address, or
+            ``invalid_thread_ts``: the thread is not a Slack message
             timestamp, or ``ticket_not_found``: the ticket is not a
             task of the organization.
         502: ``slack_unreachable``: the call to Slack failed, and Slack
             may have posted the message.
-        503: ``slack_not_configured``: imbi-api has no bot token.
+        503: ``slack_not_configured``: imbi-api has no bot token, or
+            ``slack_lookup_failed``: the lookup of the user failed, and
+            nothing was posted.
 
     A refusal from Slack is not an error here: the response has its
-    code in ``error``, and the engine fails the step.
+    code in ``error``, and the engine fails the step. ``no_slack_user``
+    is not a failure: the step takes its ``No Slack user`` port.
 
     A step with a ``ticket`` shows the task below the message (see
-    :func:`workflow_tickets.with_ticket_block`).
+    :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
+    sends a direct message (:func:`_send_step_slack_user`).
 
     """
     step = await _running_step(store, runs, org_id, slug, run_id, node_id)
@@ -1708,7 +1725,12 @@ async def send_step_slack(
             status_code=503, detail={'error': 'slack_not_configured'}
         )
     params = slack_step.Params.model_validate(step['input'])
-    if not slack_step.CHANNEL_ID.match(params.channel):
+    if params.user is not None:
+        if not slack_step.EMAIL.fullmatch(params.user):
+            raise fastapi.HTTPException(
+                status_code=422, detail={'error': 'invalid_user'}
+            )
+    elif not slack_step.CHANNEL_ID.match(params.channel or ''):
         raise fastapi.HTTPException(
             status_code=422, detail={'error': 'invalid_channel'}
         )
@@ -1719,24 +1741,180 @@ async def send_step_slack(
             status_code=422, detail={'error': 'invalid_thread_ts'}
         )
     # Read before the key is taken too: a failed read posted nothing.
-    text = params.text
+    task: dict[str, typing.Any] | None = None
     if params.ticket:
         task = await tasks.get(org_id, params.ticket)
         if task is None:
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'ticket_not_found'}
             )
+    if params.user is not None:
+        # A repeat returns the first result before the lookup, which can
+        # differ now (the person left Slack) or fail.
+        recorded = await runs.recorded(
+            auth.principal_name, 'step-slack', idempotency_key
+        )
+        if recorded is not None:
+            return recorded
+        return await _send_step_slack_user(
+            token,
+            params.user,
+            params.text,
+            task,
+            org_slug,
+            lambda call: runs.once(
+                auth.principal_name, 'step-slack', idempotency_key, call
+            ),
+        )
+    text = params.text
+    if task is not None:
         text = workflow_tickets.with_ticket_block(text, task, org_slug)
 
     async def call() -> dict[str, typing.Any]:
         posted = await _post_slack(
-            token, params.channel, text, params.thread_ts
+            token, params.channel or '', text, params.thread_ts
         )
         return posted.model_dump()
 
     return await runs.once(
         auth.principal_name, 'step-slack', idempotency_key, call
     )
+
+
+type _Once = abc.Callable[
+    [abc.Callable[[], abc.Awaitable[dict[str, typing.Any]]]],
+    abc.Awaitable[dict[str, typing.Any]],
+]
+
+
+async def _send_step_slack_user(
+    token: str,
+    email: str,
+    text: str,
+    task: dict[str, typing.Any] | None,
+    org_slug: str,
+    once: _Once,
+) -> dict[str, typing.Any]:
+    """Send the message of a slack step to the person ``email``.
+
+    With ``task``, the message goes in the thread of the person for the
+    ticket (:mod:`imbi.common.slack_threads`), which the slackbot also
+    uses for the handoff messages. A ticket with no thread yet starts
+    one, with the ticket block. The lookups are before ``once``: they
+    post nothing. A person with no Slack account, or a bot, is the
+    ``no_slack_user`` result, and the step takes ``No Slack user``.
+    """
+    client: SlackClient = slack_client.AsyncWebClient(
+        token=token, timeout=_SLACK_TIMEOUT, retry_handlers=[]
+    )
+    channel = await _direct_channel(client, email)
+    if channel is None:
+        # Recorded with the key, so a repeat takes the same port when
+        # the person joined Slack since.
+
+        async def no_user() -> dict[str, typing.Any]:
+            return SlackResult(
+                channel='', error=slack_step.NO_SLACK_USER
+            ).model_dump()
+
+        return await once(no_user)
+    thread = await _ticket_thread(task, email) if task else None
+    if thread is not None and thread.channel == channel:
+        thread_ts: str | None = thread.ts
+    else:
+        thread_ts = None
+        if task is not None:
+            text = workflow_tickets.with_ticket_block(text, task, org_slug)
+
+    async def call() -> dict[str, typing.Any]:
+        posted = await _post_slack(token, channel, text, thread_ts)
+        if task is not None and posted.ts:
+            # A reply keeps the thread for another TTL; a new message
+            # starts the thread.
+            await _keep_ticket_thread(
+                task,
+                email,
+                slack_threads.Thread(channel, thread_ts or posted.ts),
+            )
+        return posted.model_dump()
+
+    return await once(call)
+
+
+async def _direct_channel(client: SlackClient, email: str) -> str | None:
+    """Return the direct message channel with the Slack user of
+    ``email``; ``None`` when there is none, or the user is a bot or is
+    deactivated, so that the step never sends to an agent.
+
+    Raises:
+        429: ``slack_ratelimited``.
+        503: ``slack_lookup_failed``, retried: nothing was posted.
+
+    """
+    try:
+        found = await client.users_lookupByEmail(email=email)
+        user: typing.Any = found.get('user') or {}
+        if user.get('is_bot') or user.get('deleted'):
+            return None
+        opened = await client.conversations_open(users=user['id'])
+    except slack_errors.SlackApiError as e:
+        refusal = _slack_refusal(e)
+        if refusal == 'users_not_found':
+            return None
+        if refusal == 'ratelimited':
+            raise fastapi.HTTPException(
+                status_code=429, detail={'error': 'slack_ratelimited'}
+            ) from None
+        raise _lookup_failed() from None
+    except (*_SLACK_TRANSPORT_ERRORS, KeyError):
+        raise _lookup_failed() from None
+    return str(opened['channel']['id'])
+
+
+def _lookup_failed() -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=503,
+        detail={'error': 'slack_lookup_failed', 'retry': True},
+    )
+
+
+async def _ticket_thread(
+    task: dict[str, typing.Any], email: str
+) -> slack_threads.Thread | None:
+    """Return the thread of ``email`` for ``task``; ``None`` when there
+    is none or Valkey fails, so that the message starts a thread."""
+    try:
+        return await slack_threads.get(
+            valkey.get_client(), str(task['id']), email
+        )
+    except Exception:
+        LOGGER.exception(
+            'Could not read the Slack thread of %s', task['short_id']
+        )
+        return None
+
+
+async def _keep_ticket_thread(
+    task: dict[str, typing.Any], email: str, thread: slack_threads.Thread
+) -> None:
+    """Keep the thread of a message. Best effort: the message is
+    posted, and when the thread is lost, the next one starts another
+    thread."""
+    try:
+        await slack_threads.put(
+            valkey.get_client(),
+            slack_threads.TicketThread(
+                ticket_id=str(task['id']),
+                short_id=task['short_id'],
+                email=email,
+                org_id=task['organization_id'],
+            ),
+            thread,
+        )
+    except Exception:
+        LOGGER.exception(
+            'Could not keep the Slack thread of %s', task['short_id']
+        )
 
 
 @workflow_runs_router.post(
@@ -1992,9 +2170,11 @@ async def step_agent_task(
         raise _task_key_conflict()
     if task['status'] != 'closed':
         return _step_agent_task(task)
-    summary, attributes = await asyncio.gather(
+    turn, attributes = await asyncio.gather(
         tasks.last_agent_turn(task), workflow_tickets.attributes(db, task)
     )
+    # Never the thinking of the agent: last_agent_turn reads text turns.
+    summary = turn if turn is not None else task['outcome_reason'] or ''
     return {**_step_agent_task(task, summary), **attributes}
 
 
@@ -2012,11 +2192,15 @@ async def cancel_step_agent_task(
     tasks: ticket_store.Store,
     auth: EngineAuth,
 ) -> None:
-    """Cancel the task of an agent step, when it is open. Engine only.
+    """Cancel the task of an agent step and its open descendants.
+    Engine only.
 
     The engine calls this when it closes a run whose agent step is
-    running. A step with no task, or with a closed task, is not an
-    error.
+    running. The child tickets that the task made run in their own
+    sessions, so they are cancelled too, or they go on (and open pull
+    requests) after the run is cancelled. A step with no task, or with
+    a closed task, is not an error; the open descendants of a closed
+    task are still cancelled.
 
     Raises:
         404: No such workflow, run, or step.
@@ -2029,21 +2213,11 @@ async def cancel_step_agent_task(
         org_id, origin.kind, origin.id, key
     )
     # A task that the step did not make is never cancelled here.
-    if (
-        task is None
-        or task['status'] == 'closed'
-        or not _made_by_step(task, run_id, step['node_key'])
-    ):
+    if task is None or not _made_by_step(task, run_id, step['node_key']):
         return
-    try:
-        await tasks.set_control(
-            org_id,
-            task['short_id'],
-            'cancel',
-            ticket_store.Actor('system', auth.principal_name, 'api'),
-        )
-    except (ticket_store.TaskClosed, ticket_store.CancelPending):
-        pass
+    await tasks.cancel_tree(
+        task, ticket_store.Actor('system', auth.principal_name, 'api')
+    )
 
 
 @workflow_runs_router.post(
@@ -2083,7 +2257,14 @@ async def retry_agent_step(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    await _run(runs, workflow, run_id)
+    run = await _run(runs, workflow, run_id)
+    wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
+    if all(n.id != node_id for n in wf_graph.nodes):
+        # The step of one item of a for_each step: its item failed, not
+        # the run.
+        raise fastapi.HTTPException(
+            status_code=409, detail=f'Step {node_id!r} cannot run again'
+        )
     note = data.note if data else None
     by = None
     if note is not None:
@@ -2141,7 +2322,6 @@ def simulate(
     wf_graph: wf.Graph, trigger_id: str | None, picked: dict[str, int]
 ) -> TestRunResult:
     """Walk ``wf_graph`` from a trigger with sample outputs."""
-    nodes = {n.id: n for n in wf_graph.nodes}
     triggers = [
         n.id for n in wf_graph.nodes if registry.require(n.type).trigger
     ]
@@ -2154,26 +2334,82 @@ def simulate(
         raise fastapi.HTTPException(
             status_code=404, detail=f'No trigger {start!r}'
         )
-    status: dict[str, str] = dict.fromkeys(nodes, 'pending')
-    status.update(dict.fromkeys(triggers, 'skipped'))
-    ports: dict[str, int | None] = {}
-    steps: list[TestRunStep] = []
-    skipped: list[str] = []
-    node_id: str | None = start
-    while node_id is not None:
-        node = nodes[node_id]
+    walker = _Simulation(wf_graph, picked)
+    walker.status.update(dict.fromkeys(triggers, 'skipped'))
+    walker.run(start)
+    return TestRunResult(
+        steps=walker.steps,
+        skipped=walker.skipped + [t for t in triggers if t != start],
+    )
+
+
+class _Simulation:
+    """The walk of a test run.
+
+    A for_each step runs its body for one sample item, then takes
+    ``Done``, or the port the person picks. The steps of the item are
+    reported under the ids of their nodes.
+    """
+
+    def __init__(self, wf_graph: wf.Graph, picked: dict[str, int]) -> None:
+        self.graph = wf_graph
+        self.picked = picked
+        self.nodes = {n.id: n for n in wf_graph.nodes}
+        self.bodies = walk.bodies(wf_graph)
+        in_body = {n for body in self.bodies.values() for n in body}
+        self.status: dict[str, str] = {
+            n: 'pending' for n in self.nodes if n not in in_body
+        }
+        self.ports: dict[str, int | None] = {}
+        self.steps: list[TestRunStep] = []
+        self.skipped: list[str] = []
+
+    def run(self, start: str) -> None:
+        self._record(start, self.picked.get(start, 0))
+        while True:
+            for loop_id, body in self.bodies.items():
+                if self.status.get(loop_id) == 'running' and walk.item_done(
+                    body, 0, self.status
+                ):
+                    self._record(loop_id, self.picked.get(loop_id) or 1)
+            view, status, ports = walk.expand(
+                self.graph, self.status, self.ports
+            )
+            ready, skipped = walk.advance(view, status, ports)
+            self.status.update(dict.fromkeys(skipped, 'skipped'))
+            for row_id in skipped:
+                # A skipped for_each step never runs its body.
+                self.skipped += [
+                    walk.node_of(row_id, self.graph),
+                    *self.bodies.get(row_id, []),
+                ]
+            if skipped:
+                continue
+            if not ready:
+                return
+            if ready[0] in self.bodies:
+                self.status[ready[0]] = 'running'
+                self.status.update(
+                    (walk.item_id(n, 0), 'pending')
+                    for n in self.bodies[ready[0]]
+                )
+            else:
+                node_id = walk.node_of(ready[0], self.graph)
+                self._record(ready[0], self.picked.get(node_id, 0))
+
+    def _record(self, row_id: str, port: int) -> None:
+        node = self.nodes[walk.node_of(row_id, self.graph)]
         step = registry.require(node.type)
         names = step.ports_for(node.params)
-        port = picked.get(node_id, 0)
         if not 0 <= port < len(names):
             raise fastapi.HTTPException(
                 status_code=422,
                 detail=f'{node.title} has no output {port}',
             )
-        status[node_id], ports[node_id] = 'succeeded', port
-        steps.append(
+        self.status[row_id], self.ports[row_id] = 'succeeded', port
+        self.steps.append(
             TestRunStep(
-                node_id=node_id,
+                node_id=node.id,
                 key=node.key,
                 type=node.type,
                 title=node.title,
@@ -2182,10 +2418,3 @@ def simulate(
                 port_name=names[port],
             )
         )
-        ready, newly_skipped = walk.advance(wf_graph, status, ports)
-        skipped += newly_skipped
-        node_id = ready[0] if ready else None
-    return TestRunResult(
-        steps=steps,
-        skipped=skipped + [t for t in triggers if t != start],
-    )

@@ -5,8 +5,9 @@ schema next to the graph, managed like the scheduler store: the
 declarative ``schemata.toml`` is applied on every start.
 
 The store lifespan also runs the archive sweep
-(:mod:`imbi.api.tickets.sweeper`), because the sweep needs the
-store's connection pool.
+(:mod:`imbi.api.tickets.sweeper`) and the handoff delivery
+(:mod:`imbi.api.tickets.handoffs`), because both need the store's
+connection pool.
 """
 
 import asyncio
@@ -18,7 +19,7 @@ from collections import abc
 import fastapi
 import psycopg_pool
 
-from imbi.api.tickets import log, sweeper
+from imbi.api.tickets import handoffs, log, sweeper
 from imbi.api.tickets.store import (
     SCHEMA,
     Actor,
@@ -28,6 +29,8 @@ from imbi.api.tickets.store import (
     DigestMismatch,
     EventIdConflict,
     HandOff,
+    Link,
+    LinkKind,
     NewEvent,
     NewRequest,
     NewTask,
@@ -98,14 +101,18 @@ async def store_lifespan() -> abc.AsyncGenerator[TicketStore]:
         store = TicketStore(pool)
         await store.move_legacy_projects()
         stop = asyncio.Event()
-        sweep = asyncio.create_task(sweeper.run_sweeper(store, stop=stop))
+        tasks = [
+            asyncio.create_task(sweeper.run_sweeper(store, stop=stop)),
+            asyncio.create_task(handoffs.run(store, stop=stop)),
+        ]
         try:
             yield store
         finally:
             stop.set()
-            sweep.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sweep
+            for task in tasks:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
     finally:
         await pool.close()
 
@@ -127,6 +134,8 @@ __all__ = [
     'DigestMismatch',
     'EventIdConflict',
     'HandOff',
+    'Link',
+    'LinkKind',
     'NewEvent',
     'NewRequest',
     'NewTask',
@@ -156,6 +165,7 @@ __all__ = [
     'Usage',
     'WrongAssigneeKind',
     'create_pool',
+    'handoffs',
     'initialize',
     'log',
     'store_lifespan',

@@ -19,6 +19,31 @@ CREATE INDEX trigger_bindings_ticket_state_changed_idx
   WHERE type = 'ticket_state_changed' AND enabled AND NOT removed
 """
 
+# The same for `ticket_commented`: each person's comment checks whether
+# its org has a binding of that trigger.
+[[steps]]
+name = "trigger-bindings-ticket-commented-index"
+after_tables = true
+when = "SELECT to_regclass('workflows.trigger_bindings_ticket_commented_idx') IS NULL"
+sql = """
+CREATE INDEX trigger_bindings_ticket_commented_idx
+  ON workflows.trigger_bindings (organization_id)
+  WHERE type = 'ticket_commented' AND enabled AND NOT removed
+"""
+
+# The same for `deployment_recorded`: each finished deployment that
+# imbi-api announces checks whether its org has a binding of that
+# trigger (imbi.api.workflows.deployment_trigger).
+[[steps]]
+name = "trigger-bindings-deployment-recorded-index"
+after_tables = true
+when = "SELECT to_regclass('workflows.trigger_bindings_deployment_recorded_idx') IS NULL"
+sql = """
+CREATE INDEX trigger_bindings_deployment_recorded_idx
+  ON workflows.trigger_bindings (organization_id)
+  WHERE type = 'deployment_recorded' AND enabled AND NOT removed
+"""
+
 # One row per workflow. Save moves `latest_version`; activation sets
 # `active_version`, the only version that triggers run.
 [[tables]]
@@ -107,3 +132,27 @@ columns = ["id"]
 name = "trigger_bindings_workflow_node_key"
 columns = ["workflow_id", "node_id", "type"]
 unique = true
+
+# One row per finished deployment whose `deployment_recorded` triggers
+# have not all started their runs. The transaction of the deployment
+# write (a graph write in the same database) inserts it when the org
+# has a binding, so the runs start even when the hook after the commit
+# fails: the workflow sweep starts them again. `status` is the trigger
+# status (`success` or `failure`); `recorded_at` is the time of the
+# deployment event.
+[[tables]]
+name = "deployment_outbox"
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+organization_id = "TEXT NOT NULL"
+deployment_id = "TEXT NOT NULL"
+project_id = "TEXT NOT NULL"
+environment = "TEXT NOT NULL"
+status = "TEXT NOT NULL"
+performed_by = "TEXT"
+recorded_at = "TIMESTAMP WITH TIME ZONE NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]

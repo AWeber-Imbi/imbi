@@ -9,7 +9,9 @@ from imbi.common.prompts import resolve, system
 
 class SeedDefaultPromptsTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_creates_missing_and_skips_existing(self) -> None:
-        async def fetch(_db: object, namespace: str, slug: str) -> object:
+        async def fetch(
+            _db: object, namespace: str, slug: str, *, org_id: None
+        ) -> object:
             if namespace != 'imbi-assistant':
                 return object(), 3
             raise resolve.PromptNotFound(f'{namespace}/{slug}')

@@ -25,7 +25,7 @@ import httpx
 import nanoid
 import pydantic
 
-from imbi.api import blueprint_values, component_facts
+from imbi.api import blueprint_values, component_facts, release_periods
 from imbi.api.auth import autonomous, permissions, principals
 from imbi.api.commit_sync import queue as commit_sync_queue
 from imbi.api.commit_sync import service as commit_sync_service
@@ -3043,7 +3043,7 @@ async def record_unattached_deployment(
     body: UnattachedDeploymentBody,
     db: graph.Pool,
     valkey_client: OptionalValkeyClient,
-    _auth: typing.Annotated[
+    auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
             permissions.require_permission('project:deployment:write'),
@@ -3099,6 +3099,7 @@ async def record_unattached_deployment(
         release_tag=body.tag,
         release_committish=committish,
         source='gateway',
+        announce=auth.principal_name != principals.DEPLOYMENT_SYNC,
     )
     if result is None:
         raise fastapi.HTTPException(
@@ -3524,6 +3525,14 @@ async def _handle_deploy(
         project_id,
         tag=body.ref_label,
         committish=body.committish[:7].lower(),
+    )
+    # The dispatch ships ``ref_label`` when it is set, so it is gated too.
+    await release_periods.assert_not_in_release_period(
+        db,
+        org_slug,
+        project_id,
+        body.environment,
+        [body.committish, body.ref_label or ''],
     )
     resolved, ctx, credentials = await _resolve_and_context(
         db,
@@ -4234,6 +4243,7 @@ async def _dispatch_release_build(
     valkey_client: typing.Any,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     title: str,
     notes_markdown: str,
     to_environment: str = '',
@@ -4413,6 +4423,7 @@ async def _dispatch_release_build(
         run_url=artifact.run_url or '',
         requested_by=auth.principal_name,
         deploy=deploy,
+        approved_sha=approved_sha,
     )
     watched = bool(artifact.run_id) and (
         await release_promote_queue.enqueue_release_promote(valkey_client, job)
@@ -4478,6 +4489,14 @@ async def _promote_via_dispatch(
     The workflow creates the annotated tag and the remote Release, so Imbi
     does neither here; the deployment follows once the build is green.
     """
+    # The dispatch gate re-checks this commit once the build is done.
+    # A failed lookup must not block a promote that no period covers:
+    # an empty value makes the gate re-resolve the short sha, and it
+    # refuses there if a period applies and the lookup fails again.
+    approved_sha = await _best_effort(
+        release_periods.resolve_sha(project_id, body.from_committish),
+        f'resolve approved commit for project {project_id}',
+    )
     built = await _dispatch_release_build(
         db,
         org_slug,
@@ -4490,6 +4509,7 @@ async def _promote_via_dispatch(
         valkey_client=valkey_client,
         tag=body.tag,
         committish=versioning.short_committish(body.from_committish),
+        approved_sha=approved_sha or '',
         title=body.release_name or body.tag,
         notes_markdown=body.release_notes_markdown,
         to_environment=body.to_environment,
@@ -4557,6 +4577,17 @@ async def _handle_promote(
         project_id,
         tag=body.tag,
         committish=body.from_committish[:7].lower(),
+    )
+    # Before the tag cut: a refused promote creates no tag or release.
+    # An existing ``tag`` is what ships, so it must name the commit; a
+    # tag not cut yet is cut at ``from_committish``.
+    await release_periods.assert_not_in_release_period(
+        db,
+        org_slug,
+        project_id,
+        body.to_environment,
+        [body.from_committish],
+        new_tag=body.tag,
     )
 
     # A promote cuts a tag too, so the same duplicate-dispatch window is
@@ -5222,47 +5253,25 @@ async def resolve_deployment_capability(
     return _handler(resolved), ctx, _resolve_credentials(ctx, credentials)
 
 
-async def sync_drift_blocker(
+async def resolve_drift_blocker(
     db: graph.Graph,
     *,
     org_slug: str,
     project_id: str,
     tag: str,
-    committish: str,
-    drift_detected: bool | None,
     requested_by: str,
 ) -> None:
-    """File or resolve the ``drift`` blocker to match a note's verdict.
+    """Resolve the ``drift`` blocker that a CI note filed on ``tag``.
 
-    ``True`` files (or refreshes) the blocker under
-    :data:`DRIFT_BLOCKER_REF` -- the ``external_ref`` keeps repeated
-    notes landing on one blocker instead of stacking a new one per push.
-    Any other verdict resolves it: the evidence for the block is gone,
-    whether the note flipped to ``false`` or was removed.  Scoped to the
-    commit (the default), because the note describes the commit itself
-    rather than one version cut from it.
+    A CI drift verdict says whether a commit changes something that
+    needs a release.  ``True`` on the commit a release tag points at
+    thus describes what the release ships, not a reason to hold it, so
+    a note never blocks a release.  Earlier versions filed a blocker
+    under :data:`DRIFT_BLOCKER_REF` for each ``True`` verdict.  This
+    resolves one that is still open when a verdict for the release's
+    commit is applied.  A ``drift`` blocker that a person adds has no
+    ``external_ref`` and is left alone.
     """
-    if drift_detected:
-        blocked = await _create_blocker(
-            db,
-            org_slug=org_slug,
-            project_id=project_id,
-            tag=tag,
-            blocker_type='drift',
-            description=(
-                f'CI reported configuration drift on commit {committish}'
-            ),
-            created_by=requested_by,
-            external_ref=DRIFT_BLOCKER_REF,
-        )
-        if blocked is None:
-            LOGGER.warning(
-                'drift ingestion could not block tag %s on project %s: '
-                'no Release node found',
-                tag,
-                project_id,
-            )
-        return
     open_drift = await _list_blockers(
         db,
         org_slug=org_slug,
@@ -5279,7 +5288,7 @@ async def sync_drift_blocker(
             tag=tag,
             resolved_by=requested_by,
             blocker_id=blocker.id,
-            note='drift note cleared',
+            note='CI drift notes no longer block releases',
         )
 
 
@@ -5684,6 +5693,7 @@ async def complete_promote_build(
     release_id: str,
     tag: str,
     committish: str,
+    approved_sha: str = '',
     to_environment: str,
     from_environment: str = '',
     requested_by: str = '',
@@ -5725,6 +5735,10 @@ async def complete_promote_build(
     )
     handler = _handler(resolved)
     creds = _resolve_credentials(ctx, credentials)
+    # The commit the request-time gate approved; ``committish`` becomes
+    # the tagged commit below.  A job queued before ``approved_sha``
+    # existed carries only the short sha.
+    approved = approved_sha or committish
 
     tagged = await _best_effort(
         handler.resolve_committish(ctx, creds, committish=tag),
@@ -5830,6 +5844,31 @@ async def complete_promote_build(
             tag,
         )
         return in_flight
+
+    # A period may have started since the request-time gate.  Gate the
+    # requested commit again, not the tag: the build may tag a version
+    # bump commit, which no approval can name before the build.
+    # ponytail: does not check that the bump commit adds only the bump
+    # (#1134).
+    await release_periods.assert_not_in_release_period(
+        db, org_slug, project_id, to_environment, [approved]
+    )
+    # During a period, a tag that does not resolve ships an unknown
+    # commit: refuse it (fail closed).
+    if tagged is None:
+        periods = await release_periods.load(db, org_slug)
+        if periods.active(to_environment):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail={
+                    'error': release_periods.BLOCKED_ERROR,
+                    'message': (
+                        f'Environment {to_environment!r} is in a sensitive '
+                        f'release period, and Imbi cannot confirm which '
+                        f'commit tag {tag!r} ships.'
+                    ),
+                },
+            )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.

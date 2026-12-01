@@ -17,7 +17,7 @@ from fastapi import testclient
 from apps.api.tests import support
 from apps.api.tests.endpoints import test_prompts
 from imbi.api import harness, models, secret_broker, workflows
-from imbi.api.auth import organizations, permissions
+from imbi.api.auth import permissions
 from imbi.api.endpoints import agents
 from imbi.api.llm import prompted
 from imbi.common import graph
@@ -75,9 +75,7 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         # cannot answer the membership query, because each test gives
         # it only the queries of the route. AgentMembershipTests tests
         # the membership check with a real graph.
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'engineering'
-        )
+        support.as_org_member(self.test_app, 'engineering')
 
         self.mock_db = mock.AsyncMock(spec=graph.Graph)
         self.test_app.dependency_overrides[graph._inject_graph] = (
@@ -457,7 +455,9 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'model_not_allowed'
         )
-        resolve.assert_awaited_once_with(self.mock_db, 'agents/triage@2')
+        resolve.assert_awaited_once_with(
+            self.mock_db, 'agents/triage@2', org_id=mock.ANY
+        )
         # The model and its teams come from the catalog of the org.
         self.assertEqual(
             self.mock_db.execute.await_args_list[1].args[1]['org_ids'],
@@ -2507,7 +2507,13 @@ class DescribeTests(unittest.IsolatedAsyncioTestCase):
         self, target: agents.AgentSnapshot, current: typing.Any = None
     ) -> str | None:
         return await agents._describe(
-            self.db, self.anthropic, 'engineering', target, current, self.auth
+            self.db,
+            self.anthropic,
+            'org-1',
+            'engineering',
+            target,
+            current,
+            self.auth,
         )
 
     async def test_unchanged_keeps_description(self) -> None:

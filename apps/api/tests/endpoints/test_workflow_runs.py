@@ -16,13 +16,15 @@ from unittest import mock
 import fastapi
 import httpx
 from slack_sdk import errors as slack_errors
+from valkey import asyncio as valkey_asyncio
 
 from apps.api.tests import support
 from imbi.api import email, harness, models, tickets, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
 from imbi.api.workflows import tickets as workflow_tickets
-from imbi.common import graph
+from imbi.common import graph, slack_threads
+from imbi.common import settings as imbi_settings
 from imbi.common.plugins import base as plugin_base
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows.registry import agent as agent_step
@@ -143,6 +145,8 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
         self.team = f'team-{suffix}'
         self.project = f'proj-{suffix}'
         self.email = f'dev-{suffix}@example.com'
+        # The decision model of :func:`_graph`, which names it by slug.
+        self.model = f'jev-{suffix}'
         self.base = f'/organizations/{self.org}/workflows'
         await graph.initialize()
         await workflows.initialize()
@@ -164,6 +168,9 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
             CREATE (u)-[:MEMBER_OF]->(t)
             CREATE (p:Project {{id: {project}, slug: {project}, name: 'P'}})
             CREATE (p)-[:OWNED_BY]->(t)
+            CREATE (m:AIModel {{id: {model}, slug: 'jev',
+                                model_type: 'decision', enabled: true}})
+            CREATE (m)-[:BELONGS_TO]->(o)
             RETURN o.id AS id
             """,
             {
@@ -171,6 +178,7 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
                 'team': self.team,
                 'email': self.email,
                 'project': self.project,
+                'model': self.model,
             },
             ['id'],
         )
@@ -209,7 +217,15 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
             DETACH DELETE n
             RETURN 1 AS ok
             """,
-            {'ids': [self.org, self.team, self.email, self.project]},
+            {
+                'ids': [
+                    self.org,
+                    self.team,
+                    self.email,
+                    self.project,
+                    self.model,
+                ]
+            },
             ['ok'],
         )
         async with self.pool.connection() as conn:
@@ -323,6 +339,72 @@ class TestRunTestCase(WorkflowRunTestCase):
         with self.assertRaises(fastapi.HTTPException) as raised:
             workflow_runs.simulate(wf.Graph(), None, {})
         self.assertEqual(raised.exception.status_code, 422)
+
+    def test_simulate_runs_a_for_each_body_once(self) -> None:
+        wf_graph = wf.Graph.model_validate(
+            {
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node('each', 'for_each', {'items': '{{ trigger.x }}'}),
+                    _node('check', 'condition', {'conditions': []}),
+                    _node('tell', 'wait', {'duration': '1s'}),
+                    _node('after', 'wait', {'duration': '1s'}),
+                    _node('alert', 'wait', {'duration': '1s'}),
+                ],
+                'edges': [
+                    {'source': 'start', 'port': 0, 'target': 'each'},
+                    {'source': 'each', 'port': 0, 'target': 'check'},
+                    {'source': 'check', 'port': 1, 'target': 'tell'},
+                    {'source': 'each', 'port': 1, 'target': 'after'},
+                    {'source': 'each', 'port': 2, 'target': 'alert'},
+                ],
+            }
+        )
+        result = workflow_runs.simulate(wf_graph, None, {})
+        self.assertEqual(
+            [(s.node_id, s.port_name) for s in result.steps],
+            [
+                ('start', ''),
+                ('check', 'True'),
+                ('each', 'Done'),
+                ('after', ''),
+            ],
+        )
+        self.assertEqual(sorted(result.skipped), ['alert', 'tell'])
+        gated = wf_graph.model_copy(
+            update={
+                'nodes': [
+                    *wf_graph.nodes,
+                    wf.Node.model_validate(
+                        _node('gate', 'condition', {'conditions': []})
+                    ),
+                ],
+                'edges': [
+                    {'source': 'start', 'port': 0, 'target': 'gate'},
+                    {'source': 'gate', 'port': 0, 'target': 'each'},
+                    *wf_graph.edges[1:],
+                ],
+            }
+        )
+        gated = wf.Graph.model_validate(gated.model_dump())
+        result = workflow_runs.simulate(gated, None, {'gate': 1})
+        self.assertEqual(
+            sorted(result.skipped),
+            ['after', 'alert', 'check', 'each', 'tell'],
+        )
+        result = workflow_runs.simulate(
+            wf_graph, None, {'each': 2, 'check': 1}
+        )
+        self.assertEqual(
+            [(s.node_id, s.port_name) for s in result.steps],
+            [
+                ('start', ''),
+                ('check', 'False'),
+                ('tell', ''),
+                ('each', 'Failed'),
+                ('alert', ''),
+            ],
+        )
 
     async def test_test_run_refuses_errors(self) -> None:
         response = await self.client.post(
@@ -1343,6 +1425,197 @@ class EngineSlackTestCase(WorkflowRunTestCase):
             {'recipients': [], 'failed': []},
         )
 
+    async def _post_to_user(
+        self, key: str = 'post', **params: typing.Any
+    ) -> httpx.Response:
+        """Run the step with ``user`` and ``params``; ``key`` makes the
+        idempotency key of another call."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs SET input = %s'
+                " WHERE run_id = %s AND node_id = 'post'",
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'user': 'ada@example.com', 'text': 'Hi', **params}
+                    ),
+                    self.run_id,
+                ),
+            )
+        config = mock.Mock(ui_url='https://imbi.example.com')
+        with mock.patch.object(
+            workflow_tickets.settings, 'get_server_config', return_value=config
+        ):
+            return await self.client.post(
+                self.post_url,
+                headers={'Idempotency-Key': f'{self.run_id}:{key}'},
+            )
+
+    def _slack_user(self, **user: typing.Any) -> None:
+        self.slack.users_lookupByEmail = mock.AsyncMock(
+            return_value={'ok': True, 'user': {'id': 'U1', **user}}
+        )
+        self.slack.conversations_open = mock.AsyncMock(
+            return_value={'ok': True, 'channel': {'id': 'D0123456789'}}
+        )
+        self.slack.chat_postMessage.return_value = {
+            'ok': True,
+            'channel': 'D0123456789',
+            'ts': '1700000000.000100',
+        }
+
+    async def _real_valkey(self) -> typing.Any:
+        client = valkey_asyncio.Valkey.from_url(
+            str(imbi_settings.Valkey().url)
+        )
+        self.addAsyncCleanup(client.aclose)
+        patcher = mock.patch.object(
+            workflow_runs.valkey, 'get_client', return_value=client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return client
+
+    async def test_user_gets_a_direct_message(self) -> None:
+        self._slack_user()
+        response = await self._post_to_user()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['channel'], 'D0123456789')
+        self.assertIsNone(response.json()['error'])
+        self.slack.users_lookupByEmail.assert_awaited_once_with(
+            email='ada@example.com'
+        )
+        self.slack.conversations_open.assert_awaited_once_with(users='U1')
+        self.slack.chat_postMessage.assert_awaited_once_with(
+            channel='D0123456789',
+            text='Hi',
+            thread_ts=None,
+            unfurl_links=False,
+        )
+
+    async def test_user_with_a_ticket_posts_in_its_thread(self) -> None:
+        client = await self._real_valkey()
+        self._slack_user()
+        short_id = await self._make_task(self.org, 'Fix it')
+        task = await self.tasks.get(self.org, short_id)
+        assert task is not None
+        key = f'{slack_threads.PREFIX}:{task["id"]}:ada@example.com'
+        thread_key = f'{slack_threads.PREFIX}:dm:D0123456789:1700000000.000100'
+
+        async def forget() -> None:
+            await client.delete(key, thread_key)
+
+        self.addAsyncCleanup(forget)
+        response = await self._post_to_user(ticket=short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        # The first message starts the thread, with the ticket block.
+        first = self.slack.chat_postMessage.await_args.kwargs
+        self.assertIsNone(first['thread_ts'])
+        self.assertIn(f'{short_id}: Fix it', first['text'])
+        self.assertEqual(
+            await slack_threads.get(
+                client, str(task['id']), 'Ada@example.com'
+            ),
+            slack_threads.Thread('D0123456789', '1700000000.000100'),
+        )
+        self.assertEqual(
+            await slack_threads.find(
+                client, 'D0123456789', '1700000000.000100'
+            ),
+            slack_threads.TicketThread(
+                str(task['id']), short_id, 'ada@example.com', self.org
+            ),
+        )
+        # The next message of the ticket is a reply in that thread.
+        response = await self._post_to_user('post:2', ticket=short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            self.slack.chat_postMessage.await_args.kwargs,
+            {
+                'channel': 'D0123456789',
+                'text': 'Hi',
+                'thread_ts': '1700000000.000100',
+                'unfurl_links': False,
+            },
+        )
+
+    async def test_user_repeat_returns_the_first_result(self) -> None:
+        """A repeat after a crash does not look the person up again: they
+        can have left Slack since the message was sent."""
+        self._slack_user()
+        first = await self._post_to_user()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        again = await self._post_to_user()
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertEqual(again.json(), first.json())
+        self.slack.users_lookupByEmail.assert_awaited_once()
+        self.slack.chat_postMessage.assert_awaited_once()
+
+    async def test_no_slack_user(self) -> None:
+        self._slack_user()
+        self.slack.users_lookupByEmail.side_effect = (
+            slack_errors.SlackApiError(
+                'users_not_found', {'ok': False, 'error': 'users_not_found'}
+            )
+        )
+        response = await self._post_to_user()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json(),
+            {
+                'channel': '',
+                'ts': None,
+                'permalink': None,
+                'error': 'no_slack_user',
+            },
+        )
+        self.slack.chat_postMessage.assert_not_awaited()
+        # A repeat takes the same port, also when the person joined
+        # Slack since.
+        self._slack_user()
+        again = await self._post_to_user()
+        self.assertEqual(again.json()['error'], 'no_slack_user')
+        self.slack.users_lookupByEmail.assert_not_awaited()
+        self.slack.chat_postMessage.assert_not_awaited()
+
+    async def test_bot_user_gets_no_message(self) -> None:
+        for flags in ({'is_bot': True}, {'deleted': True}):
+            self._slack_user(**flags)
+            response = await self._post_to_user(f'post:{flags}')
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()['error'], 'no_slack_user')
+            self.slack.conversations_open.assert_not_awaited()
+            self.slack.chat_postMessage.assert_not_awaited()
+
+    async def test_invalid_user(self) -> None:
+        self._slack_user()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs SET input = %s'
+                " WHERE run_id = %s AND node_id = 'post'",
+                (
+                    workflows.runs.pg_json.Jsonb(
+                        {'user': 'nobody@example', 'text': 'Hi'}
+                    ),
+                    self.run_id,
+                ),
+            )
+        response = await self.client.post(self.post_url, headers=self.headers)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(response.json()['detail'], {'error': 'invalid_user'})
+        self.slack.users_lookupByEmail.assert_not_awaited()
+
+    async def test_failed_user_lookup_is_retried(self) -> None:
+        self._slack_user()
+        self.slack.users_lookupByEmail.side_effect = TimeoutError()
+        response = await self._post_to_user()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(
+            response.json()['detail'],
+            {'error': 'slack_lookup_failed', 'retry': True},
+        )
+        self.slack.chat_postMessage.assert_not_awaited()
+
 
 class EngineAgentTaskTestCase(WorkflowRunTestCase):
     """The engine-only agent task routes of an agent step."""
@@ -1406,13 +1679,32 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         pinned: dict[str, typing.Any],
         params: dict[str, typing.Any] | None = None,
         origin: dict[str, typing.Any] | None = None,
+        *,
+        for_each: bool = False,
     ) -> None:
         """Start a run of a workflow whose agent step has ``pinned``.
 
         ``params`` is the rendered input of the step; it defaults to
         ``pinned``. ``origin`` is added to the run's origin record.
+        With ``for_each``, the agent step is the body of a for_each
+        step, and its step is the one of item 0, ``ask.0``. Its node
+        has the key ``ask_step``, so the item's key, ``ask_step.0``,
+        differs from its id.
         """
         slug = f'agent-{uuid.uuid4().hex[:8]}'
+        self.node_id = 'ask.0' if for_each else 'ask'
+        self.node_key = 'ask_step.0' if for_each else 'ask'
+        ask = _node('ask', 'agent', pinned)
+        if for_each:
+            ask['key'] = 'ask_step'
+        nodes = [_node('start', 'manual'), ask]
+        edges = [{'source': 'start', 'port': 0, 'target': 'ask'}]
+        if for_each:
+            nodes.append(_node('each', 'for_each', {'items': '{{ x.y }}'}))
+            edges = [
+                {'source': 'start', 'port': 0, 'target': 'each'},
+                {'source': 'each', 'port': 0, 'target': 'ask'},
+            ]
         await self.store.create(
             self.org,
             slug,
@@ -1420,13 +1712,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 name='Agent guard',
                 description='',
                 owner_team_id=self.team,
-                graph={
-                    'nodes': [
-                        _node('start', 'manual'),
-                        _node('ask', 'agent', pinned),
-                    ],
-                    'edges': [{'source': 'start', 'port': 0, 'target': 'ask'}],
-                },
+                graph={'nodes': nodes, 'edges': edges},
                 settings={},
                 validation={'issues': []},
                 author=self.email,
@@ -1452,7 +1738,9 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         )
         self.url = f'{self.base}/{slug}'
         self.run_id = str(run['id'])
-        self.step_url = f'{self.url}/runs/{self.run_id}/steps/ask/agent-task'
+        self.step_url = (
+            f'{self.url}/runs/{self.run_id}/steps/{self.node_id}/agent-task'
+        )
         await self._agent_step(params or pinned)
 
     async def _agent_step(
@@ -1466,14 +1754,19 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM workflow_runtime.step_runs'
-                " WHERE run_id = %s AND node_id = 'ask'",
-                (self.run_id,),
+                ' WHERE run_id = %s AND node_id = %s',
+                (self.run_id, self.node_id),
             )
             await conn.execute(
                 'INSERT INTO workflow_runtime.step_runs (run_id, node_id,'
                 ' node_key, node_type, title, status, input) VALUES (%s,'
-                " 'ask', 'ask', 'agent', 'Ask', 'running', %s)",
-                (self.run_id, workflows.runs.pg_json.Jsonb(params)),
+                " %s, %s, 'agent', 'Ask', 'running', %s)",
+                (
+                    self.run_id,
+                    self.node_id,
+                    self.node_key,
+                    workflows.runs.pg_json.Jsonb(params),
+                ),
             )
             await conn.execute(
                 'UPDATE workflow_runtime.runs SET activated_by = %s,'
@@ -1567,6 +1860,238 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             (response.json()['status'], response.json()['outcome']),
             ('closed', 'cancelled_by_human'),
         )
+
+    async def test_item_step_makes_its_own_task(self) -> None:
+        """The step of an item of a for_each step has its node's agent,
+        and its task the item's key."""
+        await self._agent_run(
+            {'agent_id': self.agent, 'instruction': 'Go.'}, for_each=True
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        task = await self.tasks.get(self.org, response.json()['task_id'])
+        assert task is not None
+        self.assertEqual(task['idempotency_key'], f'{self.run_id}:ask_step.0')
+        self.assertEqual(task['origin']['node_key'], 'ask_step.0')
+
+    async def _child(self, parent: str, title: str) -> str:
+        """Make an open agent child ticket of ``parent``."""
+        found = await self.tasks.get(self.org, parent)
+        assert found is not None
+        task, _ = await self.tasks.create(
+            tickets.NewTask(
+                organization_id=self.org,
+                agent_id=self.agent,
+                agent_version=1,
+                prompt_version=None,
+                service_account_id='sa',
+                title=title,
+                description=title,
+                origin_kind='ticket',
+                origin_id=str(found['id']),
+                origin={'kind': 'ticket'},
+                idempotency_key=None,
+                owner=self.admin,
+                budget=None,
+                chain_id=found['chain_id'],
+            ),
+            tickets.Actor('agent', self.agent, 'harness'),
+            {},
+        )
+        return str(task['short_id'])
+
+    async def test_cancel_cancels_the_descendants(self) -> None:
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        grandchild = await self._child(child, 'Plan')
+        done = await self._child(root, 'Done')
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.set_outcome(
+            self.org, done, 'done_acted', 'finished', actor
+        )
+        response = await self.client.post(self.step_url + '/cancel')
+        self.assertEqual(response.status_code, 204, response.text)
+        for short_id in (root, child, grandchild):
+            task = await self.tasks.get(self.org, short_id)
+            assert task is not None
+            self.assertEqual(
+                (task['status'], task['outcome']),
+                ('closed', 'cancelled_by_human'),
+                short_id,
+            )
+        # A ticket that closed before the cancel keeps its outcome.
+        task = await self.tasks.get(self.org, done)
+        assert task is not None
+        self.assertEqual(task['outcome'], 'done_acted')
+
+    async def test_cancel_of_a_closed_task_cancels_its_children(
+        self,
+    ) -> None:
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        child = await self._child(root, 'Writer')
+        await self.tasks.set_outcome(
+            self.org,
+            root,
+            'cancelled_by_human',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url + '/cancel')
+        self.assertEqual(response.status_code, 204, response.text)
+        task = await self.tasks.get(self.org, child)
+        assert task is not None
+        self.assertEqual(task['outcome'], 'cancelled_by_human')
+
+    async def test_cancel_reaches_a_child_made_during_the_walk(
+        self,
+    ) -> None:
+        """A child that the agent makes after the walk read the tree,
+        before its parent got the cancel, is cancelled by the next walk."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        made: list[str] = []
+        read = self.tasks._uncancelled_tree
+
+        async def read_then_make(task: dict[str, typing.Any]) -> list[str]:
+            found = await read(task)
+            if not made:
+                made.append(await self._child(root, 'Late'))
+            return found
+
+        with mock.patch.object(
+            self.tasks, '_uncancelled_tree', side_effect=read_then_make
+        ):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('human', 'ops@example.com', 'web'),
+            )
+        self.assertEqual(cancelled, [root, made[0]])
+        task = await self.tasks.get(self.org, made[0])
+        assert task is not None
+        self.assertEqual(task['outcome'], 'cancelled_by_human')
+
+    async def test_parent_with_a_cancel_makes_no_child(self) -> None:
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET control = 'cancel'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, root),
+            )
+        with self.assertRaises(tickets.TaskClosed):
+            await self._child(root, 'Writer')
+
+    async def test_cancel_skips_a_child_handed_to_a_person(self) -> None:
+        """A child that goes to a person after the walk read the tree
+        is skipped, and the walk goes on."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        handed = await self._child(root, 'Writer')
+        later = await self._child(root, 'Plan')
+        set_control = self.tasks.set_control
+
+        async def refuse(
+            org: str, short_id: str, *args: typing.Any
+        ) -> dict[str, typing.Any]:
+            if short_id == handed:
+                raise tickets.WrongAssigneeKind(short_id)
+            return await set_control(org, short_id, *args)
+
+        with mock.patch.object(self.tasks, 'set_control', side_effect=refuse):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('human', 'ops@example.com', 'web'),
+            )
+        self.assertIn(later, cancelled)
+        self.assertNotIn(handed, cancelled)
+
+    async def test_summary_keeps_an_empty_text_turn(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.append_events(
+            self.org,
+            short_id,
+            [
+                tickets.NewEvent(
+                    event_id=uuid.uuid4(),
+                    type='turn',
+                    payload={'kind': 'text', 'body': ''},
+                    actor=actor,
+                )
+            ],
+            None,
+        )
+        await self.tasks.set_outcome(
+            self.org, short_id, 'done_acted', 'finished', actor
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], '')
+
+    async def _turns(self, short_id: str, *kinds: str) -> None:
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.append_events(
+            self.org,
+            short_id,
+            [
+                tickets.NewEvent(
+                    event_id=uuid.uuid4(),
+                    type='turn',
+                    payload={'kind': kind, 'body': f'A {kind} turn.'},
+                    actor=actor,
+                )
+                for kind in kinds
+            ],
+            None,
+        )
+
+    async def test_summary_is_never_thinking(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'text', 'thinking', 'warning')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'done_acted',
+            'finished',
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], 'A text turn.')
+
+    async def test_summary_without_a_text_turn_is_the_reason(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'thinking')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'failed_external',
+            'jira_down',
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], 'jira_down')
+
+    async def test_summary_without_a_text_turn_or_reason_is_empty(
+        self,
+    ) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        await self._turns(short_id, 'thinking')
+        await self.tasks.set_outcome(
+            self.org,
+            short_id,
+            'done_acted',
+            None,
+            tickets.Actor('agent', self.agent, 'harness'),
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], '')
 
     async def test_output_fields_make_the_schema(self) -> None:
         await self._agent_step(
@@ -2077,6 +2602,60 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
             ],
         )
 
+    async def test_ticket_state_changed_run_hides_people_and_description(
+        self,
+    ) -> None:
+        payload = {
+            'task_id': 'T-1',
+            'agent_id': self.agent,
+            'outcome': 'done_acted',
+            'reason': 'secret_reason',
+            'from_state': 'running',
+            'to_state': 'needs_review',
+            'origin_kind': 'human',
+            'owner': 'owner@example.com',
+            'assignee_kind': 'person',
+            'assignee': 'assignee@example.com',
+            'from_assignee_kind': 'agent',
+            'from_assignee': 'secret-agent',
+            'description': 'Secret description.',
+        }
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET payload = %s,'
+                " origin_kind = 'ticket_state_changed' WHERE id = %s",
+                (workflows.runs.pg_json.Jsonb(payload), self.run_id),
+            )
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user] = self.user_auth
+        url = f'{self.url}/runs/{self.run_id}'
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['payload'],
+            {
+                'task_id': 'T-1',
+                'agent_id': self.agent,
+                'outcome': 'done_acted',
+                'from_state': 'running',
+                'to_state': 'needs_review',
+            },
+        )
+        user = await self.user_auth()
+
+        async def reader() -> permissions.AuthContext:
+            return permissions.AuthContext(
+                user=user.user,
+                session_id='test-session',
+                auth_method='jwt',
+                permissions={*user.permissions, 'ticket:read'},
+            )
+
+        overrides[permissions.get_current_user] = reader
+        response = await self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['payload'], payload)
+
     async def test_open_run_keeps_the_agent_in_use(self) -> None:
         # The run is open on version 1. Version 2 has no agent step.
         slug = self.url.rsplit('/', 1)[1]
@@ -2164,8 +2743,8 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
                 "UPDATE workflow_runtime.step_runs SET status = 'failed',"
                 ' port = 1, output = \'{"outcome": "failed_external"}\','
                 ' attempt = 3, finished_at = NOW()'
-                " WHERE run_id = %s AND node_id = 'ask'",
-                (self.run_id,),
+                ' WHERE run_id = %s AND node_id = %s',
+                (self.run_id, self.node_id),
             )
             await conn.execute(
                 "UPDATE workflow_runtime.runs SET status = 'failed',"
@@ -2318,6 +2897,19 @@ class AgentStepRetryTestCase(EngineAgentTaskTestCase):
         # The run is running again: a second retry has nothing to retry.
         response = await self.client.post(self.retry_url)
         self.assertEqual(response.status_code, 409)
+
+    async def test_item_step_cannot_retry(self) -> None:
+        """A failed step of a for_each item failed its item, not the
+        run."""
+        await self._agent_run(
+            {'agent_id': self.agent, 'instruction': 'Go.'}, for_each=True
+        )
+        await self._fail_with_task()
+        self._as_operator('workflow:recover')
+        response = await self.client.post(
+            f'{self.url}/runs/{self.run_id}/steps/ask.0/retry'
+        )
+        self.assertEqual(response.status_code, 409, response.text)
 
     async def test_step_whose_failed_edge_was_taken_cannot_retry(
         self,
@@ -2553,9 +3145,7 @@ class SideEffectRecoveryTestCase(WorkflowRunTestCase):
         self.assertEqual(response.status_code, 404)
 
     async def test_other_org_cannot_see_the_key(self) -> None:
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: 'another-org'
-        )
+        support.as_org_member(self.test_app, 'another-org')
         response = await self.client.get(self.recover)
         self.assertEqual(response.json(), [])
         response = await self._resolve(resolution='clear')
@@ -2867,6 +3457,32 @@ class RunForTestCase(unittest.TestCase):
         self.assertIsNone(found['concurrency_key'])
         self.assertEqual(found['payload'], {})
         self.assertNotIn('steps', found)
+
+    def test_ticket_commented_run_hides_the_comment(self) -> None:
+        """Only what changed stays: the comment, the people, and the
+        ticket's text go, also fields that a later release adds."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        payload = {
+            'task_id': 'T-1',
+            'status': 'needs_review',
+            'comment': 'Secret comment',
+            'author': 'person@example.com',
+            'owner': 'owner@example.com',
+            'description': 'Secret description',
+            'title': 'Secret title',
+            'a_later_field': 'Secret',
+        }
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_commented',
+                'payload': payload,
+            },
+        )
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'needs_review'}
+        )
 
     def test_run_without_agent_content_is_unchanged(self) -> None:
         auth = mock.Mock(is_admin=False, permissions=set())

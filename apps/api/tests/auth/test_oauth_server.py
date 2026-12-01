@@ -279,6 +279,77 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         self.assertEqual(resp.status_code, 302)
         self.assertIn('/login?return_to=', resp.headers['location'])
 
+    def test_org_bound_token_is_not_a_user_session(self) -> None:
+        # An OAuth token bound to one organization cannot approve a
+        # client, so it cannot get a code for another organization.
+        self.mock_db.match.return_value = [self._client_node()]
+        token = core.create_access_token(
+            'user@example.com',
+            extra_claims={'org_slug': 'acme'},
+            auth_settings=self.auth_settings,
+        )
+        resp = self.client.get(
+            '/auth/authorize',
+            params={
+                'response_type': 'code',
+                'client_id': 'mcp_test',
+                'redirect_uri': 'https://app.example/cb',
+                'code_challenge': _challenge(_VERIFIER),
+                'code_challenge_method': 'S256',
+                'state': 'xyz',
+            },
+            headers={'Authorization': f'Bearer {token}'},
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn('/login?return_to=', resp.headers['location'])
+        self.mock_valkey.set.assert_not_called()
+
+    def _oauth_token_without_org(self) -> str:
+        # The code grant for a user in no organization: no org_slug.
+        return core.create_access_token(
+            'user@example.com',
+            extra_claims={'auth_method': 'oauth'},
+            auth_settings=self.auth_settings,
+        )
+
+    def test_unscoped_oauth_token_is_not_a_user_session(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        resp = self.client.get(
+            '/auth/authorize',
+            params={
+                'response_type': 'code',
+                'client_id': 'mcp_test',
+                'redirect_uri': 'https://app.example/cb',
+                'code_challenge': _challenge(_VERIFIER),
+                'code_challenge_method': 'S256',
+                'state': 'xyz',
+            },
+            headers={
+                'Authorization': f'Bearer {self._oauth_token_without_org()}'
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn('/login?return_to=', resp.headers['location'])
+        self.mock_valkey.set.assert_not_called()
+
+    def test_unscoped_oauth_token_cannot_approve_without_org(self) -> None:
+        # A user in no organization, empty org_slug: the client token
+        # must not approve consent for the user.
+        self.mock_valkey.getdel.return_value = self._pending()
+        self.mock_db.execute.return_value = []
+        resp = self.client.post(
+            '/auth/authorize',
+            data={'consent_token': 'tok', 'decision': 'approve'},
+            headers={
+                'Authorization': f'Bearer {self._oauth_token_without_org()}'
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 400)
+        self.mock_valkey.set.assert_not_called()
+
     def _sign_in(self, email: str = 'user@example.com') -> None:
         token = core.create_access_token(
             email, auth_settings=self.auth_settings
@@ -338,7 +409,10 @@ class OAuthServerTestCase(support.SharedAppTestCase):
 
     def test_authorize_remembered_consent_issues_code(self) -> None:
         self.mock_db.match.return_value = [self._client_node()]
-        self.mock_valkey.exists.return_value = 1
+        self.mock_valkey.get.return_value = b'acme'
+        self.mock_db.execute.return_value = [
+            {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}
+        ]
         self._sign_in()
         resp = self._authorize()
         self.assertEqual(resp.status_code, 302)
@@ -346,8 +420,8 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         self.assertTrue(location.startswith('https://app.example/cb?'))
         self.assertIn('code=', location)
         self.assertIn('state=xyz', location)
-        self.mock_valkey.exists.assert_awaited_once_with(
-            'oauth:consent-grant:mcp_test:user@example.com:'
+        self.mock_valkey.get.assert_awaited_once_with(
+            'oauth:consent-grant:v2:mcp_test:user@example.com:'
             'https://app.example/cb'
         )
         key = self.mock_valkey.set.await_args.args[0]
@@ -355,8 +429,19 @@ class OAuthServerTestCase(support.SharedAppTestCase):
 
     def test_consent_approve_issues_code(self) -> None:
         self.mock_valkey.getdel.return_value = self._pending()
+        self.mock_db.execute.return_value = [
+            {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}
+        ]
         self._sign_in()
-        resp = self._consent('approve')
+        resp = self.client.post(
+            '/auth/authorize',
+            data={
+                'consent_token': 'tok',
+                'decision': 'approve',
+                'org_slug': 'acme',
+            },
+            follow_redirects=False,
+        )
         self.assertEqual(resp.status_code, 302)
         location = resp.headers['location']
         self.assertTrue(location.startswith('https://app.example/cb?code='))
@@ -367,7 +452,7 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         keys = [c.args[0] for c in self.mock_valkey.set.await_args_list]
         self.assertEqual(
             keys[0],
-            'oauth:consent-grant:mcp_test:user@example.com:'
+            'oauth:consent-grant:v2:mcp_test:user@example.com:'
             'https://app.example/cb',
         )
         self.assertTrue(keys[1].startswith('oauth:authcode:'))
@@ -499,4 +584,105 @@ class OAuthServerTestCase(support.SharedAppTestCase):
         """A non-ASCII verifier is a mismatch, not a 500."""
         self.assertFalse(
             authorization_codes.verify_pkce('verifiér', _challenge(_VERIFIER))
+        )
+
+
+ORGS = [
+    {'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'},
+    {'org_slug': 'beta', 'org_name': 'Beta', 'role': 'admin'},
+]
+
+
+class OAuthOrgTestCase(OAuthServerTestCase):
+    """ADR 0035: an OAuth token works in the organization that the user
+    picks on the consent page."""
+
+    def _orgs(self, rows: list[dict[str, str]]) -> None:
+        self.mock_db.execute.return_value = rows
+
+    def test_consent_page_picks_among_the_users_orgs(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        self.mock_valkey.get.return_value = None
+        self._orgs(ORGS)
+        self._sign_in()
+        resp = self._authorize()
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('<select id="org_slug" name="org_slug">', resp.text)
+        self.assertIn('<option value="beta">Beta</option>', resp.text)
+
+    def test_one_org_is_fixed(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        self.mock_valkey.get.return_value = None
+        self._orgs(ORGS[:1])
+        self._sign_in()
+        resp = self._authorize()
+        self.assertIn(
+            '<input type="hidden" name="org_slug" value="acme">', resp.text
+        )
+        self.assertIn('<strong>Acme</strong> organization', resp.text)
+
+    def test_approve_binds_the_code_to_the_org(self) -> None:
+        self.mock_valkey.getdel.return_value = self._pending()
+        self._orgs(ORGS)
+        self._sign_in()
+        resp = self.client.post(
+            '/auth/authorize',
+            data={
+                'consent_token': 'tok',
+                'decision': 'approve',
+                'org_slug': 'beta',
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(resp.status_code, 302, resp.text)
+        grant, code = self.mock_valkey.set.await_args_list
+        self.assertEqual(grant.args[1], 'beta')
+        self.assertEqual(json.loads(code.args[1])['org_slug'], 'beta')
+
+    def test_approve_refuses_another_org(self) -> None:
+        for orgs, picked in ((ORGS, 'gamma'), (ORGS, ''), ([], 'acme')):
+            with self.subTest(picked=picked):
+                self.mock_valkey.getdel.return_value = self._pending()
+                self._orgs(orgs)
+                self._sign_in()
+                resp = self.client.post(
+                    '/auth/authorize',
+                    data={
+                        'consent_token': 'tok',
+                        'decision': 'approve',
+                        'org_slug': picked,
+                    },
+                    follow_redirects=False,
+                )
+                self.assertEqual(resp.status_code, 400, resp.text)
+
+    def test_remembered_org_must_still_be_the_users(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        self.mock_valkey.get.return_value = b'gamma'
+        self._orgs(ORGS)
+        self._sign_in()
+        resp = self._authorize()
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('name="org_slug"', resp.text)
+
+    def test_token_carries_the_org(self) -> None:
+        self.mock_db.match.return_value = [self._client_node()]
+        payload = json.loads(self._payload()) | {'org_slug': 'beta'}
+        self.mock_valkey.getdel.return_value = json.dumps(payload)
+        issue = mock.AsyncMock(return_value=('access-tok', 'refresh-tok', {}))
+        with mock.patch('imbi.api.auth.tokens.issue_token_pair', new=issue):
+            resp = self.client.post(
+                '/auth/token',
+                data={
+                    'grant_type': 'authorization_code',
+                    'code': 'thecode',
+                    'redirect_uri': 'https://app.example/cb',
+                    'client_id': 'mcp_test',
+                    'code_verifier': _VERIFIER,
+                },
+            )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(
+            issue.await_args.kwargs['extra_claims'],
+            {'auth_method': 'oauth', 'org_slug': 'beta'},
         )

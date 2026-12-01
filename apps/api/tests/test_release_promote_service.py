@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import typing
 import unittest
 from unittest import mock
+
+import fastapi
 
 from imbi.api.release_promote import service
 from imbi.common.plugins import base as plugin_base
@@ -338,6 +341,23 @@ class RunWatchTests(unittest.IsolatedAsyncioTestCase):
         error = harness.set_status.await_args_list[-1].kwargs['error']
         self.assertIn('graph exploded', error)
 
+    async def test_release_period_refusal_reports_the_reason(self) -> None:
+        db = mock.AsyncMock()
+        with _Harness('success') as harness:
+            harness.complete.side_effect = fastapi.HTTPException(
+                409,
+                {
+                    'error': 'release_period_blocked',
+                    'message': 'Needs admin approval.',
+                },
+            )
+            state = await service.run_watch(db, _job(), sleep=harness.sleep)
+        self.assertEqual('failed', state)
+        harness.fail.assert_not_awaited()
+        self.assertEqual(['deploying', 'failed'], harness.states())
+        error = harness.set_status.await_args_list[-1].kwargs['error']
+        self.assertIn('refused. Needs admin approval.', error)
+
     async def test_run_url_from_the_poll_is_carried_forward(self) -> None:
         db = mock.AsyncMock()
         with _Harness('success', rollout=('success',)) as harness:
@@ -377,6 +397,8 @@ class RolloutCloseOutTests(unittest.IsolatedAsyncioTestCase):
         # The rollout's own run id, not the build's.
         self.assertEqual('99', kwargs['external_run_id'])
         self.assertEqual('promote-watcher', kwargs['source'])
+        # The deployment_recorded workflow trigger sees the close-out.
+        self.assertTrue(kwargs['announce'])
 
     async def test_failed_rollout_is_recorded(self) -> None:
         db = mock.AsyncMock()
@@ -528,3 +550,21 @@ class ReadStatusTests(unittest.IsolatedAsyncioTestCase):
         db.execute.return_value = [{'status': 'wat', 'tag': '1.0.0'}]
         status = await service.read_status(db, 'p1')
         self.assertEqual('idle', status.status)
+
+
+class WatchJobPayloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_job_queued_before_approved_sha_still_runs(self) -> None:
+        """A job already in the stream at deploy time has no approved_sha.
+
+        It parses with an empty value, and ``complete_promote_build``
+        then gates the short ``committish`` instead.
+        """
+        payload = _job().model_dump()
+        del payload['approved_sha']
+        job = service.WatchJob.model_validate_json(json.dumps(payload))
+        self.assertEqual('', job.approved_sha)
+        with _Harness('success', rollout=('success',)) as harness:
+            await service.run_watch(mock.AsyncMock(), job, sleep=harness.sleep)
+        kwargs = harness.complete.await_args.kwargs
+        self.assertEqual('', kwargs['approved_sha'])
+        self.assertEqual('abc1234', kwargs['committish'])

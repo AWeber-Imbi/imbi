@@ -77,6 +77,7 @@ describe('saveAgent', () => {
       'acme.mender',
       'stable',
       4,
+      'acme',
     )
     const [ns, slug, body] = vi.mocked(endpoints.createPromptVersion).mock
       .calls[0]
@@ -211,6 +212,7 @@ describe('saveAgent', () => {
       'acme.herald',
       'stable',
       1,
+      'acme',
     )
     const doc = vi.mocked(endpoints.createAgent).mock.calls[0][1]
     expect(doc).toMatchObject({
@@ -269,6 +271,7 @@ describe('saveAgent', () => {
       'acme.mender',
       'stable',
       4,
+      'acme',
     )
     expect(vi.mocked(endpoints.updateAgent).mock.calls[0][2].prompt_ref).toBe(
       'agents/acme.mender@stable',
@@ -288,6 +291,26 @@ describe('saveAgent', () => {
     expect(vi.mocked(endpoints.updateAgent).mock.calls[0][2].prompt_ref).toBe(
       'shared/triage@stable',
     )
+  })
+
+  it('does not create a missing prompt in another namespace', async () => {
+    vi.mocked(endpoints.createPromptVersion).mockImplementation(
+      fail('createPromptVersion', new ApiError(404, 'Not Found')),
+    )
+    const existing = agent({ prompt_ref: 'shared/triage@stable' })
+    const baseline = promptVersion()
+    const draft = draftFromAgent(existing, baseline)
+    draft.prompt.model = 'claude-haiku'
+
+    const error = await saveAgent({
+      baseline,
+      draft,
+      existing,
+      orgSlug: 'acme',
+    }).catch((e: unknown) => e)
+
+    expect((error as AgentSaveError).step).toBe('prompt-version')
+    expect(calls).toEqual(['createPromptVersion'])
   })
 
   it('stops before the agent write when the label move fails', async () => {

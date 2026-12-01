@@ -10,6 +10,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import hashlib
 import json
 import os
 import pathlib
@@ -435,12 +436,35 @@ class ReportOutcomeTestCase(TaskTestCase):
             self.run_task.reported, ('done_nothing_to_act_on', 'up_to_date')
         )
 
+    async def test_normalizes_the_reason(self) -> None:
+        cases = [
+            (
+                'merged_comment_posted_CCPANEL-14762',
+                'merged_comment_posted_ccpanel-14762',
+            ),
+            ('Not a slug', 'not_a_slug'),
+            ('x' * 101, 'x' * 100),
+            ('fixed\n', 'fixed'),
+            ('  PR #12 -- merged!! ', 'pr_12_merged'),
+            ('_done__acted_', 'done_acted'),
+        ]
+        for raw, reason in cases:
+            with self.subTest(raw=raw):
+                result = await self.report(
+                    {'outcome': 'done_acted', 'reason': raw}
+                )
+                self.assertNotIn('is_error', result)
+                self.assertIn(f'`{reason}`', result['content'][0]['text'])
+                self.assertEqual(
+                    self.run_task.reported, ('done_acted', reason)
+                )
+
     async def test_refuses_invalid_input(self) -> None:
         cases = [
             {'outcome': 'cancelled_by_human', 'reason': 'x'},
-            {'outcome': 'done_acted', 'reason': 'Not a slug'},
-            {'outcome': 'done_acted', 'reason': 'x' * 101},
-            {'outcome': 'done_acted', 'reason': 'fixed\n'},
+            {'outcome': 'done_acted', 'reason': ''},
+            {'outcome': 'done_acted', 'reason': '!!! ---'},
+            {'outcome': 'done_acted', 'reason': 12},
             {'outcome': 'done_acted'},
         ]
         for args in cases:
@@ -2351,7 +2375,8 @@ class RunTestCase(TaskTestCase):
             return await post(path, *args, **kw)
 
         self.client.post.side_effect = refuse_once
-        await self.run_task.run()
+        summary = await self.run_task.run()
+        self.assertNotIn('output', summary)
         self.assertEqual(
             self.posted('/outcome'),
             [
@@ -2374,7 +2399,8 @@ class RunTestCase(TaskTestCase):
         self.assertIsInstance(result, sdk.ResultMessage)
         result = typing.cast(sdk.ResultMessage, result)
         result.structured_output = {'subjects': ['\ud800']}
-        await self.run_task.run()
+        summary = await self.run_task.run()
+        self.assertNotIn('output', summary)
         self.assertEqual(
             self.posted('/outcome'),
             [
@@ -3178,6 +3204,59 @@ class ChildTaskTestCase(RoutedTestCase):
             self.posted('/children')[3]['custom_fields'], {'severity': 'sev1'}
         )
 
+    async def test_sends_output_fields_and_the_agent_id(self) -> None:
+        self.run_task.children = mock.AsyncMock(return_value={})
+        self.routes['/children'] = {'short_id': 'T-2'}
+        fields = [{'name': 'merged', 'type': 'boolean'}]
+        args = {'agent_slug': 'reviewer', 'title': 't', 'instruction': 'i'}
+        await self.run_task.create_child_task(args)
+        await self.run_task.create_child_task(args | {'output_fields': fields})
+        plain, structured = self.posted('/children')
+        self.assertNotIn('output_fields', plain)
+        self.assertEqual(structured['output_fields'], fields)
+        self.assertNotEqual(
+            plain['idempotency_key'], structured['idempotency_key']
+        )
+        # The id names the agent even after a rename. It is not part
+        # of the key, so a repeat after this release keeps the key.
+        self.assertEqual(plain['agent_id'], 'a2')
+        keyed = {
+            k: v
+            for k, v in plain.items()
+            if k not in {'agent_id', 'idempotency_key'}
+        }
+        self.assertEqual(
+            plain['idempotency_key'],
+            hashlib.sha256(
+                json.dumps(keyed, sort_keys=True).encode()
+            ).hexdigest(),
+        )
+
+    def test_summary_has_the_structured_output(self) -> None:
+        self.assertNotIn('output', self.run_task.summary())
+        self.run_task.structured_output = {'merged': True}
+        summary = self.run_task.summary()
+        self.assertEqual(summary['output'], {'merged': True})
+        self.assertIn('result', summary)
+
+    async def test_refusal_has_the_detail_of_imbi_api(self) -> None:
+        self.run_task.children = mock.AsyncMock()
+        refused = api.Refused(422, '422')
+        refused.message = (
+            "Agent 'reviewer' not found; the subagents of this agent "
+            'are: deploy-health-check'
+        )
+        self.routes['/children'] = refused
+        result = await self.run_task.create_child_task(
+            {'agent_slug': 'reviewer', 'title': 't', 'instruction': 'i'}
+        )
+        self.assertTrue(result['is_error'])
+        self.assertEqual(
+            result['content'][0]['text'],
+            "The child task was refused: 422: Agent 'reviewer' not found; "
+            'the subagents of this agent are: deploy-health-check',
+        )
+
     async def test_errors(self) -> None:
         self.run_task.children = None
         result = await self.run_task.create_child_task({})
@@ -3303,6 +3382,36 @@ class AttachProjectTestCase(TaskTestCase):
 
     def test_rules_name_the_tool(self) -> None:
         self.assertIn('`attach_project`', self.run_task.instructions())
+
+
+class AddLinkTestCase(TaskTestCase):
+    async def test_adds_a_pull_request(self) -> None:
+        self.client.request.return_value = mock.Mock()
+        result = await self.run_task.add_link_tool().handler(
+            {'url': 'https://github.com/a/b/pull/1', 'kind': 'pull_request'}
+        )
+        self.assertNotIn('is_error', result)
+        method, path, _token = self.client.request.await_args.args
+        self.assertEqual(
+            (method, path), ('POST', '/harness/tickets/T-1/links')
+        )
+        self.assertEqual(
+            self.client.request.await_args.kwargs['json'],
+            {'url': 'https://github.com/a/b/pull/1', 'kind': 'pull_request'},
+        )
+        self.assertIn('`add_link`', self.run_task.instructions())
+
+    async def test_errors(self) -> None:
+        self.client.request.side_effect = api.Refused(422, '422')
+        result = await self.run_task.add_link(
+            {'url': 'x', 'kind': 'reference'}
+        )
+        self.assertTrue(result['is_error'])
+        self.client.request.side_effect = httpx.ConnectError('down')
+        result = await self.run_task.add_link(
+            {'url': 'x', 'kind': 'reference'}
+        )
+        self.assertIn('not available', result['content'][0]['text'])
 
 
 class DetachProjectTestCase(TaskTestCase):

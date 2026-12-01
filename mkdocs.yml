@@ -208,7 +208,8 @@ nav:
               - 0032 Plugin Workflow Steps: api/adr/0032-plugin-workflow-steps.md
               - 0033 Drift Classifier: api/adr/0033-drift-classifier.md
               - 0034 Service Pause and Drain: api/adr/0034-service-pause-and-drain.md
-              - 0035 Workflow Run Workflow Step: api/adr/0035-workflow-run-workflow-step.md
+              - 0035 Org-Scoped Prompts: api/adr/0035-org-scoped-prompts.md
+              - 0036 Workflow Run Workflow Step: api/adr/0036-workflow-run-workflow-step.md
           - Library:
               - 0001 Library Extraction: common/adr/0001-imbi-common-library-extraction.md
               - 0002 Lifespan Composition: common/adr/0002-lifespan-composition.md

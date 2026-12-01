@@ -11,7 +11,6 @@ import fastapi.testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import pull_requests
 from imbi.common import graph
 
@@ -77,9 +76,7 @@ class _PullRequestsTestBase(support.SharedAppTestCase):
         async def _current_user() -> permissions.AuthContext:
             return self.auth_context
 
-        self.test_app.dependency_overrides[org_auth.member_project_org_id] = (
-            lambda: 'org-1'
-        )
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             _current_user
         )
@@ -512,6 +509,7 @@ class MeFiltersTestCase(_PullRequestsTestBase):
                 f'/organizations/{ORG}/pull-requests/pending-deploy'
             )
         self.assertEqual(response.status_code, 200)
+        envs.assert_awaited_once_with(mock.ANY, ORG)
         body = response.json()
         self.assertEqual(['production'], body['environments'])
         self.assertEqual(2, body['total'])
@@ -789,3 +787,23 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
         users = await pull_requests._fetch_login_users(self.graph, self.org_a)
         self.assertIn('alice', users)
         self.assertNotIn('bob', users)
+
+    async def test_terminal_environments_of_the_requested_org(self) -> None:
+        for org, slug in ((self.org_a, 'production'), (self.org_b, 'live')):
+            env_id = f'env-{org}'
+            self.ids.append(env_id)
+            await self.graph.execute(
+                """
+                MATCH (o:Organization {{id: {org}}})
+                CREATE (:Environment {{id: {env_id}, slug: {slug},
+                                      name: {slug}, terminal: true}})
+                       -[:BELONGS_TO]->(o)
+                RETURN 1 AS ok
+                """,
+                {'org': org, 'env_id': env_id, 'slug': slug},
+                ['ok'],
+            )
+        envs = await pull_requests._fetch_terminal_environments(
+            self.graph, self.org_a
+        )
+        self.assertEqual(envs, {'production': 'production'})

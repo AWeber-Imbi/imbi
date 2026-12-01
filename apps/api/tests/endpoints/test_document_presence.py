@@ -10,14 +10,15 @@ from apps.api.tests import support
 from imbi.api import models
 from imbi.common import valkey
 
-KEY = 'imbi:document:editing:engineering:document-1'
+# Keyed by the org ID, which a rename of the org does not change.
+KEY = 'imbi:document:editing:org-1:document-1'
 
 
 class DocumentPresenceEndpointsTestCase(support.SharedAppTestCase):
     """Advisory editing markers backed by a Valkey sorted set."""
 
     def setUp(self) -> None:
-        from imbi.api.auth import permissions
+        from imbi.api.auth import organizations, permissions
 
         self.admin_user = models.User(
             email='admin@example.com',
@@ -41,8 +42,12 @@ class DocumentPresenceEndpointsTestCase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
+        )
+        self.test_app.dependency_overrides[organizations.member_org_id] = (
+            lambda: 'org-1'
         )
 
         # Presence batches its Valkey commands through a pipeline; the

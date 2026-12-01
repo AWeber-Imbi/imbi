@@ -13,6 +13,7 @@ document is attached. ``documents_project_router``,
 handle list + create scoped to a single attachment target.
 """
 
+import asyncio
 import datetime
 import logging
 import typing
@@ -170,18 +171,19 @@ def _parse_document_row(
     return document
 
 
-# Resolves the document's attachment target. Requires ``o`` (the org)
-# and ``n`` (the document) in scope; emits ``n, o, p, team, pt, u``
-# with the org-membership guarantee enforced. Filter fragments are
-# appended to the WHERE clause by callers.
+# Scopes the document to the org by its ``BELONGS_TO`` edge and
+# resolves its attachment target (none for the document of a deleted
+# user). Requires ``o`` (the org) and ``n`` (the document) in scope;
+# emits ``n, o, p, team, pt, u``. Filter fragments are appended to the
+# WHERE clause by callers.
 _ATTACHMENT_MATCH: typing.LiteralString = """
+    MATCH (n)-[:BELONGS_TO]->(o)
     OPTIONAL MATCH (n)-[:ATTACHED_TO]->(p:Project)
-          -[:OWNED_BY]->(team:Team)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)-[:BELONGS_TO]->(o)
-    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)-[:MEMBER_OF]->(o)
-          <-[:BELONGS_TO]-(n)
+    OPTIONAL MATCH (p)-[:OWNED_BY]->(team:Team)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(pt:ProjectType)
+    OPTIONAL MATCH (n)-[:ATTACHED_TO]->(u:User)
     WITH n, o, p, team, pt, u
-    WHERE (p IS NOT NULL OR pt IS NOT NULL OR u IS NOT NULL)
+    WHERE n IS NOT NULL
 """
 
 # Enrichment tail used by every query that returns a document. Runs
@@ -250,11 +252,9 @@ _DOCUMENT_CREATE_FRAGMENT: typing.LiteralString = """
         version: 1
     }})
     CREATE (n)-[:ATTACHED_TO]->(target)
+    CREATE (n)-[:BELONGS_TO]->(o)
 """
 _RETURN_ID: typing.LiteralString = '\n    RETURN n.id AS id\n'
-#: A user document belongs to the organization it is made through: a
-#: user can be a member of more than one (issue #414). Needs ``o``.
-_LINK_ORG: typing.LiteralString = '\n    CREATE (n)-[:BELONGS_TO]->(o)'
 
 
 async def _create_document_impl(
@@ -266,16 +266,15 @@ async def _create_document_impl(
     anchor_match: typing.LiteralString,
     anchor_params: dict[str, typing.Any],
     not_found_detail: str,
-    after_create: typing.LiteralString = '',
 ) -> dict[str, typing.Any]:
-    """Create a document attached to the vertex bound as ``target``."""
+    """Create a document attached to ``target``, in the org ``o``."""
     tag_slugs = list(dict.fromkeys(data.tags))
     await org_tags.require_ids(db, org_slug, tag_slugs)
 
     now = datetime.datetime.now(datetime.UTC)
     document_id = nanoid.generate()
     records = await db.execute(
-        anchor_match + _DOCUMENT_CREATE_FRAGMENT + after_create + _RETURN_ID,
+        anchor_match + _DOCUMENT_CREATE_FRAGMENT + _RETURN_ID,
         {
             **anchor_params,
             'org_slug': org_slug,
@@ -352,7 +351,7 @@ async def create_document(
     anchor: typing.LiteralString = """
     MATCH (target:Project {{id: {project_id}}})
           -[:OWNED_BY]->(:Team)
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
         db,
@@ -383,7 +382,7 @@ async def create_project_type_document(
     """Create a document attached to a project type."""
     anchor: typing.LiteralString = """
     MATCH (target:ProjectType {{slug: {type_slug}}})
-          -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+          -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
     """
     return await _create_document_impl(
         db,
@@ -425,7 +424,6 @@ async def create_user_document(
         anchor,
         {'email': email},
         f'User {email!r} not found',
-        after_create=_LINK_ORG,
     )
 
 
@@ -1055,6 +1053,82 @@ async def _delete_document_impl(
             status_code=404, detail=f'Document {document_id!r} not found'
         )
     await _search_index.drop(db, models.Document, document_id)
+
+
+_ATTACHED_COMMENTS: typing.LiteralString = """
+    MATCH (c:Comment)-[:IN_THREAD]->(:CommentThread)
+          -[:ON_DOCUMENT]->(:Document)-[:ATTACHED_TO]->(target)
+    WITH c, c.id AS id
+    DETACH DELETE c
+    RETURN id
+"""
+_ATTACHED_THREADS: typing.LiteralString = """
+    MATCH (t:CommentThread)-[:ON_DOCUMENT]->(:Document)
+          -[:ATTACHED_TO]->(target)
+    WITH t, t.id AS id
+    DETACH DELETE t
+    RETURN id
+"""
+_ATTACHED_DOCUMENTS: typing.LiteralString = """
+    MATCH (d:Document)-[:ATTACHED_TO]->(target)
+    WITH d, d.id AS id
+    DETACH DELETE d
+    RETURN id
+"""
+
+
+class _NothingDeleted(Exception):
+    """``delete_query`` deleted no vertex. Rolls back the sweeps."""
+
+
+async def delete_attached(
+    db: graph.Graph,
+    target_match: typing.LiteralString,
+    params: dict[str, typing.Any],
+    delete_query: typing.LiteralString,
+    columns: list[str],
+) -> list[dict[str, typing.Any]]:
+    """Delete the documents attached to the vertex that
+    ``target_match`` binds as ``target``, with their comment threads
+    and comments, then run ``delete_query`` to delete the vertex.
+    All the deletes run in one transaction: if one fails, or if
+    ``delete_query`` returns no rows, no delete occurs. A document
+    without its attachment is in no list.
+
+    Returns the rows of ``delete_query``."""
+
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> tuple[list[dict[str, typing.Any]], ...]:
+        comments = await execute(
+            target_match + _ATTACHED_COMMENTS, params, ['id']
+        )
+        await execute(target_match + _ATTACHED_THREADS, params, ['id'])
+        documents = await execute(
+            target_match + _ATTACHED_DOCUMENTS, params, ['id']
+        )
+        records = await execute(delete_query, params, columns)
+        if not records:
+            raise _NothingDeleted
+        return comments, documents, records
+
+    try:
+        comments, documents, records = await db.locked(
+            f'delete-attached:{sorted(params.items())}', work
+        )
+    except _NothingDeleted:
+        return []
+    await asyncio.gather(
+        *(
+            _search_index.drop(db, model, str(graph.parse_agtype(r['id'])))
+            for model, rows in (
+                (models.Comment, comments),
+                (models.Document, documents),
+            )
+            for r in rows
+        )
+    )
+    return records
 
 
 @documents_router.delete('/{document_id}', status_code=204)

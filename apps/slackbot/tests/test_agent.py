@@ -233,7 +233,7 @@ class RunTurnTests(helpers.TestCase):
         ):
             self.assertEqual('done', await self._run(client, manager))
         self.assertEqual([], manager.executed)
-        execute.assert_awaited_once_with(1, {'name': 'triage'})
+        execute.assert_awaited_once_with(1, {'name': 'triage'}, org_id='org-1')
         return client.messages.calls[1]['messages'][-1]['content'][0]
 
     async def test_skill_tool_runs_the_skill(self) -> None:

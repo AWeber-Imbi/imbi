@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import { fireEvent } from '@/test/utils'
+import { act, fireEvent } from '@/test/utils'
 
 interface Layout {
   /** The full height of what the pane scrolls. */
@@ -68,6 +68,26 @@ export function findStub(text: string) {
 }
 
 /**
+ * Fires a scroll event, then runs the timer TanStack Virtual starts to
+ * end the scroll. Unmounting does not clear that timer, so a real one
+ * can fire after jsdom tears down and set state with no window (#1102).
+ */
+export function fireScroll(el: Element, init?: object) {
+  // A test that fakes timers itself runs this timer with its own.
+  if (vi.isFakeTimers()) {
+    fireEvent.scroll(el, init)
+    return
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    fireEvent.scroll(el, init)
+    act(() => vi.runOnlyPendingTimers())
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+/**
  * Gives a scroll pane and its virtual rows a height and a scroll
  * position, as a browser would, so the virtualizer renders a window
  * instead of every row.
@@ -106,7 +126,7 @@ export function layout({ content, isPane, pane, row }: Layout) {
         const next = Math.max(0, Math.min(top, limit))
         if (next === (tops.get(this) ?? 0)) return
         tops.set(this, next)
-        queueMicrotask(() => fireEvent.scroll(this))
+        queueMicrotask(() => fireScroll(this))
       }),
   ]
   const scrollTo = Element.prototype.scrollTo
@@ -128,7 +148,7 @@ export function layout({ content, isPane, pane, row }: Layout) {
 /** Scrolls a pane to `top` and tells it, as the browser would. */
 export function scrollPane(pane: HTMLElement, top: number) {
   pane.scrollTop = top
-  fireEvent.scroll(pane)
+  fireScroll(pane)
 }
 
 /** The content height of a pane holding a table of `row`-high rows. */

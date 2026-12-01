@@ -80,7 +80,6 @@ def _unprocessable(detail: str) -> fastapi.HTTPException:
 
 agent_platform_config_router = fastapi.APIRouter(
     tags=['Agent Platform'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -184,7 +183,6 @@ async def put_agent_platform_config(
 
 agent_marketplaces_router = fastapi.APIRouter(
     tags=['Agent Platform'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 

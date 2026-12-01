@@ -17,7 +17,10 @@ from psycopg.types import json as pg_json
 
 from imbi.common import relational
 from imbi.common.workflows import runtime
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    model_decision,
+    ticket_state_changed,
+)
 
 type Pool = psycopg_pool.AsyncConnectionPool[
     psycopg.AsyncConnection[typing.Any]
@@ -361,7 +364,7 @@ class WorkflowStore:
         """Return the enabled bindings of the trigger types of the active
         workflows of an org, with the settings of the active version."""
         return await self._all(
-            'SELECT b.node_id, b.params, w.id AS workflow_id,'
+            'SELECT b.node_id, b.type, b.params, w.id AS workflow_id,'
             ' w.active_version, w.activated_by, w.activated_at, v.settings'
             ' FROM workflows.trigger_bindings AS b'
             ' JOIN workflows.workflows AS w ON w.id = b.workflow_id'
@@ -402,6 +405,37 @@ class WorkflowStore:
             ),
         )
         return int(row['n']) if row else 0
+
+    async def model_references(
+        self, organization_id: str, names: abc.Sequence[str]
+    ) -> list[str]:
+        """Return the slugs of the workflows that use an AI model.
+
+        ``names`` are the id and the slug of the model: a
+        ``model_decision`` step names its model by either. The versions
+        checked are the ones :meth:`agent_references` checks.
+        """
+        rows = await self._all(
+            'SELECT DISTINCT w.slug FROM workflows.workflows AS w'
+            ' JOIN workflows.workflow_versions AS v ON v.workflow_id = w.id'
+            ' WHERE w.organization_id = %s'
+            ' AND (v.version IN (w.latest_version, w.active_version)'
+            ' OR EXISTS (SELECT 1 FROM workflow_runtime.runs AS r'
+            ' WHERE r.workflow_id = w.id AND r.version = v.version'
+            ' AND NOT (r.status = ANY(%s))))'
+            ' AND EXISTS (SELECT 1'
+            " FROM jsonb_array_elements(v.graph->'nodes') AS n"
+            " WHERE n->>'type' = %s"
+            " AND n->'params'->>'model_id' = ANY(%s))"
+            ' ORDER BY w.slug',
+            (
+                organization_id,
+                list(runtime.CLOSED),
+                model_decision.STEP.type,
+                list(names),
+            ),
+        )
+        return [str(row['slug']) for row in rows]
 
 
 def agent_ids(graph: dict[str, typing.Any]) -> list[str]:

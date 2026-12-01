@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutDashboard,
   Link2,
+  Lock,
   MessagesSquare,
   Network,
   Puzzle,
@@ -53,6 +54,7 @@ import { McpServerManagement } from './admin/McpServerManagement'
 import { OrganizationManagement } from './admin/OrganizationManagement'
 import { PluginsManagement } from './admin/PluginsManagement'
 import { ProjectTypeManagement } from './admin/ProjectTypeManagement'
+import { ReleasePeriodManagement } from './admin/ReleasePeriodManagement'
 import { RoleManagement } from './admin/RoleManagement'
 import { ScheduledJobsManagement } from './admin/ScheduledJobsManagement'
 import { ScoringPolicyManagement } from './admin/ScoringPolicyManagement'
@@ -63,6 +65,7 @@ import { TeamManagement } from './admin/TeamManagement'
 import { UserManagement } from './admin/UserManagement'
 import { Webhooks } from './admin/Webhooks'
 import { PromptLibrary } from './prompts/PromptLibrary'
+import { PromptOrgContext } from './prompts/promptOrg'
 
 interface SectionDef {
   component: ComponentType
@@ -75,8 +78,9 @@ interface SectionDef {
   scope: 'org' | 'system'
 }
 
-// The sidebar shows the sections in this order. Each group shows where
-// its first section occurs.
+// The sidebar sorts the groups and the sections in each group by name.
+// The group with no heading ('') is first. The first entry here is the
+// default section.
 const SECTIONS: SectionDef[] = [
   {
     component: AdminOverview,
@@ -103,6 +107,15 @@ const SECTIONS: SectionDef[] = [
     icon: Layers,
     id: 'environments',
     label: 'Environments',
+    scope: 'org',
+  },
+  {
+    component: ReleasePeriodManagement,
+    description: 'Hold deploys into environments during sensitive periods',
+    group: 'Catalog',
+    icon: Lock,
+    id: 'release-periods',
+    label: 'Release Periods',
     scope: 'org',
   },
   {
@@ -190,7 +203,7 @@ const SECTIONS: SectionDef[] = [
   {
     component: McpServerManagement,
     description: 'MCP servers whose tools the assistant and Slack bot use',
-    group: 'Connections',
+    group: 'AI',
     icon: Server,
     id: 'mcp-servers',
     label: 'MCP Servers',
@@ -252,29 +265,40 @@ const SECTIONS: SectionDef[] = [
   },
   {
     component: PromptLibrary,
-    description: 'Versioned prompts, labels, and model settings',
+    description:
+      'The prompts of the organization: its own, its customized copies, and the defaults',
     group: 'AI',
     icon: FileCode2,
     id: 'prompts',
     label: 'Prompts',
-    scope: 'system',
+    scope: 'org',
   },
   {
     component: AssistantManagement,
-    description: 'Configure the AI assistant prompt and model',
+    description: 'The AI assistant prompt and model of the organization',
     group: 'AI',
     icon: MessagesSquare,
     id: 'assistant',
     label: 'Assistant',
-    scope: 'system',
+    scope: 'org',
   },
   {
     component: SlackbotManagement,
-    description: 'Configure the Slack bot prompt and model',
+    description: 'The Slack bot prompt and model of the organization',
     group: 'AI',
     icon: Hash,
     id: 'slackbot',
     label: 'Slackbot',
+    scope: 'org',
+  },
+  {
+    component: PromptLibrary,
+    description:
+      'The default prompts that every organization uses unless it customizes them',
+    group: 'System',
+    icon: FileCode2,
+    id: 'default-prompts',
+    label: 'Default Prompts',
     scope: 'system',
   },
   {
@@ -301,7 +325,7 @@ const SECTIONS: SectionDef[] = [
     group: 'System',
     icon: CalendarClock,
     id: 'scheduled-jobs',
-    label: 'Scheduled jobs',
+    label: 'Scheduled Jobs',
     scope: 'system',
   },
   {
@@ -355,6 +379,10 @@ export function Admin() {
   }, [action, section, slug, search, navigate])
 
   const orgName = selectedOrganization?.name || 'Organization'
+  const promptOrg =
+    currentSectionData.scope === 'org'
+      ? (selectedOrganization?.slug ?? null)
+      : null
   const Content = currentSectionData.component
 
   // fallow-ignore-next-line complexity
@@ -375,7 +403,10 @@ export function Admin() {
         title={isCollapsed ? sectionDef.label : sectionDef.description}
         variant="ghost"
       >
-        <Link to={`/admin/${sectionDef.id}`}>
+        <Link
+          onClick={() => window.scrollTo({ behavior: 'instant', top: 0 })}
+          to={`/admin/${sectionDef.id}`}
+        >
           <Icon className="mt-0.5 size-5 shrink-0" />
           {!isCollapsed && (
             <>
@@ -397,8 +428,12 @@ export function Admin() {
     title: string,
     ScopeIcon: typeof Users,
   ) => {
-    const sections = SECTIONS.filter((s) => s.scope === scope)
-    const groups = [...new Set(sections.map((s) => s.group))]
+    const sections = SECTIONS.filter((s) => s.scope === scope).sort((a, b) =>
+      a.label.localeCompare(b.label),
+    )
+    const groups = [...new Set(sections.map((s) => s.group))].sort((a, b) =>
+      a.localeCompare(b),
+    )
     return (
       <div className="pb-6">
         {!isCollapsed && (
@@ -486,14 +521,27 @@ export function Admin() {
 
           {/* Section Content */}
           <div className="p-8">
-            {/* A new key resets the defaults form for each organization. */}
-            <Content
-              key={
-                currentSection === 'default-settings'
-                  ? `${currentSection}:${selectedOrganization?.slug}`
-                  : currentSection
-              }
-            />
+            {/* A new key resets an organization's section for each
+                organization. The prompt components read the organization
+                from the context; a global section shows the defaults. */}
+            {currentSectionData.scope === 'org' && !selectedOrganization ? (
+              // A null context means the defaults, so an organization's
+              // section must not render without an organization.
+              <div className="text-tertiary py-12 text-center">
+                Select an organization to manage{' '}
+                {currentSectionData.label.toLowerCase()}.
+              </div>
+            ) : (
+              <PromptOrgContext.Provider value={promptOrg}>
+                <Content
+                  key={
+                    promptOrg
+                      ? `${currentSection}:${promptOrg}`
+                      : currentSection
+                  }
+                />
+              </PromptOrgContext.Provider>
+            )}
           </div>
         </main>
       </div>

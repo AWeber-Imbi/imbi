@@ -287,7 +287,7 @@ function ReleaseRow({
           {rel.drift_detected === true ? (
             <Badge
               className="inline-flex items-center gap-1"
-              title="CI reported configuration drift on this release's commit"
+              title="CI flagged this release's commit as a change that needs a release"
               variant="warning"
             >
               <GitCompareArrows className="size-3" />

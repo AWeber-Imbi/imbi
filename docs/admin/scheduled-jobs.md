@@ -1,6 +1,6 @@
 # Scheduled Jobs
 
-**Admin > Global Admin > Scheduled jobs** shows the jobs that
+**Admin > Global Admin > Scheduled Jobs** shows the jobs that
 imbi-scheduler fires on a schedule. The scheduler API calls them *tasks*.
 The UI calls them *jobs*, so that you do not confuse them with agent
 tasks. See [Scheduler tasks](../scheduler/tasks.md) for the full model.

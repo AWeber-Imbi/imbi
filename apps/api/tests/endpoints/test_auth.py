@@ -210,6 +210,50 @@ class RedactEmailTestCase(unittest.TestCase):
         self.assertEqual(_redact_email(''), '<redacted>')
 
 
+class RefreshAvatarTestCase(unittest.TestCase):
+    """Test cases for the _refresh_avatar login helper."""
+
+    @staticmethod
+    def _user(avatar_url: str | None = None) -> typing.Any:
+        from imbi.api import models as api_models
+
+        return api_models.User(
+            email='existing@example.com',
+            display_name='Existing User',
+            is_active=True,
+            password_hash=None,
+            created_at=datetime.datetime.now(datetime.UTC),
+            avatar_url=avatar_url,
+        )
+
+    def test_sets_avatar_when_missing(self) -> None:
+        user = self._user()
+        auth_endpoints._refresh_avatar(user, 'https://img.example.com/a.png')
+        self.assertEqual(str(user.avatar_url), 'https://img.example.com/a.png')
+
+    def test_replaces_changed_avatar(self) -> None:
+        user = self._user('https://img.example.com/old.png')
+        auth_endpoints._refresh_avatar(user, 'https://img.example.com/new.png')
+        self.assertEqual(
+            str(user.avatar_url), 'https://img.example.com/new.png'
+        )
+
+    def test_keeps_avatar_when_provider_sends_none(self) -> None:
+        user = self._user('https://img.example.com/old.png')
+        auth_endpoints._refresh_avatar(user, None)
+        self.assertEqual(
+            str(user.avatar_url), 'https://img.example.com/old.png'
+        )
+
+    def test_keeps_avatar_when_provider_sends_invalid_url(self) -> None:
+        user = self._user('https://img.example.com/old.png')
+        with self.assertLogs(auth_endpoints.LOGGER, 'WARNING'):
+            auth_endpoints._refresh_avatar(user, 'not a url')
+        self.assertEqual(
+            str(user.avatar_url), 'https://img.example.com/old.png'
+        )
+
+
 class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
     """Test cases for GET /auth/providers endpoint."""
 
@@ -1167,6 +1211,55 @@ class TokenRefreshTestCase(support.SharedAppTestCase):
         for name in ('access_token', 'refresh_token'):
             claims = core.verify_token(data[name], auth_settings)
             self.assertEqual('project:read', claims.get('scope'))
+
+    def test_refresh_keeps_the_org_of_an_oauth_token(self) -> None:
+        """ADR 0035: an org-scoped token stays in its org on refresh,
+        while the user is still a member of it."""
+        from imbi.api import models
+        from imbi.common.auth import core
+
+        auth_settings = settings.Auth(
+            jwt_secret='test-secret-key-min-32-chars-long',
+        )
+        refresh_token = core.create_refresh_token(
+            'test@example.com',
+            extra_claims={'auth_method': 'oauth', 'org_slug': 'acme'},
+            auth_settings=auth_settings,
+        )
+        self.mock_db.match.return_value = [
+            models.User(
+                email='test@example.com',
+                display_name='Test User',
+                is_active=True,
+                password_hash=None,
+                created_at=datetime.datetime.now(datetime.UTC),
+            )
+        ]
+        for orgs, status in (
+            ([{'org_slug': 'acme', 'org_name': 'Acme', 'role': 'admin'}], 200),
+            ([], 401),
+        ):
+            with self.subTest(status=status):
+                self.mock_db.execute.side_effect = [
+                    [{'family_id': 'fam-test'}],
+                    orgs,
+                    [{'principal_count': 1}],
+                ]
+                with mock.patch(
+                    'imbi.api.settings.get_auth_settings',
+                    return_value=auth_settings,
+                ):
+                    response = self.client.post(
+                        '/auth/token/refresh',
+                        json={'refresh_token': refresh_token},
+                    )
+                self.assertEqual(response.status_code, status, response.text)
+                if status == 200:
+                    claims = core.verify_token(
+                        response.json()['access_token'], auth_settings
+                    )
+                    self.assertEqual(claims.get('org_slug'), 'acme')
+                    self.assertEqual(claims.get('auth_method'), 'oauth')
 
     def test_refresh_token_via_cookie(self) -> None:
         """Refresh succeeds from the HttpOnly cookie with no request body."""
@@ -2279,6 +2372,7 @@ class IdentityPluginLoginFlowTestCase(support.SharedAppTestCase):
             email='existing@example.com',
             email_verified=True,
             name='Existing User',
+            avatar_url='https://img.example.com/existing.png',
         )
         credentials = self._plugin_base.IdentityCredentials(
             access_token='at-1',
@@ -2322,6 +2416,16 @@ class IdentityPluginLoginFlowTestCase(support.SharedAppTestCase):
         self.assertTrue(location.startswith('/dashboard#'))
         self.assertIn('access_token=', location)
         self.assertIn('token_type=bearer', location)
+        # The provider's picture is persisted onto the existing user.
+        merged = [
+            c.args[0]
+            for c in self.mock_db.merge.call_args_list
+            if isinstance(c.args[0], api_models.User)
+        ]
+        self.assertEqual(
+            str(merged[-1].avatar_url),
+            'https://img.example.com/existing.png',
+        )
 
     @mock.patch.dict(
         'os.environ',

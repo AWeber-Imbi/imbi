@@ -71,22 +71,22 @@ class ListSkillsTestCase(unittest.IsolatedAsyncioTestCase):
             {'p': _vertex('unpromoted')},
             {'p': _vertex('alpha', labels=stable)},
         ]
-        found = await skills.list_skills(db)
+        found = await skills.list_skills(db, org_id=None)
         self.assertEqual(['alpha', 'zeta'], [p.slug for p in found])
         self.assertEqual(
             {'namespace': skills.NAMESPACE}, db.execute.await_args.args[1]
         )
 
     async def test_errors_and_no_graph_give_no_skills(self) -> None:
-        self.assertEqual([], await skills.list_skills(None))
+        self.assertEqual([], await skills.list_skills(None, org_id=None))
         db = mock.AsyncMock()
         db.execute.side_effect = RuntimeError('down')
-        self.assertEqual([], await skills.list_skills(db))
+        self.assertEqual([], await skills.list_skills(db, org_id=None))
 
     async def test_malformed_record_gives_no_skills(self) -> None:
         db = mock.AsyncMock()
         db.execute.return_value = [{'p': _vertex('bad', labels=[{'x': 1}])}]
-        self.assertEqual([], await skills.list_skills(db))
+        self.assertEqual([], await skills.list_skills(db, org_id=None))
 
 
 class CatalogTestCase(unittest.TestCase):
@@ -120,8 +120,12 @@ class InvokeTestCase(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(resolve, 'fetch_prompt', fetch_prompt),
             mock.patch.object(resolve, 'fetch_version', fetch_version),
         ):
-            text = await skills.invoke(mock.Mock(), slug, 'repo x')
-        fetch_prompt.assert_awaited_once_with(mock.ANY, skills.NAMESPACE, slug)
+            text = await skills.invoke(
+                mock.Mock(), slug, 'repo x', org_id='org-1'
+            )
+        fetch_prompt.assert_awaited_once_with(
+            mock.ANY, skills.NAMESPACE, slug, org_id='org-1'
+        )
         fetch_version.assert_awaited_once_with(mock.ANY, prompt, 2)
         return text
 
@@ -160,12 +164,14 @@ class InvokeTestCase(unittest.IsolatedAsyncioTestCase):
                 ),
                 self.assertRaises(resolve.PromptNotFound),
             ):
-                await skills.invoke(mock.Mock(), 't')
+                await skills.invoke(mock.Mock(), 't', org_id=None)
 
 
 class ExecuteTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_execute(self) -> None:
-        self.assertTrue((await skills.execute(None, {'name': 't'}))[1])
+        self.assertTrue(
+            (await skills.execute(None, {'name': 't'}, org_id=None))[1]
+        )
         for error in (
             resolve.PromptNotFound('Skill t not found'),
             rendering.RenderError('bad'),
@@ -177,7 +183,7 @@ class ExecuteTestCase(unittest.IsolatedAsyncioTestCase):
                 ),
             ):
                 text, is_error = await skills.execute(
-                    mock.Mock(), {'name': 't'}
+                    mock.Mock(), {'name': 't'}, org_id=None
                 )
                 self.assertTrue(is_error)
                 self.assertIn(str(error), text)
@@ -186,12 +192,16 @@ class ExecuteTestCase(unittest.IsolatedAsyncioTestCase):
             'fetch_prompt',
             mock.AsyncMock(side_effect=OSError('db down')),
         ):
-            text, is_error = await skills.execute(mock.Mock(), {'name': 't'})
+            text, is_error = await skills.execute(
+                mock.Mock(), {'name': 't'}, org_id=None
+            )
         self.assertTrue(is_error)
         self.assertNotIn('db down', text)
         invoke = mock.AsyncMock(return_value='Go')
         db = mock.Mock()
         with mock.patch.object(skills, 'invoke', invoke):
-            result = await skills.execute(db, {'name': 't', 'arguments': 'a'})
+            result = await skills.execute(
+                db, {'name': 't', 'arguments': 'a'}, org_id='org-1'
+            )
         self.assertEqual(('Go', False), result)
-        invoke.assert_awaited_once_with(db, 't', 'a')
+        invoke.assert_awaited_once_with(db, 't', 'a', org_id='org-1')

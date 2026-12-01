@@ -1,4 +1,4 @@
-# ADR 0035: Workflow Run Workflow Step
+# ADR 0036: Workflow Run Workflow Step
 
 Date: 2026-11-30
 
@@ -66,7 +66,7 @@ the child run fails, and takes `Failed` when that port has an edge.
 The step has `side_effect=True` and `idempotent=True`. Activating a
 workflow with the step needs `workflow:run`. The step's timeout is 3600
 seconds and covers the whole wait. An author sets a longer timeout on
-the node for a long child workflow. The parent's `max_run_time_seconds`
+the step for a long child workflow. The parent's `max_run_time_seconds`
 still applies.
 
 ### The child run is created in imbi-api
@@ -106,7 +106,7 @@ retried.
 | `no_manual_trigger` | No | The active version has no manual trigger, or `trigger` names none |
 | `invalid_inputs` | No | An input is missing, unknown, or of the wrong type |
 | `forbidden` | No | The parent's activator does not pass the target's `who` |
-| `run_chain_too_deep` | No | The depth or lineage limit is reached |
+| `lineage_limit_reached` | No | The depth or lineage limit is reached |
 
 The child run has:
 
@@ -179,26 +179,29 @@ number. It converts a string for a `boolean` input when the string is
 and is also `invalid_inputs`. `start_run` does not change, because a
 person sends typed values.
 
-### Depth and lineage limits stop chains of runs
+### Depth and lineage limits stop runs that start each other
 
 Two workflows that start each other would run without end. To stop
 this, the child run's `origin` carries `depth` and `lineage`. These are
-the same fields that runs started by a ticket change carry.
+the same fields that runs started by tickets (`ticket_state_changed`
+and `ticket_commented`) carry.
 
 - `depth` is the parent origin's `depth` (0 when it has none) plus one.
 - `lineage` is the parent origin's `lineage`, else the parent run id.
+  A lineage can therefore begin with a workflow run, not only with a
+  ticket.
 
 The route refuses a child run past `MAX_DEPTH` (5), or when the lineage
 has `MAX_LINEAGE_RUNS` (25) runs. Because the fields are shared, a
-chain that mixes ticket changes and `run_workflow` steps counts
-against one limit. `RunStore.lineage_runs` counts runs of both origin
-kinds.
+lineage that mixes runs started by tickets and by `run_workflow` steps
+counts against one limit. `RunStore.lineage_runs` counts runs of all
+three origin kinds.
 
 No lock holds the lineage count and the insert together, the same as
-for runs started by ticket changes. Starts of one lineage at the same
-time can each read a count under the cap, so the lineage can go past 25
-by the number of starts in flight. The cap stops a chain that runs
-without end. It is not an exact quota.
+for runs started by tickets. Starts of one lineage at the same time can
+each read a count under the cap, so the lineage can go past 25 by the
+number of starts in flight. The cap stops a lineage that grows without
+end. It is not an exact quota.
 
 ### The parent cancels a child run it waits on
 
@@ -234,8 +237,8 @@ The parent never cancels a child run that it started without `wait`.
   parent runs or is activated again.
 - A person who can start a parent workflow can cause runs of the
   workflows it targets, with the activator's authority.
-- A chain of workflows can be at most 5 runs deep and 25 runs in one
-  lineage, counted with the runs that ticket changes start.
+- A lineage can be at most 5 runs deep and hold 25 runs, counted with
+  the runs that tickets start.
 - A parent that waits holds its concurrency slot while the child run
   waits for its own.
 

@@ -10,6 +10,7 @@ retired_indexes = [
   "component_status_idx",
   "componentrelease_status_idx",
   "mcpserver_slug_unique_idx",
+  "prompt_namespace_slug_unique_idx",
 ]
 
 [[extensions]]
@@ -59,6 +60,8 @@ name = [
   "Prompt",
   "PromptVersion",
   "Release",
+  "ReleaseApproval",
+  "ReleasePeriod",
   "Role",
   "ScoringPolicy",
   "ServiceAccount",
@@ -151,6 +154,37 @@ attributes = ["slug"]
 vlabel = "Tag"
 attributes = ["org_id", "slug"]
 unique = true
+
+# ``Environment`` slugs are unique per organization, like ``Tag`` slugs.
+# The initializer copies ``org_id`` onto older environments first.
+[[vlabel_indexes]]
+vlabel = "Environment"
+attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "Environment"
+attributes = ["org_id", "slug"]
+unique = true
+
+# ``ReleasePeriod`` slugs are unique per organization, like ``Tag``.
+[[vlabel_indexes]]
+vlabel = "ReleasePeriod"
+attributes = ["id"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleasePeriod"
+attributes = ["org_id", "slug"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleaseApproval"
+attributes = ["id"]
+unique = true
+
+[[vlabel_indexes]]
+vlabel = "ReleaseApproval"
+attributes = ["org_id", "project_id"]
 
 # Two concurrent saves compute the same next ``n``; this index makes
 # the second CREATE fail instead of writing a duplicate version.
@@ -405,17 +439,19 @@ attributes = ["name"]
 vlabel = "Project"
 attributes = ["slug"]
 
-# Prompts are global, so ``(namespace, slug)`` is unique across the
-# installation.
 [[vlabel_indexes]]
 vlabel = "Prompt"
 attributes = ["id"]
 unique = true
 
+# ``(namespace, slug)`` is unique in each organization, and unique
+# among the default prompts, which have no ``org_id`` (ADR 0035). The
+# global index is in ``retired_indexes``.
 [[vlabel_indexes]]
 vlabel = "Prompt"
-attributes = ["namespace", "slug"]
+attributes = ["org_id", "namespace", "slug"]
 unique = true
+nulls_not_distinct = true
 
 # Two concurrent saves compute the same next ``n``; this index makes
 # the second CREATE fail instead of writing a duplicate version.

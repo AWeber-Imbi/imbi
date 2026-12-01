@@ -46,7 +46,6 @@ operations_log_router = fastapi.APIRouter(
 )
 operations_log_org_router = fastapi.APIRouter(
     tags=['Operations Log'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 operations_log_project_router = fastapi.APIRouter(tags=['Operations Log'])
 

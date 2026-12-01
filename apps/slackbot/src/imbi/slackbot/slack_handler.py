@@ -34,6 +34,7 @@ from imbi.slackbot import (
     agent,
     client,
     create_ticket,
+    handoffs,
     home,
     identity,
     mcp,
@@ -257,7 +258,8 @@ async def _process(
             else external_mcp.ExternalMCPManager(user.org_id)
         )
         _, skill_list = await asyncio.gather(
-            external.sync_enabled(db), skills.list_skills(db)
+            external.sync_enabled(db),
+            skills.list_skills(db, org_id=user.org_id),
         )
         if skill_list:
             tools = [*(tools or []), skills.TOOL]
@@ -422,6 +424,9 @@ def _build_app(bot_token: str) -> AsyncApp:
         if event.get('channel_type') != 'im':
             return
         if event.get('bot_id') or event.get('subtype'):
+            return
+        # A reply in the thread of a handoff is a ticket comment.
+        if await handoffs.reply(client, event):
             return
         await handle_event(
             event, client, bot_user_id=_bot_user_id or '', bot_id=_bot_id

@@ -7,6 +7,7 @@ import { getRoles } from '@/api/endpoints'
 import { FormHeader } from '@/components/admin/form-header'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { AvatarPicker } from '@/components/ui/icon-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
@@ -19,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { initialsOf } from '@/components/ui/user-identity'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useDirtyState } from '@/hooks/useDirtyState'
 import { useFormScaffold } from '@/hooks/useFormScaffold'
@@ -31,7 +33,6 @@ import type {
 } from '@/types'
 
 import { ApiKeysSection } from './ApiKeysSection'
-import { AvatarUpload } from './AvatarUpload'
 import { ClientCredentialsSection } from './ClientCredentialsSection'
 import { OrgMembershipsCard } from './OrgMembershipsCard'
 import { useServiceAccountMutations } from './useServiceAccountMutations'
@@ -685,9 +686,8 @@ function IdentityCardEdit({
   touched,
   validationErrors,
 }: IdentityCardEditProps) {
-  const { removeAvatarMutation, uploadAvatarMutation } =
+  const { removeAvatarMutation, setAvatarMutation } =
     useServiceAccountMutations(account)
-
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
@@ -746,19 +746,16 @@ function IdentityCardEdit({
         {/* Avatar */}
         <div>
           <Label className="text-secondary mb-1.5 block text-sm">Avatar</Label>
-          <div className="flex items-center gap-3">
-            <AvatarUpload
-              avatarUrl={account.avatar_url}
-              displayName={displayName}
-              isRemoving={removeAvatarMutation.isPending}
-              isUploading={uploadAvatarMutation.isPending}
-              onRemove={() => removeAvatarMutation.mutate()}
-              onUpload={(file) => uploadAvatarMutation.mutate(file)}
-            />
-            <span className="text-tertiary text-xs">
-              PNG or SVG · max 256 KB
-            </span>
-          </div>
+          <AvatarPicker
+            busy={setAvatarMutation.isPending || removeAvatarMutation.isPending}
+            fallback={initialsOf(displayName)}
+            onChange={(url) =>
+              url
+                ? setAvatarMutation.mutate(url)
+                : removeAvatarMutation.mutate()
+            }
+            value={account.avatar_url ?? ''}
+          />
         </div>
 
         {/* Active toggle */}

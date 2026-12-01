@@ -53,6 +53,11 @@ META_CACHE_TTL_SECONDS = 300
 
 _META_KEY_PREFIX = 'imbi:document:readmeta'
 
+#: Restricts read rows to one organization. ``org_slug`` is not used:
+#: an organization rename changes it. Rows written before ``org_id``
+#: existed get it from ``document-clickhouse-org-backfill``.
+ORG_FILTER: typing.LiteralString = 'org_id = {org_id:String}'
+
 
 class DocumentReadMeta(pydantic.BaseModel):
     """Facts about a document needed to record and classify a read.
@@ -86,6 +91,7 @@ class DocumentReadEventRow(pydantic.BaseModel):
     max_scroll_pct: int
     clamped: int
     is_final: int
+    org_id: str
 
 
 class DocumentReadSessionRow(pydantic.BaseModel):
@@ -105,6 +111,7 @@ class DocumentReadSessionRow(pydantic.BaseModel):
     is_view: int
     is_read: int
     finalized_at: datetime.datetime
+    org_id: str
 
 
 def estimated_read_ms(content: str) -> int:
@@ -159,8 +166,9 @@ def classify(
     return True, is_read
 
 
-def _meta_key(org_slug: str, document_id: str) -> str:
-    return f'{_META_KEY_PREFIX}:{org_slug}:{document_id}'
+def _meta_key(org_id: str, document_id: str) -> str:
+    # Keyed by org ID, not slug: a slug changes when the org is renamed.
+    return f'{_META_KEY_PREFIX}:{org_id}:{document_id}'
 
 
 # Resolves the document within the org through whichever vertex it is
@@ -177,7 +185,9 @@ _META_QUERY: typing.LiteralString = (
 async def load_document_meta(
     db: graph.Pool,
     client: valkey_asyncio.Valkey | None,
+    *,
     org_slug: str,
+    org_id: str,
     document_id: str,
 ) -> DocumentReadMeta | None:
     """Read-meta for a document, cached in Valkey.
@@ -192,7 +202,7 @@ async def load_document_meta(
     costs at most :data:`META_CACHE_TTL_SECONDS` of reads classified
     against the previous revision's length.
     """
-    key = _meta_key(org_slug, document_id)
+    key = _meta_key(org_id, document_id)
     if client is not None:
         try:
             cached = await client.get(key)
@@ -261,8 +271,14 @@ async def record_events(rows: list[DocumentReadEventRow]) -> None:
 # result independent of merge state, which ``FINAL`` would not do
 # cheaply here: ``session_id`` is the third key column, so filtering on
 # it alone cannot use the primary key.
+#
+# Neither level groups on ``org_slug``. A document is in one organization,
+# so ``document_id`` already sets the organization. A session that spans
+# an organization rename then gives one row with the newest slug, not
+# one row for each slug.
 _SESSION_AGGREGATE_SQL = """
-SELECT org_slug,
+SELECT argMax(seq_org_slug, seq_recorded_at) AS org_slug,
+       max(seq_org_id)         AS org_id,
        document_id,
        session_id,
        any(reader_principal)   AS principal,
@@ -275,7 +291,12 @@ SELECT org_slug,
        sum(engaged_ms)         AS engaged_ms,
        max(max_scroll_pct)     AS max_scroll_pct
 FROM (
-    SELECT org_slug,
+    SELECT argMax(org_slug, recorded_at)           AS seq_org_slug,
+           -- An old row has an empty `org_id`; `max` keeps the one that
+           -- a newer row of the same session has. Not aliased back to
+           -- `org_id` or `org_slug`, for the same reason as
+           -- `seq_started_at` below: the outer select uses those names.
+           max(org_id)                             AS seq_org_id,
            document_id,
            session_id,
            seq,
@@ -295,26 +316,35 @@ FROM (
            argMax(max_scroll_pct, recorded_at)     AS max_scroll_pct
     FROM imbi.document_read_events
     WHERE session_id IN {session_ids:Array(String)}
-    GROUP BY org_slug, document_id, session_id, seq
+    GROUP BY document_id, session_id, seq
 )
-GROUP BY org_slug, document_id, session_id
+GROUP BY document_id, session_id
 """
 
 # A reader's own final flush finalizes only its own sessions: the
 # session IDs come from the request body (#1044).
-_SCOPED_SESSION_AGGREGATE_SQL = _SESSION_AGGREGATE_SQL.replace(
-    'WHERE session_id IN {session_ids:Array(String)}',
-    'WHERE session_id IN {session_ids:Array(String)}'
-    ' AND org_slug = {org_slug:String}'
-    ' AND document_id = {document_id:String}'
-    ' AND principal = {principal:String}',
+#
+# The organization check is in HAVING, on the aggregated session. In the
+# inner WHERE it would drop a row of the same session with an empty
+# ``org_id`` (written before the column, not yet backfilled), and lose
+# its ``engaged_ms``.
+_SCOPED_SESSION_AGGREGATE_SQL = (
+    _SESSION_AGGREGATE_SQL.replace(
+        'WHERE session_id IN {session_ids:Array(String)}',
+        'WHERE session_id IN {session_ids:Array(String)}'
+        ' AND document_id = {document_id:String}'
+        ' AND principal = {principal:String}',
+    )
+    + 'HAVING '
+    + ORG_FILTER
+    + '\n'
 )
 
 
 class SessionScope(typing.NamedTuple):
     """The organization, document, and reader of the sessions."""
 
-    org_slug: str
+    org_id: str
     document_id: str
     principal: str
 
@@ -373,6 +403,7 @@ async def finalize_sessions(
                 is_view=int(is_view),
                 is_read=int(is_read),
                 finalized_at=now,
+                org_id=str(row.get('org_id') or ''),
             )
         )
     if not rows:

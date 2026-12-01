@@ -178,8 +178,15 @@ class FencerTests(SecretRunnerTestCase):
         self.assertNotIn(
             'attempt_marker', [e['type'] for e in await self.events()]
         )
-        # The revocation works now: the chain goes back to the queue.
+        # The revocation works now, and the failed attempt is old: the
+        # chain goes back to the queue.
         self.fake.fail_revoke = False
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE secrets.resolutions SET revocation_attempted_at ='
+                " NOW() - INTERVAL '5 minutes' WHERE id = %s",
+                (created.resolution_id,),
+            )
         await sweeper.sweep_once(self.harness)
         chain = await self.harness.chain(uuid.UUID(self.chain_id))
         assert chain is not None

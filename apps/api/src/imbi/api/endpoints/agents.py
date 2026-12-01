@@ -57,7 +57,6 @@ LOGGER = logging.getLogger(__name__)
 
 agents_router = fastapi.APIRouter(
     tags=['Agents'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 #: The prompt CMS namespace that holds the prompts the UI makes for
@@ -777,9 +776,10 @@ def _description_inputs(snapshot: AgentSnapshot) -> tuple[typing.Any, ...]:
 
 
 async def _prompt_version(
-    db: graph.Pool, snapshot: AgentSnapshot
+    db: graph.Pool, org_id: str, snapshot: AgentSnapshot
 ) -> models.PromptVersion | None:
-    """Return the prompt version that the agent uses: ``prompt_version``
+    """Return the prompt version that the agent in ``org_id`` uses:
+    ``prompt_version``
     of the prompt that ``prompt_ref`` names, or the version of its
     label when the agent has no ``prompt_version``. ``None`` when the
     agent has no prompt or it is not found.
@@ -790,7 +790,9 @@ async def _prompt_version(
     if snapshot.prompt_version is not None:
         ref = f'{ref.partition("@")[0]}@{snapshot.prompt_version}'
     try:
-        _prompt, version, _label = await prompt_resolve.resolve(db, ref)
+        _prompt, version, _label = await prompt_resolve.resolve(
+            db, ref, org_id=org_id
+        )
     except prompt_resolve.PromptError:
         return None
     return version
@@ -799,6 +801,7 @@ async def _prompt_version(
 async def _describe(
     db: graph.Pool,
     anthropic: AnthropicClient,
+    org_id: str,
     org_slug: str,
     target: AgentSnapshot,
     current: AgentSnapshot | None,
@@ -821,7 +824,7 @@ async def _describe(
     ):
         return kept
     version, found = await asyncio.gather(
-        _prompt_version(db, target),
+        _prompt_version(db, org_id, target),
         _find_subagents(db, org_slug, [s.agent_id for s in target.subagents]),
     )
     system = version.system if version else ''
@@ -841,7 +844,13 @@ async def _describe(
         ],
     }
     text = await prompted.describe(
-        db, anthropic, system_prompts.AGENT_DESCRIPTION, sent, kept or '', auth
+        db,
+        anthropic,
+        system_prompts.AGENT_DESCRIPTION,
+        sent,
+        kept or '',
+        auth,
+        org_id=org_id,
     )
     return text or kept
 
@@ -894,7 +903,7 @@ async def _check_model_teams(
     """
     if snapshot.prompt_version is None:
         return
-    version = await _prompt_version(db, snapshot)
+    version = await _prompt_version(db, org_id, snapshot)
     if version is None or version.model is None:
         return
     info = await prompt_resolve.model_info(db, version.model, org_ids=[org_id])
@@ -1291,7 +1300,7 @@ async def _apply(
         target = target.model_copy(
             update={
                 'description': await _describe(
-                    db, anthropic, org_slug, target, current, auth
+                    db, anthropic, org_id, org_slug, target, current, auth
                 )
             }
         )
@@ -1451,7 +1460,7 @@ async def create_agent(
     await _validate_subagents(db, org_slug, snapshot.subagents)
     await _assert_slug_free(db, org_slug, data.slug)
     snapshot.description = await _describe(
-        db, anthropic, org_slug, snapshot, None, auth
+        db, anthropic, org_id, org_slug, snapshot, None, auth
     )
 
     now = _now()
@@ -1942,7 +1951,7 @@ async def restore_agent_version(
         noun = 'subagent' if dropped == 1 else 'subagents'
         summary += f'; dropped {dropped} missing {noun}'
     label_move = await _restore_label_move(
-        db, org_slug, snapshot, existing.get('prompt_ref'), auth
+        db, org_id, org_slug, snapshot, existing.get('prompt_ref'), auth
     )
     return await _apply(
         db,
@@ -1959,6 +1968,7 @@ async def restore_agent_version(
 
 async def _restore_label_move(
     db: graph.Pool,
+    org_id: str,
     org_slug: str,
     snapshot: AgentSnapshot,
     current_ref: str | None,
@@ -2003,7 +2013,7 @@ async def _restore_label_move(
         )
     try:
         prompt, _latest = await prompt_resolve.fetch_prompt(
-            db, namespace, prompt_slug
+            db, namespace, prompt_slug, org_id=org_id
         )
         await prompt_resolve.fetch_version(db, prompt, snapshot.prompt_version)
     except prompt_resolve.PromptNotFound as e:

@@ -529,7 +529,7 @@ class ResolveTestCase(unittest.IsolatedAsyncioTestCase):
             resolve.graph, 'parse_agtype', side_effect=lambda value: value
         ):
             _p, found, label = await resolve.resolve(
-                db, 'imbi-assistant/system@nope'
+                db, 'imbi-assistant/system@nope', org_id=None
             )
         self.assertEqual((label, found.n), ('stable', 3))
 
@@ -537,4 +537,4 @@ class ResolveTestCase(unittest.IsolatedAsyncioTestCase):
         db = mock.AsyncMock()
         db.execute.return_value = []
         with self.assertRaises(resolve.PromptNotFound):
-            await resolve.resolve(db, 'a/b')
+            await resolve.resolve(db, 'a/b', org_id=None)

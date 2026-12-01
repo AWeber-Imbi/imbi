@@ -42,7 +42,10 @@ MaintenanceSlug = typing.Literal[
     'ai-model-calls-prune',
     'plugin-step-calls-prune',
     'mcp-server-org-backfill',
+    'prompt-org-backfill',
     'conversation-org-backfill',
+    'document-org-backfill',
+    'document-clickhouse-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -396,6 +399,23 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             items_are_projects=False,
         ),
         OperationDefinition(
+            slug='prompt-org-backfill',
+            label='Link Prompts to their Organization',
+            description=(
+                'Link each agent and workflow prompt that has no '
+                'organization (one made before prompts had an '
+                'organization). A prompt named <org>.<rest> goes to that '
+                'organization; an older agent prompt goes to the '
+                'organization of the agents that use it. It logs each '
+                'prompt it cannot place. Run it one time after the '
+                'upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_prompt_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
             slug='conversation-org-backfill',
             label='Put Assistant Conversations in an Organization',
             description=(
@@ -408,6 +428,42 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_conversation_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='document-org-backfill',
+            label='Link Documents to an Organization',
+            description=(
+                'Link each document that has no organization to the '
+                'organization of its project, project type, or user. A '
+                'document that has no attachment, or whose user is in no '
+                'or many organizations, stays without one and is logged. '
+                'Run it one time after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_document_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='document-clickhouse-org-backfill',
+            label='Backfill Organization IDs to Document Analytics',
+            description=(
+                'Fill the organization ID in on the document read rows '
+                'in ClickHouse written before rows recorded it, from '
+                'their organization slug. Document analytics read rows '
+                'by organization ID only, so a row without one is not '
+                'shown. Run it before any organization is renamed: '
+                'rows of a slug that no organization has now are not '
+                'changed. Read events queued before the upgrade can '
+                'arrive after the first run, so make sure the '
+                'consumers of the document_read_events and '
+                'document_read_sessions topics have no lag, then run '
+                'it again. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_document_clickhouse_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

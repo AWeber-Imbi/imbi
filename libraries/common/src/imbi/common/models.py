@@ -8,6 +8,7 @@ import re
 import typing
 import urllib.parse
 import warnings
+import zoneinfo
 
 import nanoid
 import pydantic
@@ -80,10 +81,12 @@ __all__ = [
     'RelationshipEdge',
     'RelationshipLink',
     'Release',
+    'ReleaseApproval',
     'ReleaseComponentBatch',
     'ReleaseComponentEdge',
     'ReleaseComponentRecord',
     'ReleaseLink',
+    'ReleasePeriod',
     'Schema',
     'ScoreQuestion',
     'ServiceAccount',
@@ -574,6 +577,18 @@ class Organization(Node):
     slack_team_id: str | None = pydantic.Field(
         default=None, pattern=r'^[A-Z0-9]+$'
     )
+    #: The IANA time zone that gives the dates of the organization
+    #: (for example the days of a release period) one meaning.
+    timezone: str = 'UTC'
+
+    @pydantic.field_validator('timezone')
+    @classmethod
+    def _known_timezone(cls, value: str) -> str:
+        try:
+            zoneinfo.ZoneInfo(value)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError) as err:
+            raise ValueError(f'Unknown time zone: {value!r}') from err
+        return value
 
 
 BelongsToOrganization = typing.Annotated[
@@ -1166,13 +1181,23 @@ DECISION_QUESTION_ID_PATTERN = r'^[A-Za-z_][A-Za-z0-9_]*$'
 class Prompt(Node):
     """A versioned prompt in the prompt CMS.
 
-    Prompts are global, and a prompt does not know who consumes it.
-    ``namespace`` groups prompts (``imbi-assistant``, ``mender``) and,
-    with ``slug``, is unique by a graph index.
+    A prompt with no organization is a default prompt of the
+    installation. An organization's prompt ``BELONGS_TO`` that
+    organization, and ``org_id`` is a copy of its id (ADR 0035). A
+    prompt does not know who consumes it. ``namespace`` groups prompts
+    (``imbi-assistant``, ``mender``) and, with ``slug``, is unique in an
+    organization and among the default prompts.
     The body, model, and parameters live on :class:`PromptVersion`.
     """
 
     namespace: PromptName
+    #: ``None`` for a default prompt, and for an organization's prompt
+    #: stored before prompts had an organization and not linked yet
+    #: (``prompt-org-backfill``).
+    org_id: str | None = None
+    #: For an override of a default prompt: the version of the default
+    #: prompt that version 1 was copied from.
+    based_on_version: int | None = None
     kind: PromptKind = 'generative'
     #: Organizing facet only (``core_system``, ``edge_case``).
     type: str | None = None
@@ -1995,8 +2020,15 @@ class Document(GraphModel):
     is markdown and is embedded so future semantic search can surface
     documents alongside other corpus content.
 
+    The ``BELONGS_TO`` edge is the organization of the document. It is
+    the organization of the attachment when the document is made. A
+    user document stays in its organization when the user leaves it.
+    The ``document-org-backfill`` maintenance operation adds the edge
+    to documents made before it existed.
+
     """
 
+    organization: BelongsToOrganization
     project: typing.Annotated[
         Project | None,
         Edge(rel_type='ATTACHED_TO', direction='OUTGOING'),
@@ -2445,6 +2477,56 @@ class Blocker(GraphModel):
     resolution_note: str | None = None
 
 
+class ReleasePeriod(Node):
+    """A window in which deploys into some environments need approval.
+
+    ``start_date`` and ``end_date`` are inclusive dates in the time zone
+    of the organization. ``environments`` holds environment slugs of the
+    organization. Periods can overlap: an environment is blocked when
+    any active period lists it. ``org_id`` is a copy of the organization
+    id, so ``(org_id, slug)`` can carry a unique index.
+    """
+
+    organization: BelongsToOrganization
+    org_id: str | None = None
+    start_date: datetime.date
+    end_date: datetime.date
+    environments: list[str] = pydantic.Field(min_length=1)
+    created_by: str
+    updated_by: str | None = None
+
+    @pydantic.model_validator(mode='after')
+    def _end_not_before_start(self) -> typing.Self:
+        if self.end_date < self.start_date:
+            raise ValueError('end_date must not be before start_date')
+        # Approvals expire at the start of the day after end_date, which
+        # must stay a valid date after conversion to UTC.
+        if self.end_date >= datetime.date.max - datetime.timedelta(days=1):
+            raise ValueError('end_date is too far in the future')
+        return self
+
+
+class ReleaseApproval(GraphModel):
+    """An admin permit for one change into one blocked environment.
+
+    The approval binds to the exact change: the project, the environment
+    slug, and the full commit sha. A new commit needs a new approval.
+    Revoking keeps the record.
+    """
+
+    org_id: str
+    project_id: str
+    environment: str
+    committish: str = pydantic.Field(pattern=r'^[0-9a-f]{40}$')
+    tag: str | None = None
+    reason: str = pydantic.Field(min_length=1)
+    period_ids: list[str] = []
+    approved_by: str
+    expires_at: datetime.datetime
+    revoked_by: str | None = None
+    revoked_at: datetime.datetime | None = None
+
+
 class ProjectEnvironmentEdge(RelationshipEdge):
     """Edge properties for ``Project -[:DEPLOYED_IN]-> Environment``.
 
@@ -2807,6 +2889,11 @@ class PullRequestRecord(pydantic.BaseModel):
     additions: int = 0
     deletions: int = 0
     changed_files: int = 0
+    #: The head branch of the PR.
+    head_ref: str = ''
+    #: The login of the person who merged the PR. Only the webhook and
+    #: the single-PR endpoint carry it; a backfill row leaves it empty.
+    merged_by: str = ''
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )

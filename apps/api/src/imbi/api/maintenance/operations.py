@@ -1204,6 +1204,26 @@ async def execute_mcp_server_org_backfill(
     return 'succeeded'
 
 
+async def execute_prompt_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the agent and workflow prompts that have no organization."""
+    from imbi.api import prompt_orgs
+
+    linked = await prompt_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'prompt-org-backfill',
+        f'Linked {linked} prompts to their organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
 async def execute_conversation_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,
@@ -1219,6 +1239,46 @@ async def execute_conversation_org_backfill(
         'succeeded',
         'conversation-org-backfill',
         f'Put {changed} conversations in an organization',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
+async def execute_document_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the documents that have no organization."""
+    from imbi.api import document_orgs
+
+    linked = await document_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'document-org-backfill',
+        f'Linked {linked} documents to an organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
+async def execute_document_clickhouse_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fill ``org_id`` in on the document rows in ClickHouse."""
+    from imbi.api import document_orgs
+
+    changed = await document_orgs.clickhouse_backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'document-clickhouse-org-backfill',
+        f'Filled the organization ID in on {changed} document rows',
         changed=changed,
     )
     return 'succeeded'

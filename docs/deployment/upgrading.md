@@ -74,6 +74,176 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.69.0
+
+1. **Before you deploy**, run `imbi-api setup-clickhouse` in a
+   one-off container of the new release with the imbi-api environment.
+   It adds the `head_ref` and `merged_by` columns to `pull_requests`,
+   which the `deployment_recorded` workflow trigger reads. A run that
+   starts before the columns exist has an empty `pull_requests` list,
+   and keeps it.
+2. Optional: resync the pull request history of the projects whose
+   workflows read `branch` from a `deployment_recorded` run. Rows that
+   pr-sync recorded before this release have an empty `branch` until
+   the pull request syncs again. A resync does not fill `merged_by`:
+   the GitHub list endpoint that it reads does not have it. Only a
+   webhook event of the pull request fills it.
+
+## 2.68.0
+
+1. **Before you deploy**, make sure that **Link Documents to an
+   Organization** (`document-org-backfill`) ran after the 2.67.0
+   upgrade (step 9 of 2.67.0). This release finds the organization of
+   a document only by its `BELONGS_TO` edge, so a document without the
+   edge is hidden. If you upgrade from a release before 2.67.0, run
+   the operation right after you deploy; until it runs, documents made
+   before 2.67.0 are hidden.
+2. **Before you deploy**, run `imbi-api setup-clickhouse`. It adds the
+   `org_id` column to the `document_read_events` and
+   `document_read_sessions` tables.
+3. After you deploy imbi-api, run **Backfill Organization IDs to
+   Document Analytics** (`document-clickhouse-org-backfill`). It fills
+   in `org_id` on the document read rows from before the upgrade, so
+   that an organization rename does not hide them. Read events queued
+   before the upgrade can arrive after this run. Before the first
+   organization rename, make sure that the consumers of the
+   `document_read_events` and `document_read_sessions` topics have no
+   lag, then run the operation again.
+4. After you deploy imbi-api, run **Link Prompts to their
+   Organization** (`prompt-org-backfill`) again. An agent prompt with
+   no slug prefix that agents of more than one organization use now
+   gets one copy for each of those organizations, and their agents use
+   the copy. It logs each original that no agent uses after the copy;
+   an installation administrator deletes those. Until it runs, such a
+   prompt is a default prompt: only an installation administrator can
+   change it.
+5. The `/prompts` routes now serve only the default prompts. An API
+   client that reads or writes an agent or workflow prompt through
+   `/prompts` gets 404; change it to use
+   `/organizations/{org_slug}/prompts`. The org routes cannot change
+   the metadata of an organization's prompt (`PATCH`) yet.
+
+## 2.67.0
+
+1. **Before you deploy**, scale imbi-api to zero and wait until no pod
+   of the earlier release runs (see step 1 of 2.62.0). Then make sure
+   that no organization has two environments with the same slug.
+   imbi-api now builds a unique `(org_id, slug)` index on `Environment`
+   at startup, and startup stops with
+   `Cannot create unique index environment_org_id_slug_unique_idx`
+   when duplicates exist. The earlier release does not set `org_id`.
+   If one of its pods creates an environment after the first new pod
+   starts, that environment has no `org_id` and the index does not
+   find its duplicates. Scaling to zero first prevents this.
+
+   To find duplicates, run this in the database. The queries in this
+   step use the graph name `imbi`. If you set `POSTGRES_GRAPH_NAME`,
+   use that name instead:
+
+    ```sql
+    SET search_path = ag_catalog, public;
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment)-[:BELONGS_TO]->(o:Organization)
+      WITH o.slug AS org, e.slug AS slug, count(e) AS n
+      WHERE n > 1 RETURN org, slug, n
+    $$) AS (org agtype, slug agtype, n agtype);
+    ```
+
+   Do not use the UI or the API to fix a duplicate: they find an
+   environment by organization and slug, so they change or delete all
+   the duplicates together. Instead, list the duplicates with their
+   graph vertex ids. Replace `<org>` and `<slug>` with the values from
+   the query above:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment {slug: '<slug>'})
+            -[:BELONGS_TO]->(:Organization {slug: '<org>'})
+      OPTIONAL MATCH (p:Project)-[:DEPLOYED_IN]->(e)
+      RETURN id(e), e.name, count(p)
+    $$) AS (vertex_id agtype, name agtype, projects agtype);
+    ```
+
+   Keep one environment, usually the one with the most projects. Give
+   each of the others a new slug that is unique in the organization.
+   Replace `<vertex_id>` with its `vertex_id` and `<new-slug>` with
+   the new slug:
+
+    ```sql
+    SELECT * FROM cypher('imbi', $$
+      MATCH (e:Environment) WHERE id(e) = <vertex_id>
+      SET e.slug = '<new-slug>'
+      RETURN e.slug
+    $$) AS (slug agtype);
+    ```
+
+   Blueprint filters (`filter.environment`) and deployment status
+   scoring policies (`environment_slug`) name environments by slug.
+   For each blueprint or policy that names the old slug, add the new
+   slug where it must also apply to the renamed environment.
+   Scripts and integrations that use the old slug also continue to
+   address the environment that you kept, not the renamed one. Examine
+   them and change the slug where they must address the renamed
+   environment.
+
+   Deploy, then make sure that the imbi-api Deployment has its usual
+   count of replicas again. After the upgrade, you can delete an
+   environment that you do not need in
+   **Admin > &lt;Org&gt; Admin > Environments**.
+2. Run `imbi-api setup-permissions`. It adds `release_period:read`,
+   `release_period:write`, `release_approval:read`, and
+   `release_approval:write` for sensitive release periods. Only the
+   `admin` role gets them.
+3. An organization now has a time zone (`timezone`, default `UTC`). The
+   dates of a release period are days in that zone. Before you create a
+   release period, set the time zone of the organization, for example
+   `America/New_York`.
+4. The environment routes (`/organizations/{org_slug}/environments`)
+   and the plugin environment edge list
+   (`/admin/plugins/{slug}/edges`) now refuse a caller that is not a
+   member of the organization (`403 organization_forbidden`). On the
+   environment routes, the caller's permissions are those of their role
+   in that organization only. Give an integration or a script that
+   uses these routes a membership in the organization.
+5. After you deploy imbi-api, run **Link Prompts to their
+   Organization** (`prompt-org-backfill`) one time. It links each agent
+   and workflow prompt to its organization (ADR 0035). Until it runs,
+   those prompts act as default prompts and keep working. It logs each
+   prompt that it cannot place; an installation administrator moves
+   or deletes those.
+6. Each user approves their MCP clients one more time, and picks the
+   organization on the consent page. An MCP token now works in that one
+   organization only. A token issued before the upgrade is not limited
+   to one organization, and its refreshes are not either. To limit a
+   client now, sign out of it and sign in again.
+7. Organization admins can now override a default prompt (the
+   assistant and slackbot system prompts, the helper prompts, and the
+   skills) for their organization only, through
+   `/organizations/{org_slug}/prompts`. An installation administrator
+   still owns the default prompts.
+8. **Before you upgrade**, make sure that PostgreSQL is version 15 or
+   later. The new unique index on prompts uses `NULLS NOT DISTINCT`. On
+   PostgreSQL 14 or older, schema initialization fails when imbi-api
+   starts. The `ghcr.io/aweber-imbi/postgres` image is PostgreSQL 18.
+9. After you deploy imbi-api, run **Link Documents to an
+   Organization** (`document-org-backfill`) one time. It adds a
+   `BELONGS_TO` edge from each document to the organization of its
+   project, project type, or user. Examine its log for documents that
+   it cannot place: a document with no attachment, or a user document
+   whose user is in no organization or in more than one. Run it before
+   you upgrade to the next release, which reads documents through this
+   edge.
+10. Deploy the imbi-harness image together with imbi-api. A harness
+    of an earlier release does not stop on the new `needs_review`
+    ticket status after a budget or timeout review, and its agents
+    have no route for the new `add_link` tool. Deploy imbi-gateway
+    together with imbi-api too, so that Grafana alerts labelled with
+    the bare project ID route to their project.
+11. The seeded `developer` role no longer has `blueprint:write`.
+    `imbi-api setup-permissions` only adds grants, so on an existing
+    install remove `blueprint:write` from the `developer` role in
+    **Admin > Global Admin > Roles** if developers must not change blueprints.
+
 ## 2.66.0
 
 1. **Before you upgrade from a release older than 2.65.0**, upgrade to

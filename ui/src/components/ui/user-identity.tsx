@@ -65,6 +65,18 @@ const SIZES: Record<Size, SizeSpec> = {
 }
 
 /** Whether an actor login/name reads as a bot or automation account. */
+export function initialsOf(name: null | string): string {
+  if (!name) return '?'
+  const parts = name
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  }
+  return (parts[0]?.[0] ?? '?').toUpperCase()
+}
+
 export function isBotActor(value: null | string | undefined): boolean {
   return value != null && BOT_PATTERN.test(value)
 }
@@ -267,18 +279,6 @@ function IdentityText({
       ) : null}
     </span>
   )
-}
-
-function initialsOf(name: null | string): string {
-  if (!name) return '?'
-  const parts = name
-    .trim()
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  if (parts.length >= 2) {
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
-  }
-  return (parts[0]?.[0] ?? '?').toUpperCase()
 }
 
 /** Resolve the rendered display name from the available identity fields. */

@@ -112,41 +112,51 @@ class PromptTests(CrossOrgTestCase):
         self.permissions |= {'prompt:read'}
         for org in (self.org, self.foreign_org):
             await self.node(
-                'CREATE (p:Prompt {{id: {id}, name: {slug}, slug: {slug},'
+                'MATCH (o:Organization {{slug: {org}}})'
+                ' CREATE (p:Prompt {{id: {id}, name: {slug}, slug: {slug},'
                 ' namespace: "agents", type: "core_system",'
-                ' default_label: "stable", labels: "[]",'
+                ' default_label: "stable", labels: "[]", org_id: o.id,'
                 ' created_at: {stamp}, updated_at: {stamp}}})'
-                ' RETURN 1 AS ok',
+                '-[:BELONGS_TO]->(o) RETURN 1 AS ok',
                 id=f'prm-{org}',
+                org=org,
                 slug=f'{org}.bot',
                 stamp=STAMP,
             )
 
     async def test_agents_prompts_of_member_organizations_only(self) -> None:
-        own = await self.get(f'/prompts/agents/{self.org}.bot')
+        base = f'/organizations/{self.org}/prompts'
+        own = await self.get(f'{base}/agents/{self.org}.bot')
         self.assertEqual(own.status_code, 200, own.text)
         for path in (
-            f'/prompts/agents/{self.foreign_org}.bot',
-            f'/prompts/agents/{self.foreign_org}.bot/versions',
-            f'/prompts/agents/{self.foreign_org}.bot/versions/1',
+            f'{base}/agents/{self.foreign_org}.bot',
+            f'{base}/agents/{self.foreign_org}.bot/versions',
+            f'{base}/agents/{self.foreign_org}.bot/versions/1',
         ):
             with self.subTest(path=path):
                 response = await self.get(path)
                 self.assertEqual(response.status_code, 404, response.text)
         resolved = await self.get(
-            '/prompts/resolve',
+            f'{base}/resolve',
             params={'ref': f'agents/{self.foreign_org}.bot@stable'},
         )
         self.assertEqual(resolved.status_code, 404, resolved.text)
+        foreign = await self.get(
+            f'/organizations/{self.foreign_org}/prompts'
+            f'/agents/{self.foreign_org}.bot'
+        )
+        self.assertEqual(foreign.status_code, 403, foreign.text)
+
+    async def test_default_routes_serve_no_org_prompt(self) -> None:
+        # Not for a platform admin either: an organization's prompt is
+        # read only on its org route.
+        self.user.is_admin = True
+        response = await self.get(f'/prompts/agents/{self.org}.bot')
+        self.assertEqual(response.status_code, 404, response.text)
         listed = await self.get('/prompts/', params={'namespace': 'agents'})
         slugs = {p['slug'] for p in listed.json()}
-        self.assertIn(f'{self.org}.bot', slugs)
+        self.assertNotIn(f'{self.org}.bot', slugs)
         self.assertNotIn(f'{self.foreign_org}.bot', slugs)
-
-    async def test_a_platform_admin_reads_every_prompt(self) -> None:
-        self.user.is_admin = True
-        response = await self.get(f'/prompts/agents/{self.foreign_org}.bot')
-        self.assertEqual(response.status_code, 200, response.text)
 
 
 class AIModelTests(CrossOrgTestCase):

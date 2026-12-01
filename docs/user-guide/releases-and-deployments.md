@@ -202,7 +202,7 @@ Each release shows these badges when they apply:
 | Badge | Meaning |
 |---|---|
 | **Blocked (n)** | The release has n open blockers |
-| **Drift** | CI reported drift on the commit of this release. See [Drift](drift.md#release-drift) |
+| **Drift** | CI flagged the commit of this release as a change that needs a release. It does not block the release. See [Drift](drift.md#release-drift) |
 | **CI overridden** | Someone released it over a failing CI run |
 | **Tag not synced** | Imbi has a record of the release, but its tag has not been synced from the repository: the release is still in flight or its build failed before the tag was pushed. These releases are listed first, and their blockers can be resolved here |
 | **Latest** | The newest release |
@@ -233,7 +233,6 @@ Imbi also adds blockers:
 | Blocker | Added when |
 |---|---|
 | Build failure | The release workflow fails |
-| Drift | CI reports drift on the commit of the release. A later verdict that is not `true` resolves it |
 | Manual (from the gateway) | The `block_release` gateway action receives a failed or errored GitHub deployment. The reason comes from the action configuration, or is "Deployment reported \<state\>" |
 
 ### Unblock

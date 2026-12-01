@@ -40,7 +40,11 @@ from mcp import types
 from mcp.client import session as mcp_session
 from mcp.client import streamable_http
 
-from imbi.harness import policy, safeguards
+from imbi.harness import policy, safeguards, version
+
+#: The client name that ``apps/mcp`` records (PostHog
+#: ``$mcp_client_name``). The SDK default is ``mcp``.
+CLIENT_INFO = types.Implementation(name='imbi-harness', version=version)
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -134,7 +138,9 @@ class Relay:
             streamable_http.streamable_http_client(
                 self.url, http_client=client, max_sse_event_size=None
             ) as (read, write),
-            mcp_session.ClientSession(read, write) as session,
+            mcp_session.ClientSession(
+                read, write, client_info=CLIENT_INFO
+            ) as session,
         ):
             await session.initialize()
             yield session

@@ -42,6 +42,7 @@ async def _anthropic_lifespan() -> abc.AsyncGenerator[None, None]:
 @contextlib.asynccontextmanager
 async def _mcp_lifespan() -> abc.AsyncGenerator[None, None]:
     service = settings.get_slackbot_settings()
+    external_mcp.set_client_info('imbi-slackbot', imbi.slackbot.version)
     external_mcp.install_credential_resolver(
         service.api_base_url, service.api_token
     )

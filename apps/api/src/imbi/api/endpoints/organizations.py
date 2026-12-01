@@ -62,8 +62,10 @@ from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
 from .project_deployments import project_deployments_router
 from .project_incidents import project_incidents_router
+from .project_integrations import project_integrations_router
 from .project_lifecycle import project_lifecycle_router
 from .project_logs import project_logs_router
+from .project_plugins import project_plugins_router
 from .project_pr_sync import project_pr_sync_router
 from .project_stars import project_stars_router
 from .project_types import project_types_router
@@ -74,7 +76,12 @@ from .prompts import (
     prompt_render_router,
 )
 from .pull_requests import pull_requests_project_router, pull_requests_router
+from .release_periods import (
+    release_period_status_router,
+    release_periods_router,
+)
 from .releases import releases_router
+from .scoring import project_scoring_router
 from .search import search_router
 from .secret_broker import (
     audit_router as secret_audit_router,
@@ -115,296 +122,326 @@ organizations_router = fastapi.APIRouter(
     prefix='/organizations', tags=['Organizations']
 )
 
-
-organizations_router.include_router(
-    teams_router,
-    prefix='/{org_slug}/teams',
-)
-organizations_router.include_router(
-    ai_providers_router,
-    prefix='/{org_slug}/ai-providers',
-)
-organizations_router.include_router(
-    ai_provider_imports_router,
-    prefix='/{org_slug}/ai-providers',
-)
-organizations_router.include_router(
-    ai_models_router,
-    prefix='/{org_slug}/ai-models',
-)
-organizations_router.include_router(
-    ai_model_defaults_router,
+# Every route under /organizations/{org_slug} checks that the caller is a
+# member of the organization. Mount each org sub-router here, not on
+# organizations_router.
+org_router = fastapi.APIRouter(
     prefix='/{org_slug}',
+    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+)
+
+org_router.include_router(
+    teams_router,
+    prefix='/teams',
+)
+org_router.include_router(
+    ai_providers_router,
+    prefix='/ai-providers',
+)
+org_router.include_router(
+    ai_provider_imports_router,
+    prefix='/ai-providers',
+)
+org_router.include_router(
+    ai_models_router,
+    prefix='/ai-models',
+)
+org_router.include_router(
+    ai_model_defaults_router,
 )
 # Prompts are global; only rendering is org-scoped, because the
 # ``project()`` template provider reads organization data.
-organizations_router.include_router(
+org_router.include_router(
     prompt_render_router,
-    prefix='/{org_slug}/prompts',
+    prefix='/prompts',
 )
-organizations_router.include_router(
+org_router.include_router(
     environments_router,
-    prefix='/{org_slug}/environments',
+    prefix='/environments',
 )
-organizations_router.include_router(
+org_router.include_router(
     link_definitions_router,
-    prefix='/{org_slug}/link-definitions',
+    prefix='/link-definitions',
 )
-organizations_router.include_router(
+org_router.include_router(
     project_types_router,
-    prefix='/{org_slug}/project-types',
+    prefix='/project-types',
 )
-organizations_router.include_router(
+org_router.include_router(
     projects_router,
-    prefix='/{org_slug}/projects',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/projects',
 )
-organizations_router.include_router(
+org_router.include_router(
     project_stars_router,
-    prefix='/{org_slug}/projects/{project_id}',
+    prefix='/projects/{project_id}',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     integrations_router,
-    prefix='/{org_slug}/integrations',
+    prefix='/integrations',
 )
-organizations_router.include_router(
+org_router.include_router(
     integration_workflow_steps_router,
-    prefix='/{org_slug}/integrations/{integration_slug}/workflow-steps',
+    prefix='/integrations/{integration_slug}/workflow-steps',
 )
-organizations_router.include_router(
+org_router.include_router(
     webhooks_router,
-    prefix='/{org_slug}/webhooks',
+    prefix='/webhooks',
 )
-organizations_router.include_router(
+org_router.include_router(
     events_project_router,
-    prefix='/{org_slug}/projects/{project_id}/events',
+    prefix='/projects/{project_id}/events',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     operations_log_org_router,
-    prefix='/{org_slug}/operations-log',
+    prefix='/operations-log',
 )
-organizations_router.include_router(
+org_router.include_router(
     operations_log_project_router,
-    prefix='/{org_slug}/projects/{project_id}/operations-log',
+    prefix='/projects/{project_id}/operations-log',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     releases_router,
-    prefix='/{org_slug}/projects/{project_id}/releases',
+    prefix='/projects/{project_id}/releases',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     project_services_router,
-    prefix='/{org_slug}/projects/{project_id}/services',
+    prefix='/projects/{project_id}/services',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     tags_router,
-    prefix='/{org_slug}/tags',
+    prefix='/tags',
 )
-organizations_router.include_router(
+org_router.include_router(
+    release_periods_router,
+)
+org_router.include_router(
+    release_period_status_router,
+    prefix='/projects/{project_id}',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
     documents_router,
-    prefix='/{org_slug}/documents',
+    prefix='/documents',
 )
 # A sibling of ``/documents`` rather than a path under it: nested, its
 # literal ``/analytics`` segment competes with ``GET /documents/{document_id}``
 # and only wins while it is registered first. Mirrors ``document-templates``.
-organizations_router.include_router(
+org_router.include_router(
     document_analytics_org_router,
-    prefix='/{org_slug}/document-analytics',
+    prefix='/document-analytics',
 )
-organizations_router.include_router(
+org_router.include_router(
     document_versions_router,
-    prefix='/{org_slug}/documents/{document_id}/versions',
+    prefix='/documents/{document_id}/versions',
 )
-organizations_router.include_router(
-    document_presence_router,
-    prefix='/{org_slug}/documents/{document_id}/editing',
-)
-organizations_router.include_router(
+org_router.include_router(
     document_likes_router,
-    prefix='/{org_slug}/documents/{document_id}',
+    prefix='/documents/{document_id}',
 )
-organizations_router.include_router(
-    document_analytics_router,
-    prefix='/{org_slug}/documents/{document_id}',
-)
-organizations_router.include_router(
+org_router.include_router(
     documents_project_router,
-    prefix='/{org_slug}/projects/{project_id}/documents',
+    prefix='/projects/{project_id}/documents',
     dependencies=org_auth.PROJECT_MEMBER,
 )
-organizations_router.include_router(
+org_router.include_router(
     documents_project_type_router,
-    prefix='/{org_slug}/project-types/{type_slug}/documents',
+    prefix='/project-types/{type_slug}/documents',
 )
-organizations_router.include_router(
+org_router.include_router(
     documents_user_router,
-    prefix='/{org_slug}/users/{email}/documents',
+    prefix='/users/{email}/documents',
 )
-organizations_router.include_router(
+org_router.include_router(
     comments_router,
-    prefix=(
-        '/{org_slug}/projects/{project_id}/documents/{document_id}/comments'
-    ),
+    prefix='/projects/{project_id}/documents/{document_id}/comments',
     dependencies=org_auth.PROJECT_MEMBER,
 )
 # Attachment-agnostic comment routes — the same handlers resolve the
 # document through whichever vertex it is attached to.
-organizations_router.include_router(
+org_router.include_router(
     comments_router,
-    prefix='/{org_slug}/documents/{document_id}/comments',
+    prefix='/documents/{document_id}/comments',
 )
-organizations_router.include_router(
+org_router.include_router(
     attention_router,
-    prefix='/{org_slug}/comments',
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
+    prefix='/comments',
 )
-organizations_router.include_router(
+org_router.include_router(
     document_templates_router,
-    prefix='/{org_slug}/document-templates',
+    prefix='/document-templates',
 )
-organizations_router.include_router(
+org_router.include_router(
     agents_router,
-    prefix='/{org_slug}/agents',
+    prefix='/agents',
 )
-organizations_router.include_router(
+org_router.include_router(
     mcp_servers_router,
-    prefix='/{org_slug}/mcp-servers',
+    prefix='/mcp-servers',
 )
 # ADR 0028: tickets at /tickets, with ticket operation ids.
-organizations_router.include_router(
+org_router.include_router(
     tickets_router,
-    prefix='/{org_slug}/tickets',
+    prefix='/tickets',
     generate_unique_id_function=ticket_operation_id,
 )
-organizations_router.include_router(
+org_router.include_router(
     agent_platform_config_router,
-    prefix='/{org_slug}/agent-platform-config',
+    prefix='/agent-platform-config',
+)
+org_router.include_router(
+    agent_marketplaces_router,
+    prefix='/agent-marketplaces',
+)
+org_router.include_router(
+    agent_usage_router,
+    prefix='/agent-usage',
+)
+org_router.include_router(
+    workflows_router,
+    prefix='/workflows',
+)
+org_router.include_router(
+    workflow_runs_router,
+    prefix='/workflows',
+)
+org_router.include_router(
+    step_types_router,
+    prefix='/workflow-step-types',
+)
+org_router.include_router(
+    workflow_attention_router,
+    prefix='/workflow-runs',
+)
+org_router.include_router(
+    secret_providers_router,
+    prefix='/secret-providers',
+)
+org_router.include_router(
+    secret_bindings_router,
+    prefix='/secret-bindings',
+)
+org_router.include_router(
+    secret_grants_router,
+    prefix='/secret-grants',
+)
+org_router.include_router(
+    secret_resolutions_router,
+    prefix='/secret-resolutions',
+)
+org_router.include_router(
+    secret_identity_router,
+    prefix='/workload-identity',
+)
+org_router.include_router(
+    secret_audit_router,
+    prefix='/secret-audit-events',
+)
+org_router.include_router(
+    project_configuration_router,
+    prefix='/projects/{project_id}/configuration',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_logs_router,
+    prefix='/projects/{project_id}/logs',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_incidents_router,
+    prefix='/projects/{project_id}/incidents',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_lifecycle_router,
+    prefix='/projects/{project_id}/lifecycle',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_deployments_router,
+    prefix='/projects/{project_id}/deployments',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_analysis_router,
+    prefix='/projects/{project_id}/analysis',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_commit_sync_router,
+    prefix='/projects/{project_id}/commits',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    project_pr_sync_router,
+    prefix='/projects/{project_id}/pull-requests',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    pull_requests_project_router,
+    prefix='/projects/{project_id}/pull-requests',
+    dependencies=org_auth.PROJECT_MEMBER,
+)
+org_router.include_router(
+    pull_requests_router,
+    prefix='/pull-requests',
+)
+org_router.include_router(
+    components_router,
+    prefix='/components',
+)
+org_router.include_router(
+    component_releases_router,
+    prefix='/component-releases',
+)
+org_router.include_router(
+    component_reports_router,
+    prefix='/reports',
+)
+org_router.include_router(
+    search_router,
+)
+org_router.include_router(
+    project_integrations_router,
+    prefix='/projects/{project_id}/integrations',
+)
+org_router.include_router(
+    project_plugins_router,
+    prefix='/projects/{project_id}/plugins',
+)
+org_router.include_router(
+    project_scoring_router,
+    prefix='/projects/{project_id}/score',
+)
+organizations_router.include_router(org_router)
+# The document presence router and all of the document analytics
+# router (the read-event heartbeat, GET /analytics, and
+# GET /analytics/readers) stay out of org_router, because the presence
+# and heartbeat routes are polled. They use cached_member_org_id, which
+# caches the membership check in Valkey for a short TTL (#1112).
+organizations_router.include_router(
+    document_presence_router,
+    prefix='/{org_slug}/documents/{document_id}/editing',
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 organizations_router.include_router(
-    agent_marketplaces_router,
-    prefix='/{org_slug}/agent-marketplaces',
+    document_analytics_router,
+    prefix='/{org_slug}/documents/{document_id}',
+    dependencies=[fastapi.Depends(org_auth.cached_member_org_id)],
 )
 # The harness routes take the organization-membership dependency of the
 # task routes, in the variant that also accepts an agent token (ADR
-# 0022), so no route under /tickets can skip it.
+# 0022), so no route under /tickets can skip it. They are not in
+# org_router, because member_org_id does not accept an agent token.
 organizations_router.include_router(
     ticket_harness_router,
     prefix='/{org_slug}/tickets',
     dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
     generate_unique_id_function=ticket_operation_id,
-)
-organizations_router.include_router(
-    agent_usage_router,
-    prefix='/{org_slug}/agent-usage',
-)
-organizations_router.include_router(
-    workflows_router,
-    prefix='/{org_slug}/workflows',
-)
-organizations_router.include_router(
-    workflow_runs_router,
-    prefix='/{org_slug}/workflows',
-)
-organizations_router.include_router(
-    step_types_router,
-    prefix='/{org_slug}/workflow-step-types',
-)
-organizations_router.include_router(
-    workflow_attention_router,
-    prefix='/{org_slug}/workflow-runs',
-)
-organizations_router.include_router(
-    secret_providers_router,
-    prefix='/{org_slug}/secret-providers',
-)
-organizations_router.include_router(
-    secret_bindings_router,
-    prefix='/{org_slug}/secret-bindings',
-)
-organizations_router.include_router(
-    secret_grants_router,
-    prefix='/{org_slug}/secret-grants',
-)
-organizations_router.include_router(
-    secret_resolutions_router,
-    prefix='/{org_slug}/secret-resolutions',
-)
-organizations_router.include_router(
-    secret_identity_router,
-    prefix='/{org_slug}/workload-identity',
-)
-organizations_router.include_router(
-    secret_audit_router,
-    prefix='/{org_slug}/secret-audit-events',
-)
-organizations_router.include_router(
-    project_configuration_router,
-    prefix='/{org_slug}/projects/{project_id}/configuration',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_logs_router,
-    prefix='/{org_slug}/projects/{project_id}/logs',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_incidents_router,
-    prefix='/{org_slug}/projects/{project_id}/incidents',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_lifecycle_router,
-    prefix='/{org_slug}/projects/{project_id}/lifecycle',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_deployments_router,
-    prefix='/{org_slug}/projects/{project_id}/deployments',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_analysis_router,
-    prefix='/{org_slug}/projects/{project_id}/analysis',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_commit_sync_router,
-    prefix='/{org_slug}/projects/{project_id}/commits',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    project_pr_sync_router,
-    prefix='/{org_slug}/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    pull_requests_project_router,
-    prefix='/{org_slug}/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-organizations_router.include_router(
-    pull_requests_router,
-    prefix='/{org_slug}/pull-requests',
-)
-organizations_router.include_router(
-    components_router,
-    prefix='/{org_slug}/components',
-)
-organizations_router.include_router(
-    component_releases_router,
-    prefix='/{org_slug}/component-releases',
-)
-organizations_router.include_router(
-    component_reports_router,
-    prefix='/{org_slug}/reports',
-)
-organizations_router.include_router(
-    search_router,
-    prefix='/{org_slug}',
 )
 
 
@@ -631,6 +668,7 @@ async def _persist_organization(
     db: graph.Pool,
     *,
     keep_team_id: bool,
+    keep_timezone: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -644,6 +682,9 @@ async def _persist_organization(
         keep_team_id: Keep the stored ``slack_team_id``. Set for a
             caller who cannot change it, so a write from an older read
             cannot restore a value that an install admin changed.
+        keep_timezone: Keep the stored ``timezone``. Set when the patch
+            does not change it, so a write from an older read cannot
+            restore a time zone that another request changed.
 
     Returns:
         Organization dict with relationship counts.
@@ -673,6 +714,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.timezone = CASE WHEN {keep_timezone}'
+            ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at},'
@@ -687,6 +730,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.timezone = CASE WHEN {keep_timezone}'
+            ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
             ' THEN n.slack_team_id ELSE {slack_team_id} END,'
             ' n.updated_at = {updated_at}'
@@ -701,6 +746,8 @@ async def _persist_organization(
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
         'slack_team_id': props.get('slack_team_id'),
+        'timezone': props['timezone'],
+        'keep_timezone': keep_timezone,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -744,6 +791,9 @@ async def _persist_organization(
             status_code=404,
             detail=f'Organization with slug {original_slug!r} not found',
         )
+    if previous_slugs is not None:
+        # The rename is committed: purge before a later step can fail.
+        await org_auth.forget_member_cache(original_slug)
     count_query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {slug}}})'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
@@ -763,12 +813,15 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
-    if keep_team_id:
-        # The stored value, which can differ from the caller's read.
+    if keep_team_id or keep_timezone:
+        # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])
         if isinstance(stored, dict):
             node = typing.cast('dict[str, typing.Any]', stored)
-            org_dict['slack_team_id'] = node.get('slack_team_id')
+            if keep_team_id:
+                org_dict['slack_team_id'] = node.get('slack_team_id')
+            if keep_timezone:
+                org_dict['timezone'] = node.get('timezone') or 'UTC'
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -814,7 +867,8 @@ async def patch_organization(
     Raises:
         400: Invalid patch, read-only path, or validation error.
         403: The caller is not an install admin and the patch changes
-            ``slack_team_id``.
+            ``slack_team_id``, or the caller lacks
+            ``release_period:write`` and the patch changes ``timezone``.
         404: Organization not found.
         409: Slug rename conflicts with existing organization.
         422: Patch test operation failed.
@@ -842,10 +896,26 @@ async def patch_organization(
         ) from e
 
     _check_slack_team_id(auth, existing.slack_team_id, org.slack_team_id)
+    keep_timezone = org.timezone == existing.timezone
+    if not keep_timezone and not (
+        auth.is_admin
+        or permissions.holds('release_period:write', auth.permissions)
+    ):
+        # The time zone moves the dates of every release period.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the time zone requires release_period:write',
+        )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
     return await _persist_organization(
-        slug, existing.id, org, request, db, keep_team_id=not auth.is_admin
+        slug,
+        existing.id,
+        org,
+        request,
+        db,
+        keep_team_id=not auth.is_admin,
+        keep_timezone=keep_timezone,
     )
 
 
@@ -980,7 +1050,7 @@ async def delete_organization(
     async def check_and_delete(
         execute: graph.CypherExecute,
         conn: psycopg.AsyncConnection[typing.Any],
-    ) -> None:
+    ) -> str:
         contents = await execute(
             'MATCH (n)-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
             ' RETURN label(n) AS label, count(n) AS n',
@@ -1020,7 +1090,8 @@ async def delete_organization(
         # the organization in place or delete a new one with the slug.
         deleted = await execute(
             'MATCH (o:Organization {{id: {org_id}}})'
-            ' DETACH DELETE o RETURN 1 AS deleted',
+            ' WITH o, o.slug AS deleted'
+            ' DETACH DELETE o RETURN deleted',
             {'org_id': org_id},
             ['deleted'],
         )
@@ -1032,13 +1103,16 @@ async def delete_organization(
         # A writer that read the organization before this delete gets
         # the lock after the commit; the marker makes it stop.
         await relational.mark_organization_deleted(conn, org_id)
+        # The slug under the lock: a rename since the lookup changed it.
+        return str(graph.parse_agtype(deleted[0]['deleted']))
 
     # The writers of the relational rows take this lock shared
     # (relational.lock_organization_shared). ponytail: graph writers do
     # not, so a node added during the delete can still be left behind.
-    await db.locked_with_connection(
+    deleted_slug = await db.locked_with_connection(
         relational.organization_delete_lock_key(org_id), check_and_delete
     )
+    await org_auth.forget_member_cache(deleted_slug)
 
 
 async def _count_org_rows(

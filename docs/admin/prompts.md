@@ -15,6 +15,36 @@ Other users can read it.
 An organization's prompt (an agent or workflow prompt) uses the
 caller's role in that organization only.
 
+### Organization overrides
+
+An organization can change a default prompt for its own users with an
+**override** (ADR 0035). The override is a copy of one version of the
+default prompt, and it belongs to the organization. When a consumer
+runs in that organization, such as the assistant or the slack bot for a
+user of the organization, it uses the override. Other organizations
+keep the default.
+
+- `POST /organizations/{org_slug}/prompts/{namespace}/{slug}/override`
+  copies the version of the default label (or the version in
+  `version`) into version 1 of the override. It needs `prompt:create`
+  in the organization.
+- The prompt routes under `/organizations/{org_slug}/prompts` read the
+  prompt that the organization uses, and change only the
+  organization's own prompt. They use the caller's role in that
+  organization. The agent and workflow prompts of the organization
+  are on these routes too.
+- The `/prompts` routes serve only the default prompts. They answer
+  404 for a prompt of an organization.
+- `DELETE /organizations/{org_slug}/prompts/{namespace}/{slug}` deletes
+  the override, and the organization uses the default again.
+- The organization list gives each prompt a `scope` (`default`,
+  `override`, or `org`). For an override, `based_on_version` is the
+  default version it copied and `default_version` is the newest default
+  version, so you can see when the default changed.
+
+A new release that changes a default prompt does not change an
+override.
+
 Moving a label changes what consumers run, so it needs the
 `prompt:promote` permission. An agent's own prompt
 (`agents/<organization slug>.<agent slug>`) is the exception:
@@ -23,10 +53,15 @@ someone without the permission has no labels: its version 1 exists, but no refer
 resolves until a promote holder points a label at a version. Until
 then, a consumer such as the assistant keeps using its packaged prompt.
 
-Open the full library at **Admin > Global Admin > Prompts**. The
-assistant's prompt is also on the **Prompt** tab of **Admin > Global
-Admin > Assistant**. The Slack bot's prompt is also on **Admin > Global
-Admin > Slackbot**.
+Open the prompts of an organization at **Admin > &lt;Org&gt; Admin >
+Prompts**: its own prompts, its customized copies (marked `custom`),
+and the default prompts that it uses. On a default prompt,
+**Customize** makes the organization's copy. On a copy, **Revert to
+default** deletes it, and a notice shows when the default changed
+after the copy was made. The assistant's prompt is also on **Admin >
+&lt;Org&gt; Admin > Assistant**, and the Slack bot's prompt on **Admin >
+&lt;Org&gt; Admin > Slackbot**. An installation administrator changes
+the default prompts at **Admin > Global Admin > Default Prompts**.
 
 ## Prompts Imbi uses
 

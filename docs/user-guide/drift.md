@@ -8,7 +8,7 @@ own badge and its own data.
 |---|---|---|
 | Environment drift | Does an environment run different code from the next environment in its pipeline? | `Δ T → S` badges on the projects list, the **Ready to ship** icon on the **Deployments** tab |
 | Commit-to-release drift (C → R) | Does a releasable project have commits after its latest release tag that need a release? | `Δ C → R` badge on the projects list, the **Ready to ship** icon on the **Releases** tab |
-| Release drift | Did CI report configuration drift on the commit of one release? | The **Drift** badge on a release in the release history, and a `drift` blocker |
+| Release drift | Does the commit of one release change something that needs a release? | The **Drift** badge on a release in the release history |
 
 The **Drifted** count on the projects list counts only the first two kinds.
 It never reads release drift.
@@ -164,19 +164,21 @@ in the release.
 
 | Value | Meaning |
 |---|---|
-| `true` | CI reported drift on this commit |
-| `false` | CI reported no drift |
+| `true` | CI checked the commit. It changes something that needs a release |
+| `false` | CI checked the commit. Nothing in it needs a release |
 | Not set | Imbi has not seen a note for this commit |
 
-When the value changes to `true`, Imbi adds a blocker of type `drift` to the
-release, with the description "CI reported configuration drift on commit
-\<sha\>". When a later verdict is not `true`, Imbi resolves that blocker
-with the note "drift note cleared". A blocked release cannot be promoted.
-See [Blockers](releases-and-deployments.md#blockers).
+Release drift is information only. It never blocks a release: a `true`
+value on the release's own commit describes the change that the release
+ships. In earlier versions, a `true` value added a blocker of type `drift`
+with the description "CI reported configuration drift on commit \<sha\>".
+When Imbi applies a verdict to a release that still has that blocker open,
+it resolves the blocker with the note "CI drift notes no longer block
+releases". A `drift` blocker that a person adds stays open.
 
 In the release history, a release with the value `true` shows the amber
-badge **Drift**. Hover over it to see "CI reported configuration drift on
-this release's commit".
+badge **Drift**. Hover over it to see "CI flagged this release's commit as
+a change that needs a release".
 
 ## Drift on the projects list
 

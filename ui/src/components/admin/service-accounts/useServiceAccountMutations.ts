@@ -5,7 +5,6 @@ import {
   addServiceAccountToOrg,
   createClientCredential,
   createServiceAccountApiKey,
-  getUploadUrl,
   removeServiceAccountFromOrg,
   revokeClientCredential,
   revokeServiceAccountApiKey,
@@ -13,7 +12,6 @@ import {
   rotateServiceAccountApiKey,
   updateServiceAccount,
   updateServiceAccountOrgRole,
-  uploadFile,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildReplacePatch } from '@/lib/json-patch'
@@ -162,17 +160,14 @@ export function useServiceAccountMutations(account: ServiceAccount) {
     },
   })
 
-  const uploadAvatarMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const upload = await uploadFile(file)
-      const avatarUrl = getUploadUrl(upload.id)
-      return updateServiceAccount(
+  const setAvatarMutation = useMutation({
+    mutationFn: (avatarUrl: string) =>
+      updateServiceAccount(
         account.slug,
         buildReplacePatch({ avatar_url: avatarUrl }),
-      )
-    },
+      ),
     onError: (error: unknown) => {
-      toast.error(`Failed to upload avatar: ${extractApiErrorDetail(error)}`)
+      toast.error(`Failed to save avatar: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
@@ -209,7 +204,7 @@ export function useServiceAccountMutations(account: ServiceAccount) {
     revokeCredentialMutation,
     rotateApiKeyMutation,
     rotateCredentialMutation,
+    setAvatarMutation,
     updateOrgRoleMutation,
-    uploadAvatarMutation,
   }
 }

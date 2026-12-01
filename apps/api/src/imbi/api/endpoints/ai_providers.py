@@ -68,7 +68,6 @@ ai_provider_drivers_router = fastapi.APIRouter(
 
 ai_providers_router = fastapi.APIRouter(
     tags=['AI Models'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 #: ``POST /ai-providers/token``, for the services. Not in an

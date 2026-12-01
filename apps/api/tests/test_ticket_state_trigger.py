@@ -35,9 +35,14 @@ def _task(**changes: typing.Any) -> dict[str, typing.Any]:
         'title': 'Fix the build',
         'cost_total': decimal.Decimal('1.250000'),
         'projects': [{'project_id': 'p1', 'project_slug': 'web'}],
+        'outcome_reason': None,
         'origin_kind': 'human',
         'origin': {'kind': 'human'},
         'chain_id': None,
+        'owner': 'owner@example.com',
+        'assignee_kind': 'agent',
+        'assignee': None,
+        'description': 'The build fails on main.',
         **changes,
     }
 
@@ -50,6 +55,44 @@ class FakeTasks:
         self.roots: dict[uuid.UUID, dict[str, typing.Any]] = {}
         self.changes: dict[uuid.UUID, list[dict[str, typing.Any]]] = {}
         self.started: list[uuid.UUID] = []
+        self.pending_comments: dict[
+            uuid.UUID, list[dict[str, typing.Any]]
+        ] = {}
+        self.comments_done: list[uuid.UUID] = []
+
+    def comment(
+        self,
+        task: dict[str, typing.Any],
+        body: str = 'Looks good, go ahead.',
+        status: str = 'needs_review',
+        created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+    ) -> dict[str, typing.Any]:
+        """Add a ``comment_outbox`` row for ``task`` and return it."""
+        row = {
+            'id': uuid.uuid4(),
+            'ticket_id': task['id'],
+            'seq': 9,
+            'status': status,
+            'body': body,
+            'author': 'person@example.com',
+            'channel': 'slack',
+            'created_at': created_at,
+        }
+        self.pending_comments.setdefault(task['id'], []).append(row)
+        return row
+
+    async def comments(
+        self, task_id: uuid.UUID
+    ) -> list[dict[str, typing.Any]]:
+        done = set(self.comments_done)
+        return [
+            c
+            for c in self.pending_comments.get(task_id, [])
+            if c['id'] not in done
+        ]
+
+    async def comments_started(self, comment_ids: list[uuid.UUID]) -> None:
+        self.comments_done.extend(comment_ids)
 
     def change(
         self,
@@ -59,16 +102,29 @@ class FakeTasks:
         created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
         outcome: str | None = None,
         agent_id: str | None = None,
+        reason: str | None = None,
+        from_assignee_kind: str | None = None,
+        from_assignee: str | None = None,
+        legacy: bool = False,
     ) -> dict[str, typing.Any]:
         """Add an outbox row for a change of ``task`` and return it.
-        ``agent_id`` defaults to the agent of ``task``."""
+        ``agent_id`` defaults to the agent of ``task``, and the holder
+        after the change to the holder of ``task``. A ``legacy`` row,
+        of a release before 2.67.0, has no holder after the change."""
+        person = task['assignee_kind'] == 'person'
+        holder = task['assignee'] if person else task['agent_id']
         row = {
+            'to_assignee_kind': None if legacy else task['assignee_kind'],
+            'to_assignee': None if legacy else holder,
             'id': uuid.uuid4(),
             'ticket_id': task['id'],
             'from_state': from_state,
             'to_state': to_state,
             'outcome': outcome,
+            'reason': reason,
             'agent_id': agent_id or task['agent_id'],
+            'from_assignee_kind': from_assignee_kind,
+            'from_assignee': from_assignee,
             'created_at': created_at,
         }
         self.changes.setdefault(task['id'], []).append(row)
@@ -156,13 +212,15 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
                 )
         await self.pool.close()
 
-    async def _activate(self, **params: typing.Any) -> None:
+    async def _activate(
+        self, kind: str = ticket_trigger.KIND, **params: typing.Any
+    ) -> None:
         await self.definitions.activate(
             self.org,
             self.slug,
             1,
             'ops@example.com',
-            [workflows.Trigger('done', ticket_trigger.KIND, params)],
+            [workflows.Trigger('done', kind, params)],
         )
 
     async def _runs(self) -> list[dict[str, typing.Any]]:
@@ -214,8 +272,16 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
                         'task_id': 'T-7',
                         'agent_id': 'mender',
                         'outcome': 'failed_external',
+                        'reason': None,
                         'from_state': 'running',
                         'to_state': 'closed',
+                        'origin_kind': 'human',
+                        'owner': 'owner@example.com',
+                        'assignee_kind': 'agent',
+                        'assignee': None,
+                        'from_assignee_kind': None,
+                        'from_assignee': None,
+                        'description': 'The build fails on main.',
                         'title': 'Fix the build',
                         'url': 'https://imbi.example.com/tickets/eng/T-7',
                         'project': 'web',
@@ -474,6 +540,112 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         [run] = await self._runs()
         self.assertEqual(run['payload']['outcome'], 'done_acted')
 
+    async def test_review_carries_the_outcome_and_who_handed_it_back(
+        self,
+    ) -> None:
+        """An agent ticket that a person made goes to its owner as
+        ``needs_review``; the ticket keeps no outcome, so the run reads
+        the outcome, the reason, and the agent from the change."""
+        await self._activate(states=['needs_review'], outcomes=['done_acted'])
+        task = _task(
+            organization_id=self.org,
+            agent_id=None,
+            outcome=None,
+            assignee_kind='person',
+            assignee='owner@example.com',
+        )
+        await self._trigger(
+            task,
+            to_state='needs_review',
+            outcome='done_acted',
+            reason='pr_opened',
+            agent_id='mender',
+            from_assignee_kind='agent',
+            from_assignee='mender',
+        )
+        [run] = await self._runs()
+        payload = run['payload']
+        self.assertEqual(payload['outcome'], 'done_acted')
+        self.assertEqual(payload['reason'], 'pr_opened')
+        self.assertEqual(payload['agent_id'], 'mender')
+        self.assertEqual(payload['from_assignee_kind'], 'agent')
+        self.assertEqual(payload['from_assignee'], 'mender')
+        self.assertEqual(payload['assignee_kind'], 'person')
+        self.assertEqual(payload['assignee'], 'owner@example.com')
+        self.assertEqual(payload['origin_kind'], 'human')
+        self.assertEqual(payload['owner'], 'owner@example.com')
+
+    async def test_holder_comes_from_the_change(self) -> None:
+        """A hand-off to an agent before a retry changes the holder of
+        the ticket; the outbox row keeps the person who held it after
+        the change."""
+        await self._activate(states=['needs_review'])
+        task = _task(
+            organization_id=self.org,
+            assignee_kind='person',
+            assignee='owner@example.com',
+        )
+        self.tasks.change(task, to_state='needs_review')
+        await self.trigger(
+            {**task, 'assignee_kind': 'agent', 'assignee': None}
+        )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['assignee_kind'], 'person')
+        self.assertEqual(run['payload']['assignee'], 'owner@example.com')
+
+    async def test_previous_release_row_has_no_holder(self) -> None:
+        """A row of a release before 2.67.0 records no holder; the run
+        does not read the holder of the ticket now."""
+        await self._activate(states=['closed'])
+        await self._trigger(_task(organization_id=self.org), legacy=True)
+        [run] = await self._runs()
+        self.assertIsNone(run['payload']['assignee_kind'])
+        self.assertIsNone(run['payload']['assignee'])
+
+    async def test_recorded_null_reason_is_kept(self) -> None:
+        """A close without a reason whose row is still pending when the
+        ticket closes again with one keeps its own NULL reason."""
+        await self._activate(states=['closed'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome_reason='later'),
+            outcome='failed_external',
+        )
+        [run] = await self._runs()
+        self.assertIsNone(run['payload']['reason'])
+
+    async def test_previous_release_close_reads_the_reason(self) -> None:
+        """A close row of a release before 2.67.0 has no reason column
+        value; the run reads the reason of the ticket."""
+        await self._activate(states=['closed'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome_reason='ci_failed'),
+            legacy=True,
+        )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['reason'], 'ci_failed')
+
+    async def test_outcomes_filter_a_review(self) -> None:
+        await self._activate(states=['needs_review'], outcomes=['done_acted'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome=None),
+            to_state='needs_review',
+            outcome='failed_external',
+        )
+        self.assertEqual(await self._runs(), [])
+
+    async def test_other_changes_have_no_outcome(self) -> None:
+        """A ticket that a person takes over keeps the outcome of an
+        earlier close in its row; only a close or a review carries it."""
+        await self._activate(states=['in_progress'])
+        await self._trigger(
+            _task(organization_id=self.org, outcome_reason='old'),
+            from_state='needs_review',
+            to_state='in_progress',
+        )
+        [run] = await self._runs()
+        self.assertIsNone(run['payload']['outcome'])
+        self.assertIsNone(run['payload']['reason'])
+
     async def test_agent_comes_from_the_change(self) -> None:
         """A handoff before the sweep changes the agent of the ticket;
         the outbox row keeps the agent that held it at the change."""
@@ -514,3 +686,98 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
             _task(organization_id=self.org, chain_id=uuid.uuid4())
         )
         self.assertEqual(await self._runs(), [])
+
+    async def test_comment_starts_a_run(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(
+            organization_id=self.org,
+            assignee_kind='person',
+            assignee='owner@example.com',
+        )
+        self.tasks.comment(task)
+        await self.trigger(task)
+        [run] = await self._runs()
+        self.assertEqual(run['origin_kind'], 'ticket_commented')
+        self.assertEqual(run['origin']['lineage'], str(task['id']))
+        payload = run['payload']
+        self.assertEqual(
+            {
+                k: payload[k]
+                for k in (
+                    'task_id',
+                    'comment',
+                    'author',
+                    'channel',
+                    'seq',
+                    'status',
+                    'origin_kind',
+                    'owner',
+                    'assignee_kind',
+                    'assignee',
+                    'description',
+                    'title',
+                )
+            },
+            {
+                'task_id': 'T-7',
+                'comment': 'Looks good, go ahead.',
+                'author': 'person@example.com',
+                'channel': 'slack',
+                'seq': 9,
+                'status': 'needs_review',
+                'origin_kind': 'human',
+                'owner': 'owner@example.com',
+                'assignee_kind': 'person',
+                'assignee': 'owner@example.com',
+                'description': 'The build fails on main.',
+                'title': 'Fix the build',
+            },
+        )
+        self.assertEqual(await self.tasks.comments(task['id']), [])
+
+    async def test_comment_states_filter(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND, states=['open'])
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task, status='running')
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+        # The row is done: the binding does not match it.
+        self.assertEqual(await self.tasks.comments(task['id']), [])
+
+    async def test_comment_does_not_start_a_change_binding(self) -> None:
+        await self._activate()
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task)
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+
+    async def test_change_does_not_start_a_comment_binding(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        await self._trigger(_task(organization_id=self.org))
+        self.assertEqual(await self._runs(), [])
+
+    async def test_comment_before_activation_starts_nothing(self) -> None:
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(organization_id=self.org)
+        self.tasks.comment(task, created_at=CLOSED_BEFORE_ACTIVATION)
+        await self.trigger(task)
+        self.assertEqual(await self._runs(), [])
+
+    async def test_comment_run_ticket_keeps_the_chain_depth(self) -> None:
+        """A ticket that a comment run's agent step makes carries the
+        run origin; its own comment runs are one level deeper."""
+        await self._activate(ticket_trigger.COMMENT_KIND)
+        task = _task(
+            organization_id=self.org,
+            origin_kind='ticket_commented',
+            origin={
+                'kind': 'ticket_commented',
+                'depth': 2,
+                'lineage': 'first',
+            },
+        )
+        self.tasks.comment(task)
+        await self.trigger(task)
+        [run] = await self._runs()
+        self.assertEqual(run['origin']['depth'], 3)
+        self.assertEqual(run['origin']['lineage'], 'first')

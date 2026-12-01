@@ -125,14 +125,17 @@ describe('saveWorkflow', () => {
     })
 
     expect(calls).toEqual(['version', 'create', 'workflow'])
-    expect(endpoints.createPrompt).toHaveBeenCalledWith({
-      default_label: 'stable',
-      kind: 'generative',
-      name: 'Deploy guard / Summarize',
-      namespace: 'workflows',
-      slug: 'acme.deploy-guard.summarize',
-      version: VERSION_BODY,
-    })
+    expect(endpoints.createPrompt).toHaveBeenCalledWith(
+      {
+        default_label: 'stable',
+        kind: 'generative',
+        name: 'Deploy guard / Summarize',
+        namespace: 'workflows',
+        slug: 'acme.deploy-guard.summarize',
+        version: VERSION_BODY,
+      },
+      'acme',
+    )
     expect(savedParams()).toEqual({
       inputs: { log: '{{ fetch.result }}' },
       prompt_ref: 'workflows/acme.deploy-guard.summarize',
@@ -162,6 +165,7 @@ describe('saveWorkflow', () => {
       'workflows',
       'acme.deploy-guard.summarize',
       VERSION_BODY,
+      'acme',
     )
     expect(endpoints.createPrompt).not.toHaveBeenCalled()
     expect(savedParams().prompt_version).toBe(3)
@@ -200,6 +204,7 @@ describe('saveWorkflow', () => {
         ],
         params: { ...PINNED.params, top_p: 0.9 },
       },
+      'acme',
     )
   })
 
@@ -241,6 +246,7 @@ describe('saveWorkflow', () => {
       'workflows',
       'acme.deploy-guard.summarize',
       COPY_BODY,
+      'acme',
     )
     expect(savedParams().prompt_version).toBe(3)
   })
@@ -293,6 +299,7 @@ describe('saveWorkflow', () => {
     )
 
     expect(endpoints.resolvePrompt).toHaveBeenCalledWith(
+      'acme',
       'workflows/acme.deploy-guard.old_key@4',
     )
     expect(endpoints.createPrompt).toHaveBeenCalledWith(
@@ -300,6 +307,7 @@ describe('saveWorkflow', () => {
         slug: 'acme.deploy-guard.summarize',
         version: COPY_BODY,
       }),
+      'acme',
     )
     expect(savedParams()).toMatchObject({
       prompt_ref: 'workflows/acme.deploy-guard.summarize',
@@ -339,6 +347,7 @@ describe('saveWorkflow', () => {
       'workflows',
       'acme.deploy-guard-2.summarize',
       VERSION_BODY,
+      'acme',
     )
     expect(vi.mocked(endpoints.updateWorkflow).mock.calls[0][1]).toBe(
       'deploy-guard-2',

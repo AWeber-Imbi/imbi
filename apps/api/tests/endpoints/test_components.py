@@ -8,7 +8,6 @@ import fastapi.testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.api.auth import organizations
 from imbi.common import graph
 
 ORG = 'engineering'
@@ -139,13 +138,7 @@ class _ComponentsTestBase(support.SharedAppTestCase):
         )
         # Membership is its own dependency: marks, notes, and advisories
         # are keyed by the organization id it returns.
-        self.test_app.dependency_overrides[organizations.member_org_id] = (
-            lambda: ORG_ID
-        )
-        self.addCleanup(
-            self.test_app.dependency_overrides.pop,
-            organizations.member_org_id,
-        )
+        support.as_org_member(self.test_app, ORG_ID)
         patcher = mock.patch(
             'imbi.common.graph.parse_agtype', side_effect=lambda x: x
         )

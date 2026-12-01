@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+
+import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeAll, describe, expect, it } from 'vitest'
 
 import { iconRegistry } from '@/lib/icon-registry'
@@ -7,6 +10,7 @@ import { iconSet as lucideSet } from '@/lib/icon-sets/lucide'
 import { iconSet as phosphorSet } from '@/lib/icon-sets/phosphor'
 import { iconSet as simpleIconsSet } from '@/lib/icon-sets/simple-icons'
 import { iconSet as tablerSet } from '@/lib/icon-sets/tabler'
+import { render, waitFor } from '@/test/utils'
 
 beforeAll(() => {
   iconRegistry.register(lucideSet)
@@ -168,5 +172,49 @@ describe('AWS icon set', () => {
   it('returns null for devicon- prefixed values', () => {
     const set = iconRegistry.getSets().find((s) => s.id === 'aws')!
     expect(set.resolve('devicon-javascript-original')).toBeNull()
+  })
+})
+
+describe.each([
+  awsSet,
+  deviconSet,
+  lucideSet,
+  phosphorSet,
+  simpleIconsSet,
+  tablerSet,
+])('the $label icon set', (set) => {
+  it('lists only icons that render', () => {
+    const broken = set.icons.flatMap((icon) => {
+      const Icon = set.resolve(icon.value)
+      if (!Icon) return []
+      try {
+        renderToStaticMarkup(createElement(Icon))
+        return []
+      } catch {
+        return [icon.value]
+      }
+    })
+    expect(broken).toEqual([])
+  }, 60000)
+})
+
+describe('Devicon icons', () => {
+  it('take the colour of the text around them, so they follow the theme', async () => {
+    const Icon = deviconSet.resolve(deviconSet.icons[0].value)!
+    const { container } = render(
+      createElement(
+        'span',
+        { style: { color: 'rgb(1, 2, 3)' } },
+        createElement(Icon, { className: 'size-5' }),
+      ),
+    )
+    const icon = await waitFor(() => {
+      const found = container.querySelector<SVGElement>('[data-devicon]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    expect(icon.style.backgroundColor.toLowerCase()).toBe('currentcolor')
+    expect(icon).toHaveClass('size-5')
+    expect(container.querySelector('img')).toBeNull()
   })
 })

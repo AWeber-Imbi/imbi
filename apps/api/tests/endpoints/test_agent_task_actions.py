@@ -22,6 +22,7 @@ from apps.api.tests.endpoints import (
 from imbi.api import models, tickets
 from imbi.api.auth import permissions
 from imbi.api.tickets import announce
+from imbi.api.workflows import ticket_trigger
 from imbi.common import valkey
 from scripts import ticket_client
 
@@ -411,6 +412,44 @@ class ReplyTests(ActionTestCase):
             self.url('T-1/reply'), json={'body': 'Hello.'}
         )
         self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_person_reply_writes_a_comment_outbox_row(self) -> None:
+        await self.bind(ticket_trigger.COMMENT_KIND)
+        with mock.patch.object(tickets.store, '_change_hooks', []):
+            response = await self.reply(body='Use the staging repo.')
+        self.assertEqual(response.status_code, 200, response.text)
+        [row] = await self.store.comments(uuid.UUID(self.task['id']))
+        self.assertEqual(
+            {k: row[k] for k in ('status', 'body', 'author', 'channel')},
+            {
+                'status': 'queued',
+                'body': 'Use the staging repo.',
+                'author': self.email,
+                'channel': 'web',
+            },
+        )
+        self.assertEqual(row['seq'], (await self.task_row())['last_seq'])
+        self.assertIn(
+            self.task['id'],
+            {str(r['id']) for r in await self.store.pending_triggers()},
+        )
+
+    async def test_reply_without_comment_binding_writes_no_row(self) -> None:
+        await self.bind()
+        await self.reply(body='Hello.')
+        self.assertEqual(
+            await self.store.comments(uuid.UUID(self.task['id'])), []
+        )
+
+    async def test_reply_hook_starts_the_comment_run(self) -> None:
+        """The change hook runs for a reply that wrote a row, though
+        the reply changed no status."""
+        await self.bind(ticket_trigger.COMMENT_KIND)
+        hook = mock.AsyncMock()
+        with mock.patch.object(tickets.store, '_change_hooks', [hook]):
+            await self.reply(body='Hello.')
+        [call] = hook.await_args_list
+        self.assertTrue(call.args[1])
 
     async def test_reply_to_a_closed_task_is_refused(self) -> None:
         await self.without_review()

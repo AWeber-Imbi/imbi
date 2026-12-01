@@ -26,6 +26,7 @@ from imbi.common.prompts import rendering
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, walk
 from imbi.common.workflows.registry import agent as agent_step
+from imbi.common.workflows.registry import for_each
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
@@ -180,7 +181,9 @@ class Engine:
         wf_graph = wf.Graph.model_validate(version['graph'])
         wf_settings = wf.Settings.model_validate(version['settings'])
         if run['cancel_requested']:
-            await self._cancel_agent_tasks(run, steps, version['slug'])
+            await self._cancel_agent_tasks(
+                run, steps, version['slug'], every=True
+            )
             await self._close(run, steps, 'cancelled')
             return None
         unknown = next(
@@ -205,17 +208,21 @@ class Engine:
             datetime.timedelta(seconds=wf_settings.max_run_time_seconds)
         )
         if _now() > deadline:
-            await self._cancel_agent_tasks(run, steps, version['slug'])
+            await self._cancel_agent_tasks(
+                run, steps, version['slug'], every=True
+            )
             await self._close(run, steps, 'timed_out')
             return None
         # A failure with no Failed port, or with a Failed port that has no
         # edge, fails the run at once: the steps that did not start are
-        # cancelled, not run or skipped.
+        # cancelled, not run or skipped. A body step fails only its item.
         wired = {(e.source, e.port) for e in wf_graph.edges}
+        node_ids = {n.id for n in wf_graph.nodes}
         failed = [
             s
             for s in steps.values()
             if s['status'] == 'failed'
+            and s['node_id'] in node_ids
             and (s['node_id'], s['port']) not in wired
         ]
         if failed:
@@ -225,13 +232,23 @@ class Engine:
             return None
         status = {n: s['status'] for n, s in steps.items()}
         ports = {n: s['port'] for n, s in steps.items()}
-        running = [n for n, s in status.items() if s == 'running']
+        # A for_each step is running while its items run; the engine
+        # finishes it in _settle_items, it is never called.
+        running = [
+            n
+            for n, s in steps.items()
+            if s['status'] == 'running'
+            and s['node_type'] != for_each.STEP.type
+        ]
         if running:
             due = await self._call(run, wf_graph, steps, running[0], version)
             # A wait or a backoff past the deadline wakes at the deadline,
             # so the run times out on time.
             return min(due, deadline) if due else due
-        ready, skipped = walk.advance(wf_graph, status, ports)
+        if await self._settle_items(run, wf_graph, steps, wired):
+            return _now()
+        view, status, ports = walk.expand(wf_graph, status, ports)
+        ready, skipped = walk.advance(view, status, ports)
         if skipped:
             async with self.store.write(run['id']) as conn:
                 for node_id in skipped:
@@ -242,18 +259,29 @@ class Engine:
         if not ready:
             await self._close(run, steps, 'succeeded')
             return None
-        node_id = ready[0]
-        node = next(n for n in wf_graph.nodes if n.id == node_id)
+        return await self._begin(run, wf_graph, steps, ready[0])
+
+    async def _begin(
+        self,
+        run: store.Row,
+        wf_graph: wf.Graph,
+        steps: dict[str, store.Row],
+        node_id: str,
+    ) -> datetime.datetime:
+        """Render the params of a ready step and start it."""
+        node = _node(wf_graph, node_id)
         try:
-            scope_steps, payload = steps, run['payload']
+            scope_steps, item = _item_scope(wf_graph, steps, node_id)
+            payload = run['payload']
             if node.type == 'slack':
                 scope_steps, payload = _escaped_inputs(
-                    steps, payload, slack_step.escape
+                    scope_steps, payload, slack_step.escape
                 )
+                item = _escaped(item, slack_step.escape)
             params = await _render(
                 node.params,
                 scope_steps,
-                payload,
+                {'trigger': payload, **item},
                 {n.id: n for n in wf_graph.nodes},
                 registry.require(node.type).raw_params,
             )
@@ -261,6 +289,9 @@ class Engine:
             LOGGER.info('Run %s: %s: %s', run['id'], node.key, e)
             async with self.store.write(run['id']) as conn:
                 await self._fail(conn, run, steps[node_id], 'invalid_params')
+            return _now()
+        if node.type == for_each.STEP.type:
+            await self._start_items(run, wf_graph, steps[node_id], params)
             return _now()
         async with self.store.write(run['id']) as conn:
             await store.update(
@@ -367,7 +398,12 @@ class Engine:
                 )
                 if await cur.fetchone() is not None:
                     return
+            # A body node gets a step row per item when its for_each
+            # step starts (_start_items).
+            in_body = {n for b in walk.bodies(wf_graph).values() for n in b}
             for node in wf_graph.nodes:
+                if node.id in in_body:
+                    continue
                 started = node.id == run['trigger_node_id']
                 trigger = registry.require(node.type).trigger
                 await conn.execute(
@@ -411,6 +447,156 @@ class Engine:
                         'step.succeeded' if started else 'step.skipped',
                     )
 
+    # --- For each -----------------------------------------------------
+
+    async def _start_items(
+        self,
+        run: store.Row,
+        wf_graph: wf.Graph,
+        step: store.Row,
+        params: dict[str, typing.Any],
+    ) -> None:
+        """Start a for_each step: write a step row per body node per item.
+
+        The step fails with ``items_not_list`` when ``items`` is not a
+        list, and with ``too_many_items`` past ``max_items``.
+        """
+        raw: typing.Any = params.get('items')
+        items: list[typing.Any] = (
+            list(typing.cast('abc.Iterable[typing.Any]', raw))
+            if isinstance(raw, list)
+            else []
+        )
+        # The static params passed validation at activation, which takes
+        # a number in text too, so read the limit as validation does.
+        node = next(n for n in wf_graph.nodes if n.id == step['node_id'])
+        limit = for_each.Params.model_validate(node.params).max_items
+        code = None
+        if not isinstance(raw, list):
+            code = 'items_not_list'
+        elif len(items) > limit:
+            code = 'too_many_items'
+        async with self.store.write(run['id']) as conn:
+            if code is not None:
+                await store.update(
+                    conn,
+                    'step_runs',
+                    {'run_id': run['id'], 'node_id': step['node_id']},
+                    attempt=1,
+                    input=params,
+                    started_at=_now(),
+                )
+                await self._fail(conn, run, step, code)
+                return
+            body = walk.bodies(wf_graph)[step['node_id']]
+            nodes = {n.id: n for n in wf_graph.nodes}
+            for index in range(len(items)):
+                for node_id in body:
+                    node = nodes[node_id]
+                    await conn.execute(
+                        'INSERT INTO workflow_runtime.step_runs (run_id,'
+                        ' node_id, node_key, node_type, title)'
+                        ' VALUES (%s, %s, %s, %s, %s)'
+                        ' ON CONFLICT DO NOTHING',
+                        (
+                            run['id'],
+                            walk.item_id(node.id, index),
+                            walk.item_id(node.key, index),
+                            node.type,
+                            f'{node.title} [{index}]',
+                        ),
+                    )
+            await store.update(
+                conn,
+                'step_runs',
+                {'run_id': run['id'], 'node_id': step['node_id']},
+                status='running',
+                attempt=1,
+                input=params,
+                started_at=_now(),
+            )
+            await runtime.append_step_event(
+                conn, run['id'], step['node_id'], 'step.started'
+            )
+
+    async def _settle_items(
+        self,
+        run: store.Row,
+        wf_graph: wf.Graph,
+        steps: dict[str, store.Row],
+        wired: set[tuple[str, int]],
+    ) -> bool:
+        """Close failed items and finish for_each steps whose items are
+        done. Return whether anything changed.
+
+        An item fails when one of its steps fails and does not take a
+        ``Failed`` edge, as a step fails a run. The rest of its steps
+        are ``cancelled``, and the next item starts. A for_each step
+        takes ``Failed`` when an item failed, else ``Done``.
+        """
+        status = {n: s['status'] for n, s in steps.items()}
+        cancel: list[store.Row] = []
+        done: list[tuple[store.Row, list[str], set[int]]] = []
+        for loop_id, body in walk.bodies(wf_graph).items():
+            loop = steps.get(loop_id)
+            if loop is None or loop['status'] != 'running':
+                continue
+            failed: set[int] = set()
+            for index in range(len(loop['input']['items'])):
+                rows = {n: steps[walk.item_id(n, index)] for n in body}
+                if any(
+                    r['status'] == 'failed' and (n, r['port']) not in wired
+                    for n, r in rows.items()
+                ):
+                    failed.add(index)
+                    open_rows = [
+                        r
+                        for r in rows.values()
+                        if r['status'] in ('pending', 'running')
+                    ]
+                    cancel += open_rows
+                    status.update(
+                        (r['node_id'], 'cancelled') for r in open_rows
+                    )
+            if all(
+                walk.item_done(body, i, status)
+                for i in range(len(loop['input']['items']))
+            ):
+                done.append((loop, body, failed))
+        if not cancel and not done:
+            return False
+        keys = {n.id: n.key for n in wf_graph.nodes}
+        async with self.store.write(run['id']) as conn:
+            for row in cancel:
+                await self._finish(conn, run, row, 'cancelled', None, None)
+            for loop, body, failed in done:
+                items: list[typing.Any] = loop['input']['items']
+                await store.update(
+                    conn,
+                    'step_runs',
+                    {'run_id': run['id'], 'node_id': loop['node_id']},
+                    output={
+                        'results': [
+                            {
+                                'index': i,
+                                'item': item,
+                                'status': 'failed'
+                                if i in failed
+                                else 'succeeded',
+                                'outputs': _item_outputs(keys, body, steps, i),
+                            }
+                            for i, item in enumerate(items)
+                        ]
+                    },
+                )
+                if failed:
+                    await self._fail(conn, run, loop, 'item_failed')
+                else:
+                    await self._finish(
+                        conn, run, loop, 'succeeded', for_each.DONE, None
+                    )
+        return True
+
     # --- Calls ---------------------------------------------------------
 
     async def _call(  # noqa: PLR0911
@@ -425,7 +611,7 @@ class Engine:
         ``version`` is the pinned version with the workflow's slug and
         owner team (:meth:`store.Store.load`)."""
         slug: str = version['slug']
-        node = next(n for n in wf_graph.nodes if n.id == node_id)
+        node = _node(wf_graph, node_id)
         step = steps[node_id]
         step_type = registry.require(node.type)
         started_at: datetime.datetime = step['started_at']
@@ -487,7 +673,7 @@ class Engine:
                         node=node,
                         params=step['input'] or {},
                         state=step['state'],
-                        idempotency_key=f'{run["id"]}:{node.key}',
+                        idempotency_key=f'{run["id"]}:{step["node_key"]}',
                         attempt=step['attempt'],
                         time_limit=limit,
                     )
@@ -694,16 +880,30 @@ class Engine:
     # --- Close ---------------------------------------------------------
 
     async def _cancel_agent_tasks(
-        self, run: store.Row, steps: dict[str, store.Row], slug: str
+        self,
+        run: store.Row,
+        steps: dict[str, store.Row],
+        slug: str,
+        *,
+        every: bool = False,
     ) -> None:
-        """Cancel the task of each running agent step. Best effort.
+        """Cancel the task of each running agent step, and its open
+        child tickets. Best effort.
+
+        With ``every``, when the whole run closes (a cancel or the max
+        run time), cancel the tickets of every agent step: a step that
+        finished can leave child tickets open, and imbi-api walks the
+        descendants of a closed task. A step that made no task gets a
+        ``204`` and nothing happens.
 
         An error is logged and never stops the close of the step or the
         run. The reconcile in imbi-api cancels a task that is still open
         (:func:`imbi.api.workflows.sweeper.cancel_orphan_agent_tasks`).
         """
         for step in steps.values():
-            if step['node_type'] != 'agent' or step['status'] != 'running':
+            if step['node_type'] != 'agent':
+                continue
+            if not every and step['status'] != 'running':
                 continue
             try:
                 await self.steps.cancel_agent_task(
@@ -765,6 +965,66 @@ class Engine:
             )
 
 
+# --- For each ------------------------------------------------------------
+
+
+def _node(wf_graph: wf.Graph, row_id: str) -> wf.Node:
+    """Return the node of a step row. The node of an item row has the
+    row's id and key, so its calls and keys are the item's own."""
+    node_id = walk.node_of(row_id, wf_graph)
+    node = next(n for n in wf_graph.nodes if n.id == node_id)
+    if node_id == row_id:
+        return node
+    index = int(row_id.rpartition('.')[2])
+    return node.model_copy(
+        update={'id': row_id, 'key': walk.item_id(node.key, index)}
+    )
+
+
+def _item_scope(
+    wf_graph: wf.Graph, steps: dict[str, store.Row], row_id: str
+) -> tuple[dict[str, store.Row], dict[str, typing.Any]]:
+    """Return the step rows that a step can reference, and its item.
+
+    A body step of item ``n`` sees the rows of item ``n`` under the ids
+    and keys of their nodes, and ``item`` and ``index``. Other item rows
+    are left out.
+    """
+    nodes = {n.id: n for n in wf_graph.nodes}
+    scope = {k: v for k, v in steps.items() if k in nodes}
+    for loop_id, body in walk.bodies(wf_graph).items():
+        try:
+            _, index = walk.item_of(row_id, set(body))
+        except ValueError:
+            continue
+        for node_id in body:
+            row = steps.get(walk.item_id(node_id, index))
+            if row is not None:
+                scope[node_id] = {
+                    **row,
+                    'node_id': node_id,
+                    'node_key': nodes[node_id].key,
+                }
+        items: list[typing.Any] = steps[loop_id]['input']['items']
+        return scope, {'item': items[index], 'index': index}
+    return scope, {}
+
+
+def _item_outputs(
+    keys: dict[str, str],
+    body: list[str],
+    steps: dict[str, store.Row],
+    index: int,
+) -> dict[str, typing.Any]:
+    """Return the output of each body step that ran for an item, by key."""
+    outputs: dict[str, typing.Any] = {}
+    for node_id in body:
+        row = steps[walk.item_id(node_id, index)]
+        if row['status'] in ('succeeded', 'failed'):
+            outputs[keys[node_id]] = row['output'] or {}
+    return outputs
+
+
 # --- References ----------------------------------------------------------
 
 
@@ -821,16 +1081,18 @@ def _blank_output(
 
 def _scope(
     steps: dict[str, store.Row],
-    payload: dict[str, typing.Any],
+    roots: dict[str, typing.Any],
     nodes: abc.Mapping[str, wf.Node],
-) -> tuple[dict[str, typing.Any], dict[str, dict[str, typing.Any]]]:
+) -> tuple[dict[str, typing.Any], dict[str, typing.Any]]:
     """Return the values that references can name: typed, and for text.
 
-    A skipped node resolves to nothing: ``None`` as a whole value, and
-    empty text for each of its output fields in a template.
+    ``roots`` are the names that are not step keys: ``trigger``, and
+    ``item`` and ``index`` for a step of a for_each body. A skipped node
+    resolves to nothing: ``None`` as a whole value, and empty text for
+    each of its output fields in a template.
     """
-    typed: dict[str, typing.Any] = {'trigger': payload}
-    text: dict[str, dict[str, typing.Any]] = {'trigger': payload}
+    typed: dict[str, typing.Any] = dict(roots)
+    text: dict[str, typing.Any] = dict(roots)
     for node_id, step in steps.items():
         key = step['node_key']
         if step['status'] in ('succeeded', 'failed'):
@@ -891,7 +1153,7 @@ def _lookup(path: str, scope: dict[str, typing.Any]) -> typing.Any:
 async def _render(
     params: dict[str, typing.Any],
     steps: dict[str, store.Row],
-    payload: dict[str, typing.Any],
+    roots: dict[str, typing.Any],
     nodes: abc.Mapping[str, wf.Node],
     raw: frozenset[str] = frozenset(),
 ) -> dict[str, typing.Any]:
@@ -905,7 +1167,7 @@ async def _render(
         rendering.RenderError: A template fails.
 
     """
-    scope, variables = _scope(steps, payload, nodes)
+    scope, variables = _scope(steps, roots, nodes)
     sources: dict[str, str] = {}
 
     def collect(value: typing.Any, path: str) -> typing.Any:
@@ -932,7 +1194,12 @@ async def _render(
     resolved.update((k, v) for k, v in params.items() if k in raw)
     if not sources:
         return resolved
-    schema = {k: models.PromptVariable(type='object') for k in variables}
+    schema = {
+        k: models.PromptVariable(
+            type='any' if k in for_each.ITEM_SCOPE else 'object'
+        )
+        for k in variables
+    }
     if render_pool.in_process():
         rendered = await rendering.render_sources_local(
             schema, variables, {}, sources

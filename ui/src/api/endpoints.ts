@@ -211,6 +211,8 @@ import type {
   TicketFilterable,
   TicketHandOff,
   TicketLabel,
+  TicketLink,
+  TicketLinkSet,
   TicketListItem,
   TicketPosition,
   TicketProject,
@@ -2179,11 +2181,25 @@ export const setDefaultAIModel = (
 
 // Prompt CMS. A prompt is addressed by `namespace/slug`; versions are
 // immutable, and labels are movable pointers to one version.
-const promptPath = (namespace: string, slug: string) =>
-  `/prompts/${encodeURIComponent(namespace)}/${encodeURIComponent(slug)}`
+// With an organization, the routes under
+// /organizations/{org}/prompts: a read gets the prompt the organization
+// uses (its override, else the default), and a write changes only the
+// organization's own prompt (ADR 0035). Without, /prompts.
+const promptsBase = (orgSlug?: null | string) =>
+  orgSlug ? `/organizations/${encodeURIComponent(orgSlug)}/prompts` : '/prompts'
 
-export const listPrompts = async (signal?: AbortSignal): Promise<Prompt[]> => {
-  const response = await apiClient.get<Prompt[]>(`/prompts/`, undefined, signal)
+const promptPath = (namespace: string, slug: string, orgSlug?: null | string) =>
+  `${promptsBase(orgSlug)}/${encodeURIComponent(namespace)}/${encodeURIComponent(slug)}`
+
+export const listPrompts = async (
+  signal?: AbortSignal,
+  orgSlug?: null | string,
+): Promise<Prompt[]> => {
+  const response = await apiClient.get<Prompt[]>(
+    `${promptsBase(orgSlug)}/`,
+    undefined,
+    signal,
+  )
   return Array.isArray(response) ? response : []
 }
 
@@ -2191,21 +2207,36 @@ export const getPrompt = (
   namespace: string,
   slug: string,
   signal?: AbortSignal,
-) => apiClient.get<Prompt>(promptPath(namespace, slug), undefined, signal)
+  orgSlug?: null | string,
+) =>
+  apiClient.get<Prompt>(promptPath(namespace, slug, orgSlug), undefined, signal)
 
-export const createPrompt = (prompt: PromptCreate) =>
-  apiClient.post<Prompt>(`/prompts/`, prompt)
+export const createPrompt = (prompt: PromptCreate, orgSlug?: null | string) =>
+  apiClient.post<Prompt>(`${promptsBase(orgSlug)}/`, prompt)
 
-export const deletePrompt = (namespace: string, slug: string) =>
-  apiClient.delete<void>(promptPath(namespace, slug))
+// Copies the version of the default prompt's default label into the
+// organization's override of it.
+export const createPromptOverride = (
+  orgSlug: string,
+  namespace: string,
+  slug: string,
+) =>
+  apiClient.post<Prompt>(`${promptPath(namespace, slug, orgSlug)}/override`, {})
+
+export const deletePrompt = (
+  namespace: string,
+  slug: string,
+  orgSlug?: null | string,
+) => apiClient.delete<void>(promptPath(namespace, slug, orgSlug))
 
 export const listPromptVersions = async (
   namespace: string,
   slug: string,
   signal?: AbortSignal,
+  orgSlug?: null | string,
 ): Promise<PromptVersion[]> => {
   const response = await apiClient.get<PromptVersion[]>(
-    `${promptPath(namespace, slug)}/versions`,
+    `${promptPath(namespace, slug, orgSlug)}/versions`,
     undefined,
     signal,
   )
@@ -2218,9 +2249,10 @@ export const createPromptVersion = (
   namespace: string,
   slug: string,
   version: PromptVersionCreate,
+  orgSlug?: null | string,
 ) =>
   apiClient.post<PromptVersion>(
-    `${promptPath(namespace, slug)}/versions`,
+    `${promptPath(namespace, slug, orgSlug)}/versions`,
     version,
   )
 
@@ -2229,9 +2261,10 @@ export const setPromptLabel = (
   slug: string,
   label: string,
   version: number,
+  orgSlug?: null | string,
 ) =>
   apiClient.put<Prompt>(
-    `${promptPath(namespace, slug)}/labels/${encodeURIComponent(label)}`,
+    `${promptPath(namespace, slug, orgSlug)}/labels/${encodeURIComponent(label)}`,
     { version },
   )
 
@@ -2239,24 +2272,35 @@ export const deletePromptLabel = (
   namespace: string,
   slug: string,
   label: string,
+  orgSlug?: null | string,
 ) =>
   apiClient.delete<Prompt>(
-    `${promptPath(namespace, slug)}/labels/${encodeURIComponent(label)}`,
+    `${promptPath(namespace, slug, orgSlug)}/labels/${encodeURIComponent(label)}`,
   )
 
 export const setPromptDefaultLabel = (
   namespace: string,
   slug: string,
   label: string,
+  orgSlug?: null | string,
 ) =>
-  apiClient.put<Prompt>(`${promptPath(namespace, slug)}/default-label`, {
-    label,
-  })
+  apiClient.put<Prompt>(
+    `${promptPath(namespace, slug, orgSlug)}/default-label`,
+    { label },
+  )
 
 // Resolves `namespace/slug@label` (or `@n`) to one version. Answers
 // 404 when the prompt, the version, or the label does not exist.
-export const resolvePrompt = (ref: string, signal?: AbortSignal) =>
-  apiClient.get<PromptResolution>('/prompts/resolve', { ref }, signal)
+export const resolvePrompt = (
+  orgSlug: string,
+  ref: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<PromptResolution>(
+    `${promptsBase(orgSlug)}/resolve`,
+    { ref },
+    signal,
+  )
 
 // Runs a decision prompt (a saved version or an unsaved draft) against its
 // TypeSafe model. Org-scoped because the project() provider reads org data.
@@ -4352,6 +4396,35 @@ export const setTicketParent = (
   shortId: string,
   parent: null | string,
 ) => apiClient.put<void>(`${ticketPath(orgSlug, shortId)}/parent`, { parent })
+
+/** The links of a ticket, oldest first. */
+export const listTicketLinks = (
+  orgSlug: string,
+  shortId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<TicketLink[]>(
+    `${ticketPath(orgSlug, shortId)}/links`,
+    undefined,
+    signal,
+  )
+
+/** Add a link to a ticket; a URL that it has changes nothing. */
+export const addTicketLink = (
+  orgSlug: string,
+  shortId: string,
+  link: TicketLinkSet,
+) => apiClient.post<TicketLink>(`${ticketPath(orgSlug, shortId)}/links`, link)
+
+/** Remove a link from a ticket, by its URL. */
+export const removeTicketLink = (
+  orgSlug: string,
+  shortId: string,
+  url: string,
+) =>
+  apiClient.delete<void>(
+    `${ticketPath(orgSlug, shortId)}/links?url=${encodeURIComponent(url)}`,
+  )
 
 /** The projects of a task, oldest association first. */
 export const listTicketProjects = (

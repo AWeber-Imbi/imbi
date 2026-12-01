@@ -169,6 +169,16 @@ CredentialResolver = typing.Callable[
 ]
 _credential_resolver: CredentialResolver | None = None
 
+#: The ``clientInfo`` that each session sends in ``initialize``. The
+#: service sets it at start; ``None`` sends the SDK default (``mcp``).
+_client_info: mcp_types.Implementation | None = None
+
+
+def set_client_info(name: str, version: str) -> None:
+    """Set the MCP client name and version that servers see."""
+    global _client_info
+    _client_info = mcp_types.Implementation(name=name, version=version)
+
 
 def _destination(
     server: common_models.MCPServer,
@@ -411,6 +421,11 @@ class ExternalMCPManager:
         self._generation = 0
         self._initialized = False
 
+    @property
+    def org_id(self) -> str:
+        """The organization whose servers this manager serves."""
+        return self._org_id
+
     async def initialize(self, db: graph.Graph) -> None:
         """Connect to every enabled MCP server of the organization and
         discover tools.
@@ -576,7 +591,9 @@ class ExternalMCPManager:
                     str(server.url),
                     http_client=http_client,
                 ) as (read_stream, write_stream),
-                mcp.ClientSession(read_stream, write_stream) as session,
+                mcp.ClientSession(
+                    read_stream, write_stream, client_info=_client_info
+                ) as session,
             ):
                 await session.initialize()
                 self._sessions[server.slug] = session

@@ -87,9 +87,11 @@ class AttentionCommentsTestCase(unittest.IsolatedAsyncioTestCase):
         await self._run(
             """
             MATCH (p:Project {{id: {project}}})
+                  -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
             CREATE (d:Document {{id: {doc}, title: {title},
                                  created_by: {owner}}}),
                    (d)-[:ATTACHED_TO]->(p),
+                   (d)-[:BELONGS_TO]->(o),
                    (t:CommentThread {{id: {thread}, kind: 'inline',
                                       resolved: {resolved},
                                       anchor_quote: {anchor}}}),

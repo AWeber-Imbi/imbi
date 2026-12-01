@@ -50,8 +50,11 @@ TOOL: dict[str, typing.Any] = {
 }
 
 
-async def list_skills(db: graph.Graph | None) -> list[models.Prompt]:
-    """Return the skills, sorted by slug.
+async def list_skills(
+    db: graph.Graph | None, *, org_id: str | None
+) -> list[models.Prompt]:
+    """Return the skills that the organization ``org_id`` uses (its own
+    and the default skills it does not override), sorted by slug.
 
     Errors are logged, never raised, so that a turn does not fail when
     the skills cannot be read.
@@ -64,11 +67,14 @@ async def list_skills(db: graph.Graph | None) -> list[models.Prompt]:
             {'namespace': NAMESPACE},
             ['p', 'latest'],
         )
-        prompts = [
-            resolve.parse_prompt(props)
-            for record in records
-            if (props := resolve.vertex_props(record['p'])) is not None
-        ]
+        prompts = resolve.for_org(
+            (
+                resolve.parse_prompt(props)
+                for record in records
+                if (props := resolve.vertex_props(record['p'])) is not None
+            ),
+            org_id,
+        )
     except Exception:  # noqa: BLE001 - a turn must never fail on this
         LOGGER.warning('Failed to list the skills', exc_info=True)
         return []
@@ -119,8 +125,11 @@ def catalog(skills: collections.abc.Sequence[models.Prompt]) -> str:
     )
 
 
-async def invoke(db: graph.Graph, slug: str, arguments: str = '') -> str:
-    """Render the skill ``slug`` and return its text.
+async def invoke(
+    db: graph.Graph, slug: str, arguments: str = '', *, org_id: str | None
+) -> str:
+    """Render the skill ``slug`` that the organization ``org_id`` uses
+    and return its text.
 
     Raises:
         resolve.PromptError: The skill does not exist or has no usable
@@ -130,7 +139,9 @@ async def invoke(db: graph.Graph, slug: str, arguments: str = '') -> str:
     """
     # The slug comes from the model, so it is never parsed as a
     # reference: a selector in it must not pick another version.
-    prompt, _latest = await resolve.fetch_prompt(db, NAMESPACE, slug)
+    prompt, _latest = await resolve.fetch_prompt(
+        db, NAMESPACE, slug, org_id=org_id
+    )
     if prompt.archived_at is not None or prompt.kind != 'generative':
         raise resolve.PromptNotFound(f'Skill {slug} not found')
     label = _label(prompt)
@@ -147,9 +158,13 @@ async def invoke(db: graph.Graph, slug: str, arguments: str = '') -> str:
 
 
 async def execute(
-    db: graph.Graph | None, tool_input: dict[str, typing.Any]
+    db: graph.Graph | None,
+    tool_input: dict[str, typing.Any],
+    *,
+    org_id: str | None,
 ) -> tuple[str, bool]:
-    """Run a :data:`TOOL` call; return ``(text, is_error)``.
+    """Run a :data:`TOOL` call in the organization ``org_id``; return
+    ``(text, is_error)``.
 
     A failure is a tool error, never a failed turn.
     """
@@ -160,6 +175,7 @@ async def execute(
             db,
             str(tool_input.get('name', '')),
             str(tool_input.get('arguments') or ''),
+            org_id=org_id,
         )
     except (resolve.PromptError, rendering.RenderError) as exc:
         return f'ERROR: {exc}', True

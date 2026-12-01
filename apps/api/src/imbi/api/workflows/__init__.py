@@ -7,8 +7,8 @@ every start. imbi-api owns both; imbi-workflows executes the runs.
 
 The store lifespan also runs the archive sweep of the run log and the
 reconcile of agent step tasks and the retry of missed
-``ticket_state_changed`` runs (:mod:`imbi.api.workflows.sweeper`),
-because they need the pool.
+``ticket_state_changed`` and ``deployment_recorded`` runs
+(:mod:`imbi.api.workflows.sweeper`), because they need the pool.
 """
 
 import asyncio
@@ -21,7 +21,13 @@ import fastapi
 
 from imbi.api.tickets import TicketStore, create_pool
 from imbi.api.tickets import store as task_store
-from imbi.api.workflows import plugin_calls, runs, sweeper, ticket_trigger
+from imbi.api.workflows import (
+    deployment_trigger,
+    plugin_calls,
+    runs,
+    sweeper,
+    ticket_trigger,
+)
 from imbi.api.workflows.runs import NewRun, NotActive, RunStore
 from imbi.api.workflows.store import (
     SCHEMA,
@@ -32,7 +38,7 @@ from imbi.api.workflows.store import (
     WorkflowStore,
     agent_ids,
 )
-from imbi.common import graph, lifespan, pauses, relational
+from imbi.common import deployments, graph, lifespan, pauses, relational
 from imbi.common.workflows import runtime
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
@@ -80,15 +86,27 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
         trigger = ticket_trigger.TaskTrigger(definitions, _runs, tasks, _graph)
         task_store.register_change_hook(trigger)
         task_store.register_outbox_filter(ticket_trigger.has_bindings)
+        task_store.register_comment_filter(ticket_trigger.has_comment_bindings)
+        announcer = deployment_trigger.DeploymentTrigger(
+            definitions,
+            _runs,
+            deployment_trigger.Outbox(pool),
+            deployment_trigger.Facts(pool, _graph).payload,
+        )
+        deployments.register_announcer(announcer)
         stop = asyncio.Event()
         sweep = asyncio.create_task(
-            sweeper.run_sweeper(_runs, tasks, trigger, stop=stop)
+            sweeper.run_sweeper(
+                _runs, tasks, trigger, stop=stop, deployments=announcer
+            )
         )
         try:
             yield definitions
         finally:
             task_store.unregister_change_hook(trigger)
             task_store.register_outbox_filter(None)
+            task_store.register_comment_filter(None)
+            deployments.register_announcer(None)
             stop.set()
             sweep.cancel()
             with contextlib.suppress(asyncio.CancelledError):

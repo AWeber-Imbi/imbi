@@ -20,9 +20,14 @@ import mcp
 from mcp import types as mcp_types
 from mcp.client import streamable_http
 
+from imbi.api import version
 from imbi.common import external_mcp, models
 
 LOGGER = logging.getLogger(__name__)
+
+#: The client name that the tested server sees. The SDK default is
+#: ``mcp``.
+CLIENT_INFO = mcp_types.Implementation(name='imbi-api', version=version)
 
 # A successful connection slower than this is reported as ``degraded``
 # rather than ``healthy``.
@@ -73,7 +78,7 @@ async def list_tools(
             )
         )
         session = await stack.enter_async_context(
-            mcp.ClientSession(streams[0], streams[1])
+            mcp.ClientSession(streams[0], streams[1], client_info=CLIENT_INFO)
         )
         await asyncio.wait_for(session.initialize(), timeout=timeout_s)
         result = await asyncio.wait_for(

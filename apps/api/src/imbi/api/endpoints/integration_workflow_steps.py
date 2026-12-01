@@ -30,7 +30,6 @@ LOGGER = logging.getLogger(__name__)
 
 integration_workflow_steps_router = fastapi.APIRouter(
     tags=['Integrations'],
-    dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 
 PERMISSION = 'integration:workflow-step:run'

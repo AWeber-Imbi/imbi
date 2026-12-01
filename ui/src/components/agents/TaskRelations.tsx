@@ -3,10 +3,19 @@ import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { useQuery } from '@tanstack/react-query'
-import { Box, ChevronRight, Link2, Trash2 } from 'lucide-react'
+import {
+  Box,
+  ChevronRight,
+  ExternalLink,
+  GitPullRequest,
+  Link2,
+  Trash2,
+} from 'lucide-react'
 
 import {
+  addTicketLink,
   listTickets,
+  removeTicketLink,
   setTicketDependency,
   setTicketParent,
   setTicketProject,
@@ -33,7 +42,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
-import { cn } from '@/lib/utils'
+import { cn, sanitizeHttpUrl } from '@/lib/utils'
 import type { Ticket, TicketRelated } from '@/types'
 
 import { useAgentList } from './agentQueries'
@@ -41,6 +50,8 @@ import { ticketsPath } from './agentsNav'
 import { assigneeOf, statusLabel, statusVariant } from './taskEvents'
 import {
   errorMessage,
+  useTicketLinkMutation,
+  useTicketLinks,
   useTicketProjects,
   useTicketRelationMutation,
   useTicketRelations,
@@ -611,6 +622,142 @@ export function RelatedTasksTab({
           orgSlug={orgSlug}
           shortId={task.short_id}
         />
+      )}
+    </div>
+  )
+}
+
+/**
+ * The links of a ticket: pull requests that an agent opened, and
+ * reference URLs that people add.
+ */
+export function TicketLinksTab({
+  orgSlug,
+  task,
+}: {
+  orgSlug: string
+  task: Ticket
+}) {
+  const canManage = useHasPermission('ticket:manage', orgSlug)
+  const links = useTicketLinks(orgSlug, task.short_id)
+  const [url, setUrl] = useState('')
+  const [title, setTitle] = useState('')
+  const add = useTicketLinkMutation(orgSlug, () =>
+    addTicketLink(orgSlug, task.short_id, {
+      kind: 'reference',
+      title: title.trim() || null,
+      url: url.trim(),
+    }),
+  )
+  const remove = useTicketLinkMutation(orgSlug, (linkUrl: string) =>
+    removeTicketLink(orgSlug, task.short_id, linkUrl),
+  )
+  // An archived task is sealed: its links cannot change.
+  const editable = canManage && !task.log_archived_at
+  const error = links.error ?? add.error ?? remove.error
+  return (
+    <div>
+      <PanelHeader action={null}>
+        Pull requests and reference URLs for this ticket
+      </PanelHeader>
+      {editable && (
+        <form
+          className="border-tertiary flex items-center gap-2 border-b px-6 py-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            add.mutate(undefined, {
+              onSuccess: () => {
+                setUrl('')
+                setTitle('')
+              },
+            })
+          }}
+        >
+          <Input
+            aria-label="URL"
+            className="h-8 flex-1"
+            disabled={add.isPending}
+            onChange={(e) => setUrl(e.target.value)}
+            pattern="https?://\S+"
+            placeholder="https://…"
+            required
+            type="url"
+            value={url}
+          />
+          <Input
+            aria-label="Title"
+            className="h-8 w-48"
+            disabled={add.isPending}
+            maxLength={200}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder="Title (optional)"
+            value={title}
+          />
+          <Button
+            disabled={add.isPending}
+            size="sm"
+            type="submit"
+            variant="outline"
+          >
+            Add link
+          </Button>
+        </form>
+      )}
+      {error && (
+        <p className="text-danger px-6 py-3 text-sm" role="alert">
+          {errorMessage(error)}
+        </p>
+      )}
+      <ul aria-label="Links">
+        {(links.data ?? []).map((l) => {
+          const Icon = l.kind === 'pull_request' ? GitPullRequest : Link2
+          const href = sanitizeHttpUrl(l.url)
+          return (
+            <li
+              className="border-tertiary flex items-center gap-4 border-b px-6 py-3"
+              key={l.url}
+            >
+              <Icon className="text-tertiary size-4 shrink-0" />
+              {href ? (
+                <a
+                  className="min-w-0 flex-1 truncate text-sm font-medium hover:underline"
+                  href={href}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  title={l.url}
+                >
+                  {l.title ?? l.url}
+                </a>
+              ) : (
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {l.title ?? l.url}
+                </span>
+              )}
+              <span className="text-tertiary shrink-0 text-xs">
+                {l.added_by_kind === 'agent' ? 'Agent' : l.added_by} ·{' '}
+                <RelativeTime value={l.added_at} />
+              </span>
+              <ExternalLink className="text-tertiary size-3.5 shrink-0" />
+              {editable && (
+                <button
+                  aria-label={`Remove link ${l.title ?? l.url}`}
+                  className="text-tertiary hover:text-danger flex size-8 shrink-0 items-center justify-center rounded-md transition-colors"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(l.url)}
+                  title="Remove link"
+                  type="button"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {links.data?.length === 0 && (
+        <p className="text-tertiary px-6 py-10 text-center text-sm">
+          No links.
+        </p>
       )}
     </div>
   )

@@ -18,6 +18,18 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
         """Set up test app with admin authentication."""
         from imbi.api.auth import permissions
 
+        # The delete of attached documents has its own graph test. The
+        # mock runs only the delete of the project type on the mock graph.
+        async def delete_attached(db, _target, params, query, columns):
+            return await db.execute(query, params, columns)
+
+        patcher = mock.patch(
+            'imbi.api.endpoints.documents.delete_attached',
+            mock.AsyncMock(side_effect=delete_attached),
+        )
+        self.delete_attached = patcher.start()
+        self.addCleanup(patcher.stop)
+
         self.admin_user = models.User(
             email='admin@example.com',
             display_name='Admin User',
@@ -43,6 +55,7 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
         async def mock_get_current_user():
             return self.auth_context
 
+        support.as_org_member(self.test_app)
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             mock_get_current_user
         )
@@ -425,6 +438,7 @@ class ProjectTypeEndpointsTestCase(support.SharedAppTestCase):
             )
 
         self.assertEqual(response.status_code, 204)
+        self.delete_attached.assert_awaited_once()
 
     def test_delete_project_type_not_found(self) -> None:
         """Test deleting nonexistent project type."""

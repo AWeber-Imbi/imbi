@@ -424,6 +424,106 @@ class ValidationTestCase(unittest.TestCase):
         self.assertEqual(issues, [])
 
 
+LOOP = {'items': '{{ trigger.items }}'}
+SLACK = {'channel': 'C0123456789', 'text': '{{ index }}: {{ item.name }}'}
+
+
+class ForEachValidationTestCase(unittest.TestCase):
+    def _loop(
+        self,
+        extra_nodes: list[dict[str, typing.Any]] | None = None,
+        extra_edges: list[tuple[str, int, str]] | None = None,
+        tell: dict[str, typing.Any] | None = None,
+    ) -> list[graph.ValidationIssue]:
+        return _check(
+            [
+                _node('start', 'manual'),
+                _node('each', 'for_each', LOOP),
+                _node('tell', 'slack', tell or SLACK),
+                _node('after', 'wait', {'duration': '1m'}),
+                *(extra_nodes or []),
+            ],
+            [
+                ('start', 0, 'each'),
+                ('each', 0, 'tell'),
+                ('each', 1, 'after'),
+                *(extra_edges or []),
+            ],
+        )
+
+    def test_body_can_use_item_and_index(self) -> None:
+        self.assertEqual(self._loop(), [])
+
+    def test_item_outside_a_body_is_unknown(self) -> None:
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('tell', 'slack', SLACK),
+            ],
+            [('start', 0, 'tell')],
+        )
+        self.assertEqual(_codes(issues), {'unknown_reference'})
+
+    def test_after_the_loop_cannot_reference_the_body(self) -> None:
+        issues = self._loop(
+            [_node('late', 'slack', {**SLACK, 'text': '{{ tell.ts }}'})],
+            [('each', 1, 'late')],
+        )
+        self.assertEqual(_codes(issues), {'unknown_reference'})
+
+    def test_after_the_loop_can_reference_its_results(self) -> None:
+        issues = self._loop(
+            [_node('late', 'slack', {**SLACK, 'text': '{{ each.results }}'})],
+            [('each', 1, 'late')],
+        )
+        self.assertEqual(issues, [])
+
+    def test_body_is_entered_only_through_each(self) -> None:
+        issues = self._loop(extra_edges=[('each', 1, 'tell')])
+        self.assertEqual(_codes(issues), {'for_each_body_entry'})
+        issues = self._loop(extra_edges=[('after', 0, 'tell')])
+        self.assertEqual(_codes(issues), {'for_each_body_entry'})
+
+    def test_nested_for_each_is_refused(self) -> None:
+        issues = self._loop(
+            [_node('inner', 'for_each', LOOP)], [('tell', 0, 'inner')]
+        )
+        self.assertIn('nested_for_each', _codes(issues))
+
+    def test_item_and_index_keys_are_reserved(self) -> None:
+        issues = self._loop([_node('item', 'wait', {'duration': '1m'})])
+        self.assertIn('reserved_key', _codes(issues))
+        self.assertNotIn(
+            'reserved_key',
+            _codes(_check([_node('index', 'manual')], [])),
+        )
+
+    def test_id_of_an_item_step_is_taken(self) -> None:
+        issues = self._loop(
+            [{**_node('tell.0', 'wait', {'duration': '1m'}), 'key': 'x'}],
+            [('start', 0, 'tell.0')],
+        )
+        self.assertEqual(_codes(issues), {'item_id_conflict'})
+
+    def test_items_must_be_one_reference(self) -> None:
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('each', 'for_each', {'items': 'a, b'}),
+            ],
+            [('start', 0, 'each')],
+        )
+        self.assertEqual(_codes(issues), {'invalid_param'})
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('each', 'for_each', {**LOOP, 'concurrency': 2}),
+            ],
+            [('start', 0, 'each')],
+        )
+        self.assertEqual(_codes(issues), {'invalid_param'})
+
+
 class RegistryTestCase(unittest.TestCase):
     def test_describe(self) -> None:
         described = {
@@ -436,6 +536,8 @@ class RegistryTestCase(unittest.TestCase):
                 'schedule',
                 'webhook',
                 'ticket_state_changed',
+                'ticket_commented',
+                'deployment_recorded',
                 'wait',
                 'model_decision',
                 'script',
@@ -449,12 +551,16 @@ class RegistryTestCase(unittest.TestCase):
                 'agent',
                 'llm_call',
                 'condition',
+                'for_each',
             },
         )
         self.assertIsNone(described['model_decision']['ports'])
         self.assertEqual(described['condition']['ports'], ['True', 'False'])
         self.assertEqual(described['deploy']['ports'], ['Succeeded', 'Failed'])
         self.assertEqual(described['wait']['ports'], [''])
+        self.assertEqual(
+            described['for_each']['ports'], ['Each', 'Done', 'Failed']
+        )
         self.assertIn('properties', described['email']['params_schema'])
 
     def test_required_permissions(self) -> None:
@@ -583,12 +689,41 @@ class RegistryTestCase(unittest.TestCase):
                 },
                 {'invalid_param'},
             ),
+            ({'user': 'ada@example.com', 'text': 'x'}, set()),
+            ({'user': '{{ trigger.assignee }}', 'text': 'x'}, set()),
+            (
+                {'user': 'ada@example.com', 'text': 'x', 'ticket': 'T-12'},
+                set(),
+            ),
+            ({'user': 'ada', 'text': 'x'}, {'invalid_param'}),
+            ({'user': 'a{{ trigger.x }}@b.c', 'text': 'x'}, {'invalid_param'}),
+            # Exactly one of channel and user.
+            ({'text': 'x'}, {'invalid_param'}),
+            (
+                {'channel': 'C0123456789', 'user': 'a@b.c', 'text': 'x'},
+                {'invalid_param'},
+            ),
+            # A message to a user goes in the thread of its ticket.
+            (
+                {
+                    'user': 'ada@example.com',
+                    'text': 'x',
+                    'thread_ts': '1700000000.000100',
+                },
+                {'invalid_param'},
+            ),
         ):
             issues = _check(
                 [_node('start', 'manual'), _node('tell', 'slack', params)],
                 [('start', 0, 'tell')],
             )
             self.assertEqual(_codes(issues), codes, params)
+
+    def test_slack_ports(self) -> None:
+        # Port 0 keeps the edges of the steps saved with one port.
+        self.assertEqual(
+            registry.STEP_TYPES['slack'].ports, ('Posted', 'No Slack user')
+        )
 
     def test_slack_text_is_a_template(self) -> None:
         issues = _check(

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { AlertCircle, Save, X } from 'lucide-react'
 
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { IconPicker } from '@/components/ui/icon-picker'
 import { Label } from '@/components/ui/label'
 import { RequiredAsterisk } from '@/components/ui/required-asterisk'
 import { Textarea } from '@/components/ui/textarea'
@@ -11,7 +12,6 @@ import type { Organization, OrganizationCreate } from '@/types'
 import { Button } from '../../ui/button'
 import { Card, CardContent } from '../../ui/card'
 import { FormField } from '../../ui/form-field'
-import { IconUpload } from '../../ui/icon-upload'
 import { Input } from '../../ui/input'
 
 interface OrganizationFormProps {
@@ -40,6 +40,7 @@ export function OrganizationForm({
   const [slackTeamId, setSlackTeamId] = useState(
     organization?.slack_team_id || '',
   )
+  const [timezone, setTimezone] = useState(organization?.timezone || 'UTC')
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   const validate = () => {
@@ -68,6 +69,7 @@ export function OrganizationForm({
       name: name.trim(),
       slack_team_id: slackTeamId.trim() || null,
       slug: slug.trim(),
+      timezone: timezone.trim() || 'UTC',
     })
   }
 
@@ -198,7 +200,7 @@ export function OrganizationForm({
               <Label className="text-secondary mb-1.5 block text-sm">
                 Icon
               </Label>
-              <IconUpload onChange={setIcon} value={icon} />
+              <IconPicker onChange={setIcon} value={icon} />
             </div>
 
             <FormField
@@ -215,6 +217,20 @@ export function OrganizationForm({
                 onChange={(e) => setSlackTeamId(e.target.value)}
                 placeholder="T012AB3CD"
                 value={slackTeamId}
+              />
+            </FormField>
+
+            <FormField
+              description="The IANA time zone that gives organization dates, such as release periods, one meaning."
+              htmlFor="org-timezone"
+              label="Time zone"
+            >
+              <Input
+                disabled={isLoading}
+                id="org-timezone"
+                onChange={(e) => setTimezone(e.target.value)}
+                placeholder="America/New_York"
+                value={timezone}
               />
             </FormField>
           </CardContent>

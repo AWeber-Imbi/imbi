@@ -50,9 +50,14 @@ from imbi.common.workflows import (
     validation,
 )
 from imbi.common.workflows.registry import agent as agent_step
+from imbi.common.workflows.registry import (
+    deployment_recorded,
+    model_decision,
+    ticket_commented,
+    ticket_state_changed,
+)
 from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import script as script_step
-from imbi.common.workflows.registry import ticket_state_changed
 
 LOGGER = logging.getLogger(__name__)
 
@@ -61,9 +66,16 @@ OrgId = organizations.MemberOrgId
 Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
-#: or (``ticket_state_changed``) only the binding, which the change hook
-#: reads.
-BOUND_TRIGGERS = ('schedule', 'webhook', ticket_state_changed.TYPE)
+#: or (``ticket_state_changed``, ``ticket_commented``,
+#: ``deployment_recorded``) only the binding, which imbi-api reads when
+#: a ticket changes or a deployment finishes.
+BOUND_TRIGGERS = (
+    'schedule',
+    'webhook',
+    ticket_state_changed.TYPE,
+    ticket_commented.TYPE,
+    deployment_recorded.TYPE,
+)
 
 
 # --- Schemas -----------------------------------------------------------
@@ -304,6 +316,14 @@ def _resource_ids(
             add('project', node.id, params.get('project_id'))
         elif node.type == 'webhook':
             add('webhook', node.id, params.get('webhook_id'))
+        elif node.type == deployment_recorded.TYPE:
+            # A trigger's project filter cannot be a template.
+            # A non-list value is an invalid_param issue already.
+            projects: typing.Any = params.get('projects')
+            if not isinstance(projects, list):
+                continue
+            for project_id in typing.cast(abc.Iterable[typing.Any], projects):
+                add('project', node.id, project_id, literal=True)
         elif node.type in ('agent', ticket_state_changed.TYPE):
             # A trigger's agent filter cannot be a template.
             add(
@@ -315,15 +335,23 @@ def _resource_ids(
             if node.type == 'agent':
                 add('project', node.id, params.get('project_id'))
         elif node.type == 'email':
-            raw: typing.Any = params.get('to')
-            if not isinstance(raw, list):
-                continue
-            for recipient in typing.cast(abc.Iterable[typing.Any], raw):
-                if isinstance(recipient, dict):
-                    item = typing.cast(dict[str, typing.Any], recipient)
-                    if item.get('kind') in ('user', 'team'):
-                        add(str(item['kind']), node.id, item.get('id'))
+            for kind, value in _email_recipients(params.get('to')):
+                add(kind, node.id, value)
     return found, invalid
+
+
+def _email_recipients(raw: typing.Any) -> list[tuple[str, typing.Any]]:
+    """Return the ``(kind, id)`` of each user and team recipient of an
+    email step."""
+    if not isinstance(raw, list):
+        return []
+    found: list[tuple[str, typing.Any]] = []
+    for recipient in typing.cast(abc.Iterable[typing.Any], raw):
+        if isinstance(recipient, dict):
+            item = typing.cast(dict[str, typing.Any], recipient)
+            if item.get('kind') in ('user', 'team'):
+                found.append((str(item['kind']), item.get('id')))
+    return found
 
 
 async def _validate(
@@ -336,8 +364,8 @@ async def _validate(
 
     A literal id in step params must name a resource in the org: a
     project, a gateway Webhook, a team, an agent, or a user who is a
-    member. AI models are a global catalog, so ``model_id`` is not
-    checked here.
+    member. The model of a ``model_decision`` step must be an enabled
+    decision model of the org (:func:`_check_decision_models`).
     One graph query runs for each kind of resource.
     """
     result = validation.validate(wf_graph, settings)
@@ -376,7 +404,76 @@ async def _validate(
                         node_id=node_id,
                     )
                 )
+    await _check_decision_models(db, org_id, wf_graph, result)
     return result
+
+
+#: The models of the org whose id or slug is in ``names``.
+_DECISION_MODELS_QUERY: typing.LiteralString = """
+MATCH (m:AIModel)-[:BELONGS_TO]->(:Organization {{id: {org}}})
+WHERE m.id IN {names} OR m.slug IN {names}
+RETURN m.id AS id, m.slug AS slug, m.enabled AS enabled,
+       m.model_type AS model_type
+"""
+
+
+async def _check_decision_models(
+    db: graph.Graph,
+    org_id: str,
+    wf_graph: wf.Graph,
+    result: wf.ValidationResult,
+) -> None:
+    """Report each ``model_decision`` step whose model would fail.
+
+    The step names its model by id or slug, as the executor resolves
+    it. A model that is missing, disabled, or not a decision model
+    fails every run at the step with ``model_unavailable``. A templated
+    ``model_id`` is only known at run time and is not checked.
+    """
+    refs = [
+        (node.id, str(node.params['model_id']))
+        for node in wf_graph.nodes
+        if node.type == model_decision.STEP.type
+        and isinstance(node.params.get('model_id'), str)
+        and node.params['model_id']
+        and not any(m in node.params['model_id'] for m in _TEMPLATE_MARKERS)
+    ]
+    if not refs:
+        return
+    records = await db.execute(
+        _DECISION_MODELS_QUERY,
+        {'org': org_id, 'names': sorted({name for _, name in refs})},
+        ['id', 'slug', 'enabled', 'model_type'],
+    )
+    found: dict[str, dict[str, typing.Any]] = {}
+    for record in records:
+        row = {k: graph.parse_agtype(v) for k, v in record.items()}
+        found[str(row['id'])] = row
+        found[str(row['slug'])] = row
+    for node_id, name in refs:
+        model = found.get(name)
+        if model is None:
+            code, message = (
+                'model_not_found',
+                f'No AI model {name!r} in the organization',
+            )
+        elif model['enabled'] is False:
+            code, message = (
+                'model_disabled',
+                f'AI model {name!r} is disabled',
+            )
+        elif model['model_type'] != 'decision':
+            code, message = (
+                'model_not_decision',
+                f'AI model {name!r} is not a decision model',
+            )
+        else:
+            continue
+        result.issues.append(
+            wf.ValidationIssue(
+                severity='error', code=code, message=message, node_id=node_id
+            )
+        )
 
 
 def _check_trigger_project(
@@ -476,7 +573,7 @@ async def _check_llm_call(
             raise _llm_call_error(node, f'the prompt must be {ref!r}')
         try:
             prompt, version, _ = await prompt_resolve.resolve(
-                db, f'{ref}@{params.prompt_version}'
+                db, f'{ref}@{params.prompt_version}', org_id=org_id
             )
         except prompt_resolve.PromptError as e:
             raise _llm_call_error(node, str(e)) from e
@@ -768,6 +865,7 @@ def _outline(
 async def _describe(
     db: graph.Graph,
     anthropic: AnthropicClient,
+    org_id: str,
     org_slug: str,
     outline: dict[str, typing.Any],
     current: str,
@@ -802,7 +900,13 @@ async def _describe(
         ],
     }
     return await prompted.describe(
-        db, anthropic, system_prompts.WORKFLOW_DESCRIPTION, sent, current, auth
+        db,
+        anthropic,
+        system_prompts.WORKFLOW_DESCRIPTION,
+        sent,
+        current,
+        auth,
+        org_id=org_id,
     )
 
 
@@ -810,12 +914,10 @@ async def _describe(
 
 workflows_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 step_types_router = fastapi.APIRouter(
     tags=['Workflows'],
-    dependencies=[fastapi.Depends(organizations.member_org_id)],
 )
 
 
@@ -934,6 +1036,7 @@ async def create_workflow(
         description=await _describe(
             db,
             anthropic,
+            org_id,
             org_slug,
             _outline(definition.name, definition.graph),
             '',
@@ -1034,7 +1137,7 @@ async def save_workflow(
         current['name'], current['graph']
     ):
         description = await _describe(
-            db, anthropic, org_slug, outline, description, auth
+            db, anthropic, org_id, org_slug, outline, description, auth
         )
     definition = dataclasses.replace(definition, description=description)
 
