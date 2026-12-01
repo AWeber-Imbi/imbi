@@ -302,7 +302,10 @@ The GitHub App of a swarm agent must hold these permissions.
   branch only if no earlier attempt recorded a push or a delete for
   that branch. Thus, after the runner records a push or a delete for a
   branch, that head stays the expected head across attempts, and a
-  change that a person made between attempts is a conflict. If no
+  change that a person made between attempts is a conflict when a
+  later attempt pushes or deletes that branch. An attempt that does not
+  push or delete the branch does not compare its head, and the change
+  of the person stays. If no
   attempt recorded a push or a delete, the clone of the next attempt
   sets the expected head, and a change that a person made before that
   clone is not a conflict. Before a push or a branch delete it compares the
