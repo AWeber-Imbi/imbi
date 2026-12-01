@@ -282,6 +282,39 @@ class GetTicketTestCase(TicketStepTestCase):
             self.query.call_args.kwargs['project_ids'], [(self.project,)]
         )
 
+    async def test_queries_only_the_links_it_returns(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        total = ticket_steps.MAX_PULL_REQUESTS + 5
+        for n in range(1, total + 1):
+            await self.tasks.add_link(
+                self.org,
+                short_id,
+                tickets.Link(
+                    f'https://github.com/example/app/pull/{n}',
+                    kind='pull_request',
+                ),
+                actor,
+            )
+        # The same pull request again is not a second link.
+        await self.tasks.add_link(
+            self.org,
+            short_id,
+            tickets.Link(
+                'https://github.com/example/app/pull/1/',
+                kind='pull_request',
+            ),
+            actor,
+        )
+        await self.step({'ticket': short_id})
+        response = await self.post()
+        self.assertEqual(response.status_code, 200, response.text)
+        returned = [pr['url'] for pr in response.json()['pull_requests']]
+        _sql, params = self.query.call_args.args
+        self.assertEqual(len(params['urls']), ticket_steps.MAX_PULL_REQUESTS)
+        self.assertEqual(sorted(params['urls']), sorted(returned))
+
     async def test_not_found(self) -> None:
         await self.step({'ticket': 'T-999999'})
         response = await self.post()
