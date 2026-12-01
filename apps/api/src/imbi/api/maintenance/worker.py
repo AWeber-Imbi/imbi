@@ -105,7 +105,6 @@ async def _item_context(
         item_id=item_id,
         project_id=project_id,
         project_slug=project_slug,
-        organization_id=org_id,
         log=log.ItemLog(
             operation.slug,
             run_id,

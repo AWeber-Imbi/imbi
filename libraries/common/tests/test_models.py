@@ -1465,6 +1465,7 @@ class EventTestCase(unittest.TestCase):
             'metadata',
             'payload',
             'version',
+            'organization_id',
         ]
         self.assertEqual(keys, expected)
 
@@ -2237,6 +2238,7 @@ class CommitRecordTestCase(unittest.TestCase):
         'url',
         'pushed_at',
         'recorded_at',
+        'organization_id',
     ]
 
     def test_minimal_fields_and_defaults(self) -> None:
@@ -2280,6 +2282,7 @@ class TagRecordTestCase(unittest.TestCase):
         'tagged_at',
         'url',
         'recorded_at',
+        'organization_id',
     ]
 
     def test_minimal_fields_and_defaults(self) -> None:

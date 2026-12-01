@@ -339,9 +339,6 @@ class MaintenanceContext:
     project_id: str
     project_slug: str
     log: ItemLog
-    #: The id of the organization that owns :attr:`project_id`;
-    #: ``''`` when there is no project.
-    organization_id: str = ''
 
 
 def _hide_exception(value: object) -> object:
