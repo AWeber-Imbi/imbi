@@ -7589,6 +7589,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/create-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Step Ticket
+         * @description Make the ticket of a running create_ticket step. Engine only.
+         *
+         *     The ticket has the origin of the run, with the run, the step, and
+         *     the workflow in its origin record (``created_by_*``, not
+         *     ``workflow_run_id``): it is not the work of the step, so the run
+         *     and its reconcile do not cancel it, and an agent that finishes it
+         *     hands it to its owner for review. Its key is ``idempotency_key``,
+         *     else ``<run_id>:<node_key>``, so a repeat returns the first ticket.
+         *     The owner is ``owner``, else the person who would own the task of
+         *     an agent step of the run (see :func:`_step_owner`).
+         *
+         *     Raises:
+         *         403: ``owner_forbidden``: the person who activated the workflow
+         *             can no longer make tickets.
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running create_ticket step,
+         *             ``task_key_conflict``, ``owner_forbidden`` (the owner of an
+         *             agent ticket cannot make agent tickets), or
+         *             ``agent_disabled``.
+         *         422: ``owner_not_member``, ``assignee_not_member``,
+         *             ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
+         *             ``role_not_member``, ``project_not_found``, or
+         *             ``custom_fields_invalid``.
+         */
+        post: operations["create_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__create_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/failure-notice": {
         parameters: {
             query?: never;
@@ -25819,6 +25861,55 @@ export interface components {
             assignee: string | null;
         };
         /** Output */
+        imbi__common__workflows__registry__create_ticket__Output: {
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Project */
+            project?: string | null;
+            /** Agent */
+            agent?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Type */
+            type?: string | null;
+            /** Priority */
+            priority?: string | null;
+            /** Due Date */
+            due_date?: string | null;
+            /** Labels */
+            labels?: string[] | null;
+            /** Roles */
+            roles?: {
+                [key: string]: string;
+            } | null;
+            /** Team */
+            team?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
+            /** Task Id */
+            task_id?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Owner */
+            owner?: string | null;
+            /** Assignee Kind */
+            assignee_kind?: string | null;
+            /** Assignee */
+            assignee?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Message */
+            message?: string | null;
+        };
+        /** Output */
         imbi__common__workflows__registry__get_ticket__Output: {
             /** Title */
             title?: string | null;
@@ -38638,6 +38729,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["imbi__common__workflows__registry__update_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__create_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__create_ticket__Output"];
                 };
             };
             /** @description Validation Error */

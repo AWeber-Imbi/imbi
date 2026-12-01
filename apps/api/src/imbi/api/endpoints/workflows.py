@@ -51,6 +51,7 @@ from imbi.common.workflows import (
 )
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import (
+    create_ticket,
     deployment_recorded,
     model_decision,
     ticket_commented,
@@ -331,10 +332,8 @@ def _resource_ids(
             )
             if node.type == 'agent':
                 add('project', node.id, params.get('project_id'))
-        elif node.type == update_ticket.STEP.type:
-            add('agent', node.id, _hand_off_agent(params))
-        elif node.type == 'email':
-            for kind, value in _email_recipients(params.get('to')):
+        else:
+            for kind, value in _step_ids(node.type, params):
                 add(kind, node.id, value)
     return found, invalid
 
@@ -345,6 +344,23 @@ def _listed(value: typing.Any) -> list[typing.Any]:
     if not isinstance(value, list):
         return []
     return list(typing.cast(abc.Iterable[typing.Any], value))
+
+
+def _step_ids(
+    step_type: str, params: dict[str, typing.Any]
+) -> list[tuple[str, typing.Any]]:
+    """Return the ``(kind, id)`` of the resources of an
+    update_ticket, create_ticket, or email step."""
+    if step_type == create_ticket.STEP.type:
+        return [
+            ('agent', params.get('agent_id')),
+            ('project', params.get('project')),
+        ]
+    if step_type == update_ticket.STEP.type:
+        return [('agent', _hand_off_agent(params))]
+    if step_type == 'email':
+        return _email_recipients(params.get('to'))
+    return []
 
 
 def _hand_off_agent(params: dict[str, typing.Any]) -> typing.Any:

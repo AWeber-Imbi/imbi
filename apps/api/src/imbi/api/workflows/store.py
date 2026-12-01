@@ -18,6 +18,7 @@ from psycopg.types import json as pg_json
 from imbi.common import relational
 from imbi.common.workflows import runtime
 from imbi.common.workflows.registry import (
+    create_ticket,
     model_decision,
     ticket_state_changed,
     update_ticket,
@@ -382,9 +383,9 @@ class WorkflowStore:
         """Return how many workflows use the agent.
 
         A workflow uses the agent when an agent step, a
-        ``ticket_state_changed`` trigger, or the hand-off of an
-        ``update_ticket`` step names it in its latest or active
-        version, or in the pinned version of a run
+        ``create_ticket`` step, a ``ticket_state_changed`` trigger, or
+        the hand-off of an ``update_ticket`` step names it in its
+        latest or active version, or in the pinned version of a run
         that is not closed. Other versions cannot run.
         """
         row = await self._one(
@@ -404,7 +405,7 @@ class WorkflowStore:
             (
                 organization_id,
                 list(runtime.CLOSED),
-                ['agent', ticket_state_changed.TYPE],
+                ['agent', ticket_state_changed.TYPE, create_ticket.STEP.type],
                 agent_id,
                 update_ticket.STEP.type,
                 agent_id,

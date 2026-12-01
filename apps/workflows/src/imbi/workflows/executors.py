@@ -53,6 +53,7 @@ from imbi.common.workflows.registry import (
     agent,
     assign_ticket,
     condition,
+    create_ticket,
     deploy,
     email,
     get_ticket,
@@ -378,7 +379,12 @@ class Executors:
                 return await self._release(call)
             case 'agent':
                 return await self._agent(call)
-            case 'assign_ticket' | 'get_ticket' | 'update_ticket':
+            case (
+                'assign_ticket'
+                | 'get_ticket'
+                | 'update_ticket'
+                | 'create_ticket'
+            ):
                 return await self._ticket(call)
             case 'llm_call':
                 return await self._llm_call(call)
@@ -587,6 +593,8 @@ class Executors:
                 return await self._get_ticket(call)
             case 'update_ticket':
                 return await self._update_ticket(call)
+            case 'create_ticket':
+                return await self._create_ticket(call)
             case _:
                 return await self._assign_ticket(call)
 
@@ -664,6 +672,25 @@ class Executors:
         return Outcome(
             output=result, port=1 if result.get('handed_off') is False else 0
         )
+
+    async def _create_ticket(self, call: Call) -> Outcome:
+        _params(create_ticket.Params, call)
+        try:
+            result = await self._ticket_step(call, 'create-ticket')
+        except StepError as e:
+            if e.code not in create_ticket.REFUSALS:
+                raise
+            # A refusal made no ticket, and a retry makes the same one.
+            detail: dict[str, typing.Any] = (
+                typing.cast('dict[str, typing.Any]', e.detail)
+                if isinstance(e.detail, dict)
+                else {}
+            )
+            message = detail.get('message')
+            return Outcome(
+                output={'error': e.code, 'message': message}, port=1
+            )
+        return Outcome(output=result or {})
 
     async def _agent(self, call: Call) -> Outcome:
         params = _params(agent.Params, call)

@@ -87,6 +87,10 @@ class FakeApi:
         self.ticket_step: (
             abc.Callable[[httpx.Request], httpx.Response] | None
         ) = None
+        #: Takes the create-ticket calls when set.
+        self.create_ticket: (
+            abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
+        ) = None
         #: Takes the agent task calls when set.
         self.agent: (
             abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
@@ -176,6 +180,8 @@ class FakeApi:
             return self.plugin_step
         if path.endswith(('/get-ticket', '/update-ticket')):
             return self.ticket_step
+        if path.endswith('/create-ticket'):
+            return self.create_ticket
         return None
 
     def handle(
@@ -3351,6 +3357,127 @@ class AgentStepTestCase(EngineTestCase):
 
     def _agent(self) -> tickets.Actor:
         return tickets.Actor('agent', self.agent_id, 'harness')
+
+    async def _create_ticket_route(
+        self, request: httpx.Request
+    ) -> httpx.Response:
+        parts = request.url.path.split('/')
+        try:
+            body = await workflow_runs.create_step_ticket(
+                org_slug=parts[2],
+                org_id=self.org,
+                slug=parts[4],
+                run_id=uuid.UUID(parts[6]),
+                node_id=parts[8],
+                db=self.graph,
+                store=self.definitions,
+                runs=self.runs,
+                tasks=self.tasks,
+                auth=self.engine_auth,
+            )
+        except fastapi.HTTPException as e:
+            return httpx.Response(e.status_code, json={'detail': e.detail})
+        return httpx.Response(200, json=body)
+
+    async def test_schedule_creates_a_root_for_an_agent_step(self) -> None:
+        self.api.create_ticket = self._create_ticket_route
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'schedule', {'cron': '0 9 * * *'}),
+                _node(
+                    'make',
+                    'create_ticket',
+                    {
+                        'title': 'Audit {{ trigger.fired_at }}',
+                        'description': 'Check the services.',
+                        'labels': ['audit'],
+                    },
+                ),
+                _node(
+                    'ask',
+                    'agent',
+                    {
+                        'agent_id': self.agent_id,
+                        'instruction': 'Audit for {{ make.task_id }}.',
+                        'parent_ticket': '{{ make.task_id }}',
+                    },
+                ),
+            ],
+            [_edge('start', 'make'), _edge('make', 'ask')],
+        )
+        row, _ = await self.runs.create(
+            workflows.NewRun(
+                organization_id=self.org,
+                workflow_id=workflow_id,
+                version=1,
+                trigger_node_id='start',
+                origin_kind='schedule',
+                origin_id='sched-1',
+                origin={'kind': 'schedule', 'scheduled_task_id': 'sched-1'},
+                idempotency_key=None,
+                payload={'fired_at': '2026-12-01'},
+                concurrency_key=None,
+                activated_by=self.email,
+            )
+        )
+        run_id = row['id']
+        child = await self._task(run_id)
+        run = await self._run(run_id)
+        make = run['steps']['make']
+        self.assertEqual((make['status'], make['port']), ('succeeded', 0))
+        root = await self.tasks.get(self.org, make['output']['task_id'])
+        assert root is not None
+        self.assertEqual(root['title'], 'Audit 2026-12-01')
+        self.assertEqual(
+            (root['status'], root['owner'], root['assignee']),
+            ('open', self.email, self.email),
+        )
+        self.assertEqual(
+            (root['origin_kind'], root['origin_id']), ('schedule', 'sched-1')
+        )
+        self.assertEqual(root['idempotency_key'], f'{run_id}:make')
+        self.assertEqual(child['parent_id'], root['id'])
+        self.assertEqual(
+            child['description'], f'Audit for {root["short_id"]}.'
+        )
+        await self.tasks.set_outcome(
+            self.org, child['short_id'], 'done_acted', None, self._agent()
+        )
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        # The root outlives the run: nothing cancels or closes it.
+        orphans = await self.runs.orphan_agent_tasks()
+        self.assertEqual(
+            [t for t in orphans if t['organization_id'] == self.org], []
+        )
+        root = await self.tasks.get(self.org, root['short_id'])
+        assert root is not None
+        self.assertEqual((root['status'], root['control']), ('open', 'run'))
+
+    async def test_create_ticket_refusal_takes_failed(self) -> None:
+        self.api.create_ticket = self._create_ticket_route
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'make',
+                    'create_ticket',
+                    {
+                        'title': 'T',
+                        'description': 'D',
+                        'owner': 'nobody@example.com',
+                    },
+                ),
+            ],
+            [_edge('start', 'make')],
+            {'on_failure': 'none'},
+        )
+        run = await self._drive(await self._start(workflow_id))
+        self.assertEqual(run['status'], 'succeeded', run)
+        make = run['steps']['make']
+        self.assertEqual(make['port'], 1)
+        self.assertEqual(make['output']['error'], 'owner_not_member')
+        self.assertEqual(await self._org_tasks(), [])
 
     async def test_task_done_takes_succeeded(self) -> None:
         run_id = await self._start(

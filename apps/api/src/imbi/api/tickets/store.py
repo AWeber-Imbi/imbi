@@ -4473,6 +4473,27 @@ def workflow_step_origin(
     return str(run_id), str(origin.get('node_key') or '')
 
 
+#: The keys of the origin record of a ticket that a ``create_ticket``
+#: step made: the run, the node key of the step, and the workflow id.
+#: Not ``workflow_run_id``: the ticket is not the work of the step, so
+#: the run does not cancel it when it ends.
+CREATED_BY_RUN = 'created_by_run'
+CREATED_BY_NODE = 'created_by_node'
+CREATED_BY_WORKFLOW = 'created_by_workflow'
+
+
+def created_by_workflow(task: dict[str, typing.Any]) -> str | None:
+    """Return the id of the workflow whose ``create_ticket`` step made
+    ``task``, or ``None``.
+
+    Only the ``create_ticket`` route of imbi-api writes
+    :data:`CREATED_BY_WORKFLOW` in an origin record.
+    """
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    workflow_id = origin.get(CREATED_BY_WORKFLOW)
+    return str(workflow_id) if workflow_id else None
+
+
 #: The outcomes that close an agent ticket that a person made: a
 #: person, an operator, or another ticket ended it. Every other outcome,
 #: done or failed, goes to the owner for review.
@@ -4487,16 +4508,20 @@ _NO_REVIEW_OUTCOMES: frozenset[Outcome] = frozenset(
 
 
 def _needs_review(task: Row, outcome: Outcome) -> bool:
-    """Return whether an agent ticket that a person made goes back to
-    its owner for review when it ends with ``outcome``. The step ticket
-    of a workflow run that a person started has a ``human`` origin too;
-    it closes, so that the run goes on. A ticket that a person cancels
+    """Return whether an agent ticket that a person made, or that a
+    ``create_ticket`` step made for its owner, goes back to its owner
+    for review when it ends with ``outcome``. The step ticket of a
+    workflow run that a person started has a ``human`` origin too; it
+    closes, so that the run goes on. A ticket that a person cancels
     closes too. A ``held`` ticket closes, so that its outcome stays on
     it."""
     return (
         task['status'] != 'held'
         and task['assignee_kind'] == 'agent'
-        and task['origin_kind'] == 'human'
+        and (
+            task['origin_kind'] == 'human'
+            or created_by_workflow(task) is not None
+        )
         and workflow_step_origin(task) is None
         and task['control'] != 'cancel'
         and outcome not in _NO_REVIEW_OUTCOMES

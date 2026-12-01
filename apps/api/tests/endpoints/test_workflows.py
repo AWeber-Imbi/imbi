@@ -1052,6 +1052,26 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             {'ticket': 'T-1', 'hand_off': {'agent_id': '{{ trigger.a }}'}},
         )
         self.assertIn('invalid_reference', codes)
+        # The agent of a create_ticket step too. Its project is an id
+        # of the org, or a reference.
+        ticket = {'title': 'T', 'description': 'D'}
+        for params, expected in (
+            ({'agent_id': agent, 'project': self.project}, 0),
+            ({'agent_id': foreign}, 1),
+            ({'project': self.foreign['project']}, 1),
+        ):
+            issues = await self._resource_issues(
+                'create_ticket', {**ticket, **params}
+            )
+            self.assertEqual(len(issues), expected, params)
+        codes = await self._codes(
+            'create_ticket', {**ticket, 'agent_id': '{{ trigger.a }}'}
+        )
+        self.assertIn('invalid_reference', codes)
+        codes = await self._codes(
+            'create_ticket', {**ticket, 'project': '{{ trigger.project }}'}
+        )
+        self.assertNotIn('invalid_reference', codes)
         # Run input must not choose the agent. The project can be one
         # plain reference, such as an earlier step's output, and no more.
         for params in (
@@ -1139,6 +1159,23 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(await self.store.agent_references(self.org, agent), 3)
+        # And the agent of a create_ticket step.
+        response = await self._create(
+            name='Make for agent',
+            graph={
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node(
+                        'x',
+                        'create_ticket',
+                        {'title': 'T', 'description': 'D', 'agent_id': agent},
+                    ),
+                ],
+                'edges': [{'source': 'start', 'port': 0, 'target': 'x'}],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(await self.store.agent_references(self.org, agent), 4)
 
     async def _models(self) -> dict[str, str]:
         """Create AI models in the org and one in the foreign org."""

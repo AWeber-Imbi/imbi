@@ -155,6 +155,7 @@ with one output port has no port name.
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
 | `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found` |
+| `create_ticket` | Create ticket | Actions | `Created`, `Failed` |
 | `deploy` | Deploy | Actions | `Succeeded`, `Failed` |
 | `release` | Release | Actions | `Succeeded`, `Failed` |
 | `rollback` | Rollback | Actions | One |
@@ -177,6 +178,7 @@ count:
 | `assign_ticket` | 1 minute | 0 |
 | `get_ticket` | 1 minute | 2 |
 | `update_ticket` | 1 minute | 0 |
+| `create_ticket` | 1 minute | 2 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
 | `agent` | None. The max run time limits it | 2 |
@@ -1029,6 +1031,78 @@ A workflow with this step needs `ticket:manage` to activate, and
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
 and `error` (`null` unless the step failed after a change).
+
+### Create ticket
+
+Makes a ticket for a person or an agent. Use it when a schedule or
+webhook run starts work that has a lifecycle: the step makes a root
+ticket that its owner is accountable for, an [Agent
+task](#agent-task) step works under it with `parent_ticket`, and later
+runs move it on with [Update ticket](#update-ticket). The ticket
+outlives the run.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `title` | The title, up to 200 characters. Templates are allowed | Required |
+| `description` | What the assignee should do. Templates are allowed | Required |
+| `type` | `bug`, `task`, or `feature` | `task` |
+| `priority` | `low`, `normal`, `high`, or `urgent` | `normal` |
+| `labels` | Labels of the ticket. Imbi normalizes them | None |
+| `due_date` | `YYYY-MM-DD`, or one plain reference | None |
+| `owner` | The email of the person accountable for the ticket, or one plain reference. A member of the organization | The person who would own the task of an [Agent task](#agent-task) step of the run |
+| `project` | A project of the organization: a literal id or slug, or one plain reference | None |
+| `roles` | People in named roles, as `{role: email}`. Each person must be in the organization | None |
+| `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
+| `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |
+| `custom_fields` | The custom fields of the ticket, such as `{"stage": "triage"}`. Templates are allowed. The Ticket blueprints that match the ticket check them, as for a ticket that a person makes. See [Custom fields](tickets.md#custom-fields) | None |
+| `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it, also in another run | The run and the step, so a retry makes no second ticket |
+
+The ticket keeps the origin of the run, so a ticket of a webhook run is
+untrusted text for an agent, as the tickets of its agent steps are, and
+a ticket of a [Ticket state changed](#ticket-state-changed) run counts
+in the depth of its chain. It is not the task of a step:
+
+- The run does not cancel or close it when it ends, and the workflow
+  sweep does not cancel it.
+- An agent that ends an agent ticket of this step hands it back to its
+  owner as `needs_review`, as for a ticket that a person makes. See
+  [Tickets](tickets.md).
+- Its history shows the workflow service account as the actor that made
+  it.
+
+Reference the ticket in later steps as `{{ <key>.task_id }}`. A typical
+flow:
+
+1. A `schedule` trigger.
+2. `create_ticket` with key `make`, owned by the accountable person.
+3. An `agent` step with `parent_ticket: {{ make.task_id }}`.
+4. On the outcome, an `update_ticket` step moves the root on, or closes
+   it when there was nothing to do.
+
+The step takes `Failed`, with the code in `error` and the reason in
+`message`, when Imbi refuses to make the ticket:
+
+| Error | Cause |
+|---|---|
+| `owner_not_member`, `assignee_not_member`, `role_not_member` | A person is not in the organization |
+| `owner_forbidden` | The owner of an agent ticket cannot make agent tickets |
+| `agent_not_found`, `agent_disabled` | The agent cannot get the ticket |
+| `project_not_found`, `team_not_found` | The project is not in the organization |
+| `invalid_due_date`, `invalid_params`, `custom_fields_invalid` | A value is not valid |
+| `task_key_conflict` | A ticket that this workflow did not make has the key, such as one that the person of a manual run made |
+
+The step fails, and the run follows its failure policy, when the
+activator can no longer make tickets (`forbidden`).
+
+A workflow with this step needs `ticket:create` to activate. Only people
+with `ticket:read` see the input and output of the step in run detail.
+You cannot delete an agent that a `create_ticket` step names.
+
+**Output:** `task_id`, `status`, `description`, `owner`,
+`assignee_kind`, `assignee`, `stage` (the `stage` custom field), and the
+ticket attributes `title`, `url`, `project`, `agent`, `cost_usd`,
+`type`, `priority`, `due_date`, `labels`, `roles`, `team`, and
+`custom_fields`. On `Failed`, the output has only `error` and `message`.
 
 ### Deploy
 

@@ -60,6 +60,7 @@ from imbi.common.workflows import graph as wf
 from imbi.common.workflows import history, registry, validation, walk
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
+from imbi.common.workflows.registry import create_ticket as create_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import slack as slack_step
@@ -980,7 +981,12 @@ _TICKET_PAYLOAD_PUBLIC = frozenset(
 
 #: The step types whose output holds ticket content.
 _TICKET_STEPS = frozenset(
-    {agent_step.STEP.type, get_step.STEP.type, update_step.STEP.type}
+    {
+        agent_step.STEP.type,
+        get_step.STEP.type,
+        update_step.STEP.type,
+        create_step.STEP.type,
+    }
 )
 
 
@@ -1008,8 +1014,8 @@ def _run_for(
     cannot read agent tasks.
 
     A run that a closed task started, or that has an agent,
-    ``get_ticket``, or ``update_ticket`` step, can hold task content
-    in any value that a template rendered. For such
+    ``get_ticket``, ``update_ticket``, or ``create_ticket`` step, can
+    hold task content in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
     the code of the run and step errors. Keep only the keys in
@@ -2176,6 +2182,86 @@ async def update_step_ticket(
 
     return await runs.once(
         auth.principal_name, 'step-update-ticket', idempotency_key, call
+    )
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/create-ticket',
+    response_model=create_step.Output,
+)
+async def create_step_ticket(
+    org_slug: str,
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    auth: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Make the ticket of a running create_ticket step. Engine only.
+
+    The ticket has the origin of the run, with the run, the step, and
+    the workflow in its origin record (``created_by_*``, not
+    ``workflow_run_id``): it is not the work of the step, so the run
+    and its reconcile do not cancel it, and an agent that finishes it
+    hands it to its owner for review. Its key is ``idempotency_key``,
+    else ``<run_id>:<node_key>``, so a repeat returns the first ticket.
+    The owner is ``owner``, else the person who would own the task of
+    an agent step of the run (see :func:`_step_owner`).
+
+    Raises:
+        403: ``owner_forbidden``: the person who activated the workflow
+            can no longer make tickets.
+        404: No such workflow, run, or step.
+        409: The step is not a running create_ticket step,
+            ``task_key_conflict``, ``owner_forbidden`` (the owner of an
+            agent ticket cannot make agent tickets), or
+            ``agent_disabled``.
+        422: ``owner_not_member``, ``assignee_not_member``,
+            ``agent_not_found``, ``invalid_due_date``, ``invalid_params``,
+            ``role_not_member``, ``project_not_found``, or
+            ``custom_fields_invalid``.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != create_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running create_ticket step',
+        )
+    workflow = await _workflow(store, org_id, slug)
+    run = await _run(runs, workflow, run_id)
+    params = create_step.Params.model_validate(step['input'])
+    node_key = str(step['node_key'])
+    origin = tickets.TaskOrigin(
+        run['origin_kind'],
+        run['origin_id'],
+        {
+            **run['origin'],
+            'kind': run['origin_kind'],
+            ticket_rows.CREATED_BY_RUN: str(run_id),
+            ticket_rows.CREATED_BY_NODE: node_key,
+            ticket_rows.CREATED_BY_WORKFLOW: str(workflow['id']),
+        },
+    )
+    return await ticket_steps.create(
+        ticket_steps.Caller(
+            db,
+            tasks,
+            org_id,
+            org_slug,
+            ticket_store.Actor('system', auth.principal_name, 'api'),
+        ),
+        params,
+        ticket_steps.NewTicket(
+            origin,
+            params.idempotency_key or f'{run_id}:{node_key}',
+            await _step_owner(db, org_slug, run, step),
+            str(workflow['id']),
+        ),
     )
 
 
