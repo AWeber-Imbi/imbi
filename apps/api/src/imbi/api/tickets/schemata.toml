@@ -555,6 +555,11 @@ ai_provider_id = "TEXT"
 # organization. The slackbot posts the conversation of the ticket to it.
 # NULL: no code channel.
 slack_channel_id = "TEXT"
+# When the runner reported the first external write of the ticket, or
+# the start of an action that can write (ADR 0029). A lost runner then
+# does not queue the ticket again: a new attempt could repeat the write.
+# NULL: no write reported.
+external_write_at = "TIMESTAMP WITH TIME ZONE"
 
 [tables.primary_key]
 columns = ["id"]

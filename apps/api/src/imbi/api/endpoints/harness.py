@@ -58,7 +58,6 @@ from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import custom_fields
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, models
-from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -890,7 +889,8 @@ async def _task_model(
     prompt: BundlePrompt | None,
 ) -> tuple[llm_resolve.Source, models.AIModel, platform.ModelUpstream]:
     """Resolve the model of a task and its upstream: the prompt version,
-    then the default of the agent's owner team, then the default of the
+    then the default of the agent's owner team (of the swarm's owner
+    team, the team of a swarm ticket), then the default of the
     organization. There is no environment level: it has no provider key.
 
     Raises:
@@ -902,34 +902,21 @@ async def _task_model(
             (``not_configured``).
 
     """
-    records = await db.execute(
-        _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
-    )
-    team_id = str(graph.parse_agtype(records[0]['id'])) if records else None
-    resolved = await llm_resolve.resolve_model(
+    team_id: str | None = None
+    if task['origin_kind'] == ticket_store.SWARM_RUN_ORIGIN:
+        team_id = task['team_id']
+    else:
+        records = await db.execute(
+            _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
+        )
+        if records:
+            team_id = str(graph.parse_agtype(records[0]['id']))
+    return await platform.resolve(
         db,
-        [task['organization_id']],
+        task['organization_id'],
         model=prompt.model if prompt is not None else None,
         team_id=team_id,
     )
-    model = resolved.model
-    if model is None:
-        raise llm_resolve.ModelUnusable(
-            'not_configured',
-            '',
-            'No AI model: set a model on the prompt version, or a default '
-            'model for the team or the organization',
-        )
-    upstream = platform.upstream(model)
-    try:
-        # The runner sends the model key there. The runner pod can be
-        # without a network policy, so imbi-api checks it (SSRF).
-        await drivers.check_endpoint(model.provider.base_url)
-    except drivers.UnsafeEndpoint as err:
-        raise llm_resolve.ModelUnusable(
-            'endpoint_refused', model.slug, str(err)
-        ) from None
-    return resolved.source, model, upstream
 
 
 class _EgressTokenTooLarge(ValueError):
@@ -1045,6 +1032,7 @@ async def _claim(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
     else:
         api_token_error = 'service_account_in_other_organizations'
@@ -1070,6 +1058,15 @@ async def _claim(
         egress=egress,
         proxy_token=_proxy_token(chain, pod, egress),
     )
+
+
+def _accountable(task: dict[str, typing.Any]) -> str | None:
+    """The person that the agent API token of a ticket acts for: the
+    ``accountable`` of its origin record (ADR 0029: the activator of a
+    swarm version, or the starter of the run). ``None``: the token has
+    the roles of the service account only."""
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    return str(origin.get('accountable') or '') or None
 
 
 def _proxy_token(

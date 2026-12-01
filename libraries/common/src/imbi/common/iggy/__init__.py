@@ -51,6 +51,8 @@ TOPICS: dict[str, tuple[str, ...]] = {
     'scheduler_runs': ('scheduler',),
     'score_history': ('scoring',),
     'secret_audit_events': ('secrets',),
+    'swarm_project_runs': ('swarms',),
+    'swarm_runs': ('swarms',),
     'tags': ('github',),
     'ticket_events': ('tickets',),
     'workflow_run_events': ('workflows',),

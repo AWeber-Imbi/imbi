@@ -99,6 +99,8 @@ from .secret_broker import (
 from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
+from .swarm_harness import swarm_harness_router
+from .swarms import swarms_router
 from .tags import tags_router
 from .teams import teams_router
 from .ticket_harness import ticket_harness_router
@@ -318,6 +320,10 @@ org_router.include_router(
     prefix='/workflow-runs',
 )
 org_router.include_router(
+    swarms_router,
+    prefix='/swarms',
+)
+org_router.include_router(
     secret_providers_router,
     prefix='/secret-providers',
 )
@@ -446,6 +452,13 @@ organizations_router.include_router(
     prefix='/{org_slug}/tickets',
     dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
     generate_unique_id_function=ticket_operation_id,
+)
+# The runner routes of swarm tickets (ADR 0029), with the dependency of
+# the harness routes above.
+organizations_router.include_router(
+    swarm_harness_router,
+    prefix='/{org_slug}/tickets',
+    dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
 )
 
 
@@ -718,6 +731,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.swarm = {swarm},'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -734,6 +748,7 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.swarm = {swarm},'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -749,6 +764,7 @@ async def _persist_organization(
         'description': props.get('description'),
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
+        'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
         'keep_timezone': keep_timezone,
@@ -872,7 +888,9 @@ async def patch_organization(
         400: Invalid patch, read-only path, or validation error.
         403: The caller is not an install admin and the patch changes
             ``slack_team_id``, or the caller lacks
-            ``release_period:write`` and the patch changes ``timezone``.
+            ``release_period:write`` and the patch changes ``timezone``,
+            or the caller lacks ``swarm_source:write`` and the patch
+            changes ``swarm``.
         404: Organization not found.
         409: Slug rename conflicts with existing organization.
         422: Patch test operation failed.
@@ -909,6 +927,15 @@ async def patch_organization(
         raise fastapi.HTTPException(
             status_code=403,
             detail='Changing the time zone requires release_period:write',
+        )
+    if org.swarm != existing.swarm and not (
+        auth.is_admin
+        or permissions.holds('swarm_source:write', auth.permissions)
+    ):
+        # The limits of every swarm run of the organization.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the swarm settings requires swarm_source:write',
         )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
@@ -994,6 +1021,12 @@ _ORG_BLOCKING_ROWS: dict[str, tuple[tuple[str, str], typing.LiteralString]] = {
 # tables of tasks and runs cascade, and so do the nonces of
 # resolutions.
 _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
+    ('swarms', 'project_runs'),
+    ('swarms', 'selections'),
+    ('swarms', 'runs'),
+    ('swarms', 'swarm_files'),
+    ('swarms', 'swarm_versions'),
+    ('swarms', 'swarms'),
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),
@@ -1020,7 +1053,8 @@ async def delete_organization(
 ) -> None:
     """Delete an empty organization.
 
-    Its memberships, agent tasks, workflow runs, plugin step calls,
+    Its memberships, agent tasks, swarms and their runs, workflow runs,
+    plugin step calls,
     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
     prompts, secret grants, and settled secret resolutions go with it.
     Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
