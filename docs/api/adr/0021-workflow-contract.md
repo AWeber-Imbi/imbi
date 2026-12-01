@@ -574,8 +574,10 @@ its record repeated this ADR more than it decided anything new.
 A new step type needs no ADR of its own. Its params, output, ports, and
 behavior are described in the workflow documentation for administrators
 (`docs/admin/workflows.md`). A step type that changes this contract, such
-as one that needs a new run status, a change to how runs start, or a new
-kind of principal, still needs an ADR, or an amendment of this one.
+as one that needs a new run status or a new kind of principal, still
+needs an ADR, or an amendment of this one. A step type that starts runs
+through an existing trigger, and records itself as their origin, does
+not change it.
 
 ### Consequences
 
