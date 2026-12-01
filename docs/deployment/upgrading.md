@@ -143,7 +143,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    job has at that time. Thus, from the deployment until the second
    run of the operation is complete, do not move a job to a different
    organization, or its runs from before the move go to the new
-   organization. The `org-purge` operation of step
+   organization. Also, do not rename an organization in this period.
+   The operation finds the organization of a job by the slug that the
+   job keeps, and a rename does not change that slug, so the job keeps
+   no organization. The `org-purge` operation of step
    1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before
