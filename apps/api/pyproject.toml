@@ -31,6 +31,8 @@ dependencies = [
   "httpx2>=2.16.2",
   "idna>=3.18",
   "imbi-common[databases,llm,mcp,script,sentry,server]==2.70.0",
+  # The definition models and validation only (ADR 0029, no engine extra).
+  "imbi-swarm==2.70.0",
   "jinja2",
   "jsonpatch>=1.33",
   "jsonschema>=4.26",

@@ -7,6 +7,8 @@ library (``imbi.swarm.models``). Every save and every activation calls
 
 import typing
 
+from imbi.swarm import validation as swarm_validation
+
 #: The largest file of a version, and the largest version, in bytes.
 MAX_FILE_BYTES = 1024 * 1024
 MAX_VERSION_BYTES = 10 * 1024 * 1024
@@ -23,7 +25,8 @@ class InvalidDefinition(ValueError):
 def validate(
     definition: dict[str, typing.Any], allowed_marketplaces: list[str]
 ) -> dict[str, typing.Any]:
-    """Return the definition after validation with the engine models.
+    """Return the definition, as given, after validation with the engine
+    models (:func:`imbi.swarm.validation.validate`).
 
     ``definition`` is the parsed ``workflow.toml``. A marketplace that is
     not in ``allowed_marketplaces`` and an ``mcp_servers`` section are
@@ -33,31 +36,9 @@ def validate(
         InvalidDefinition: The definition is not valid.
 
     """
-    # ponytail: stub until imbi.swarm.models (P1) lands; then call its
-    # validate function here and return its JSON.
-    errors: list[str] = []
-    if not isinstance(definition.get('name'), str) or not definition['name']:
-        errors.append('name: a non-empty string is required')
-    if definition.get('mcp_servers'):
-        errors.append('mcp_servers: not supported; a plugin can bring them')
-    plugins: typing.Any = definition.get('plugins')
-    marketplaces: typing.Any = (
-        typing.cast(dict[str, typing.Any], plugins).get('marketplaces')
-        if isinstance(plugins, dict)
-        else None
-    )
-    names = (
-        list(typing.cast(dict[str, typing.Any], marketplaces))
-        if isinstance(marketplaces, dict)
-        else []
-    )
-    for name in names:
-        if name not in allowed_marketplaces:
-            errors.append(
-                f'plugins.marketplaces.{name}: not an allowed marketplace'
-            )
-    if errors:
-        raise InvalidDefinition(errors)
+    result = swarm_validation.validate(definition, set(allowed_marketplaces))
+    if isinstance(result, list):
+        raise InvalidDefinition(result)
     return definition
 
 
