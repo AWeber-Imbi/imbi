@@ -431,7 +431,9 @@ async def get_dashboard_metrics(
         ),
         clickhouse.query(
             'SELECT toDate(recorded_at, {tz:String}) AS day, count() AS c'
-            ' FROM events WHERE recorded_at >= {since:DateTime64(3)}'
+            ' FROM events'
+            ' WHERE organization_id IN {org_ids:Array(String)}'
+            ' AND recorded_at >= {since:DateTime64(3)}'
             ' GROUP BY day',
             params,
         ),
@@ -449,6 +451,7 @@ async def get_dashboard_metrics(
             ' FROM pull_requests FINAL'
             ' WHERE created_at >= {since:DateTime64(3)}'
             ' AND NOT draft'
+            ' AND organization_id IN {org_ids:Array(String)}'
             ' AND project_id IN (SELECT project_id FROM project_ids)'
             ' GROUP BY day',
             params,
