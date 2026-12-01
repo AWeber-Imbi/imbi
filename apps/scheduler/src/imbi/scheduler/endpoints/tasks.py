@@ -148,7 +148,7 @@ async def create_task(
         raise fastapi.HTTPException(
             status_code=422, detail=_errors(err)
         ) from err
-    organization_id = await scope.resolve(task.organization_slug)
+    organization_id = await scope.resolve(task.organization)
     dependencies.authorize_system_kind(
         scope.require(dependencies.CREATE, organization_id), body.kind
     )
@@ -227,10 +227,10 @@ async def patch_task(
     # take a task creation would never have let them make. Deliberately not
     # a readonly path, so an admin can still promote one.
     organization_id, needed = task.organization_id, dependencies.WRITE
-    if updated.organization_slug != task.organization_slug:
+    if updated.organization != task.organization:
         # A patch that moves the task to a different organization needs
         # the membership and the permission there that creation needs.
-        organization_id = await scope.resolve(updated.organization_slug)
+        organization_id = await scope.resolve(updated.organization)
         needed = dependencies.CREATE
         updated = updated.model_copy(
             update={'organization_id': organization_id}

@@ -1,11 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
-vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { email: 'me@example.com', is_admin: true } }),
+const auth = vi.hoisted(() => ({
+  user: { email: 'me@example.com', is_admin: true },
 }))
+
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => auth }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -61,6 +63,7 @@ const tasks: ScheduledTask[] = [
     id: '2',
     kind: 'user',
     name: 'Weekly scoring webhook',
+    organization: 'acme',
     slug: 'weekly-scoring',
     target: { kind: 'gateway', payload: {}, webhook_id: 'nightly-scoring' },
     trigger: { expression: '0 2 * * 1-5', kind: 'cron' },
@@ -81,10 +84,45 @@ const busyRun: ScheduledRun = {
   task_slug: 'marketplace-sync',
 }
 
+// The system job comes only from the kind=system query, the user job only
+// from the query of the selected organization.
+async function mockLists() {
+  const api = await import('@/api/scheduler')
+  vi.mocked(api.listScheduledTasks).mockReset()
+  vi.mocked(api.listScheduledTasks).mockImplementation(async (filter) =>
+    filter.kind === 'system' ? [tasks[0]] : [tasks[1]],
+  )
+  return api
+}
+
 describe('ScheduledJobsManagement list', () => {
+  beforeEach(() => {
+    auth.user.is_admin = true
+  })
+
+  it('shows only the user jobs of the selected org to a non-admin', async () => {
+    auth.user.is_admin = false
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    const { ScheduledJobsManagement } =
+      await import('../ScheduledJobsManagement')
+    render(<ScheduledJobsManagement />)
+
+    await waitFor(() =>
+      expect(screen.getByText('Weekly scoring webhook')).toBeInTheDocument(),
+    )
+    expect(api.listScheduledTasks).toHaveBeenCalledTimes(1)
+    expect(api.listScheduledTasks).toHaveBeenCalledWith(
+      { organization: 'acme' },
+      expect.anything(),
+    )
+    expect(
+      screen.queryByText('Sync agent marketplaces'),
+    ).not.toBeInTheDocument()
+  })
+
   it('renders jobs with schedule, system badge, and last state', async () => {
-    const api = await import('@/api/scheduler')
-    vi.mocked(api.listScheduledTasks).mockResolvedValue(tasks)
+    const api = await mockLists()
     vi.mocked(api.listScheduledTaskRuns).mockImplementation(async (slug) =>
       slug === 'marketplace-sync' ? [busyRun] : [],
     )
@@ -96,7 +134,12 @@ describe('ScheduledJobsManagement list', () => {
       expect(screen.getByText('Sync agent marketplaces')).toBeInTheDocument(),
     )
     expect(api.listScheduledTasks).toHaveBeenCalledWith(
-      'acme',
+      { organization: 'acme' },
+      expect.anything(),
+    )
+    // A platform admin also gets the system jobs, which have no org.
+    expect(api.listScheduledTasks).toHaveBeenCalledWith(
+      { kind: 'system' },
       expect.anything(),
     )
     expect(screen.getByText('system')).toBeInTheDocument()

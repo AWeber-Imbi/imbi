@@ -1,7 +1,9 @@
 """``scheduler_orgs.backfill`` against a live Postgres, graph and
 ClickHouse."""
 
+import json
 import os
+import typing
 import unittest
 import uuid
 from unittest import mock
@@ -62,7 +64,16 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self._drop_schema)
         self.ids = {
             name: uuid.uuid4()
-            for name in ('by-task', 'by-target', 'none', 'gone', 'done')
+            for name in (
+                'by-task',
+                'by-target',
+                'none',
+                'gone',
+                'done',
+                'prefixed',
+                'global',
+                'system',
+            )
         }
 
     async def _drop_schema(self) -> None:
@@ -98,6 +109,28 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
                     target_org,
                 ),
             )
+
+    async def _insert_target(
+        self, slug: str, organization: str | None, target: dict[str, str]
+    ) -> None:
+        async with self.db.pool.connection() as conn:
+            await conn.execute(
+                sql.SQL(
+                    'INSERT INTO {tasks} VALUES (%s, %s, %s, NULL, %s)'
+                ).format(tasks=sql.Identifier(self.schema, 'tasks')),
+                (self.ids[slug], slug, organization, json.dumps(target)),
+            )
+
+    async def _targets(self) -> dict[str, tuple[str | None, typing.Any]]:
+        async with self.db.pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL('SELECT slug, organization, target FROM {}').format(
+                    sql.Identifier(self.schema, 'tasks')
+                )
+            )
+            return {
+                row[0]: (row[1], row[2]) for row in await cursor.fetchall()
+            }
 
     async def _stored(self) -> dict[str, str | None]:
         async with self.db.pool.connection() as conn:
@@ -142,3 +175,69 @@ class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([self.org], [r['organization_id'] for r in rows])
         self.assertEqual(3, changed)
         self.assertEqual(0, await scheduler_orgs.backfill(self.db))
+
+    async def test_moves_the_target_organization_and_strips_the_prefix(
+        self,
+    ) -> None:
+        api = {'kind': 'api', 'method': 'GET'}
+        await self._insert_target(
+            'prefixed',
+            'other-slug',
+            {
+                **api,
+                'organization': self.org,
+                'path': f'/organizations/{self.org}/projects/',
+            },
+        )
+        await self._insert_target(
+            'global',
+            self.org,
+            {
+                'kind': 'api',
+                'method': 'POST',
+                'path': '/maintenance/operations/cve-sync/run',
+            },
+        )
+        # A system task has no organization: its path stays as it is.
+        await self._insert_target(
+            'system',
+            None,
+            {**api, 'path': f'/organizations/{self.org}/projects/'},
+        )
+
+        with self.assertLogs('imbi.api.scheduler_orgs', 'WARNING') as logs:
+            await scheduler_orgs.backfill(self.db)
+
+        self.assertEqual(
+            {
+                'prefixed': (self.org, {**api, 'path': '/projects/'}),
+                'global': (
+                    self.org,
+                    {
+                        'kind': 'api',
+                        'method': 'POST',
+                        'path': '/maintenance/operations/cve-sync/run',
+                    },
+                ),
+                'system': (
+                    None,
+                    {**api, 'path': f'/organizations/{self.org}/projects/'},
+                ),
+            },
+            await self._targets(),
+        )
+        unrunnable = [m for m in logs.output if 'no imbi-api route' in m]
+        self.assertEqual(1, len(unrunnable))
+        self.assertIn("'global'", unrunnable[0])
+
+
+class RunsUnderOrganizationTestCase(unittest.TestCase):
+    def test_matches_the_routes_of_an_organization(self) -> None:
+        check = scheduler_orgs.runs_under_organization
+        self.assertTrue(check('GET', '/projects/'))
+        self.assertTrue(check('GET', '/projects'))
+        self.assertTrue(check('POST', '/tickets/'))
+        self.assertFalse(check('POST', '/maintenance/operations/x/run'))
+        self.assertFalse(check('DELETE', '/no-such-route'))
+        # A template is not checked.
+        self.assertTrue(check('GET', '/{{ task.slug }}'))

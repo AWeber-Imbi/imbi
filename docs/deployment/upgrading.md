@@ -115,8 +115,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `organizations.orphans` table is created at the start of imbi-api.
 3. Scheduled jobs are now per organization. A caller sees and changes
    only the jobs of the organizations that they are a member of, and
-   must give an organization (of the job or of its API target) when
-   they make a job. The `scheduled_task:*` permissions count only in
+   must give the organization of the job when they make a job. The
+   path of an API job of an organization is now always relative to
+   `/organizations/<slug>`: imbi-scheduler adds that prefix. Only a job
+   with no organization (a system job) calls the path from the root of
+   the API. An API target has no `organization` field now: a create
+   that sends one gets a `422`. Deploy imbi-workflows with
+   imbi-scheduler: an older imbi-workflows sends that field and cannot
+   make the job of a new schedule trigger. The `scheduled_task:*` permissions count only in
    the organization of the role that gives them. A token bound to one
    organization works only in that organization. Only a platform
    admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
@@ -125,9 +131,17 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    column to `scheduler_runs`. imbi-scheduler adds the
    `organization_id` column to its `tasks` table at startup. Right
    after you deploy imbi-scheduler, run **Backfill Organization IDs to
-   Scheduled Jobs** (`scheduler-org-backfill`). It fills in
-   `organization_id` on each job from the organization slug of the
-   job, and then on its runs in `scheduler_runs`. Until it runs, only
+   Scheduled Jobs** (`scheduler-org-backfill`). It moves the
+   organization of each API target to its job (the organization of the
+   target wins, as before), and removes `/organizations/<slug>` of the
+   job from the front of its path. Until it runs, a job with that
+   prefix in its path calls `/organizations/<slug>` two times and
+   fails. Then it fills in `organization_id` on each job from the
+   organization slug of the job, and then on its runs in
+   `scheduler_runs`. It logs each job of an organization whose path
+   does not match an imbi-api route under `/organizations/<slug>` (for
+   example a global route), and does not change it: such a job fails
+   when it runs, so change its path or make it again. Until it runs, only
    a platform admin sees the jobs from before the upgrade. It logs each
    job that has no organization, or the slug of a deleted
    organization: only a platform admin sees such a job, so give it an

@@ -173,10 +173,9 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('succeeded', run.state)
         self.assertTrue(route.called)
 
-    async def test_a_prefix_match_is_not_a_scope_match(self) -> None:
-        # Without a separator boundary a task scoped to `acme` reaches
-        # `acme-corp` unrewritten — a different organization, with this
-        # task's credential.
+    async def test_a_path_of_another_org_stays_in_the_task_org(self) -> None:
+        # The path is relative to the organization of the task, always: a
+        # path that names a different organization cannot leave it.
         route = self.mock.post(
             f'{API_URL}/organizations/acme/organizations/acme-corp/projects'
         ).mock(return_value=httpx.Response(202))
@@ -190,15 +189,28 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('succeeded', run.state)
         self.assertTrue(route.called)
 
-    async def test_an_exact_scope_match_is_not_rewritten(self) -> None:
-        route = self.mock.post(f'{API_URL}/organizations/acme').mock(
-            return_value=httpx.Response(202)
-        )
+    async def test_a_path_of_the_task_org_is_prefixed_again(self) -> None:
+        # No exception for a path that already names the organization: the
+        # backfill removes that prefix from the stored tasks.
+        route = self.mock.post(
+            f'{API_URL}/organizations/acme/organizations/acme/projects'
+        ).mock(return_value=httpx.Response(202))
         task = helpers.build_task(
             organization='acme',
-            target=models.ApiTarget(method='POST', path='/organizations/acme'),
+            target=models.ApiTarget(
+                method='POST', path='/organizations/acme/projects'
+            ),
         )
         await self.executor.execute(task, FIRED_AT)
+        self.assertTrue(route.called)
+
+    async def test_a_task_of_no_organization_calls_the_root_path(self) -> None:
+        route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(
+            return_value=httpx.Response(202)
+        )
+        await self.executor.execute(
+            helpers.build_task(organization=None), FIRED_AT
+        )
         self.assertTrue(route.called)
 
     async def test_renders_the_body_and_query(self) -> None:
@@ -300,20 +312,12 @@ class ApiTargetTests(ExecutorTestCase):
         )
 
     async def test_sends_the_org_that_the_request_is_in(self) -> None:
-        """The target org wins over the task org, as in the path."""
+        """A stored target org is moved to the task, as in the path."""
+        stored = helpers.build_task(organization='acme').model_dump()
+        stored['target']['organization'] = 'other'
         for task, org in (
             (helpers.build_task(organization='acme'), 'acme'),
-            (
-                helpers.build_task(
-                    organization='acme',
-                    target=models.ApiTarget(
-                        method='POST',
-                        path='/scoring/recompute-all',
-                        organization='other',
-                    ),
-                ),
-                'other',
-            ),
+            (models.Task.model_validate(stored), 'other'),
         ):
             route = self.mock.post(
                 f'{API_URL}/organizations/{org}/scoring/recompute-all'
@@ -800,8 +804,8 @@ class PathTraversalTests(unittest.TestCase):
     """Organization scoping must not be walkable.
 
     `api_request` confines an org-scoped task by prefixing
-    `/organizations/<slug>`, deciding whether the prefix is needed by string
-    comparison before anything normalizes the path. `httpx` resolves `..`
+    `/organizations/<slug>` as a string, before anything normalizes the
+    path. `httpx` resolves `..`
     client-side, so without these checks a dot-segment leaves the prefix
     behind and the request still carries the service-account credential.
     """
@@ -819,9 +823,9 @@ class PathTraversalTests(unittest.TestCase):
     def test_an_ordinary_path_still_resolves_under_the_org(self) -> None:
         self.assertEqual('/organizations/acme/widgets', self._url('/widgets'))
 
-    def test_an_already_scoped_path_is_not_prefixed_twice(self) -> None:
+    def test_a_path_is_always_relative_to_the_org(self) -> None:
         self.assertEqual(
-            '/organizations/acme/widgets',
+            '/organizations/acme/organizations/acme/widgets',
             self._url('/organizations/acme/widgets'),
         )
 

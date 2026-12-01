@@ -29,6 +29,9 @@ has the same rule. The page shows only the actions that you can do.
 
 ## The job list
 
+The list shows the jobs of the organization that you selected. A
+platform admin also sees the system jobs, which have no organization.
+
 Each row shows the schedule, the call, the next run, the state of the
 last run, and the last 8 runs as dots. The switch pauses or resumes the
 job.
@@ -83,10 +86,15 @@ schedule, the timezone, and the failure policy.
    and the timezone. **Once** takes a UTC time.
 3. Set the target: an **Imbi API** call, or a **Gateway webhook**. An
    Imbi API call runs as the scheduler service account, and you are
-   recorded as accountable.
+   recorded as accountable. The path is relative to
+   `/organizations/<slug>` of the job. Do not put that prefix in the
+   path.
 4. Set the failure policy: timeout, retries, backoff, and the late-start
    grace time.
 5. Click **Create job** or **Save Changes**.
+
+A new job gets the organization that you selected. An edit does not
+move a job to a different organization.
 
 An edit sends a JSON Patch with only the fields that you changed.
 

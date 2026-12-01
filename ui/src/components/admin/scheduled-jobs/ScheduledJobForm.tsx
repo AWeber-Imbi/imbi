@@ -250,11 +250,9 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
   const t = draft.trigger
   const target = draft.target
   const exec = draft.execution
-  // The organization the scheduler puts in front of an api path: the one
-  // of the target first, then the one of the job (render.api_request).
-  const pathOrg =
-    (target.kind === 'api' && target.organization) ||
-    (task ? task.organization : selectedOrganization?.slug)
+  // The scheduler puts /organizations/<org of the job> in front of an api
+  // path. A system job has no organization and calls the root path.
+  const pathOrg = task ? task.organization : selectedOrganization?.slug
 
   return (
     <div className="max-w-3xl space-y-6">

@@ -99,7 +99,7 @@ Calls `imbi-api` as the task's identity.
 {
   "kind": "api",
   "method": "GET",
-  "path": "/organizations/acme/projects/",
+  "path": "/projects/",
   "query": {},
   "body": null
 }
@@ -120,12 +120,15 @@ The scheduler checks them when you create the task (`422`). It checks them
 again on the rendered path when the task fires. A rendered path that breaks
 them is a `failed` run, and no request is made.
 
-`organization` scopes the request. Set it on the target or on the task; the
-target value wins. It must be a bare organization slug, for example `acme`.
-When it is set and `path` does not start with `/organizations/<slug>/`, the
-scheduler adds that prefix. So `"path": "/tickets/"` with
-`"organization": "acme"` calls `/organizations/acme/tickets/`. A path
-that names a different organization also gets the prefix.
+The `organization` of the task scopes the request. It must be a bare
+organization slug, for example `acme`. The `path` of a task of an
+organization is always relative to `/organizations/<slug>`: the scheduler
+adds that prefix. So `"path": "/projects/"` on a task with
+`"organization": "acme"` calls `/organizations/acme/projects/`. Do not put
+`/organizations/<slug>` in the path yourself: the prefix is then there two
+times. Only a task with no organization (a system task) calls `path` from
+the root of the API. The target has no `organization` field: a create that
+sends one gets a `422`.
 
 The same organization owns the task. You must be a member of it to make
 the task or to move the task to it, and the scheduler stores its ID in
@@ -159,14 +162,13 @@ To start agent work on a schedule, post to the agent tasks of an organization.
 `imbi-api` records the task with a `schedule` origin, and a retry of the run
 returns the first task. The person accountable for the scheduled task owns the
 agent task, so that person must be a member of the
-organization and hold `ticket:create`. The scheduled task must name that organization in
-`organization`, on the task or on the target:
+organization and hold `ticket:create`. The `organization` of the scheduled
+task must be that organization:
 
 ```json
 {
   "kind": "api",
   "method": "POST",
-  "organization": "acme",
   "path": "/tickets/",
   "body": {
     "agent_slug": "triage",

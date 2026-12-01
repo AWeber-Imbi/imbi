@@ -1110,21 +1110,23 @@ class OrganizationScopeTests(EndpointTestCase):
         )
 
     async def test_create_in_another_organization_is_refused(self) -> None:
-        for body in (
-            task_body(organization='elsewhere'),
-            task_body(
-                organization=None,
-                target={
-                    'kind': 'api',
-                    'method': 'POST',
-                    'path': '/scoring/recompute-all',
-                    'organization': 'elsewhere',
-                },
-            ),
-        ):
-            with self.subTest(body=body):
-                response = await self.client.post('/api/tasks', json=body)
-                self.assertEqual(403, response.status_code)
+        body = task_body(organization='elsewhere')
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(403, response.status_code)
+        self.assertIsNone(await self.tasks.get('nightly-recompute'))
+
+    async def test_a_target_organization_is_refused(self) -> None:
+        # Only the task has an organization: the path is relative to it.
+        body = task_body(
+            target={
+                'kind': 'api',
+                'method': 'POST',
+                'path': '/scoring/recompute-all',
+                'organization': 'acme',
+            },
+        )
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(422, response.status_code)
         self.assertIsNone(await self.tasks.get('nightly-recompute'))
 
     async def test_create_with_no_organization_needs_a_platform_admin(
@@ -1141,23 +1143,6 @@ class OrganizationScopeTests(EndpointTestCase):
     async def test_create_writes_the_organization_id(self) -> None:
         response = await self.client.post('/api/tasks', json=task_body())
         self.assertEqual('org-acme', response.json()['organization_id'])
-        # The organization of the target comes first, as at fire time.
-        response = await self.client.post(
-            '/api/tasks',
-            json=task_body(
-                slug='by-target',
-                target={
-                    'kind': 'api',
-                    'method': 'POST',
-                    'path': '/scoring/recompute-all',
-                    'organization': 'aweber',
-                },
-            ),
-        )
-        self.assertEqual(201, response.status_code)
-        stored = await self.tasks.get('by-target')
-        assert stored is not None
-        self.assertEqual('org-aweber', stored.organization_id)
 
     async def test_a_patch_that_moves_the_task_needs_membership(
         self,

@@ -17,9 +17,9 @@ const client = new ApiClient('/scheduler/api')
 const task = (slug: string) => `/tasks/${encodeURIComponent(slug)}`
 
 export const listScheduledTasks = (
-  organization: string,
+  filter: { kind?: 'system'; organization?: string },
   signal?: AbortSignal,
-) => client.get<ScheduledTask[]>('/tasks', { organization }, signal)
+) => client.get<ScheduledTask[]>('/tasks', filter, signal)
 
 export const getScheduledTask = (slug: string, signal?: AbortSignal) =>
   client.get<ScheduledTask>(task(slug), undefined, signal)
