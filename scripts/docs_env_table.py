@@ -78,7 +78,7 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
             api_settings.AIProviders,
             api_settings.HarnessEgressProxy,
             api_settings.DriftClassifier,
-            api_settings.OrganizationPurge,
+            api_settings.Purge,
         ],
         # The secret providers of the plugins run in imbi-api.
         ['apps/api/src', 'plugins/aws/src', 'plugins/github/src'],

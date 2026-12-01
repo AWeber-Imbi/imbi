@@ -92,8 +92,8 @@ class OrgPurgeTestCase(support.LiveClickhouseTestCase):
     async def _enumerate(self, grace_days: int) -> list[str]:
         with mock.patch.object(
             settings,
-            'get_organization_purge_settings',
-            return_value=settings.OrganizationPurge(grace_days=grace_days),
+            'get_purge_settings',
+            return_value=settings.Purge(grace_days=grace_days),
         ):
             return await operations.enumerate_org_purge(self.db)
 

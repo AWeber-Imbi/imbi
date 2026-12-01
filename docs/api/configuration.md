@@ -268,7 +268,7 @@ unset.
 | `IMBI_HARNESS_EGRESS_PROXY_SECRET` | SecretStr | `''` | HS256 key that signs the proxy token of a runner claim. The egress proxy has the same key. Unset: no claim gets a proxy token, so host name egress destinations do not work. See [Agent runners](../deployment/agent-runners.md#host-name-destinations). |
 | `IMBI_DRIFT_CLASSIFIER_MODEL` | str | `''` | Slug or id of the TypeSafe decision model the drift classifier asks. Unset: the classifier is off. See [Drift](../user-guide/drift.md). |
 | `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` | float | `0.9` | Lowest probability of an `ecosystem` answer that clears a commit of drift |
-| `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` | int | `30` | Days that the analytics data of a deleted organization stays before the `org-purge` maintenance operation deletes it. See [Maintenance](../admin/maintenance.md). |
+| `IMBI_PURGE_GRACE_DAYS` | int | `30` | Days that the analytics data of a deleted organization stays before the `org-purge` maintenance operation deletes it. The `orphan-purge` operation uses the same days for deleted projects and documents, from the first run that finds them. See [Maintenance](../admin/maintenance.md). |
 | `IMBI_GATEWAY_API_TOKEN` | str | none | `imbi-api setup` and `setup-service-accounts` store this value as the API key of the `imbi-gateway` service account. Unset, they generate one and print it. |
 | `IMBI_SCHEDULER_SA_CLIENT_ID` | str | none | `setup` stores this pair as the client credential of the `imbi-scheduler` service account. Unset, it generates a pair and prints it. |
 | `IMBI_SCHEDULER_SA_CLIENT_SECRET` | str | none | See `IMBI_SCHEDULER_SA_CLIENT_ID`. |

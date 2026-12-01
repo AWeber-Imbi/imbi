@@ -1404,7 +1404,7 @@ async def enumerate_org_purge(db: graph.Graph) -> list[str]:
     """The deleted organizations whose grace period ended, not purged."""
     from imbi.api import org_purge, settings
 
-    grace_days = settings.get_organization_purge_settings().grace_days
+    grace_days = settings.get_purge_settings().grace_days
     return await org_purge.due(db, grace_days)
 
 
@@ -1429,6 +1429,27 @@ async def execute_org_purge(
         'succeeded',
         'org-purge',
         f'Deleted {deleted} analytics rows of deleted organization {item_id}',
+        deleted=deleted,
+    )
+    return 'succeeded'
+
+
+async def execute_orphan_purge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Delete the ClickHouse rows of deleted projects and documents."""
+    from imbi.api import orphan_purge, settings
+
+    grace_days = settings.get_purge_settings().grace_days
+    deleted = await orphan_purge.purge(db, grace_days)
+    ctx.log.record(
+        'succeeded',
+        'orphan-purge',
+        f'Deleted {deleted} analytics rows of deleted projects and documents',
         deleted=deleted,
     )
     return 'succeeded'

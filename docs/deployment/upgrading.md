@@ -154,7 +154,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 9. The analytics data of a deleted organization (its ClickHouse rows,
    the `operations_log`, `email_audit`, and `secret_audit_events`
    audit rows included) is now deleted
-   `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
+   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
    organization delete, by the new **Purge Deleted Organizations**
    (`org-purge`) maintenance operation. Run `imbi-api
    setup-permissions` after you deploy imbi-api: it adds the
@@ -168,6 +168,24 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    (`document-clickhouse-org-backfill`) before you delete an
    organization. `organizations.deleted` gets the `purged_at` column at
    the start of imbi-api.
+10. The analytics data of deleted projects and documents is now deleted
+    too, by the new **Purge Deleted Projects and Documents**
+    (`orphan-purge`) maintenance operation. It deletes the project rows
+    (events, pull requests and their reviews, commits, commit drift,
+    tags, scores, operations log, maintenance log, release components)
+    and the document rows (versions and reads) of each project or
+    document that the graph does not have,
+    `IMBI_PURGE_GRACE_DAYS` days after the first run that
+    found it. It also deletes rows with no organization ID, so it
+    reaches the rows that step 9 does not. The `setup-permissions` run
+    of step 9 also adds `admin:maintenance:orphan-purge` to the
+    `imbi-scheduler` role, and the new `orphan-purge` system task runs
+    the operation daily at 03:30 UTC. So the rows of the projects and
+    documents deleted before this release go about
+    `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
+    rows that have the ID of an organization deleted more than that
+    many days ago can go sooner, on the first `org-purge` run. The `organizations.orphans` table is created at the start of
+    imbi-api.
 
 ## 2.68.0
 
