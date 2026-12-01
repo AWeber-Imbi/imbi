@@ -95,6 +95,7 @@ export function ParamsForm({
           >
             <FieldControl
               field={field}
+              fields={fields}
               id={id}
               onChange={(next) =>
                 onChange(paramsPatch(fields, field.name, value, next))
@@ -277,6 +278,7 @@ function ChoicesField({
 
 function FieldControl({
   field,
+  fields,
   id,
   onChange,
   onRemoveItem,
@@ -288,6 +290,7 @@ function FieldControl({
   workflowSlug,
 }: {
   field: ParamField
+  fields: ParamField[]
   id: string
   onChange: (value: unknown) => void
   onRemoveItem: (index: number) => void
@@ -460,7 +463,8 @@ function FieldControl({
           value={typeof value === 'string' ? value : ''}
         />
       )
-    case 'workflowInputs':
+    case 'workflowInputs': {
+      const trigger = targetTrigger(fields, field.target)
       return (
         <WorkflowInputsField
           id={id}
@@ -470,10 +474,11 @@ function FieldControl({
           orgSlug={orgSlug}
           references={references}
           target={stringParam(params[field.target])}
-          trigger={stringParam(params.trigger) || null}
+          trigger={trigger ? stringParam(params[trigger.name]) || null : null}
           value={isRecord(value) ? value : {}}
         />
       )
+    }
     case 'workflowTrigger':
       return (
         <WorkflowTriggerField
@@ -583,9 +588,7 @@ function paramsPatch(
   previous: unknown,
   next: unknown,
 ): Record<string, unknown> {
-  const trigger = fields.find(
-    (field) => field.kind === 'workflowTrigger' && field.target === name,
-  )
+  const trigger = targetTrigger(fields, name)
   return trigger && next !== previous
     ? { [name]: next, [trigger.name]: null }
     : { [name]: next }
@@ -770,6 +773,15 @@ function recipientRow(recipient: Recipient): RecipientRow {
 
 function stringParam(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function targetTrigger(
+  fields: ParamField[],
+  target: string,
+): ParamField | undefined {
+  return fields.find(
+    (field) => field.kind === 'workflowTrigger' && field.target === target,
+  )
 }
 
 function UserRecipientField({

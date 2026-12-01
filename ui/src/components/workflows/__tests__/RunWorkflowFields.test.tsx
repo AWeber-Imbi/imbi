@@ -30,6 +30,23 @@ vi.mock('@/hooks/useAuth', () => ({
 
 type Inputs = { name: string; type: string }[]
 
+function retitled(
+  triggers: Record<string, Inputs>,
+  titles: Record<string, string>,
+) {
+  const base = version(triggers)
+  return {
+    ...base,
+    graph: {
+      ...base.graph,
+      nodes: base.graph.nodes.map((manual) => ({
+        ...manual,
+        title: titles[manual.id] ?? manual.title,
+      })),
+    },
+  }
+}
+
 function summary(overrides: Partial<WorkflowSummary>): WorkflowSummary {
   const { version: _version, ...rest } = workflow({
     active_version: 1,
@@ -47,7 +64,7 @@ function version(triggers: Record<string, Inputs>) {
       nodes: Object.entries(triggers).map(([id, inputs]) =>
         node({
           id,
-          key: id,
+          key: `${id}-key`,
           params: { inputs },
           title: `Start ${id}`,
           type: 'manual',
@@ -56,8 +73,6 @@ function version(triggers: Record<string, Inputs>) {
     },
   }
 }
-
-const TWINS = version({ left: [], right: [] })
 
 const VERSIONS = {
   branching: version({
@@ -74,16 +89,14 @@ const VERSIONS = {
   rollback: version({
     'rollback-start': [{ name: 'severity', type: 'string' }],
   }),
-  twins: {
-    ...TWINS,
-    graph: {
-      ...TWINS.graph,
-      nodes: TWINS.graph.nodes.map((manual) => ({
-        ...manual,
-        title: 'Manual trigger',
-      })),
-    },
-  },
+  twins: retitled(
+    { left: [], right: [] },
+    { left: 'Manual trigger', right: 'Manual trigger' },
+  ),
+  untitled: retitled(
+    { blank: [], nothing: [], 'other-blank': [] },
+    { blank: '', nothing: 'None', 'other-blank': '' },
+  ),
 }
 
 const WORKFLOWS = [
@@ -381,8 +394,38 @@ describe('the Run workflow step form', () => {
 
     expect(await optionLabels()).toEqual([
       'None',
-      'Manual trigger (left)',
-      'Manual trigger (right)',
+      'Manual trigger (left-key)',
+      'Manual trigger (right-key)',
+    ])
+  })
+
+  it('stores the node id of a twin picked by its label', async () => {
+    const onChange = renderStep({ workflow: 'twins' })
+    await screen.findByText(/has more than one manual trigger/)
+
+    fireEvent.click(triggerPicker())
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Manual trigger (right-key)' }),
+    )
+
+    expect(onChange).toHaveBeenCalledWith({ trigger: 'right' })
+  })
+
+  it('labels an untitled manual trigger by its node id', async () => {
+    vi.mocked(endpoints.listWorkflows).mockResolvedValue([
+      ...WORKFLOWS,
+      summary({ name: 'Untitled', slug: 'untitled' }),
+    ])
+    renderStep({ workflow: 'untitled' })
+    await screen.findByText(/has more than one manual trigger/)
+
+    fireEvent.click(triggerPicker())
+
+    expect(await optionLabels()).toEqual([
+      'None',
+      'blank',
+      'None (nothing-key)',
+      'other-blank',
     ])
   })
 
@@ -402,7 +445,11 @@ describe('the Run workflow step form', () => {
 
   it('disables the trigger until a target is chosen', async () => {
     renderStep({})
-    await screen.findByText('Choose a workflow to fill in its inputs.')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: /^Workflow/ }),
+      ).toHaveTextContent('Choose…'),
+    )
 
     expect(triggerPicker()).toBeDisabled()
     expect(triggerPicker()).toHaveTextContent('Choose a workflow first')
@@ -413,10 +460,61 @@ describe('the Run workflow step form', () => {
       new Promise(() => {}),
     )
     renderStep({ workflow: 'remediate' })
-    await screen.findByText('Loading inputs…')
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: /^Workflow/ }),
+      ).toHaveTextContent('Remediate'),
+    )
 
     expect(triggerPicker()).toBeDisabled()
     expect(triggerPicker()).toHaveTextContent('Loading…')
+  })
+
+  it('hides a saved trigger while the target loads', async () => {
+    vi.mocked(endpoints.getWorkflowVersion).mockReturnValue(
+      new Promise(() => {}),
+    )
+    renderStep({ trigger: 'remediate-start', workflow: 'remediate' })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('combobox', { name: /^Workflow/ }),
+      ).toHaveTextContent('Remediate'),
+    )
+
+    expect(triggerPicker()).toHaveTextContent('Loading…')
+    expect(triggerPicker()).not.toHaveTextContent('remediate-start')
+  })
+
+  it('disables the trigger when the target cannot be loaded', async () => {
+    vi.mocked(endpoints.getWorkflowVersion).mockRejectedValue(new Error('boom'))
+    renderStep({ trigger: 'remediate-start', workflow: 'remediate' })
+    await screen.findByText('Could not load the inputs of this workflow.')
+
+    expect(triggerPicker()).toBeDisabled()
+    expect(triggerPicker()).toHaveTextContent('Could not load the triggers')
+  })
+
+  it('disables the trigger when the target is not active', async () => {
+    renderStep({ trigger: 'paused-start', workflow: 'paused' })
+    await screen.findByText('Workflow paused is not active.')
+
+    expect(triggerPicker()).toBeDisabled()
+    expect(triggerPicker()).toHaveTextContent(
+      'No manual triggers to choose from',
+    )
+  })
+
+  it('keeps the trigger when the same target is picked again', async () => {
+    const onChange = renderStep({ trigger: 'first', workflow: 'branching' })
+    await screen.findByRole('textbox', { name: 'alpha' })
+
+    fireEvent.click(screen.getByRole('combobox', { name: /^Workflow/ }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Branching' }))
+
+    expect(onChange).toHaveBeenCalledWith({ workflow: 'branching' })
+    expect(onChange).not.toHaveBeenCalledWith(
+      expect.objectContaining({ trigger: null }),
+    )
   })
 
   it('clears the trigger when the target changes', async () => {

@@ -590,6 +590,17 @@ class RegistryTestCase(unittest.TestCase):
             ):
                 model.model_validate({'workflow': 'fix', 'wait': wait})
 
+    def test_run_workflow_params_name_their_target(self) -> None:
+        properties = registry.STEP_TYPES[
+            'run_workflow'
+        ].params.model_json_schema()['properties']
+        self.assertEqual(
+            properties['trigger']['x-imbi-manual-trigger'], 'workflow'
+        )
+        self.assertEqual(
+            properties['inputs']['x-imbi-manual-inputs'], 'workflow'
+        )
+
     def test_ticket_step_permissions(self) -> None:
         self.assertEqual(
             registry.STEP_TYPES['get_ticket'].required_permissions({}),
