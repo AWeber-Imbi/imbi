@@ -84,9 +84,10 @@ class HTTPClient:
         refuses a second concurrent run), so one instance for each class
         is correct. ``aclose`` closes all of them when the run ends.
         """
-        if cls not in cls._instances:
-            cls._instances[cls] = cls(config)
-        return cls._instances[cls]
+        instances = HTTPClient._instances
+        if cls not in instances:
+            instances[cls] = cls(config)
+        return instances[cls]
 
     def __getattr__(self, name: str) -> typing.Any:
         """Dynamically pass through methods on the http client"""
@@ -98,11 +99,15 @@ class HTTPClient:
 
     @classmethod
     async def aclose(cls) -> None:
-        """Explicitly close the underlying HTTPX client."""
-        for typ, instance in tuple(cls._instances.items()):
+        """Close the HTTPX client of each instance and drop all instances.
+
+        All subclasses share ``HTTPClient._instances``, so a call on any
+        class closes them all.
+        """
+        instances = HTTPClient._instances
+        for typ, instance in tuple(instances.items()):
             await instance.http_client.aclose()
-            del cls._instances[typ]
-        cls._instances = {}
+            del instances[typ]
 
 
 class BaseURLHTTPClient(HTTPClient):

@@ -122,10 +122,9 @@ class ClientTestCase(base.AsyncTestCase):
         instance2.http_client.aclose = mock.AsyncMock()
 
         # Add the instances to the _instances dict
-        http.HTTPClient._instances = {
-            'instance1': instance1,
-            'instance2': instance2,
-        }
+        http.HTTPClient._instances.update(
+            {'instance1': instance1, 'instance2': instance2}
+        )
 
         # Call the aclose method
         await http.HTTPClient.aclose()
@@ -137,7 +136,7 @@ class ClientTestCase(base.AsyncTestCase):
     async def test_aclose_empty(self) -> None:
         """Test the aclose class method with no instances."""
         # Ensure _instances is empty
-        http.HTTPClient._instances = {}
+        http.HTTPClient._instances.clear()
 
         # Call the aclose method (should not raise)
         await http.HTTPClient.aclose()
@@ -145,7 +144,7 @@ class ClientTestCase(base.AsyncTestCase):
     async def test_get_instance(self) -> None:
         """Test the get_instance method."""
         # Clear any existing instances
-        http.HTTPClient._instances = {}
+        http.HTTPClient._instances.clear()
 
         # Get an instance
         instance1 = http.HTTPClient.get_instance(self.config)
@@ -166,7 +165,7 @@ class ClientTestCase(base.AsyncTestCase):
     async def test_inheritance(self) -> None:
         """Test inheritance and separate singleton instances."""
         # Clear any existing instances
-        http.HTTPClient._instances = {}
+        http.HTTPClient._instances.clear()
 
         # Get a base Client instance
         base_instance = http.HTTPClient.get_instance(self.config)
@@ -336,7 +335,7 @@ class BaseURLHTTPClientTestCase(base.AsyncTestCase):
     async def test_base_url_client_singleton(self) -> None:
         """Test the BaseURLHTTPClient singleton functionality."""
         # Clear any existing instances
-        http.BaseURLHTTPClient._instances = {}
+        http.HTTPClient._instances.clear()
 
         # Get an instance
         instance1 = http.BaseURLHTTPClient.get_instance(self.config)
@@ -397,7 +396,7 @@ class BaseURLHTTPClientTestCase(base.AsyncTestCase):
         instance.http_client.aclose = mock.AsyncMock()
 
         # Add to instances dict
-        http.BaseURLHTTPClient._instances = {http.BaseURLHTTPClient: instance}
+        http.HTTPClient._instances[http.BaseURLHTTPClient] = instance
 
         # Call aclose
         await http.BaseURLHTTPClient.aclose()
