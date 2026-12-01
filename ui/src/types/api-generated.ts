@@ -10717,7 +10717,10 @@ export interface paths {
          *     ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
          *     with no organization ID, and a table with no organization column
          *     (``document_versions``, the release components,
-         *     ``scheduler_runs``), stay.
+         *     ``scheduler_runs``), stay. One exception: in
+         *     ``score_latest_org_data`` it deletes all rows of each project whose
+         *     latest score is of the organization, also the aggregate states of
+         *     that project for other or empty organization IDs.
          *
          *     Parameters:
          *         slug: Organization slug to delete.

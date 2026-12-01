@@ -5,13 +5,18 @@ and records the delete in ``organizations.deleted``. The ClickHouse
 rows of the organization stay for ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``.
 Then the ``org-purge`` maintenance operation deletes them. It sets
 ``purged_at`` only on a run that finds no rows, so rows that the sink
-writes late are deleted on the next run.
+writes late are deleted on the next run. A run that finds no rows does
+not prove that the sink has drained: a row that arrives after the run
+that sets ``purged_at`` stays.
 
 The purge finds rows by organization ID only, so a new organization
 with the slug of a deleted one keeps its rows. It does not find a row
 with no organization ID (written before the column, or with no
 organization), or a table with no organization column
 (``document_versions``, the release components, ``scheduler_runs``).
+In ``score_latest_org_data`` it deletes all rows of each project whose
+latest score is of the organization, also the aggregate states of that
+project for other or empty organization IDs.
 """
 
 import typing

@@ -395,7 +395,8 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'It finds rows by organization ID only, so a row with no '
                 'organization ID stays. An organization stays due until '
                 'a run finds no rows of it, so rows that arrive late go '
-                'on the next run. Safe to re-run. The scheduler runs '
+                'on the next run. A row that arrives after the run that '
+                'finds no rows stays. Safe to re-run. The scheduler runs '
                 'this daily at 03:15 UTC.'
             ),
             pause_key=None,
