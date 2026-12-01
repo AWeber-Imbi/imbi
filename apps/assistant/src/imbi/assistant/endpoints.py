@@ -786,13 +786,17 @@ async def _stream_response(
     is_first_exchange: bool,
     user_message_content: str,
     api_client: anthropic.AsyncAnthropic,
+    trace_id: str,
     tools: list[dict[str, typing.Any]] | None = None,
     auth_token: str | None = None,
     temperature: float | None = None,
 ) -> collections.abc.AsyncIterator[str]:
     """Stream an SSE response from the Anthropic API. ``api_client`` is
-    the client of the turn (:func:`client.client_for`)."""
-    tracking = client.tracking(auth_ctx.require_user.email, conversation_id)
+    the client of the turn (:func:`client.client_for`). ``trace_id`` is
+    the id of the user message of the turn."""
+    tracking = client.tracking(
+        auth_ctx.require_user.email, trace_id, conversation_id
+    )
     assistant_settings = settings.get_assistant_settings()
     max_rounds = assistant_settings.max_tool_rounds
     mcp_manager = mcp.get_manager()
@@ -1019,7 +1023,7 @@ async def send_message(
         user.email, org_slug, None if found is None else found.ai_model_id
     )
 
-    await age_ops.add_message(
+    user_msg = await age_ops.add_message(
         db,
         conversation_id=conversation_id,
         role='user',
@@ -1063,6 +1067,7 @@ async def send_message(
             auth_token=auth_token,
             temperature=temperature,
             api_client=api_client,
+            trace_id=user_msg.id,
         ),
         media_type='text/event-stream',
         headers={

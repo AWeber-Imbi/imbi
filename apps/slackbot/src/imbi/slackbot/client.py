@@ -14,8 +14,11 @@ LOGGER = logging.getLogger(__name__)
 _clients: proxy.ProxyClients | None = None
 
 
-def tracking(user_email: str, trace_id: str) -> dict[str, typing.Any]:
-    """Keyword arguments that link an LLM call to a user and a trace.
+def tracking(
+    user_email: str, trace_id: str, session_id: str
+) -> dict[str, typing.Any]:
+    """Keyword arguments that link an LLM call to a user, a trace (one
+    turn), and a session (the conversation).
 
     Empty when AI observability is off: the plain client does not take
     them. Privacy mode is set on the PostHog client
@@ -23,7 +26,7 @@ def tracking(user_email: str, trace_id: str) -> dict[str, typing.Any]:
     """
     if _clients is None or not _clients.observed:
         return {}
-    return observability.tracking(user_email, trace_id)
+    return observability.tracking(user_email, trace_id, session_id)
 
 
 async def initialize() -> None:
