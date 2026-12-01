@@ -33,7 +33,8 @@ The bot also needs `IMBI_SLACKBOT_API_TOKEN`, the shared `IMBI_AUTH_JWT_SECRET`,
   for one message as a file.
 - `channels:read`, `groups:read` — find the Slack channel of an agent by
   name, to post the forms of tickets that need input.
-- `im:write` — send those forms as a direct message to the ticket owner.
+- `im:write` — send those forms, and the handoff messages of tickets, as
+  direct messages.
 - `commands` — the `/create-ticket` slash command. It opens the New ticket
   dialog of the UI as a modal and creates the ticket as the Slack user who
   ran it. The text after the command fills in the description.

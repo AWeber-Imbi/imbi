@@ -269,6 +269,16 @@ class InitializeTests(helpers.TestCase):
                 )
                 # Only the clean DM dispatched (plus the mention).
                 self.assertEqual(2, handle.await_count)
+                # A reply in a handoff thread is a ticket comment.
+                reply = {'channel_type': 'im', 'user': 'U1', 'ts': '2'}
+                with mock.patch.object(
+                    slack_handler.handoffs,
+                    'reply',
+                    new=mock.AsyncMock(return_value=True),
+                ) as comment:
+                    await app.handlers['message'](reply, client)
+                comment.assert_awaited_once_with(client, reply)
+                self.assertEqual(2, handle.await_count)
 
             handler = slack_handler._handler
             await slack_handler.aclose()

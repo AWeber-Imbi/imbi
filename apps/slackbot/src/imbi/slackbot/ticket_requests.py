@@ -17,6 +17,9 @@ A submission resolves the request through imbi-api as the Slack user
 who answered. The API checks ``ticket:resolve`` and records the
 ``slack`` channel, the same as for an answer in the UI.
 
+An entry with ``handoff`` set is not a request: it tells the person
+that a ticket was handed to them (:mod:`imbi.slackbot.handoffs`).
+
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ from slack_sdk import errors
 from slackwright import forms, render
 
 from imbi.common import valkey
-from imbi.slackbot import blocks, identity, links
+from imbi.slackbot import blocks, handoffs, identity
 
 SlackClient = typing.Any
 type Entry = dict[str, typing.Any]
@@ -186,6 +189,8 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
                     # only the messages that this workspace posted.
                     if value.get('resolved'):
                         await close(slack, value)
+                    elif value.get('handoff'):
+                        await _hand_off(slack, value)
                     # The bot of the other workspace posts it.
                     elif value.get('org_slug') != (
                         await _workspace_org_slug()
@@ -208,6 +213,22 @@ async def consume(slack: SlackClient, runtime: forms.Runtime) -> None:
             LOGGER.exception('Could not read %s', stream)
             ready = False
             await asyncio.sleep(5)
+
+
+async def _hand_off(slack: SlackClient, entry: Entry) -> None:
+    """Send a handoff entry when it is of the organization of the
+    workspace; the bot of the other workspace sends it."""
+    try:
+        org_id = await identity.workspace_org_id()
+        org_slug = await identity.workspace_org_slug()
+    except Exception as err:
+        raise _Retry(f'workspace organization lookup failed: {err}') from err
+    if org_slug is None or entry.get('org_id') != org_id:
+        LOGGER.info(
+            'Skipping a handoff of organization %s', entry.get('org_id')
+        )
+        return
+    await handoffs.post(slack, entry, org_slug)
 
 
 async def _create_group(client: typing.Any, group: str) -> None:
@@ -677,14 +698,9 @@ async def _direct_channel(slack: SlackClient, email: str) -> str:
 
 def _heading(entry: Entry) -> str:
     """Return a Markdown line that names and links the ticket."""
-    ticket = entry['short_id']
-    url = links.ticket_url(entry['org_slug'], ticket)
-    if url:
-        ticket = f'[{ticket}]({url})'
-    # The title is text of a person or an agent, so it must not notify
-    # the channel.
-    title = render.neutralize_broadcasts(entry['ticket_title'])
-    return f'**{ticket}** · {title}'
+    return handoffs.heading(
+        entry['short_id'], entry['ticket_title'], entry['org_slug']
+    )
 
 
 def _question(entry: Entry, verb: str) -> str:

@@ -563,6 +563,11 @@ class Executors:
             # Slack may have posted: fail the step so that an operator
             # can mark it done or run it again.
             raise StepError('outcome_unknown', retry=False) from e
+        if posted.get('error') == slack.NO_SLACK_USER:
+            return Outcome(
+                output={'channel': '', 'ts': None, 'permalink': None},
+                port=1,
+            )
         if posted.get('error'):
             # Not retried: imbi-api stored this result with the key.
             raise StepError(f'slack_failed: {posted["error"]}', retry=False)

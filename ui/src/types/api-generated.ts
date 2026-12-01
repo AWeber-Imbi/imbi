@@ -7456,18 +7456,23 @@ export interface paths {
          *         409: The step is not a running slack step, or
          *             ``outcome_unknown``: a call with the key did not finish.
          *         422: ``invalid_channel``: the channel is not a Slack channel id,
-         *             or ``invalid_thread_ts``: the thread is not a Slack message
+         *             or ``invalid_user``: the user is not an email address, or
+         *             ``invalid_thread_ts``: the thread is not a Slack message
          *             timestamp, or ``ticket_not_found``: the ticket is not a
          *             task of the organization.
          *         502: ``slack_unreachable``: the call to Slack failed, and Slack
          *             may have posted the message.
-         *         503: ``slack_not_configured``: imbi-api has no bot token.
+         *         503: ``slack_not_configured``: imbi-api has no bot token, or
+         *             ``slack_lookup_failed``: the lookup of the user failed, and
+         *             nothing was posted.
          *
          *     A refusal from Slack is not an error here: the response has its
-         *     code in ``error``, and the engine fails the step.
+         *     code in ``error``, and the engine fails the step. ``no_slack_user``
+         *     is not a failure: the step takes its ``No Slack user`` port.
          *
          *     A step with a ``ticket`` shows the task below the message (see
-         *     :func:`workflow_tickets.with_ticket_block`).
+         *     :func:`workflow_tickets.with_ticket_block`). A step with a ``user``
+         *     sends a direct message (:func:`_send_step_slack_user`).
          */
         post: operations["send_step_slack_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__slack_post"];
         delete?: never;

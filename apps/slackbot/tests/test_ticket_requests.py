@@ -9,7 +9,7 @@ from slack_sdk import errors
 from slackwright import forms
 
 from apps.slackbot.tests import helpers
-from imbi.slackbot import identity, ticket_requests
+from imbi.slackbot import handoffs, identity, ticket_requests
 
 
 class Resp(dict):
@@ -182,11 +182,11 @@ class FormSpecTests(helpers.TestCase):
 
     def test_ticket_link(self) -> None:
         with self.override_environment(IMBI_UI_URL='https://imbi.test'):
-            ticket_requests.links.settings._slackbot_settings = None
+            handoffs.links.settings._slackbot_settings = None
             try:
                 spec = ticket_requests.form_spec(entry())
             finally:
-                ticket_requests.links.settings._slackbot_settings = None
+                handoffs.links.settings._slackbot_settings = None
         self.assertIn(
             '[T-7](https://imbi.test/tickets/aweber/T-7)', spec.intro
         )

@@ -1,0 +1,106 @@
+"""The Slack direct message thread of each person on a ticket.
+
+The slackbot starts the thread with the handoff message of a ticket,
+and the workflow ``slack`` step with a ``user`` and a ``ticket`` posts
+in it. A reply in the thread becomes a comment on the ticket.
+
+The threads are kept in Valkey, which both imbi-api and the slackbot
+use, and not on the ticket row: the slackbot has no write path to the
+ticket store. Two keys hold each thread:
+
+- ``imbi:ticket-threads:<ticket id>`` is a hash of the threads of a
+  ticket by email, so a second message to the person goes in the same
+  thread.
+- ``imbi:ticket-threads:dm:<channel>:<ts>`` names the ticket and the
+  person of a thread, so the slackbot finds the ticket of a reply.
+
+A lost key starts a new thread at the next message, and a reply in a
+thread with no key goes to the assistant as any other direct message.
+"""
+
+import dataclasses
+import typing
+
+import orjson
+
+PREFIX = 'imbi:ticket-threads'
+#: Seconds that a thread is kept after its last message.
+TTL = 180 * 86400
+
+
+@dataclasses.dataclass(frozen=True)
+class Thread:
+    """The direct message channel and the first message of a thread."""
+
+    channel: str
+    ts: str
+
+
+@dataclasses.dataclass(frozen=True)
+class TicketThread:
+    """The ticket and the person of a thread."""
+
+    ticket_id: str
+    short_id: str
+    email: str
+
+
+def _ticket_key(ticket_id: str) -> str:
+    return f'{PREFIX}:{ticket_id}'
+
+
+def _thread_key(channel: str, ts: str) -> str:
+    return f'{PREFIX}:dm:{channel}:{ts}'
+
+
+async def get(client: typing.Any, ticket_id: str, email: str) -> Thread | None:
+    """Return the thread of ``email`` on a ticket, or ``None``."""
+    raw = await client.hget(_ticket_key(ticket_id), email.lower())
+    if not raw:
+        return None
+    value = orjson.loads(raw)
+    return Thread(channel=value['channel'], ts=value['ts'])
+
+
+async def put(
+    client: typing.Any,
+    ticket_id: str,
+    short_id: str,
+    email: str,
+    thread: Thread,
+) -> None:
+    """Keep ``thread`` as the thread of ``email`` on a ticket."""
+    email = email.lower()
+    ticket_key = _ticket_key(ticket_id)
+    thread_key = _thread_key(thread.channel, thread.ts)
+    async with client.pipeline(transaction=True) as pipe:
+        pipe.hset(
+            ticket_key,
+            email,
+            orjson.dumps({'channel': thread.channel, 'ts': thread.ts}),
+        )
+        pipe.expire(ticket_key, TTL)
+        pipe.set(
+            thread_key,
+            orjson.dumps(
+                {'ticket_id': ticket_id, 'short_id': short_id, 'email': email}
+            ),
+            ex=TTL,
+        )
+        await pipe.execute()
+
+
+async def find(
+    client: typing.Any, channel: str, ts: str
+) -> TicketThread | None:
+    """Return the ticket and person of the thread that starts at ``ts``
+    in ``channel``, or ``None`` when it is not a ticket thread."""
+    raw = await client.get(_thread_key(channel, ts))
+    if not raw:
+        return None
+    value = orjson.loads(raw)
+    return TicketThread(
+        ticket_id=value['ticket_id'],
+        short_id=value['short_id'],
+        email=value['email'],
+    )
