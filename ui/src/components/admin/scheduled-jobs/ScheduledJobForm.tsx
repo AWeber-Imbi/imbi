@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import type {
   ExecutionPolicy,
@@ -183,6 +184,7 @@ function Field({
 
 function JobForm({ task }: { task: null | ScheduledTask }) {
   const { goToDetail, goToList } = useAdminNav()
+  const { selectedOrganization } = useOrganization()
   const queryClient = useQueryClient()
   const isSystem = task?.kind === 'system'
   // On edit the draft carries the server-owned fields too; buildTaskPatch
@@ -235,6 +237,9 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
     setFormError('')
     save.mutate({
       ...draft,
+      // A new job belongs to the selected organization. An edit keeps the
+      // organization of the job: buildTaskPatch does not send it.
+      ...(task ? {} : { organization: selectedOrganization?.slug ?? null }),
       description: draft.description?.trim() || null,
       name: draft.name.trim(),
       // An unedited target goes back as it came, so it is not patched.
@@ -245,6 +250,11 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
   const t = draft.trigger
   const target = draft.target
   const exec = draft.execution
+  // The organization the scheduler puts in front of an api path: the one
+  // of the target first, then the one of the job (render.api_request).
+  const pathOrg =
+    (target.kind === 'api' && target.organization) ||
+    (task ? task.organization : selectedOrganization?.slug)
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -366,42 +376,23 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
             </SegmentedControl>
             {target.kind === 'api' ? (
               <>
-                <div className="flex gap-4">
-                  <Field label="Method">
-                    <Choice
-                      onChange={(method) =>
-                        set({ target: { ...target, method } })
-                      }
-                      options={
-                        [
-                          'GET',
-                          'POST',
-                          'PUT',
-                          'PATCH',
-                          'DELETE',
-                        ] as HttpMethod[]
-                      }
-                      value={target.method}
-                    />
-                  </Field>
-                  <Field label="Organization">
-                    <Input
-                      className="font-mono"
-                      onChange={(e) =>
-                        set({
-                          target: {
-                            ...target,
-                            organization: e.target.value || null,
-                          },
-                        })
-                      }
-                      placeholder="optional"
-                      value={target.organization ?? ''}
-                    />
-                  </Field>
-                </div>
+                <Field label="Method">
+                  <Choice
+                    onChange={(method) =>
+                      set({ target: { ...target, method } })
+                    }
+                    options={
+                      ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as HttpMethod[]
+                    }
+                    value={target.method}
+                  />
+                </Field>
                 <Field
-                  hint="Relative to the Imbi API. With an organization set, /organizations/<slug> is added in front."
+                  hint={
+                    pathOrg
+                      ? `Relative to /organizations/${pathOrg} in the Imbi API.`
+                      : 'Relative to the Imbi API.'
+                  }
                   label="Path"
                 >
                   <Input

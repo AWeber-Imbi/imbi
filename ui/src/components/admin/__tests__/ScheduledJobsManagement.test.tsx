@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { ScheduledRun, ScheduledTask } from '@/types/scheduler'
 
 vi.mock('@/hooks/useAuth', () => ({
@@ -8,7 +8,13 @@ vi.mock('@/hooks/useAuth', () => ({
 }))
 
 // fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+
+// fallow-ignore-next-line unresolved-import
 vi.mock('@/api/scheduler', () => ({
+  createScheduledTask: vi.fn(),
   listScheduledTaskRuns: vi.fn(),
   listScheduledTasks: vi.fn(),
   pauseScheduledTask: vi.fn(),
@@ -89,6 +95,10 @@ describe('ScheduledJobsManagement list', () => {
     await waitFor(() =>
       expect(screen.getByText('Sync agent marketplaces')).toBeInTheDocument(),
     )
+    expect(api.listScheduledTasks).toHaveBeenCalledWith(
+      'acme',
+      expect.anything(),
+    )
     expect(screen.getByText('system')).toBeInTheDocument()
     expect(screen.getByText('Every 6 hours')).toBeInTheDocument()
     expect(screen.getByText('Weekdays at 02:00')).toBeInTheDocument()
@@ -99,5 +109,30 @@ describe('ScheduledJobsManagement list', () => {
     // The paused job shows Paused in the next-run and last-run columns.
     expect(screen.getAllByText('Paused').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /new job/i })).toBeInTheDocument()
+  })
+})
+
+describe('ScheduledJobForm', () => {
+  it('creates the job in the selected organization', async () => {
+    const api = await import('@/api/scheduler')
+    vi.mocked(api.createScheduledTask).mockResolvedValue(tasks[0])
+    const { ScheduledJobForm } =
+      await import('../scheduled-jobs/ScheduledJobForm')
+    render(<ScheduledJobForm slug={null} />)
+
+    expect(screen.queryByText('Organization')).not.toBeInTheDocument()
+    expect(
+      screen.getByText('Relative to /organizations/acme in the Imbi API.'),
+    ).toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('Nightly dependency audit'), {
+      target: { value: 'Nightly audit' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /create job/i }))
+
+    await waitFor(() => expect(api.createScheduledTask).toHaveBeenCalled())
+    expect(vi.mocked(api.createScheduledTask).mock.calls[0][0]).toMatchObject({
+      organization: 'acme',
+      slug: 'nightly-audit',
+    })
   })
 })
