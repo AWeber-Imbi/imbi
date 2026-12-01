@@ -257,5 +257,7 @@ class LiveClickhouseTestCase(unittest.IsolatedAsyncioTestCase):
         await clickhouse.setup_schema()
 
     async def _restore_singleton(self) -> None:
-        await clickhouse.aclose()
-        clickhouse.client.Clickhouse._instance = self._previous
+        try:
+            await clickhouse.aclose()
+        finally:
+            clickhouse.client.Clickhouse._instance = self._previous
