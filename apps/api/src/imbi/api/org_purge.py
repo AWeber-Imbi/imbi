@@ -3,8 +3,9 @@
 An organization delete removes the graph and relational rows at once
 and records the delete in ``organizations.deleted``. The ClickHouse
 rows of the organization stay for ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``.
-Then the ``org-purge`` maintenance operation deletes them and sets
-``purged_at``.
+Then the ``org-purge`` maintenance operation deletes them. It sets
+``purged_at`` only on a run that finds no rows, so rows that the sink
+writes late are deleted on the next run.
 
 The purge finds rows by organization ID only, so a new organization
 with the slug of a deleted one keeps its rows. It does not find a row
@@ -75,7 +76,7 @@ async def purge(org_id: str) -> int:
     If a delete fails, the deletes before it stay done, and the next
     run continues.
     """
-    deleted = await _purge_score_latest(org_id)
+    deleted = 0
     params = {'org_id': org_id}
     for table, column in TABLES:
         where = f'{column} = {{org_id:String}}'
@@ -91,7 +92,9 @@ async def purge(org_id: str) -> int:
                 params,
             )
         deleted += count
-    return deleted
+    # After ``score_history``: the populate step of the schemata copies
+    # ``score_history`` into ``score_latest_org_data`` again.
+    return deleted + await _purge_score_latest(org_id)
 
 
 async def _purge_score_latest(org_id: str) -> int:
