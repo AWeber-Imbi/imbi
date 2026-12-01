@@ -90,10 +90,13 @@ async def create(
     user: identity.ImbiUser,
     slack_user_id: str,
     short_id: str,
+    *,
+    origin: tuple[str, str] | None = None,
 ) -> str:
     """Make the code channel of ticket ``short_id`` for ``user``, invite
     ``slack_user_id``, and connect it to the ticket. Return the channel
-    id. A ticket that has a channel returns it.
+    id. A ticket that has a channel returns it. ``origin`` is the channel
+    and the ``ts`` of the Slack message that asked for it.
 
     Raises:
         CreateError: The channel was not made or not connected.
@@ -106,14 +109,16 @@ async def create(
             channel = str(ticket['slack_channel_id'])
             await _invite(slack, channel, slack_user_id)
             return channel
+        body: Entry = {
+            'name': channel_name(ticket['short_id'], ticket['title']),
+            'session_id': f'{user.org_id}:{ticket["short_id"]}',
+            'is_private': True,
+        }
+        if origin:
+            body['origin_channel_id'], body['origin_message_ts'] = origin
         try:
             made = await slack.api_call(
-                'agents.conversations.create',
-                json={
-                    'name': channel_name(ticket['short_id'], ticket['title']),
-                    'session_id': f'{user.org_id}:{ticket["short_id"]}',
-                    'is_private': True,
-                },
+                'agents.conversations.create', json=body
             )
         except errors.SlackApiError as err:
             LOGGER.warning(
@@ -129,6 +134,50 @@ async def create(
             short_id,
         )
     return channel
+
+
+#: The assistant tool that makes the code channel of a ticket.
+TOOL_NAME = 'create_code_channel'
+TOOL: Entry = {
+    'name': TOOL_NAME,
+    'description': (
+        'Create the Slack code channel of an Imbi ticket: a private Slack '
+        'channel where the conversation of the ticket is posted and where '
+        'a message is a reply to the ticket. Use it only when the person '
+        'asks for a code channel, after the ticket exists (create the '
+        'ticket first). Invites the person who asked. A ticket that has '
+        'a code channel returns it.'
+    ),
+    'input_schema': {
+        'type': 'object',
+        'properties': {
+            'short_id': {
+                'type': 'string',
+                'description': 'The short id of the ticket, e.g. T-123.',
+            }
+        },
+        'required': ['short_id'],
+    },
+}
+
+
+async def run_tool(
+    slack: SlackClient,
+    user: identity.ImbiUser,
+    slack_user_id: str,
+    origin: tuple[str, str],
+    tool_input: Entry,
+) -> tuple[str, bool]:
+    """Run :data:`TOOL` for ``user``; return the result text and whether
+    it is an error."""
+    short_id = str(tool_input.get('short_id') or '').upper()
+    try:
+        channel = await create(
+            slack, user, slack_user_id, short_id, origin=origin
+        )
+    except CreateError as err:
+        return str(err), True
+    return f'The code channel of {short_id} is <#{channel}>.', False
 
 
 async def start(slack: SlackClient, entry: Entry) -> None:

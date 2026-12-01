@@ -345,6 +345,28 @@ class CreateTests(ValkeyTestCase):
         self.assertEqual(channel, 'C5')
         self.assertEqual(slack.names(), ['conversations.invite'])
 
+    async def test_the_tool_makes_the_channel_from_the_message(
+        self,
+    ) -> None:
+        slack = FakeSlack()
+        text, is_error = await code_channels.run_tool(
+            slack, USER, 'U1', ('C0', '1.5'), {'short_id': 't-7'}
+        )
+        self.assertEqual(
+            (text, is_error), ('The code channel of T-7 is <#C9>.', False)
+        )
+        body = slack.calls[0][1]
+        self.assertEqual(body['origin_channel_id'], 'C0')
+        self.assertEqual(body['origin_message_ts'], '1.5')
+
+    async def test_a_tool_refusal_is_an_error_result(self) -> None:
+        slack = FakeSlack({'agents.conversations.create': 'name_taken'})
+        text, is_error = await code_channels.run_tool(
+            slack, USER, 'U1', ('C0', '1.5'), {'short_id': 'T-7'}
+        )
+        self.assertTrue(is_error)
+        self.assertIn('name_taken', text)
+
     async def test_a_slack_refusal_is_a_create_error(self) -> None:
         slack = FakeSlack({'agents.conversations.create': 'name_taken'})
         with self.assertRaisesRegex(code_channels.CreateError, 'name_taken'):

@@ -39,6 +39,31 @@ Ask the bot to make an agent task, for example: "@imbi create a task to fix
 the issue in this thread and give it to mender". You own the task. See
 [Tickets](../admin/tickets.md#slack).
 
+### Work a ticket in a Slack code channel
+
+A ticket can have one Slack **code channel**: a private Slack channel that
+is one Slack agent session. To make it, ask the bot, for example: "@imbi
+create a ticket for agent mender to fix the login and create a code
+channel", or use **Start in Slack** on the ticket in Imbi. The bot invites
+you to the channel.
+
+In the code channel:
+
+- The bot posts the comments and the agent turns of the ticket, and its
+  changes: status, assignee, owner, handoffs, and links. A GitHub pull
+  request link of the ticket is also a view tab of the channel.
+- Each message that you write is a comment on the ticket, written as you.
+  You need `ticket:manage`. The bot adds a check mark when Imbi takes the
+  comment, and tells only you when it refuses it.
+- The session status shows what the agent does: working, waiting on a
+  person, or idle. **Stop** pauses the ticket.
+- A request for input or approval of the ticket goes to the channel as a
+  form, not to your direct messages.
+- The context bar shows the ticket link, its status, assignee, and owner.
+
+When the ticket closes, the bot closes the session and archives the
+channel. A ticket that reopens keeps its archived channel.
+
 ### Answer a ticket that needs input
 
 When an agent asks for input (`request_input`) or for an approval, the bot

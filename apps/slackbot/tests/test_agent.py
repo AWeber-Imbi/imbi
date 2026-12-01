@@ -249,6 +249,27 @@ class RunTurnTests(helpers.TestCase):
         )
         self.assertTrue(result['is_error'])
 
+    async def test_local_tool_runs_in_the_slackbot(self) -> None:
+        client = FakeClient(
+            [
+                Response(
+                    [_tool('t1', 'create_code_channel', {'short_id': 'T-1'})],
+                    'tool_use',
+                ),
+                Response([_text('done')], 'end_turn'),
+            ]
+        )
+        manager = FakeManager([])
+        tool = mock.AsyncMock(return_value=('Made <#C1>.', False))
+        answer = await self._run(
+            client, manager, local_tools={'create_code_channel': tool}
+        )
+        self.assertEqual('done', answer)
+        self.assertEqual([], manager.executed)
+        tool.assert_awaited_once_with({'short_id': 'T-1'})
+        result = client.messages.calls[1]['messages'][-1]['content'][0]
+        self.assertEqual('Made <#C1>.', result['content'])
+
     async def test_max_rounds(self) -> None:
         client = FakeClient(
             [

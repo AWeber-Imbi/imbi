@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import time
@@ -264,6 +265,16 @@ async def _process(
         )
         if skill_list:
             tools = [*(tools or []), skills.TOOL]
+        tools = [*(tools or []), code_channels.TOOL]
+        local_tools: agent.LocalTools = {
+            code_channels.TOOL_NAME: functools.partial(
+                code_channels.run_tool,
+                slack_client,
+                user,
+                slack_user_id,
+                (channel, ts),
+            )
+        }
         toolkit = slackwright.Toolkit(
             slack_client,
             channel_id=channel,
@@ -278,6 +289,7 @@ async def _process(
                 *external.get_tool_names(),
                 *(tool['name'] for tool in toolkit.anthropic()),
                 *([skills.TOOL_NAME] if skill_list else []),
+                code_channels.TOOL_NAME,
             ],
             skill_list,
         )
@@ -318,6 +330,7 @@ async def _process(
                 user.email, f'slack:{channel}:{thread_ts}'
             ),
             toolkit=toolkit,
+            local_tools=local_tools,
         )
     except llm_resolve.ModelUnusable as e:
         # A configuration error that an admin can fix: tell the user why,
