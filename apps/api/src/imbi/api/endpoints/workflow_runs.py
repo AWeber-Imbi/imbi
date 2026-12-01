@@ -842,27 +842,39 @@ async def _step_owner(
     return activator
 
 
+class _PinnedIds(typing.NamedTuple):
+    agent_id: str
+    project_id: str | None
+    #: The short id of the parent ticket.
+    parent_ticket: str | None
+
+
 async def _pinned_agent_ids(
     store: workflows.WorkflowStore,
     org_id: str,
     slug: str,
     run: workflows.Row,
     step: workflows.Row,
-) -> tuple[str, str | None]:
-    """Return the agent id and project of the step in the run's version.
+) -> _PinnedIds:
+    """Return the agent id, project, and parent ticket of the step in
+    the run's version.
 
     The agent comes from the pinned version, so run input cannot choose
     it. A pinned :data:`agent_step.TRIGGER_PROJECT` is the project in
     the run's origin, which only the gateway sets. Any other pinned
     reference, such as the output of an earlier agent step, is the
     value that the engine rendered into the step input: a project id or
-    slug, which :func:`tickets.make_task` checks is in the org.
+    slug, which :func:`tickets.make_task` checks is in the org. A
+    pinned parent ticket reference is also the rendered value: a short
+    id, which :func:`step_agent_task` reads in the org of the run.
 
     Raises:
         422: ``agent_params_not_literal``: the agent id is a template.
             ``trigger_project_missing``: the run's origin has no project.
             ``project_not_rendered``: the rendered project is empty, not
             a string, or still a template.
+            ``parent_ticket_not_rendered``: the rendered parent ticket
+            is empty or not a short id.
 
     """
     wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
@@ -889,7 +901,38 @@ async def _pinned_agent_ids(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'project_not_rendered'}
             )
-    return agent_id, project_id
+    return _PinnedIds(
+        agent_id, project_id, _parent_ticket(params, step['input'] or {})
+    )
+
+
+#: A rendered parent ticket: a short id, as ``slack_step.TICKET`` takes.
+_SHORT_ID = re.compile(r'T-[0-9]+')
+
+
+def _parent_ticket(
+    pinned: dict[str, typing.Any], step_input: dict[str, typing.Any]
+) -> str | None:
+    """Return the parent ticket of an agent step, or ``None``.
+
+    A literal comes from the pinned version. A reference is the value
+    that the engine rendered into the step input.
+
+    Raises:
+        422: ``parent_ticket_not_rendered``: the reference rendered to
+            nothing, or to a value that is not a short id.
+
+    """
+    value = pinned.get('parent_ticket')
+    if not isinstance(value, str) or not value:
+        return None
+    if _is_template(value):
+        value = step_input.get('parent_ticket')
+    if not isinstance(value, str) or not _SHORT_ID.fullmatch(value):
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'parent_ticket_not_rendered'}
+        )
+    return value
 
 
 def _is_template(value: str) -> bool:
@@ -2092,25 +2135,36 @@ async def step_agent_task(
     :func:`_step_owner`) must still be able to make agent tasks in the
     org. The engine polls this route until the task is closed.
 
-    The agent comes from the pinned version, and the project from the
-    pinned version or the step input (see :func:`_pinned_agent_ids`).
-    A task with the key that this step did not make, or that has
-    another agent, is refused.
+    The agent comes from the pinned version, and the project and the
+    parent ticket from the pinned version or the step input (see
+    :func:`_pinned_agent_ids`). A task with the key that this step did
+    not make, or that has another agent, is refused.
+
+    With ``parent_ticket``, the task is a child of that ticket of the
+    org (``parent_id``), and keeps the origin of the run, so the run
+    still gets its outcome. The activator must be able to read tickets
+    when the task is made; a repeat that returns the task does not
+    check the parent again. A closed parent, or one with a cancel,
+    still takes the child: the parent is a relation only, and the run,
+    not the parent, owns the task.
 
     Raises:
         403: ``owner_forbidden``: the owner cannot make agent tasks.
+            ``parent_ticket_forbidden``: the activator cannot read
+            tickets.
         404: No such workflow, run, or step.
         409: The step is not a running agent step, the agent is
             disabled, or ``task_key_conflict``.
         422: ``agent_not_found``, ``agent_params_not_literal``,
-            ``trigger_project_missing``, ``project_not_rendered``, the
-            project or the budget is not valid, or
+            ``trigger_project_missing``, ``project_not_rendered``,
+            ``parent_ticket_not_rendered``, ``parent_ticket_not_found``,
+            the project or the budget is not valid, or
             ``custom_fields_invalid`` (see :func:`tickets.make_task`).
 
     """
     workflow = await _workflow(store, org_id, slug)
     run, step, origin, key = await _agent_step(runs, workflow, run_id, node_id)
-    agent_id, project_id = await _pinned_agent_ids(
+    agent_id, project_id, parent = await _pinned_agent_ids(
         store, org_id, slug, run, step
     )
     task = await tasks.find_by_idempotency_key(
@@ -2126,6 +2180,12 @@ async def step_agent_task(
         if owner is None:
             raise fastapi.HTTPException(
                 status_code=403, detail={'error': 'owner_forbidden'}
+            )
+        if parent is not None and not await tickets.may_read(
+            db, org_slug, run['activated_by']
+        ):
+            raise fastapi.HTTPException(
+                status_code=403, detail={'error': 'parent_ticket_forbidden'}
             )
         records = await db.execute(
             _AGENT_SLUG_QUERY, {'id': agent_id, 'org': org_id}, ['slug']
@@ -2151,18 +2211,24 @@ async def step_agent_task(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'invalid_params'}
             ) from e
-        task, _ = await tickets.make_task(
-            db,
-            tasks,
-            org_slug,
-            org_id,
-            data,
-            origin,
-            key,
-            owner,
-            ticket_store.Actor('system', auth.principal_name, 'api'),
-            agent_step.output_schema(params.output_fields),
-        )
+        try:
+            task, _ = await tickets.make_task(
+                db,
+                tasks,
+                org_slug,
+                org_id,
+                data,
+                origin,
+                key,
+                owner,
+                ticket_store.Actor('system', auth.principal_name, 'api'),
+                agent_step.output_schema(params.output_fields),
+                parent,
+            )
+        except ticket_store.ParentNotFound as e:
+            raise fastapi.HTTPException(
+                status_code=422, detail={'error': 'parent_ticket_not_found'}
+            ) from e
     if (
         not _made_by_step(task, run_id, step['node_key'])
         or task['agent_id'] != agent_id
@@ -2200,7 +2266,9 @@ async def cancel_step_agent_task(
     sessions, so they are cancelled too, or they go on (and open pull
     requests) after the run is cancelled. A step with no task, or with
     a closed task, is not an error; the open descendants of a closed
-    task are still cancelled.
+    task are still cancelled. A descendant that another run's agent
+    step made (``parent_ticket``), and its subtree, is skipped: that
+    run owns it (see :meth:`tickets.TicketStore.cancel_tree`).
 
     Raises:
         404: No such workflow, run, or step.

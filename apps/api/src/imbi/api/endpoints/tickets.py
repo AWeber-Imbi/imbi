@@ -1394,6 +1394,18 @@ async def may_create(db: graph.Graph, org_slug: str, email: str) -> bool:
     The person must be an active member of the org, and an admin or a
     holder of ``ticket:create``, as for a create of their own.
     """
+    return await _may(db, org_slug, email, 'ticket:create')
+
+
+async def may_read(db: graph.Graph, org_slug: str, email: str) -> bool:
+    """Return whether the person can read the tickets of the org: an
+    active member who is an admin or holds ``ticket:read``."""
+    return await _may(db, org_slug, email, 'ticket:read')
+
+
+async def _may(
+    db: graph.Graph, org_slug: str, email: str, permission: str
+) -> bool:
     records = await db.execute(
         _OWNER_QUERY,
         {'email': email, 'org_slug': org_slug},
@@ -1404,7 +1416,7 @@ async def may_create(db: graph.Graph, org_slug: str, email: str) -> bool:
     if graph.parse_agtype(records[0]['is_admin']):
         return True
     return common_permissions.holds(
-        'ticket:create',
+        permission,
         await common_permissions.load_principal_permissions(
             db, 'User', 'email', email, org_slug=org_slug
         ),
@@ -1869,19 +1881,22 @@ async def make_task(
     owner: str,
     actor: tickets.Actor,
     output_schema: dict[str, typing.Any] | None = None,
+    parent: str | None = None,
 ) -> tuple[dict[str, typing.Any], bool]:
     """Make a ticket. An agent ticket gets the agent and prompt
     versions that the agent has now.
 
     Return the task, and ``False`` when a task with the key exists.
     ``output_schema`` is the JSON Schema of the structured output that
-    the agent must return.
+    the agent must return. ``parent`` is the short id of the parent of
+    the ticket (see :attr:`tickets.NewTask.parent`).
 
     Raises:
         409: The agent is disabled.
         422: The agent, the assignee, or the project is not in the org,
             the budget is more than the agent's task budget, or a
             prerequisite is not found.
+        tickets.ParentNotFound: ``parent`` is not in the org.
 
     """
     projects, _, team, values = await asyncio.gather(
@@ -1919,6 +1934,7 @@ async def make_task(
                 owner=owner,
                 budget=budget,
                 output_schema=output_schema,
+                parent=parent,
                 priority=data.priority,
                 assignee_kind=data.assignee_kind,
                 assignee=data.assignee,
@@ -1949,6 +1965,8 @@ async def make_task(
                 'roles': data.roles,
                 'team_id': team,
                 'custom_fields': values,
+                # Only when set, so the payload of other tickets stays.
+                **({'parent': parent} if parent else {}),
             },
         )
     except tickets.TaskNotFound as e:

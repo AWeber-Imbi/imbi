@@ -7566,19 +7566,30 @@ export interface paths {
          *     :func:`_step_owner`) must still be able to make agent tasks in the
          *     org. The engine polls this route until the task is closed.
          *
-         *     The agent comes from the pinned version, and the project from the
-         *     pinned version or the step input (see :func:`_pinned_agent_ids`).
-         *     A task with the key that this step did not make, or that has
-         *     another agent, is refused.
+         *     The agent comes from the pinned version, and the project and the
+         *     parent ticket from the pinned version or the step input (see
+         *     :func:`_pinned_agent_ids`). A task with the key that this step did
+         *     not make, or that has another agent, is refused.
+         *
+         *     With ``parent_ticket``, the task is a child of that ticket of the
+         *     org (``parent_id``), and keeps the origin of the run, so the run
+         *     still gets its outcome. The activator must be able to read tickets
+         *     when the task is made; a repeat that returns the task does not
+         *     check the parent again. A closed parent, or one with a cancel,
+         *     still takes the child: the parent is a relation only, and the run,
+         *     not the parent, owns the task.
          *
          *     Raises:
          *         403: ``owner_forbidden``: the owner cannot make agent tasks.
+         *             ``parent_ticket_forbidden``: the activator cannot read
+         *             tickets.
          *         404: No such workflow, run, or step.
          *         409: The step is not a running agent step, the agent is
          *             disabled, or ``task_key_conflict``.
          *         422: ``agent_not_found``, ``agent_params_not_literal``,
-         *             ``trigger_project_missing``, ``project_not_rendered``, the
-         *             project or the budget is not valid, or
+         *             ``trigger_project_missing``, ``project_not_rendered``,
+         *             ``parent_ticket_not_rendered``, ``parent_ticket_not_found``,
+         *             the project or the budget is not valid, or
          *             ``custom_fields_invalid`` (see :func:`tickets.make_task`).
          */
         post: operations["step_agent_task_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__agent_task_post"];
@@ -7607,7 +7618,9 @@ export interface paths {
          *     sessions, so they are cancelled too, or they go on (and open pull
          *     requests) after the run is cancelled. A step with no task, or with
          *     a closed task, is not an error; the open descendants of a closed
-         *     task are still cancelled.
+         *     task are still cancelled. A descendant that another run's agent
+         *     step made (``parent_ticket``), and its subtree, is skipped: that
+         *     run owns it (see :meth:`tickets.TicketStore.cancel_tree`).
          *
          *     Raises:
          *         404: No such workflow, run, or step.

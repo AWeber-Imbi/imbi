@@ -993,6 +993,7 @@ Gives an agent a task and waits for its outcome. See
 | `instruction` | What the agent must do. Templates are allowed | Required |
 | `task_title` | The title of the agent task, up to 200 characters. Templates are allowed, for example `{{ trigger.ticket_key }}: implement` | `<workflow name>: <step title>` |
 | `project_id` | The project of the task: a literal id, or one plain reference such as `{{ trigger.project }}` or `{{ review.result.project }}`. A reference can render to a project id or slug | None |
+| `parent_ticket` | The ticket that the task works for: a literal short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}`. The task is made under it. See [Parent ticket](#parent-ticket) | None |
 | `budget` | A limit in USD. It cannot be more than the task budget of the agent | The task budget of the agent |
 | `custom_fields` | The custom fields of the ticket, as field names and values. Templates are allowed. See [Custom fields](tickets.md#custom-fields) | None |
 
@@ -1025,6 +1026,40 @@ the task and every open child ticket under it that an agent holds, also
 the children of a child that already closed. A child ticket that a person
 holds stays open. A ticket that is being cancelled makes no new child
 tickets. A step timeout does not cancel the task.
+
+#### Parent ticket
+
+With `parent_ticket`, the task is made under that ticket, as its parent.
+It shows in **Related tickets** of both tickets. The history of the task
+starts with "Ticket created under T-12", and the parent gets a
+`child.created` event. A parent whose log is archived gets no event, but
+the task is still made under it. The task is still a task of the run: it keeps the
+origin of the run, the run gets its outcome, and the run, not the parent,
+controls it.
+
+- The parent must be a ticket of the organization of the run. Otherwise
+  the step fails with `parent_ticket_not_found`. A ticket of another
+  organization is never found.
+- The activator must be able to read tickets (`ticket:read`). Activation
+  asks for it, and the step checks it again when it makes the task, not
+  on each later check of the task.
+  Otherwise the step fails with `forbidden` (`parent_ticket_forbidden`).
+- When `parent_ticket` is a reference, the step fails with
+  `parent_ticket_not_rendered` if it renders to nothing or to another
+  reference, and with `invalid_params` if it renders to any other value
+  that is not a short id.
+- A closed parent, or a parent that has a cancel, still takes the task.
+  The parent is only a relation: the run needs the task to go on, and a
+  ticket that a person closes can still start a workflow that works for
+  it, for example a [Ticket state changed](#ticket-state-changed) trigger
+  on `closed`.
+- A cancel of the parent does not cancel the task. When the parent is the
+  task of another run's agent step, cancelling that run cancels its own
+  child tickets but skips this task and the tickets under it. Cancel this
+  run to cancel them.
+- A retry of the step makes its new task under the same parent.
+- The parent does not join the task to a runner chain. The task starts
+  its own chain, as every task of an agent step does.
 
 You cannot retry the task of an agent step from its ticket. A copy of the
 task would not belong to the run, so the run would not see its outcome and
@@ -1079,7 +1114,7 @@ different organization:
 |---|---|
 | `webhook_id`, and `agent_id` of an agent step | A literal id only |
 | `project_id` of agent, deploy, release, and rollback steps, email recipient ids | A literal id, or one plain reference such as `{{ trigger.project }}` |
-| `ticket` of a Slack step | A literal short id, or one plain reference. Imbi reads the task in the organization of the run only |
+| `ticket` of a Slack step, `parent_ticket` of an agent step | A literal short id, or one plain reference. Imbi reads the task in the organization of the run only |
 
 A literal id must exist in the organization. Otherwise validation shows
 `resource_not_in_organization`.

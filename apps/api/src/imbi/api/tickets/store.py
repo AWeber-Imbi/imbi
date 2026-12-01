@@ -652,6 +652,10 @@ class ParentCycle(ValueError):
     """The move makes a ticket its own ancestor."""
 
 
+class ParentNotFound(LookupError):
+    """The parent of a new ticket is not in the organization."""
+
+
 class SelfDependency(ValueError):
     """A task cannot depend on itself."""
 
@@ -733,6 +737,11 @@ class NewTask:
     #: The root task of the chain of a child task. ``None`` makes the
     #: task the root of its own chain.
     chain_id: uuid.UUID | None = None
+    #: The short id of the parent of a ticket whose origin is not a
+    #: ticket, such as the task of a workflow agent step. It sets only
+    #: ``parent_id``: the origin, the chain, and the projects stay. A
+    #: child origin (``task``) takes its parent from the origin.
+    parent: str | None = None
     #: The JSON Schema of the structured output that the agent must
     #: return. ``None``: the task asks for none.
     output_schema: Row | None = None
@@ -1190,9 +1199,15 @@ class TicketStore:
         on both tickets, as :meth:`add_dependency` writes it. An open
         gating prerequisite makes the ticket start ``held``.
 
+        A ticket with ``task.parent`` is made under that ticket, which
+        can be closed or have a cancel: the parent is a relation only.
+        The parent gets ``child.created``, unless its log is archived.
+        The new ticket has no descendants, so it cannot make a cycle.
+
         Raises:
             TaskClosed: The origin is a task that is closed or gone.
             TaskNotFound: A prerequisite is not in the organization.
+            ParentNotFound: ``task.parent`` is not in the organization.
 
         """
         task_id = uuid.uuid4()
@@ -1202,6 +1217,7 @@ class TicketStore:
                 await relational.lock_organization_shared(
                     conn, task.organization_id
                 )
+                parent = await _lock_parent(conn, task)
                 if task.origin_kind in CHILD_ORIGIN_KINDS:
                     # The lock conflicts with the lock in delete, so a
                     # parent cannot go while its child is made. It also
@@ -1266,7 +1282,7 @@ class TicketStore:
                         _jsonb(task.output_schema),
                         task.origin_id
                         if task.origin_kind in CHILD_ORIGIN_KINDS
-                        else None,
+                        else parent and parent['id'],
                         task.priority,
                         task.assignee_kind,
                         task.assignee,
@@ -1324,6 +1340,7 @@ class TicketStore:
                 )
                 row = await _fetch_task(conn, task_id)
                 outbox = await _write_outbox(conn, row, None)
+                linked += await _note_child(conn, parent, row, actor)
                 for prerequisite in prerequisites:
                     relate = _Relate(conn, [prerequisite, row])
                     link = await _fetch_one(
@@ -2109,6 +2126,11 @@ class TicketStore:
         are still cancelled. A ticket that closes, gets a cancel, or
         goes to a person while the walk runs is not an error.
 
+        When ``task`` is the ticket of a workflow agent step, the walk
+        skips a descendant that another run's agent step made, and its
+        subtree: that run owns it (``parent_ticket``), and only its own
+        cancel stops it.
+
         A ticket with a cancel makes no more children (:meth:`create`).
         A child that an agent made after a walk read the tree, before
         its parent's cancel, is found by the next walk, so the walks
@@ -2146,7 +2168,13 @@ class TicketStore:
 
     async def _uncancelled_tree(self, task: Row) -> list[str]:
         """Return the short ids of ``task`` and its descendants that
-        are open agent tickets without a cancel, parents first."""
+        are open agent tickets without a cancel, parents first.
+
+        The descendants that another workflow run owns, and theirs, are
+        left out when ``task`` is the ticket of a workflow step.
+        """
+        step = workflow_step_origin(task)
+        run_id = step[0] if step else None
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
                 'WITH RECURSIVE down (organization_id, id, depth) AS ('
@@ -2155,13 +2183,15 @@ class TicketStore:
                 ' UNION SELECT t.organization_id, t.id, down.depth + 1'
                 ' FROM tickets.tickets AS t JOIN down'
                 ' ON t.organization_id = down.organization_id'
-                ' AND t.parent_id = down.id)'
+                ' AND t.parent_id = down.id'
+                " AND (%s::text IS NULL OR t.origin->>'workflow_run_id'"
+                " IS NULL OR t.origin->>'workflow_run_id' = %s))"
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
                 " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
-                (task['id'],),
+                (task['id'], run_id, run_id),
             )
             return [str(row[0]) for row in await cursor.fetchall()]
 
@@ -4460,7 +4490,9 @@ async def _check_concurrency(
     root): a parent that waits for its child keeps its session open, so
     a child of the same agent would otherwise never get a place. The
     siblings of the task and their descendants still count, so one
-    chain cannot use more than ``max_concurrent`` places.
+    chain cannot use more than ``max_concurrent`` places. The walk stops
+    at the task of a workflow agent step: its parent (``parent_ticket``)
+    does not wait for it, so an open session of that parent counts.
 
     The advisory lock makes concurrent opens for one agent count one at
     a time, so two opens cannot both take the last place.
@@ -4485,7 +4517,8 @@ async def _check_concurrency(
         ' SELECT %s::uuid'
         ' UNION SELECT p.parent_id FROM tickets.tickets AS p'
         ' JOIN lineage AS l ON p.id = l.id'
-        ' WHERE p.parent_id IS NOT NULL)'
+        ' WHERE p.parent_id IS NOT NULL'
+        " AND p.origin->>'workflow_run_id' IS NULL)"
         ' SELECT count(DISTINCT s.ticket_id) FROM tickets.sessions AS s'
         ' JOIN tickets.tickets AS t ON t.id = s.ticket_id'
         ' WHERE t.agent_id = %s AND s.closed_at IS NULL'
@@ -4528,6 +4561,53 @@ async def _fetch_one(
     async with conn.cursor(row_factory=rows.dict_row) as cursor:
         await cursor.execute(query, params)
         return await cursor.fetchone()
+
+
+async def _lock_parent(conn: Conn, task: NewTask) -> Row | None:
+    """Lock and return the parent that ``task.parent`` names, if any.
+
+    It is locked as a parent move locks it: it cannot go while its
+    child is made, and its events stay in order.
+
+    Raises:
+        ParentNotFound: The parent is not in the organization.
+        ValueError: The origin of ``task`` is a ticket too.
+
+    """
+    if task.parent is None:
+        return None
+    if task.origin_kind in CHILD_ORIGIN_KINDS:
+        raise ValueError('a child origin takes its parent from it')
+    parent = await _fetch_one(
+        conn,
+        _SELECT_TASKS + ' WHERE organization_id = %s AND short_id = %s'
+        ' FOR UPDATE',
+        (task.organization_id, task.parent),
+    )
+    if parent is None:
+        raise ParentNotFound(task.parent)
+    return parent
+
+
+async def _note_child(
+    conn: Conn, parent: Row | None, child: Row, actor: Actor
+) -> list[tuple[Row, list[Row]]]:
+    """Write ``child.created`` on the locked ``parent`` of a new ticket.
+
+    Return the parent with its new ``last_seq`` and the event, to
+    publish after the commit. A parent whose log is archived is sealed
+    and gets no event.
+    """
+    if parent is None or parent['log_archived_at'] is not None:
+        return []
+    event = await _append_event(
+        conn,
+        parent['id'],
+        'child.created',
+        {'child': child['short_id'], 'title': child['title']},
+        actor,
+    )
+    return [(await _fetch_task(conn, parent['id']), [event])]
 
 
 async def _fetch_task(
