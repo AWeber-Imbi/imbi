@@ -96,6 +96,18 @@ ORDER BY (project_id, pr_id);
 """
 enabled = true
 
+# Adds the head branch and the login of the person who merged a PR to a
+# `pull_requests` made before the columns. The `deployment_recorded`
+# workflow trigger reads ticket keys from the branch. Rows written
+# before the columns have empty values until the PR syncs again.
+[pull_requests_head_ref]
+query = """
+ALTER TABLE imbi.pull_requests {on_cluster}
+ADD COLUMN IF NOT EXISTS head_ref String DEFAULT '',
+ADD COLUMN IF NOT EXISTS merged_by String DEFAULT '';
+"""
+enabled = true
+
 # A PR's pending review requests. Separate from `pull_requests` because
 # `pull_request_review` deliveries carry the current request lists but no
 # diff stats, so they refresh this row without zeroing the PR row.

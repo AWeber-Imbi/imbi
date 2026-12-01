@@ -3,6 +3,7 @@ import {
   CornerDownRight,
   MessageSquare,
   Play,
+  Rocket,
   Timer,
   Webhook,
 } from 'lucide-react'
@@ -92,6 +93,7 @@ export function groupOf(task: TicketListItem): InboxGroupId {
 
 /** What started a task, by origin kind. */
 export const TRIGGERS = {
+  deployment_recorded: { icon: Rocket, label: 'Deployment recorded' },
   human: { icon: Play, label: 'Manual' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
