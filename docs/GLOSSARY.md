@@ -284,7 +284,7 @@ The tickets and workflow runs that start one another, beginning with one ticket 
 The agent or person currently working a ticket.
 
 **Handoff**:
-Moving a ticket from an agent to a person, or from a person to an agent. Moving a ticket from one person to another is not a handoff.
+Giving a ticket to another assignee: from an agent to a person, from a person to an agent, or from one person to another.
 
 **Ticket Owner**:
 The person accountable for a ticket. They answer its requests, and it appears on their Waiting on Me list. The ticket owner can be someone other than the assignee.

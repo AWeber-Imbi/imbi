@@ -151,7 +151,7 @@ with one output port has no port name.
 | `script` | Script | Logic | One, or one for each branch |
 | `llm_call` | LLM Call | Logic | One |
 | `email` | Send email | Actions | One |
-| `slack` | Slack message | Actions | One |
+| `slack` | Slack message | Actions | `Posted`, `No Slack user` |
 | `assign_ticket` | Assign ticket to role | Actions | `Assigned`, `No one in role` |
 | `get_ticket` | Get ticket | Actions | `Found`, `Not found` |
 | `update_ticket` | Update ticket | Actions | `Updated`, `Nobody`, `Not found` |
@@ -173,7 +173,7 @@ count:
 | `script` | 30 seconds. The script itself stops at 5 seconds | 0 |
 | `llm_call` | 5 minutes. One model call stops at 165 seconds, which includes the time to get provider credentials | 2 |
 | `email` | 2 minutes | 0 |
-| `slack` | 2 minutes | 3, for a Slack rate limit only |
+| `slack` | 2 minutes | 3, for a Slack rate limit or a failed user lookup only |
 | `assign_ticket` | 1 minute | 0 |
 | `get_ticket` | 1 minute | 2 |
 | `update_ticket` | 1 minute | 0 |
@@ -735,14 +735,16 @@ recipients already have the message.
 
 ### Slack message
 
-Posts a message to a Slack channel as the Imbi bot.
+Posts a message to a Slack channel, or to a person as a direct message,
+as the Imbi bot. Set `channel` or `user`, not both.
 
 | Parameter | What to enter |
 |---|---|
 | `channel` | The channel ID, for example `C0123456789`, or one plain reference such as `{{ trigger.channel }}`. Not the channel name |
+| `user` | A person to send a direct message to: an email address, or one plain reference such as `{{ trigger.assignee }}` |
 | `text` | The message, in Slack mrkdwn, up to 40,000 characters. Templates are allowed |
-| `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}` |
-| `thread_ts` | Optional. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
+| `ticket` | Optional. An agent task (a ticket) to show below the message: a short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` or `{{ ask.task_id }}`. With `user`, it also picks the thread (see below) |
+| `thread_ts` | Optional, with `channel` only. A message of the channel to reply to in its thread: the timestamp of the message, for example `1700000000.000100`, or one plain reference such as `{{ tell.ts }}` |
 
 To find a channel ID in Slack, open the channel details. The ID is at the
 bottom of the **About** tab.
@@ -770,7 +772,8 @@ Errors:
 | `slack_failed: <code>` | Slack refused the message with another [error code](https://docs.slack.dev/reference/methods/chat.postMessage#errors) |
 | `slack_ratelimited` | Slack rate-limited the post after every retry |
 | `outcome_unknown` | The call to Slack failed, Slack answered with a 5xx, or Slack answered `internal_error`, `fatal_error`, `request_timeout`, or `service_unavailable`. Slack may have posted the message. See [unknown outcome](#calls-with-an-unknown-outcome) |
-| `invalid_params`, `invalid_channel`, `invalid_thread_ts` | The rendered channel is not a channel ID, the rendered ticket is not a short id, or the `thread_ts` reference has no value or is not a message timestamp |
+| `invalid_params`, `invalid_channel`, `invalid_user`, `invalid_thread_ts` | The rendered channel is not a channel ID, the rendered user is not an email address, the rendered ticket is not a short id, or the `thread_ts` reference has no value or is not a message timestamp |
+| `slack_lookup_failed` | The lookup of the Slack user of `user` failed. Nothing was posted, and the step tries again up to 3 times |
 | `ticket_not_found` | The organization has no task with this short id |
 
 When Slack refuses a message, it posts nothing, and Imbi does not retry
@@ -805,8 +808,44 @@ step done, because that step then has no `ts`. To post to the channel
 when there is no thread, put a [Condition](#condition) step with
 `is_empty` before the step.
 
-**Output:** `channel`, `ts` (the message timestamp), and `permalink` (a
-link to the message, or empty when Slack did not return one).
+With `user`, the bot finds the Slack user with that email address and
+sends the message as a direct message. When the person has no Slack
+account, or the account is a bot or is deactivated, the step sends
+nothing and takes its `No Slack user` port, so an agent never gets a
+message. A step saved before this port existed keeps its edges on
+`Posted`.
+
+With `user` and `ticket`, the message goes in the person's thread for
+the ticket: the same thread as the
+[handoff messages](tickets.md#handoff-messages-in-slack) of the ticket.
+When the person has no thread for the ticket yet, the message starts one,
+with the ticket block. A reply of the person in the thread becomes a
+comment on the ticket.
+
+Imbi keeps the thread in Valkey, for 180 days after its last message. A
+message starts a new thread only when Imbi cannot read a thread of the
+person for the ticket as it sends the message, or when the thread it
+reads is in another channel than the person's direct message channel
+now. The new thread then takes the place of the old one. When Slack
+reports that a thread it read is gone, the step fails and sends
+nothing. When Valkey fails as the
+message is sent, the message is still sent. If it went in a thread
+that Imbi read, that thread stays as it was, and a reply to the message
+is still a comment. If it started a new thread, Imbi could not keep
+that thread: a reply to the message goes to the assistant and is not a
+comment, and the next message joins the earlier thread of the ticket,
+or starts another one when there is none. When Valkey fails later, as
+a reply comes in, the bot answers "Imbi is not available. Try again." in the thread and does
+not pass the reply to the assistant, because the thread can be a
+ticket's.
+
+The direct messages need the `users:read.email` and `im:write` scopes,
+which the bot already has for ticket requests.
+
+**Output:** `channel` (with `user`, the direct message channel), `ts`
+(the message timestamp), and `permalink` (a link to the message, or
+empty when Slack did not return one). On `No Slack user`, `channel` is
+empty and `ts` and `permalink` are `null`.
 
 ### Assign ticket to role
 
@@ -937,7 +976,7 @@ give an agent context in `hand_off.note` instead.
 | `agent_id` | An agent of the organization, as a literal id. Only a person ticket can go to an agent, and the owner of the ticket must be able to make agent tickets |
 | `fallback_owner` | `true` (the default) gives the ticket to its owner when nothing else matches |
 | `note` | Why, for the new assignee |
-| `notify` | `false` records on the hand-off that the new assignee gets no hand-off message, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
+| `notify` | `false` sends no [handoff message](tickets.md#handoff-messages-in-slack) in Slack, so the workflow can send its own. The `note` still shows in the ticket activity and in the history that an agent reads. Defaults to `true` |
 
 The step makes its changes in this order: the reopen, the fields, the
 comment, then the hand-off. A reopen with a hand-off gives the ticket to
@@ -1188,6 +1227,9 @@ A literal id must exist in the organization. Otherwise validation shows
 
 The Slack `channel` takes a literal channel ID or one plain reference, but
 a channel is not a resource of an organization, so Imbi does not check it.
+The Slack `user` takes a literal email address or one plain reference.
+Imbi does not check that the person is in the organization; the bot finds
+them in its own Slack workspace only.
 The bot can post only to the channels that it was invited to. Invite it
 only to the channels that workflows may post to. The Slack `thread_ts`
 takes a literal message timestamp or one plain reference, and Imbi does

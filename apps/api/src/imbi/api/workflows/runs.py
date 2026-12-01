@@ -494,6 +494,20 @@ class RunStore:
             )
         return True
 
+    async def recorded(
+        self, principal: str, action: str, idempotency_key: str
+    ) -> dict[str, typing.Any] | None:
+        """Return the result that :meth:`once` stored for the key, or
+        ``None`` when no call with the key finished."""
+        found = await self._all(
+            'SELECT response FROM workflow_runtime.side_effects'
+            ' WHERE key = %s AND response IS NOT NULL',
+            (side_effect_key(principal, action, idempotency_key),),
+        )
+        if not found:
+            return None
+        return typing.cast(dict[str, typing.Any], found[0]['response'])
+
     async def once(
         self,
         principal: str,

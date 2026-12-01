@@ -710,12 +710,41 @@ class RegistryTestCase(unittest.TestCase):
                 },
                 {'invalid_param'},
             ),
+            ({'user': 'ada@example.com', 'text': 'x'}, set()),
+            ({'user': '{{ trigger.assignee }}', 'text': 'x'}, set()),
+            (
+                {'user': 'ada@example.com', 'text': 'x', 'ticket': 'T-12'},
+                set(),
+            ),
+            ({'user': 'ada', 'text': 'x'}, {'invalid_param'}),
+            ({'user': 'a{{ trigger.x }}@b.c', 'text': 'x'}, {'invalid_param'}),
+            # Exactly one of channel and user.
+            ({'text': 'x'}, {'invalid_param'}),
+            (
+                {'channel': 'C0123456789', 'user': 'a@b.c', 'text': 'x'},
+                {'invalid_param'},
+            ),
+            # A message to a user goes in the thread of its ticket.
+            (
+                {
+                    'user': 'ada@example.com',
+                    'text': 'x',
+                    'thread_ts': '1700000000.000100',
+                },
+                {'invalid_param'},
+            ),
         ):
             issues = _check(
                 [_node('start', 'manual'), _node('tell', 'slack', params)],
                 [('start', 0, 'tell')],
             )
             self.assertEqual(_codes(issues), codes, params)
+
+    def test_slack_ports(self) -> None:
+        # Port 0 keeps the edges of the steps saved with one port.
+        self.assertEqual(
+            registry.STEP_TYPES['slack'].ports, ('Posted', 'No Slack user')
+        )
 
     def test_slack_text_is_a_template(self) -> None:
         issues = _check(

@@ -1577,6 +1577,46 @@ class CrashTestCase(EngineTestCase):
             datetime.timedelta(seconds=engine.UNREACHABLE_BACKOFF - 5),
         )
 
+    async def _slack_user_workflow(self, user: str) -> uuid.UUID:
+        return await self._workflow(
+            [
+                _node(
+                    'start',
+                    'manual',
+                    {'inputs': [{'name': 'user', 'type': 'string'}]},
+                ),
+                _node('tell', 'slack', {'user': user, 'text': 'Hello'}),
+            ],
+            [_edge('start', 'tell')],
+            {'on_failure': 'none'},
+        )
+
+    async def test_slack_no_slack_user_takes_second_port(self) -> None:
+        self.api.slack_error = 'no_slack_user'
+        run = await self._drive(
+            await self._start(
+                await self._slack_user_workflow('{{ trigger.user }}'),
+                {'user': 'ada@example.com'},
+            )
+        )
+        self.assertEqual(run['status'], 'succeeded', run)
+        tell = run['steps']['tell']
+        self.assertEqual(tell['port'], 1)
+        self.assertEqual(
+            tell['output'], {'channel': '', 'ts': None, 'permalink': None}
+        )
+
+    async def test_slack_user_with_no_value_fails(self) -> None:
+        run = await self._drive(
+            await self._start(
+                await self._slack_user_workflow('{{ trigger.user }}'),
+                {'user': None},
+            )
+        )
+        self.assertEqual(run['status'], 'failed')
+        self.assertEqual(run['steps']['tell']['error'], 'invalid_params')
+        self.assertEqual(self.api.slacks, [])
+
     async def test_slack_rendered_channel_is_checked(self) -> None:
         workflow_id = await self._workflow(
             [

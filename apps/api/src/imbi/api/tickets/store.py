@@ -34,7 +34,7 @@ from psycopg import rows, sql
 from psycopg.types import json as pg_json
 
 from imbi.api import blueprint_attributes
-from imbi.api.tickets import announce, log
+from imbi.api.tickets import announce, handoffs, log
 from imbi.common import relational
 from imbi.common.labels import (
     normalize_label as normalize_label,
@@ -125,11 +125,12 @@ async def after_commit(
     outbox: bool = False,
 ) -> None:
     """Publish the events of a commit, tell the slackbot about closed
-    requests, then call every change hook when the events created the
-    ticket or changed its status, or the commit wrote an outbox row. A
-    hook failure is logged; the change stays."""
+    requests and handoffs, then call every change hook when the events
+    created the ticket or changed its status, or the commit wrote an
+    outbox row. A hook failure is logged; the change stays."""
     await log.publish(task, events, ledger)
     await announce.publish_closed(task['short_id'], events)
+    await handoffs.schedule(task, events)
     if not outbox and not any(
         event['type'] in _CHANGE_EVENTS for event in events
     ):
@@ -791,8 +792,8 @@ class HandOff:
     service_account_id: str | None = None
     budget: decimal.Decimal | None = None
     note: str | None = None
-    #: ``False`` records on the event that the new assignee gets no
-    #: hand-off message: a workflow sends its own.
+    #: ``False`` asks the slackbot not to send the handoff message, so
+    #: that a workflow can send its own. The event keeps it.
     notify: bool = True
 
 
@@ -4380,6 +4381,12 @@ async def _assignee_columns(conn: Conn, task: Row, to: HandOff) -> Row:
     return columns
 
 
+def _quiet(to: HandOff) -> Row:
+    """``{'notify': False}`` for a handoff with no message, else
+    nothing, so the payload of a usual handoff does not change."""
+    return {} if to.notify else {'notify': False}
+
+
 async def _queue_done_chain(conn: Conn, chain_id: uuid.UUID) -> None:
     """Put a ``done`` chain back in the queue with a new attempt, so
     that a runner claims its ticket again."""
@@ -4501,12 +4508,6 @@ async def _hand_off(
     if review is not None:
         write.review = (review, to.note)
     await write.update(changes)
-
-
-def _quiet(to: HandOff) -> Row:
-    """``{'notify': False}`` for a hand-off with no message, else
-    nothing, so the events of other hand-offs keep their shape."""
-    return {} if to.notify else {'notify': False}
 
 
 async def _close_sessions(write: _Write, reason: str, actor: Actor) -> None:

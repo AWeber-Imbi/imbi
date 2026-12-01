@@ -97,6 +97,13 @@ class IdentityTestCase(helpers.TestCase):
         await identity.workspace_org_slug(now=later)
         self.assertEqual(2, graph.calls)
 
+    async def test_workspace_org_id(self) -> None:
+        graph = FakeGraph([], workspace=[{'slug': 'acme', 'id': 'org-1'}])
+        identity.set_graph(graph)
+        self.assertEqual('org-1', await identity.workspace_org_id())
+        self.assertEqual('acme', await identity.workspace_org_slug())
+        self.assertEqual(1, graph.calls)
+
     async def test_unlinked_workspace_has_no_org(self) -> None:
         graph = FakeGraph([], workspace=[])
         identity.set_graph(graph)
