@@ -33,6 +33,7 @@ from imbi.common.prompts import skills, system
 from imbi.slackbot import (
     agent,
     client,
+    code_channels,
     create_ticket,
     handoffs,
     home,
@@ -62,7 +63,7 @@ _bot_user_id: str | None = None
 _bot_id: str = ''
 _forms: forms.Runtime | None = None
 _form_store: stores.ValkeyFormStore | None = None
-_requests_task: asyncio.Task[None] | None = None
+_tasks: list[asyncio.Task[None]] = []
 
 
 class _StatusReporter:
@@ -441,7 +442,6 @@ def _build_app(bot_token: str) -> AsyncApp:
 async def initialize() -> None:
     """Build the Slack app and open the Socket Mode connection."""
     global _app, _handler, _bot_user_id, _bot_id, _forms, _form_store
-    global _requests_task
 
     slackbot_settings = settings.get_slackbot_settings()
     if not slackbot_settings.enabled:
@@ -469,20 +469,22 @@ async def initialize() -> None:
     _handler = AsyncSocketModeHandler(_app, slackbot_settings.slack_app_token)
     await _handler.connect_async()  # type: ignore[no-untyped-call]
     LOGGER.info('Slack Socket Mode connection established')
-    _requests_task = asyncio.create_task(
-        ticket_requests.consume(_app.client, _forms)
+    _tasks.extend(
+        [
+            asyncio.create_task(ticket_requests.consume(_app.client, _forms)),
+            asyncio.create_task(code_channels.consume(_app.client)),
+        ]
     )
 
 
 async def aclose() -> None:
     """Drain in-flight work and close the Socket Mode connection."""
     global _app, _handler, _bot_user_id, _bot_id, _forms, _form_store
-    global _requests_task
-    if _requests_task is not None:
-        _requests_task.cancel()
+    for task in _tasks:
+        task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await _requests_task
-        _requests_task = None
+            await task
+    _tasks.clear()
     await inflight.wait_for_drain()
     if _handler is not None:
         await _handler.close_async()  # type: ignore[no-untyped-call]

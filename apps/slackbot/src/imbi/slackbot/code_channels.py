@@ -1,0 +1,262 @@
+"""Slack code channels of tickets (Slack Code).
+
+A ticket can have one Slack code channel: a private channel that is one
+Slack agent session. :func:`create` makes the channel, invites the
+person who asked for it, and connects it to the ticket through imbi-api
+as that person.
+
+imbi-api adds the events of a ticket with a code channel to
+:data:`imbi.common.valkey.TICKET_CONVERSATIONS_STREAM`. :func:`consume`
+reads the stream, posts the turns and the changes to the channel, and
+sets the session status: ``processing`` while the agent works,
+``suspended`` while it waits on a person, ``active`` between turns, and
+``closed`` when the ticket closes. A closed ticket archives its channel.
+"""
+
+from __future__ import annotations
+
+import functools
+import logging
+import re
+import typing
+from collections import abc
+
+import httpx
+from slack_sdk import errors
+from slackwright import render
+
+from imbi.common import valkey
+from imbi.slackbot import handoffs, identity, streams
+
+SlackClient = typing.Any
+type Entry = dict[str, typing.Any]
+
+LOGGER = logging.getLogger(__name__)
+
+GROUP = 'imbi-slackbot-code-channels'
+#: The longest channel name that Slack takes.
+_NAME_LENGTH = 80
+_NOT_NAME = re.compile(r'[^a-z0-9]+')
+
+#: The session status after each event type; the last one of an entry
+#: counts.
+_STATUS: dict[str, str] = {
+    'session.opened': 'processing',
+    'tool.called': 'processing',
+    'request.opened': 'suspended',
+    'request.resolved': 'active',
+    'request.withdrawn': 'active',
+    'session.closed': 'active',
+}
+#: The changes that the channel shows as ``label: from → to``.
+_CHANGES = {
+    'state.changed': 'Status',
+    'owner.changed': 'Owner',
+    'assignee.changed': 'Assignee',
+}
+
+
+class CreateError(Exception):
+    """The code channel was not made. The message tells the person why."""
+
+
+def channel_name(short_id: str, title: str) -> str:
+    """``t-1234-fix-the-login``: the short id and the title, as Slack
+    takes a channel name."""
+    name = _NOT_NAME.sub('-', f'{short_id} {title}'.lower()).strip('-')
+    return name[:_NAME_LENGTH].rstrip('-')
+
+
+async def create(
+    slack: SlackClient,
+    user: identity.ImbiUser,
+    slack_user_id: str,
+    short_id: str,
+) -> str:
+    """Make the code channel of ticket ``short_id`` for ``user``, invite
+    ``slack_user_id``, and connect it to the ticket. Return the channel
+    id. A ticket that has a channel returns it.
+
+    Raises:
+        CreateError: The channel was not made or not connected.
+
+    """
+    path = f'/organizations/{user.org_slug}/tickets/{short_id}'
+    async with identity.api_client(user) as client:
+        ticket = await _api(client.get(path), short_id)
+        if ticket.get('slack_channel_id'):
+            await _invite(slack, ticket['slack_channel_id'], slack_user_id)
+            return str(ticket['slack_channel_id'])
+        try:
+            made = await slack.api_call(
+                'agents.conversations.create',
+                json={
+                    'name': channel_name(ticket['short_id'], ticket['title']),
+                    'session_id': f'{user.org_id}:{ticket["short_id"]}',
+                    'is_private': True,
+                },
+            )
+        except errors.SlackApiError as err:
+            LOGGER.warning(
+                'Could not make the channel of %s: %s', short_id, err
+            )
+            raise CreateError(
+                f'Slack did not make the channel: {_error(err)}'
+            ) from err
+        channel = str(made['channel_id'])
+        await _invite(slack, channel, slack_user_id)
+        await _api(
+            client.put(f'{path}/slack-channel', json={'channel_id': channel}),
+            short_id,
+        )
+    return channel
+
+
+async def start(slack: SlackClient, entry: Entry) -> None:
+    """Make the code channel that a person asked for in the UI. A
+    failure goes to that person as a direct message."""
+    try:
+        found = await slack.users_lookupByEmail(email=entry['email'])
+    except errors.SlackApiError:
+        LOGGER.info('No Slack user for %s', entry['email'])
+        return
+    slack_user_id = str(found['user']['id'])
+    user = await identity.resolve(slack, slack_user_id)
+    short_id = entry['short_id']
+    if user is None:
+        text = identity.NO_USER_MESSAGE
+    else:
+        try:
+            channel = await create(slack, user, slack_user_id, short_id)
+        except CreateError as err:
+            text = f'Could not make the code channel of {short_id}: {err}'
+        else:
+            text = f'The code channel of {short_id} is <#{channel}>.'
+    await slack.chat_postMessage(channel=slack_user_id, text=text)
+
+
+async def _api(request: abc.Awaitable[httpx.Response], short_id: str) -> Entry:
+    try:
+        response = await request
+    except httpx.HTTPError as err:
+        raise CreateError(handoffs.UNAVAILABLE) from err
+    if response.status_code == 403:
+        raise CreateError(f'You cannot change {short_id}.')
+    if response.status_code == 404:
+        raise CreateError(f'There is no ticket {short_id}.')
+    if not response.is_success:
+        detail: typing.Any = identity.response_detail(response)
+        if isinstance(detail, dict):
+            detail = typing.cast(Entry, detail).get('message')
+        raise CreateError(
+            str(detail or f'Imbi refused: {response.status_code}')
+        )
+    return typing.cast(Entry, response.json())
+
+
+async def _invite(
+    slack: SlackClient, channel: str, slack_user_id: str
+) -> None:
+    try:
+        await slack.conversations_invite(channel=channel, users=slack_user_id)
+    except errors.SlackApiError as err:
+        if _error(err) != 'already_in_channel':
+            raise CreateError(
+                f'Could not invite you to the channel: {_error(err)}'
+            ) from err
+
+
+def _error(err: errors.SlackApiError) -> str:
+    response: typing.Any = err.response
+    return str(response.get('error') or err)
+
+
+async def consume(slack: SlackClient) -> None:
+    """Post the entries of the stream until the task is cancelled."""
+    stream = valkey.TICKET_CONVERSATIONS_STREAM
+    await streams.consume(
+        stream,
+        f'{GROUP}:{identity.team_id()}',
+        'entry',
+        functools.partial(post, slack),
+        lambda client, group: streams.create_group(client, stream, group),
+    )
+
+
+async def post(slack: SlackClient, entry: Entry) -> None:
+    """Post the events of one entry to its channel and set the session
+    status. The bot of the other workspace posts an entry of another
+    organization."""
+    if entry['organization_id'] != await identity.workspace_org_id():
+        return
+    channel = entry['channel_id']
+    status: str | None = None
+    # ponytail: entries post one by one, so a slow channel delays the
+    # others; post each channel in its own task if that matters.
+    try:
+        events: list[Entry] = entry['events']
+        for event in events:
+            text = await _text(entry, event)
+            if text:
+                await render.post_markdown(slack, channel, None, text)
+            status = _STATUS.get(event['type']) or status
+            if (
+                event['type'] == 'state.changed'
+                and event['payload'].get('to') == 'closed'
+            ):
+                await _close(slack, channel)
+                return
+        if status:
+            await _set_status(slack, channel, status)
+    except errors.SlackApiError as err:
+        if not handoffs.gone(err):
+            raise
+        LOGGER.info('The code channel of %s is gone', entry['short_id'])
+
+
+async def _set_status(slack: SlackClient, channel: str, status: str) -> None:
+    await slack.api_call(
+        'agents.sessions.setStatus',
+        json={'channel_id': channel, 'status': status},
+    )
+
+
+async def _close(slack: SlackClient, channel: str) -> None:
+    await _set_status(slack, channel, 'closed')
+    try:
+        await slack.api_call(
+            'agents.conversations.archive', json={'channel_id': channel}
+        )
+    except errors.SlackApiError as err:
+        if _error(err) != 'already_archived':
+            raise
+
+
+async def _text(entry: Entry, event: Entry) -> str | None:
+    """The Markdown that the channel shows for ``event``, or ``None``."""
+    kind: str = event['type']
+    p: Entry = event['payload']
+    if kind == 'turn':
+        return _turn(event)
+    if kind == 'slack_channel.connected':
+        org = await identity.workspace_org_slug() or ''
+        return handoffs.heading(
+            entry['short_id'], entry['ticket']['title'], org
+        )
+    if kind in _CHANGES:
+        return f'_{_CHANGES[kind]}: {p.get("from")} → {p.get("to")}_'
+    if kind == 'handed_off':
+        to: Entry = p.get('to') or {}
+        who = to.get('assignee') if to.get('kind') == 'person' else 'an agent'
+        note = f': {p["note"]}' if p.get('note') else ''
+        return f'_Handed off to {who}_{note}'
+    if kind in ('link.added', 'link.removed'):
+        return f'_Link {kind.split(".")[1]}: {p.get("url")}_'
+    return '_Reopened_' if kind == 'reopened' else None
+
+
+def _turn(event: Entry) -> str | None:
+    body = str(event['payload'].get('body') or '').strip()
+    if not body or event['actor_kind'] != 'human':
+        return body or None
+    return f'**{event["actor_id"]}**: {body}'

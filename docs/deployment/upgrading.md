@@ -74,6 +74,15 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## Unreleased
+
+1. Slack code channels of tickets: in the Slack app, turn on
+   `features.code_channels`, add the `code_channels:manage`,
+   `channels:write.invites` and `groups:write.invites` bot scopes (see
+   [the Slack app manifest](../slackbot/slack-app-manifest.md)), and
+   reinstall the app. Deploy imbi-api before imbi-slackbot. The
+   `tickets.slack_channel_id` column is added at the start of imbi-api.
+
 ## 2.69.0
 
 1. **Before you deploy**, run `imbi-api setup-clickhouse` in a

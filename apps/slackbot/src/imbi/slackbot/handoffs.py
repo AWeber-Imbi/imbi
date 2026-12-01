@@ -61,7 +61,7 @@ def _rate_limited(err: errors.SlackApiError) -> bool:
     )
 
 
-def _gone(err: errors.SlackApiError) -> bool:
+def gone(err: errors.SlackApiError) -> bool:
     response: typing.Any = err.response
     return response.get('error') in _GONE
 
@@ -152,7 +152,7 @@ async def _post(
         except errors.SlackApiError as err:
             if index == 0 and _rate_limited(err):
                 raise NotSent(str(err)) from err
-            if index == 0 and thread_ts is not None and _gone(err):
+            if index == 0 and thread_ts is not None and gone(err):
                 raise _ThreadGone(str(err)) from err
             raise
         timestamps.append(response['ts'])
