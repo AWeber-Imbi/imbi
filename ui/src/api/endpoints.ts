@@ -3393,7 +3393,11 @@ export const getScoreRollup = (
   dimension: 'organization' | 'project_type' | 'team' = 'team',
   signal?: AbortSignal,
 ) =>
-  apiClient.get<ScoreRollupRow[]>('/scores/rollup', { dimension, org }, signal)
+  apiClient.get<ScoreRollupRow[]>(
+    `/organizations/${encodeURIComponent(org)}/scores/rollup`,
+    { dimension },
+    signal,
+  )
 
 export interface GlobalScoreEvent {
   change_reason: null | string
@@ -3437,7 +3441,14 @@ export const getScoreHistoryFeed = (
     to?: string
   },
   signal?: AbortSignal,
-) => apiClient.get<GlobalScoreEvent[]>('/scores/history-feed', params, signal)
+) => {
+  const { org, ...query } = params
+  return apiClient.get<GlobalScoreEvent[]>(
+    `/organizations/${encodeURIComponent(org)}/scores/history-feed`,
+    query,
+    signal,
+  )
+}
 
 export const getScoreHistoryByTeam = (
   params: {
@@ -3447,12 +3458,14 @@ export const getScoreHistoryByTeam = (
     to?: string
   },
   signal?: AbortSignal,
-) =>
-  apiClient.get<ScoreHistoryByTeamResponse>(
-    '/scores/history-by-team',
-    params,
+) => {
+  const { org, ...query } = params
+  return apiClient.get<ScoreHistoryByTeamResponse>(
+    `/organizations/${encodeURIComponent(org)}/scores/history-by-team`,
+    query,
     signal,
   )
+}
 
 export const getMonthlyImprovement = (
   params: {
@@ -3464,11 +3477,10 @@ export const getMonthlyImprovement = (
   signal?: AbortSignal,
 ) =>
   apiClient.get<MonthlyImprovementRow[]>(
-    '/scores/monthly-improvement',
+    `/organizations/${encodeURIComponent(params.org)}/scores/monthly-improvement`,
     {
       dimension: params.dimension ?? 'team',
       month: params.month,
-      org: params.org,
       year: params.year,
     },
     signal,
