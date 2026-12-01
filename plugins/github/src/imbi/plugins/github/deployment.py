@@ -63,6 +63,7 @@ from imbi.common.plugins.base import (
     ReleaseInfo,
     RemoteDeployment,
     RemoteRelease,
+    TreeEntry,
     WorkflowFile,
 )
 from imbi.common.plugins.errors import PluginAuthenticationFailed
@@ -1245,6 +1246,23 @@ class GitHubDeployment(DeploymentCapability):
                 return None
             response.raise_for_status()
             return response.text
+
+    async def list_tree(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        sha: str,
+    ) -> list[TreeEntry]:
+        """List the tree of the commit ``sha`` through the Git Data API."""
+        async with self._client(
+            ctx, credentials, SCOPE_CONTENTS_READ
+        ) as client:
+            response = await client.get(
+                f'/git/trees/{urllib.parse.quote(sha)}',
+                params={'recursive': 1},
+            )
+            response.raise_for_status()
+            return public.tree_entries(response.json())
 
     async def list_commit_notes(
         self,

@@ -14,6 +14,9 @@ from imbi.swarm.models import workflow
 MAX_FILE_BYTES = 1024 * 1024
 MAX_VERSION_BYTES = 10 * 1024 * 1024
 
+#: The slug of a swarm.
+SLUG_PATTERN = r'^[a-z0-9][a-z0-9-]*$'
+
 
 class InvalidDefinition(ValueError):
     """The definition is not valid. ``errors`` says why."""

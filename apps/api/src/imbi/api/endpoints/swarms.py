@@ -31,8 +31,8 @@ from imbi.api.endpoints._helpers import (
     conflict_on_unique_violation,
     fetch_or_404,
 )
-from imbi.api.harness import platform
-from imbi.api.swarms import service, validation
+from imbi.api.harness import marketplaces, platform
+from imbi.api.swarms import service, sources, validation
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
@@ -55,7 +55,7 @@ RunAuth = typing.Annotated[
     fastapi.Depends(permissions.require_permission('swarm:run')),
 ]
 
-_SLUG = r'^[a-z0-9][a-z0-9-]*$'
+_SLUG = validation.SLUG_PATTERN
 
 
 # --- Schemas -----------------------------------------------------------
@@ -156,6 +156,44 @@ class SwarmVersionDetail(SwarmVersion):
 
 class SwarmActivate(pydantic.BaseModel):
     version: int = pydantic.Field(ge=1, description='The draft version.')
+
+
+class SwarmDuplicate(pydantic.BaseModel):
+    slug: str = pydantic.Field(min_length=1, max_length=100)
+    name: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description='Defaults to the name of the swarm.',
+    )
+    version: int | None = pydantic.Field(
+        default=None,
+        ge=1,
+        description='Defaults to the active version, then the newest.',
+    )
+
+
+class FileDiff(pydantic.BaseModel):
+    path: str
+    status: typing.Literal['added', 'removed', 'changed']
+    #: A unified diff.
+    diff: str
+
+
+class Capability(pydantic.BaseModel):
+    label: str
+    #: The base version does not have it.
+    new: bool
+
+
+class VersionDiff(pydantic.BaseModel):
+    #: ``None``: compared with no version.
+    base_version: int | None
+    #: Each file that changed, ``workflow.toml`` first. For a version
+    #: that Imbi owns, ``workflow.toml`` is the definition as JSON.
+    files: list[FileDiff]
+    #: What the version can do that a reviewer must see.
+    capabilities: list[Capability]
 
 
 class RunTarget(pydantic.BaseModel):
@@ -299,7 +337,7 @@ async def _swarm(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
     )
 
 
-async def _require_owner(
+async def require_owner(
     db: graph.Graph, auth: permissions.AuthContext, team_id: str
 ) -> None:
     """Raise 403 ``owner_team_forbidden`` unless the caller is an admin
@@ -320,31 +358,43 @@ async def _response(db: graph.Graph, org_id: str, row: Row) -> Row:
     return {**row, 'owner_team': found.get(row['owner_team_id'])}
 
 
+async def owner_and_agent(
+    db: graph.Graph,
+    org_id: str,
+    team_slug: str,
+    agent_slug: str,
+    auth: permissions.AuthContext,
+) -> tuple[str, str]:
+    """Return the ids of the owner team and the agent, or raise: both
+    must be in the org, and the caller an admin or a member of the
+    team."""
+    team = (await teams.ids_by_slug(db, org_id, [team_slug])).get(team_slug)
+    if team is None:
+        raise _unprocessable(f'Team {team_slug!r} is not in the org')
+    agents = await db.execute(
+        _AGENT_QUERY, {'slug': agent_slug, 'org': org_id}, ['id']
+    )
+    if not agents:
+        raise _unprocessable(f'Agent {agent_slug!r} is not in the org')
+    await require_owner(db, auth, team)
+    return team, str(graph.parse_agtype(agents[0]['id']))
+
+
 async def _fields(
     db: graph.Graph,
     org_id: str,
     data: SwarmWrite,
     auth: permissions.AuthContext,
 ) -> swarms.Fields:
-    """Return the fields of a write, or raise: the owner team and the
-    agent must be in the org, and the caller an admin or a member of the
-    owner team."""
-    team = (await teams.ids_by_slug(db, org_id, [data.owner_team])).get(
-        data.owner_team
+    """Return the fields of a write (see :func:`owner_and_agent`)."""
+    team, agent = await owner_and_agent(
+        db, org_id, data.owner_team, data.agent, auth
     )
-    if team is None:
-        raise _unprocessable(f'Team {data.owner_team!r} is not in the org')
-    agents = await db.execute(
-        _AGENT_QUERY, {'slug': data.agent, 'org': org_id}, ['id']
-    )
-    if not agents:
-        raise _unprocessable(f'Agent {data.agent!r} is not in the org')
-    await _require_owner(db, auth, team)
     return swarms.Fields(
         name=data.name,
         description=data.description,
         owner_team_id=team,
-        agent_id=str(graph.parse_agtype(agents[0]['id'])),
+        agent_id=agent,
     )
 
 
@@ -381,7 +431,7 @@ async def _check_runnable(
         422: ``invalid_definition``, or a plugin cannot be pinned.
 
     """
-    await _require_owner(db, auth, swarm['owner_team_id'])
+    await require_owner(db, auth, swarm['owner_team_id'])
     await _validated(runners, org_id, version['definition'])
     if validation.pushes_default_branch(version['definition']) and not (
         auth.is_admin
@@ -541,7 +591,7 @@ async def save_swarm(
     current = await _swarm(store, org_id, slug)
     if current['origin'] != 'imbi':
         raise conflict('sourced', 'A sourced swarm is read-only')
-    await _require_owner(db, auth, current['owner_team_id'])
+    await require_owner(db, auth, current['owner_team_id'])
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
     if not await store.save(org_id, slug, fields, version):
@@ -564,14 +614,17 @@ async def delete_swarm(
     Raises:
         403: ``owner_team_forbidden``.
         404: No such swarm.
-        409: ``sourced``: remove a sourced swarm from its source;
+        409: ``sourced``: remove a sourced swarm from its source (a
+            swarm of a removed source can be deleted);
             ``open_runs``: a run of the swarm has not ended.
 
     """
     swarm = await _swarm(store, org_id, slug)
-    if swarm['origin'] != 'imbi':
+    if swarm['origin'] != 'imbi' and await store.source_by_id(
+        org_id, swarm['origin']
+    ):
         raise conflict('sourced', 'A sourced swarm is read-only')
-    await _require_owner(db, auth, swarm['owner_team_id'])
+    await require_owner(db, auth, swarm['owner_team_id'])
     result = await store.delete(org_id, slug)
     if result == 'missing':
         raise fastapi.HTTPException(
@@ -648,6 +701,115 @@ async def activate_swarm(
     ):
         raise conflict('not_draft', f'Version {data.version} is not a draft')
     return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+def source_unreadable(err: sources.SyncError) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=502,
+        detail={'error': 'source_unreadable', 'message': str(err)},
+    )
+
+
+async def _version_row(
+    store: swarms.SwarmStore, org_id: str, swarm: Row, number: int
+) -> Row:
+    row = await store.version(org_id, swarm['id'], number)
+    if row is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {number} not found'
+        )
+    return row
+
+
+@swarms_router.get(
+    '/{slug}/versions/{version}/diff', response_model=VersionDiff
+)
+async def diff_swarm_version(
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    version: int,
+    db: graph.Pool,
+    store: swarms.Store,
+    _: ReadAuth,
+    base: typing.Annotated[int | None, fastapi.Query(ge=1)] = None,
+) -> Row:
+    """Compare a version with ``base`` (default: the active version), for
+    the review before an activation. The files of a sourced version are
+    read from git at its commit.
+
+    Raises:
+        404: No such swarm or version.
+        502: ``source_unreadable``: git cannot be read.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    head = await _version_row(store, org_id, swarm, version)
+    number = base or swarm['active_version']
+    old = (
+        await _version_row(store, org_id, swarm, number)
+        if number and number != version
+        else None
+    )
+    readers = await marketplaces.organization_readers(db, org_slug)
+    try:
+        return await sources.diff(readers, old, head)
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+
+
+@swarms_router.post('/{slug}/duplicate', status_code=201, response_model=Swarm)
+async def duplicate_swarm(
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    data: SwarmDuplicate,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Copy a version into a new swarm that Imbi owns, with a draft
+    version 1 ("Duplicate as editable"). The files of a sourced version
+    are read from git at its commit.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        404: No such swarm or version.
+        409: The slug is in use in the org.
+        422: The slug is not valid, or ``invalid_definition``.
+        502: ``source_unreadable``: git cannot be read.
+
+    """
+    if not re.fullmatch(_SLUG, data.slug):
+        raise _unprocessable(f'Slug {data.slug!r} is not valid')
+    swarm = await _swarm(store, org_id, slug)
+    await require_owner(db, auth, swarm['owner_team_id'])
+    number = (
+        data.version
+        or swarm['active_version']
+        or (await store.versions(org_id, swarm['id']))[0]['version']
+    )
+    row = await _version_row(store, org_id, swarm, number)
+    try:
+        files = await sources.files(
+            await marketplaces.organization_readers(db, org_slug), row
+        )
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+    definition = await _validated(runners, org_id, row['definition'])
+    version = swarms.Version(definition, files, auth.principal_name)
+    if version.size > validation.MAX_VERSION_BYTES:
+        raise _unprocessable('The version is larger than 10 MiB')
+    fields = swarms.Fields(
+        name=data.name or swarm['name'],
+        description=swarm['description'],
+        owner_team_id=swarm['owner_team_id'],
+        agent_id=swarm['agent_id'],
+    )
+    with conflict_on_unique_violation(f'Swarm {data.slug!r} already exists'):
+        await store.create(org_id, data.slug, fields, version)
+    return await _response(db, org_id, await _swarm(store, org_id, data.slug))
 
 
 # --- Runs --------------------------------------------------------------

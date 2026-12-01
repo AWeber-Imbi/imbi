@@ -863,6 +863,16 @@ class Ref(pydantic.BaseModel):
     pr_state: typing.Literal['open', 'closed', 'merged'] | None = None
 
 
+class TreeEntry(pydantic.BaseModel):
+    """One entry of a recursive git tree listing."""
+
+    path: str
+    type: typing.Literal['blob', 'tree']
+    sha: str
+    #: The bytes of a blob; ``None`` for a tree.
+    size: int | None = None
+
+
 CheckStatus = typing.Literal['pass', 'fail', 'warn', 'unknown']
 
 
@@ -1513,6 +1523,10 @@ class RepositoryReader(typing.Protocol):
         /,
     ) -> str | None: ...
 
+    async def list_tree(
+        self, ctx: PluginContext, credentials: dict[str, str], sha: str, /
+    ) -> list[TreeEntry]: ...
+
 
 class DeploymentCapability(CapabilityHandler):
     """Act on a repo: enumerate refs/commits, compare them, create
@@ -1864,6 +1878,24 @@ class DeploymentCapability(CapabilityHandler):
         :class:`NotImplementedError`.
         """
         del ctx, credentials, path, ref
+        raise NotImplementedError
+
+    async def list_tree(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        sha: str,
+    ) -> list[TreeEntry]:
+        """Return every blob and tree of the commit ``sha``, recursively.
+
+        Raises:
+            ValueError: The listing is not complete (the host truncated
+                it).
+
+        Optional -- capabilities that cannot list a tree raise
+        :class:`NotImplementedError`.
+        """
+        del ctx, credentials, sha
         raise NotImplementedError
 
     async def list_commit_notes(

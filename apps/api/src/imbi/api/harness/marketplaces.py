@@ -456,7 +456,9 @@ async def fetch(readers: Readers, url: str) -> Head:
         )
         return None if text is None else Head(refs[0].name, refs[0].sha, text)
 
-    return await _read(readers, url, read, f'{MARKETPLACE_FILE} not found')
+    return await read_repository(
+        readers, url, read, f'{MARKETPLACE_FILE} not found'
+    )
 
 
 async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
@@ -492,7 +494,7 @@ async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
         refs = await handler.list_refs(ctx, credentials, kind='default')
         return refs[0].sha if refs else None
 
-    found = await _read(
+    found = await read_repository(
         readers, str(plugin.repository_url), read, 'commit not found'
     )
     if sha is not None and found != sha:
@@ -528,7 +530,7 @@ def _attempts(
         yield 'anonymous', reader, typing.cast('base.PluginContext', None), {}
 
 
-async def _read[T](
+async def read_repository[T](
     readers: Readers,
     url: str,
     read: collections.abc.Callable[
@@ -665,7 +667,9 @@ def file_reader(readers: Readers, url: str, ref: str) -> FileReader:
             return await handler.get_file(ctx, credentials, path, ref)
 
         try:
-            return await _read(readers, url, get_file, f'{path} not found')
+            return await read_repository(
+                readers, url, get_file, f'{path} not found'
+            )
         except NotFoundError:
             return None
         except SyncError as error:

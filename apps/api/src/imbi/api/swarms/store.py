@@ -371,15 +371,17 @@ class SwarmStore:
         )
 
     @contextlib.asynccontextmanager
-    async def sweep_lock(self) -> abc.AsyncIterator[bool]:
-        """Hold the sweep lock while the block runs; ``False`` when
+    async def sweep_lock(
+        self, key: str = 'swarms.sweep'
+    ) -> abc.AsyncIterator[bool]:
+        """Hold the lock ``key`` while the block runs; ``False`` when
         another imbi-api replica holds it."""
         async with self._pool.connection() as conn, conn.transaction():
             row = await _one(
                 conn,
                 'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
                 ' AS locked',
-                ('swarms.sweep',),
+                (key,),
             )
             yield bool(row and row['locked'])
 
@@ -762,6 +764,207 @@ class SwarmStore:
                 ),
             )
 
+    # --- Sources --------------------------------------------------------
+
+    async def sources(self, organization_id: str) -> list[Row]:
+        """Return the sources of the organization, by name, each with
+        ``swarm_count``."""
+        return await self._all(
+            _SELECT_SOURCE + ' ORDER BY src.name, src.slug', (organization_id,)
+        )
+
+    async def source(self, organization_id: str, slug: str) -> Row | None:
+        return await self._one(
+            _SELECT_SOURCE + ' AND src.slug = %s', (organization_id, slug)
+        )
+
+    async def source_by_id(
+        self, organization_id: str, source_id: str
+    ) -> Row | None:
+        """Return a source by the id that ``swarms.origin`` holds."""
+        return await self._one(
+            _SELECT_SOURCE + ' AND src.id::text = %s',
+            (organization_id, source_id),
+        )
+
+    async def create_source(self, values: Row) -> Row:
+        """Insert a source. ``values`` has the columns.
+
+        Raises:
+            psycopg.errors.UniqueViolation: The slug is in use.
+
+        """
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, values['organization_id']
+            )
+            row = await _one(
+                conn,
+                'INSERT INTO swarms.swarm_sources (id, organization_id, slug,'
+                ' name, repository_url, ref, path, owner_team_id, agent_id,'
+                ' created_by) VALUES (%(id)s, %(organization_id)s, %(slug)s,'
+                ' %(name)s, %(repository_url)s, %(ref)s, %(path)s,'
+                ' %(owner_team_id)s, %(agent_id)s, %(created_by)s)'
+                ' RETURNING *, 0 AS swarm_count',
+                values,
+            )
+        if row is None:  # pragma: no cover - RETURNING
+            raise RuntimeError('source insert returned no row')
+        return row
+
+    async def delete_source(self, organization_id: str, slug: str) -> bool:
+        """Delete a source. Its swarms stay, read-only."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE organization_id = %s'
+                ' AND slug = %s',
+                (organization_id, slug),
+            )
+            return bool(cur.rowcount)
+
+    async def source_swarms(
+        self, organization_id: str, source_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the slug and name of each swarm of a source."""
+        return await self._all(
+            'SELECT slug, name FROM swarms.swarms WHERE organization_id = %s'
+            ' AND origin = %s ORDER BY slug',
+            (organization_id, str(source_id)),
+        )
+
+    async def set_source_sync(
+        self, source_id: uuid.UUID, changes: Row
+    ) -> None:
+        """Record a sync attempt. ``changes`` has ``sync_error``, and on
+        success ``head_sha`` and ``directories``."""
+        ok = changes.get('sync_error') is None
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_sources SET attempted_at = NOW(),'
+                ' sync_error = %s, head_sha = CASE WHEN %s THEN %s ELSE'
+                ' head_sha END, directories = CASE WHEN %s THEN %s ELSE'
+                ' directories END, synced_at = CASE WHEN %s THEN NOW() ELSE'
+                ' synced_at END, updated_at = NOW() WHERE id = %s',
+                (
+                    changes.get('sync_error'),
+                    ok,
+                    changes.get('head_sha'),
+                    ok,
+                    pg_json.Jsonb(changes.get('directories', [])),
+                    ok,
+                    source_id,
+                ),
+            )
+
+    async def due_sources(self, seconds: float) -> list[Row]:
+        """Return the sources, in every organization, with no sync
+        attempt in the last ``seconds``."""
+        return await self._all(
+            'SELECT * FROM swarms.swarm_sources WHERE attempted_at IS NULL'
+            ' OR attempted_at < NOW() - make_interval(secs => %s)',
+            (seconds,),
+        )
+
+    async def save_sourced(
+        self, source: Row, slug: str, version: Version, git: Row
+    ) -> tuple[typing.Literal['new', 'unchanged', 'slug_in_use'], int | None]:
+        """Write a draft of the swarm ``slug`` of a source when the git
+        tree of its directory changed; make the swarm on the first sync.
+
+        ``git`` has ``url``, ``commit_sha``, ``path``, ``tree_sha``, and
+        ``size`` (the bytes of the definition and of the files in git).
+        A draft of an earlier commit that no one activated is retired, so
+        each draft number stays one commit. Return the result and the
+        number of the newest version.
+        """
+        org_id = source['organization_id']
+        definition = version.definition
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(conn, org_id)
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                (f'swarms.sourced:{org_id}:{slug}',),
+            )
+            swarm = await _one(
+                conn,
+                'SELECT id, origin FROM swarms.swarms'
+                ' WHERE organization_id = %s AND slug = %s',
+                (org_id, slug),
+            )
+            if swarm is None:
+                swarm = {'id': uuid.uuid4(), 'origin': str(source['id'])}
+                await conn.execute(
+                    'INSERT INTO swarms.swarms (id, organization_id, slug,'
+                    ' name, description, owner_team_id, agent_id, origin,'
+                    ' created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)',
+                    (
+                        swarm['id'],
+                        org_id,
+                        slug,
+                        str(definition.get('name') or slug)[:200],
+                        str(definition.get('description') or '')[:4000],
+                        source['owner_team_id'],
+                        source['agent_id'],
+                        swarm['origin'],
+                        version.author,
+                    ),
+                )
+            elif swarm['origin'] != str(source['id']):
+                return 'slug_in_use', None
+            last = await _one(
+                conn,
+                'SELECT version, source_tree_sha FROM swarms.swarm_versions'
+                ' WHERE organization_id = %s AND swarm_id = %s'
+                ' ORDER BY version DESC LIMIT 1',
+                (org_id, swarm['id']),
+            )
+            if last is not None and last['source_tree_sha'] == git['tree_sha']:
+                return 'unchanged', last['version']
+            number = (last['version'] if last else 0) + 1
+            await conn.execute(
+                "UPDATE swarms.swarm_versions SET state = 'retired',"
+                ' updated_at = NOW() WHERE organization_id = %s'
+                " AND swarm_id = %s AND state = 'draft'",
+                (org_id, swarm['id']),
+            )
+            await conn.execute(
+                'INSERT INTO swarms.swarm_versions (organization_id,'
+                ' swarm_id, version, definition, size, created_by,'
+                ' source_url, source_commit_sha, source_path,'
+                ' source_tree_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,'
+                ' %s, %s)',
+                (
+                    org_id,
+                    swarm['id'],
+                    number,
+                    pg_json.Jsonb(definition),
+                    git['size'],
+                    version.author,
+                    git['url'],
+                    git['commit_sha'],
+                    git['path'],
+                    git['tree_sha'],
+                ),
+            )
+            await conn.execute(
+                'UPDATE swarms.swarms SET name = %s, description = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (
+                    str(definition.get('name') or slug)[:200],
+                    str(definition.get('description') or '')[:4000],
+                    swarm['id'],
+                ),
+            )
+        return 'new', number
+
+
+#: A source with the number of its swarms.
+_SELECT_SOURCE: typing.LiteralString = (
+    'SELECT src.*, (SELECT count(*) FROM swarms.swarms AS s'
+    ' WHERE s.organization_id = src.organization_id'
+    ' AND s.origin = src.id::text) AS swarm_count'
+    ' FROM swarms.swarm_sources AS src WHERE src.organization_id = %s'
+)
 
 #: A swarm with its draft version number.
 _SELECT_SWARM: typing.LiteralString = (
