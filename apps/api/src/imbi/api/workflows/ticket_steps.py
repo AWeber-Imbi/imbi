@@ -503,14 +503,15 @@ class _Progress:
 
 
 def _stale_check(
-    task: dict[str, typing.Any], plan: _Plan
+    task: dict[str, typing.Any], plan: _Plan, stage_from: list[str]
 ) -> abc.Callable[[dict[str, typing.Any]], bool]:
-    """Return the check of the locked row for :meth:`set_fields`: the
-    labels and the stage that the plan read are still there. A stage
-    move also needs the type and the priority, which select the
-    blueprints that checked it."""
+    """Return the check of the locked row for :meth:`set_fields`.
+
+    ``task`` is the row that the plan read, also after a reopen: the
+    labels that the plan read are still there. A stage move also needs
+    the type and the priority, which select the blueprints that checked
+    it, and a stage that ``stage_from`` allows."""
     labels = list(task['labels'] or [])
-    stage = stage_of(task)
     staged = 'custom_fields' in plan.changes
 
     def check(row: dict[str, typing.Any]) -> bool:
@@ -519,7 +520,7 @@ def _stale_check(
         ) != labels:
             return False
         return not staged or (
-            stage_of(row) == stage
+            (not stage_from or (stage_of(row) or '') in stage_from)
             and (row['type'], row['priority'])
             == (task['type'], task['priority'])
         )
@@ -544,9 +545,11 @@ async def _apply(
     # A role target gets the ticket only while the role holds them:
     # the roles as read before the field write, and as it left them.
     from_role = target is not None and target.from_role
-    read: dict[str, str] = dict(progress.task['roles'] or {})
+    # The checks compare the locked rows with the row that the plan
+    # read, not with a row that a reopen returned.
+    planned = progress.task
+    read: dict[str, str] = dict(planned['roles'] or {})
     if params.reopen and progress.task['status'] == 'closed':
-        kept = progress.task
         progress.task = await tasks.reopen(
             org_id,
             short_id,
@@ -554,34 +557,33 @@ async def _apply(
             actor,
             target.to
             if target
-            else await _keep(caller.db, caller.org_slug, kept),
+            else await _keep(caller.db, caller.org_slug, planned),
             roles_read=read if from_role else None,
             # Keep the assignee that this step read, not a newer one.
-            check=None if target else _assignee_check(kept),
+            check=None if target else _assignee_check(planned),
         )
         progress.changed = True
         progress.handed_off = target is not None
+    # ``changed`` comes from each locked write, not from the rows read
+    # before it.
     if plan.changes:
-        before = progress.task
-        progress.task = await tasks.set_fields(
+        progress.task, wrote = await tasks.set_fields_changed(
             org_id,
             short_id,
             plan.changes,
             actor,
             roles_read=plan.roles_read,
-            check=_stale_check(before, plan),
+            check=_stale_check(planned, plan, params.stage_from),
         )
-        progress.changed |= any(
-            before[f] != progress.task[f] for f in plan.changes
-        )
+        progress.changed |= wrote
     key = params.comment_key or comment_key
     if params.comment and not await tasks.has_comment(
         progress.task['id'], key
     ):
-        progress.task = await tasks.reply(
+        progress.task, wrote = await tasks.reply_changed(
             org_id, short_id, params.comment, actor, comment_key=key
         )
-        progress.changed = True
+        progress.changed |= wrote
     if target is None:
         return
     same = _same_assignee(progress.task, target.to)

@@ -2179,7 +2179,30 @@ class TicketStore:
         hold: bool = False,
         comment_key: str | None = None,
     ) -> Row:
+        """Write a ``turn``; see :meth:`reply_changed`. Return the new
+        row."""
+        row, _ = await self.reply_changed(
+            organization_id,
+            short_id,
+            body,
+            actor,
+            hold=hold,
+            comment_key=comment_key,
+        )
+        return row
+
+    async def reply_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        body: str,
+        actor: Actor,
+        *,
+        hold: bool = False,
+        comment_key: str | None = None,
+    ) -> tuple[Row, bool]:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
+        Return the new row, and whether the write changed the ticket.
 
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
@@ -2201,7 +2224,7 @@ class TicketStore:
                 if await _has_comment(
                     write.conn, write.task['id'], comment_key
                 ):
-                    return write.task
+                    return write.task, False
                 payload['comment_key'] = comment_key
             turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
@@ -2210,7 +2233,7 @@ class TicketStore:
                 )
             if hold:
                 await _apply_control(write, 'pause', actor, short_id)
-        return write.task
+        return write.task, True
 
     async def set_owner(
         self,
@@ -2270,8 +2293,32 @@ class TicketStore:
         roles_read: Row | None = None,
         check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
+        """Change fields of the task; see :meth:`set_fields_changed`.
+        Return the new row."""
+        row, _ = await self.set_fields_changed(
+            organization_id,
+            short_id,
+            changes,
+            actor,
+            roles_read=roles_read,
+            check=check,
+        )
+        return row
+
+    async def set_fields_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        changes: Row,
+        actor: Actor,
+        *,
+        roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
+    ) -> tuple[Row, bool]:
         """Change ``type``, ``due_date``, ``labels``, ``roles``,
-        ``team_id``, or ``custom_fields`` of the task. Each value that
+        ``team_id``, or ``custom_fields`` of the task, and return the
+        new row and whether the write changed it (the locked row had a
+        value that differs). Each value that
         differs writes ``<field>.changed`` with ``from`` and ``to``
         (``team.changed`` with team ids for ``team_id``).
         Labels and role names must be normalized. ``custom_fields``
@@ -2316,7 +2363,7 @@ class TicketStore:
                 )
             if changed:
                 await write.update(changed)
-        return write.task
+        return write.task, bool(changed)
 
     @_retry_deadlock
     async def rank(

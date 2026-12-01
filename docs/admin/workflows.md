@@ -885,7 +885,7 @@ Errors:
 | `agent_ticket` | `hand_off.agent_id` names an agent and an agent has the ticket |
 | `triggers_pending` | The ticket cannot reopen yet: the runs of its last change have not all started |
 | `roles_changed` | The roles of the ticket changed while the step ran. Start the run again |
-| `ticket_changed` | The labels, the stage, or (before a reopen with no `hand_off`) the assignee of the ticket changed while the step ran. Start the run again |
+| `ticket_changed` | The labels, the type, or the priority of the ticket changed while the step ran, the stage moved to one that `stage_from` does not allow, or (before a reopen with no `hand_off`) the assignee changed. Start the run again |
 | `not_closed` | Someone else reopened the ticket while the step ran |
 | `assignee_not_member`, `role_not_member` | A person is not in the organization |
 | `agent_not_found`, `agent_disabled`, `owner_forbidden` | The agent of `hand_off.agent_id` cannot get the ticket |

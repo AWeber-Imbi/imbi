@@ -616,7 +616,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         task = await self.ticket(labels=['base'])
         short_id = task['short_id']
         actor = tickets.Actor('human', self.email, 'web')
-        real = self.tasks.set_fields
+        real = self.tasks.set_fields_changed
 
         async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
             # Another writer adds a label after the step read the ticket.
@@ -625,7 +625,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
             )
             return await real(*args, **kw)
 
-        with mock.patch.object(self.tasks, 'set_fields', racing):
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
             response = await self.update(
                 {'ticket': short_id, 'labels_add': ['qa']}
             )
@@ -634,6 +634,140 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(
             (await self.get(short_id))['labels'], ['base', 'urgent']
         )
+
+    async def _race_stage(
+        self, moved_to: str, stage_from: list[str]
+    ) -> tuple[str, httpx.Response]:
+        """Move a ``building`` ticket to ``moved_to`` after the step
+        read it, and return the ticket and the step response."""
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(labels=[label])
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.set_fields_changed
+        await real(
+            self.org, short_id, {'custom_fields': {'stage': 'building'}}, actor
+        )
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            await real(
+                self.org,
+                short_id,
+                {'custom_fields': {'stage': moved_to}},
+                actor,
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
+            response = await self.update(
+                {'ticket': short_id, 'stage': 'done', 'stage_from': stage_from}
+            )
+        return short_id, response
+
+    async def test_stage_moved_within_stage_from_is_applied(self) -> None:
+        short_id, response = await self._race_stage(
+            'testing', ['building', 'testing']
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['stage'], 'done')
+        self.assertTrue(response.json()['changed'])
+
+    async def test_stage_moved_outside_stage_from_is_refused(self) -> None:
+        short_id, response = await self._race_stage('released', ['building'])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'ticket_changed')
+        task = await self.get(short_id)
+        self.assertEqual(task['custom_fields']['stage'], 'released')
+
+    async def test_reopen_checks_the_labels_that_the_plan_read(self) -> None:
+        task = await self.ticket(labels=['base'])
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        await self.tasks.set_person_status(
+            self.org, short_id, 'closed', actor, outcome='done_acted'
+        )
+        real = self.tasks.reopen
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer reopens, changes the labels, and closes
+            # again before the step reopens the ticket.
+            await real(
+                self.org,
+                short_id,
+                'Again',
+                actor,
+                tickets.HandOff('person', assignee=self.email),
+            )
+            await self.tasks.set_fields(
+                self.org, short_id, {'labels': ['base', 'urgent']}, actor
+            )
+            await self.tasks.set_person_status(
+                self.org, short_id, 'closed', actor, outcome='done_acted'
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'reopen', racing):
+            response = await self.update(
+                {'ticket': short_id, 'reopen': True, 'labels_add': ['qa']}
+            )
+        # The reopen committed, so the refusal is the step result.
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['error'], 'ticket_changed')
+        self.assertTrue(body['changed'])
+        self.assertEqual(
+            (await self.get(short_id))['labels'], ['base', 'urgent']
+        )
+
+    async def test_changed_comes_from_the_locked_fields(self) -> None:
+        task = await self.ticket(due_date=datetime.date(2026, 1, 1))
+        short_id = task['short_id']
+        actor = tickets.Actor('human', self.email, 'web')
+        real = self.tasks.set_fields_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another writer moves the due date; the step puts it back.
+            await real(
+                self.org,
+                short_id,
+                {'due_date': datetime.date(2026, 5, 5)},
+                actor,
+            )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
+            response = await self.update(
+                {'ticket': short_id, 'due_date': '2026-01-01'}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['changed'])
+        self.assertEqual(
+            (await self.get(short_id))['due_date'], datetime.date(2026, 1, 1)
+        )
+
+    async def test_changed_comes_from_the_locked_comment(self) -> None:
+        task = await self.ticket()
+        short_id = task['short_id']
+        real = self.tasks.reply_changed
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            # Another run of the step writes the same key first.
+            await real(*args, **kw)
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'reply_changed', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'comment': 'PR merged',
+                    'comment_key': 'merged:race',
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['changed'])
+        turns = [e for e in await self.events(short_id) if e['type'] == 'turn']
+        self.assertEqual(len(turns), 1)
 
     async def test_hand_off_rechecks_the_role(self) -> None:
         task = await self.ticket(roles={'tester': self.tester})
@@ -695,7 +829,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
             assignee=self.tester, roles={'tester': self.tester}
         )
         short_id = task['short_id']
-        real = self.tasks.set_fields
+        real = self.tasks.set_fields_changed
 
         async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
             if 'labels' in args[2]:
@@ -707,7 +841,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 )
             return await real(*args, **kw)
 
-        with mock.patch.object(self.tasks, 'set_fields', racing):
+        with mock.patch.object(self.tasks, 'set_fields_changed', racing):
             response = await self.update(
                 {
                     'ticket': short_id,
