@@ -581,6 +581,12 @@ class TaskOpen(ValueError):
     """The task, or a task that it delegated to, is not closed."""
 
 
+#: The most walks of :meth:`TicketStore.cancel_tree`. Each walk after
+#: the first only finds children made while the walk before ran, so a
+#: second walk almost always ends it.
+_CANCEL_TREE_WALKS = 10
+
+
 class CancelPending(ValueError):
     """A cancel waits for the harness; the control cannot change."""
 
@@ -1176,10 +1182,14 @@ class TicketStore:
                 )
                 if task.origin_kind in CHILD_ORIGIN_KINDS:
                     # The lock conflicts with the lock in delete, so a
-                    # parent cannot go while its child is made.
+                    # parent cannot go while its child is made. It also
+                    # conflicts with the lock of a cancel: a parent with
+                    # a cancel makes no more children, so cancel_tree
+                    # reaches every child that the parent made.
                     cursor = await conn.execute(
                         'SELECT 1 FROM tickets.tickets WHERE id = %s::uuid'
-                        " AND status <> 'closed' FOR KEY SHARE",
+                        " AND status <> 'closed' AND control <> 'cancel'"
+                        ' FOR KEY SHARE',
                         (task.origin_id,),
                     )
                     if await cursor.fetchone() is None:
@@ -2043,13 +2053,47 @@ class TicketStore:
         The task goes first, then its descendants, parents before their
         children, so that a parent cannot wait on a child that it then
         makes again. A closed ticket is left alone, but its descendants
-        are still cancelled. A ticket that closes, or gets a cancel,
-        while the walk runs is not an error.
+        are still cancelled. A ticket that closes, gets a cancel, or
+        goes to a person while the walk runs is not an error.
+
+        A ticket with a cancel makes no more children (:meth:`create`).
+        A child that an agent made after a walk read the tree, before
+        its parent's cancel, is found by the next walk, so the walks
+        repeat until one finds no ticket to cancel.
 
         Returns:
             The short ids of the tickets that got the cancel.
 
         """
+        cancelled: list[str] = []
+        for _ in range(_CANCEL_TREE_WALKS):
+            found = False
+            for short_id in await self._uncancelled_tree(task):
+                found = True
+                try:
+                    await self.set_control(
+                        task['organization_id'], short_id, 'cancel', actor
+                    )
+                except (
+                    TaskNotFound,
+                    TaskClosed,
+                    CancelPending,
+                    WrongAssigneeKind,
+                ):
+                    continue
+                cancelled.append(short_id)
+            if not found:
+                return cancelled
+        LOGGER.warning(
+            'Ticket %s: the cancel walk stopped after %d walks',
+            task['short_id'],
+            _CANCEL_TREE_WALKS,
+        )
+        return cancelled
+
+    async def _uncancelled_tree(self, task: Row) -> list[str]:
+        """Return the short ids of ``task`` and its descendants that
+        are open agent tickets without a cancel, parents first."""
         async with self._pool.connection() as conn:
             cursor = await conn.execute(
                 'WITH RECURSIVE down (organization_id, id, depth) AS ('
@@ -2062,20 +2106,11 @@ class TicketStore:
                 ' SELECT t.short_id FROM tickets.tickets AS t JOIN down'
                 ' ON t.id = down.id'
                 " WHERE t.status <> 'closed' AND t.assignee_kind <> 'person'"
+                " AND t.control <> 'cancel'"
                 ' ORDER BY down.depth, t.created_at, t.id',
                 (task['id'],),
             )
-            short_ids = [str(row[0]) for row in await cursor.fetchall()]
-        cancelled: list[str] = []
-        for short_id in short_ids:
-            try:
-                await self.set_control(
-                    task['organization_id'], short_id, 'cancel', actor
-                )
-            except (TaskNotFound, TaskClosed, CancelPending):
-                continue
-            cancelled.append(short_id)
-        return cancelled
+            return [str(row[0]) for row in await cursor.fetchall()]
 
     async def reply(
         self,

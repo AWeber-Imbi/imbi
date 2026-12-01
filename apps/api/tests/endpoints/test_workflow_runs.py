@@ -1639,6 +1639,93 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
         assert task is not None
         self.assertEqual(task['outcome'], 'cancelled_by_human')
 
+    async def test_cancel_reaches_a_child_made_during_the_walk(
+        self,
+    ) -> None:
+        """A child that the agent makes after the walk read the tree,
+        before its parent got the cancel, is cancelled by the next walk."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        made: list[str] = []
+        read = self.tasks._uncancelled_tree
+
+        async def read_then_make(task: dict[str, typing.Any]) -> list[str]:
+            found = await read(task)
+            if not made:
+                made.append(await self._child(root, 'Late'))
+            return found
+
+        with mock.patch.object(
+            self.tasks, '_uncancelled_tree', side_effect=read_then_make
+        ):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('human', 'ops@example.com', 'web'),
+            )
+        self.assertEqual(cancelled, [root, made[0]])
+        task = await self.tasks.get(self.org, made[0])
+        assert task is not None
+        self.assertEqual(task['outcome'], 'cancelled_by_human')
+
+    async def test_parent_with_a_cancel_makes_no_child(self) -> None:
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET control = 'cancel'"
+                ' WHERE organization_id = %s AND short_id = %s',
+                (self.org, root),
+            )
+        with self.assertRaises(tickets.TaskClosed):
+            await self._child(root, 'Writer')
+
+    async def test_cancel_skips_a_child_handed_to_a_person(self) -> None:
+        """A child that goes to a person after the walk read the tree
+        is skipped, and the walk goes on."""
+        response = await self.client.post(self.step_url)
+        root = response.json()['task_id']
+        handed = await self._child(root, 'Writer')
+        later = await self._child(root, 'Plan')
+        set_control = self.tasks.set_control
+
+        async def refuse(
+            org: str, short_id: str, *args: typing.Any
+        ) -> dict[str, typing.Any]:
+            if short_id == handed:
+                raise tickets.WrongAssigneeKind(short_id)
+            return await set_control(org, short_id, *args)
+
+        with mock.patch.object(self.tasks, 'set_control', side_effect=refuse):
+            cancelled = await self.tasks.cancel_tree(
+                await self.tasks.get(self.org, root),
+                tickets.Actor('human', 'ops@example.com', 'web'),
+            )
+        self.assertIn(later, cancelled)
+        self.assertNotIn(handed, cancelled)
+
+    async def test_summary_keeps_an_empty_text_turn(self) -> None:
+        response = await self.client.post(self.step_url)
+        short_id = response.json()['task_id']
+        actor = tickets.Actor('agent', self.agent, 'harness')
+        await self.tasks.append_events(
+            self.org,
+            short_id,
+            [
+                tickets.NewEvent(
+                    event_id=uuid.uuid4(),
+                    type='turn',
+                    payload={'kind': 'text', 'body': ''},
+                    actor=actor,
+                )
+            ],
+            None,
+        )
+        await self.tasks.set_outcome(
+            self.org, short_id, 'done_acted', 'finished', actor
+        )
+        response = await self.client.post(self.step_url)
+        self.assertEqual(response.json()['summary'], '')
+
     async def _turns(self, short_id: str, *kinds: str) -> None:
         actor = tickets.Actor('agent', self.agent, 'harness')
         await self.tasks.append_events(

@@ -1996,7 +1996,7 @@ async def step_agent_task(
         tasks.last_agent_turn(task), workflow_tickets.attributes(db, task)
     )
     # Never the thinking of the agent: last_agent_turn reads text turns.
-    summary = turn or task['outcome_reason'] or ''
+    summary = turn if turn is not None else task['outcome_reason'] or ''
     return {**_step_agent_task(task, summary), **attributes}
 
 
