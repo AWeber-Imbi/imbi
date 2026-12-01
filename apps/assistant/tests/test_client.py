@@ -137,7 +137,7 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
             type(client.client_for('a@b.c', 'acme', None)),
             anthropic.AsyncAnthropic,
         )
-        self.assertEqual(client.tracking('a@b.c', 'conv'), {})
+        self.assertEqual(client.tracking('a@b.c', 'turn', 'conv'), {})
 
     @mock.patch('imbi.common.posthog.init', return_value=True)
     @mock.patch.dict(
@@ -157,9 +157,10 @@ class ObservabilityTestCase(unittest.IsolatedAsyncioTestCase):
             client.client_for('a@b.c', 'acme', None), AsyncAnthropic
         )
         self.assertEqual(
-            client.tracking('A@B.c', 'conv'),
+            client.tracking('A@B.c', 'turn', 'conv'),
             {
                 'posthog_distinct_id': hashlib.sha256(b'a@b.c').hexdigest(),
-                'posthog_trace_id': 'conv',
+                'posthog_trace_id': 'turn',
+                'posthog_properties': {'$ai_session_id': 'conv'},
             },
         )
