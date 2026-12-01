@@ -590,6 +590,11 @@ class RolesChanged(ValueError):
     """The roles of the task are not the roles that the caller read."""
 
 
+class TaskChanged(ValueError):
+    """The task changed after the caller read it: a ``check`` of
+    :meth:`TicketStore.set_fields` failed under the lock."""
+
+
 class TaskOpen(ValueError):
     """The task, or a task that it delegated to, is not closed."""
 
@@ -1099,13 +1104,14 @@ class TicketStore:
         organization_id: str,
         short_id: str,
         *,
-        closed: bool = False,
+        closed: bool | None = False,
         advisory: str | None = None,
     ) -> abc.AsyncGenerator[_Write]:
         """Lock an open task for a change, then publish what changed.
 
-        With ``closed``, lock a closed task instead (a reopen). With
-        ``advisory``, take that advisory lock before the task row lock.
+        With ``closed``, lock a closed task instead (a reopen); with
+        ``None``, lock the task in any status. With ``advisory``, take
+        that advisory lock before the task row lock.
 
         Raises:
             TaskNotFound: No such task.
@@ -2203,28 +2209,72 @@ class TicketStore:
         actor: Actor,
         *,
         hold: bool = False,
+        comment_key: str | None = None,
     ) -> Row:
+        """Write a ``turn``; see :meth:`reply_changed`. Return the new
+        row."""
+        row, _ = await self.reply_changed(
+            organization_id,
+            short_id,
+            body,
+            actor,
+            hold=hold,
+            comment_key=comment_key,
+        )
+        return row
+
+    async def reply_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        body: str,
+        actor: Actor,
+        *,
+        hold: bool = False,
+        comment_key: str | None = None,
+    ) -> tuple[Row, bool]:
         """Write a human ``turn`` (H3); with ``hold``, also pause.
+        Return the new row, and whether the write changed the ticket.
 
         The harness reads the turn by seq at its next turn boundary
         (H7). The turn and the pause commit together.
 
+        A ``comment_key`` is stored in the turn. When the ticket has a
+        turn with the same key, nothing is written, also on a closed
+        ticket: a repeat of a comment that committed before the close
+        is not refused. Only the events in Postgres are checked: an
+        archived log is not.
+
         Raises:
             TaskNotFound: No such task.
-            TaskClosed: The task is closed.
+            TaskClosed: The task is closed, and has no turn with
+                ``comment_key``.
             CancelPending: ``hold`` and a cancel waits for the harness.
             WrongAssigneeKind: ``hold`` on a person ticket.
 
         """
-        async with self._write(organization_id, short_id) as write:
-            turn = await write.event('turn', {'body': body}, actor)
+        async with self._write(
+            organization_id,
+            short_id,
+            closed=None if comment_key is not None else False,
+        ) as write:
+            payload: Row = {'body': body}
+            if comment_key is not None:
+                if await _has_comment(
+                    write.conn, write.task['id'], comment_key
+                ):
+                    return write.task, False
+                if write.task['status'] == 'closed':
+                    raise TaskClosed(short_id)
+                payload['comment_key'] = comment_key
+            turn = await write.event('turn', payload, actor)
             if actor.kind == 'human':
                 write.outbox |= await _write_comment_outbox(
                     write.conn, write.task, turn
                 )
             if hold:
                 await _apply_control(write, 'pause', actor, short_id)
-        return write.task
+        return write.task, True
 
     async def set_owner(
         self,
@@ -2282,9 +2332,34 @@ class TicketStore:
         actor: Actor,
         *,
         roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
+        """Change fields of the task; see :meth:`set_fields_changed`.
+        Return the new row."""
+        row, _ = await self.set_fields_changed(
+            organization_id,
+            short_id,
+            changes,
+            actor,
+            roles_read=roles_read,
+            check=check,
+        )
+        return row
+
+    async def set_fields_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        changes: Row,
+        actor: Actor,
+        *,
+        roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
+    ) -> tuple[Row, bool]:
         """Change ``type``, ``due_date``, ``labels``, ``roles``,
-        ``team_id``, or ``custom_fields`` of the task. Each value that
+        ``team_id``, or ``custom_fields`` of the task, and return the
+        new row and whether the write changed it (the locked row had a
+        value that differs). Each value that
         differs writes ``<field>.changed`` with ``from`` and ``to``
         (``team.changed`` with team ids for ``team_id``).
         Labels and role names must be normalized. ``custom_fields``
@@ -2296,6 +2371,7 @@ class TicketStore:
             TaskClosed: The task is closed.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(organization_id, short_id) as write:
@@ -2303,6 +2379,8 @@ class TicketStore:
                 roles_read
             ):
                 raise RolesChanged(short_id)
+            if check is not None and not check(write.task):
+                raise TaskChanged(short_id)
             changed: Row = {}
             for field, value in changes.items():
                 old = write.task[field]
@@ -2326,7 +2404,7 @@ class TicketStore:
                 )
             if changed:
                 await write.update(changed)
-        return write.task
+        return write.task, bool(changed)
 
     @_retry_deadlock
     async def rank(
@@ -2668,6 +2746,17 @@ class TicketStore:
                     'project.dissociated', lambda _: _json_row(row), actor
                 )
         return row is not None
+
+    async def has_comment(self, task_id: uuid.UUID, key: str) -> bool:
+        """Return whether the ticket has a turn with ``comment_key``
+        ``key`` in its log in Postgres."""
+        async with self._pool.connection() as conn:
+            return await _has_comment(conn, task_id, key)
+
+    async def session_open(self, task_id: uuid.UUID) -> bool:
+        """Return whether an agent session is open on the ticket."""
+        async with self._pool.connection() as conn:
+            return await _session_open(conn, task_id)
 
     async def links(
         self, organization_id: str, task_id: uuid.UUID
@@ -3769,6 +3858,9 @@ class TicketStore:
         reason: str,
         actor: Actor,
         to: HandOff,
+        *,
+        roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
     ) -> Row:
         """Reopen a closed ticket (ADR 0028).
 
@@ -3795,12 +3887,19 @@ class TicketStore:
             ReopenRefused: The chain of the ticket is pinned, or the
                 workflow runs of an earlier change or comment have not
                 all started.
+            RolesChanged: ``roles_read`` is given and the task has other
+                roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(
             organization_id, short_id, closed=True
         ) as write:
             task = write.task
+            if roles_read is not None and (task['roles'] or {}) != roles_read:
+                raise RolesChanged(short_id)
+            if check is not None and not check(task):
+                raise TaskChanged(short_id)
             cursor = await write.conn.execute(
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'
@@ -3840,6 +3939,8 @@ class TicketStore:
             before, after = _assignee_of(task), _assignee_of(changes)
             if before != after:
                 payload['assignee'] = {'from': before, 'to': after}
+                if to.note:
+                    payload['note'] = to.note
                 payload.update(_quiet(to))
             if task['log_archived_at'] is not None:
                 changes['log_archived_at'] = None
@@ -3885,7 +3986,33 @@ class TicketStore:
         session_id: uuid.UUID | None = None,
         roles_read: Row | None = None,
     ) -> Row:
+        """Give the ticket to another assignee; see
+        :meth:`hand_off_changed`. Return the new row."""
+        row, _ = await self.hand_off_changed(
+            organization_id,
+            short_id,
+            to,
+            actor,
+            session_id=session_id,
+            roles_read=roles_read,
+        )
+        return row
+
+    async def hand_off_changed(
+        self,
+        organization_id: str,
+        short_id: str,
+        to: HandOff,
+        actor: Actor,
+        *,
+        session_id: uuid.UUID | None = None,
+        roles_read: Row | None = None,
+        check: abc.Callable[[Row], bool] | None = None,
+    ) -> tuple[Row, bool]:
         """Give the ticket to another assignee (ADR 0028).
+
+        Return the new row, and whether the write changed the ticket: a
+        hand-off to the assignee that the locked row has writes nothing.
 
         A change of kind writes ``handed_off`` and changes the status in
         the same write: ``held`` stays ``held``, every other status
@@ -3920,12 +4047,15 @@ class TicketStore:
             CancelPending: A cancel waits for the harness.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
+            TaskChanged: ``check`` returns false for the locked row.
 
         """
         async with self._write(organization_id, short_id) as write:
             task = write.task
             if roles_read is not None and (task['roles'] or {}) != roles_read:
                 raise RolesChanged(short_id)
+            if check is not None and not check(task):
+                raise TaskChanged(short_id)
             if to.assignee_kind == 'agent' == task['assignee_kind']:
                 raise WrongAssigneeKind(short_id)
             if task['control'] == 'cancel':
@@ -3954,7 +4084,8 @@ class TicketStore:
                     await write.update({'assignee': to.assignee})
             else:
                 await _hand_off(write, to, actor)
-        return write.task
+        # Every change of the hand-off writes an event.
+        return write.task, bool(write.events)
 
 
 async def requeue_chain(
@@ -4628,11 +4759,12 @@ async def _lock_task(
     organization_id: str,
     short_id: str,
     *,
-    closed: bool = False,
+    closed: bool | None = False,
 ) -> Row:
     """Lock and return an open task, for a change in this transaction.
 
-    With ``closed``, the task must be closed instead.
+    With ``closed``, the task must be closed instead; with ``None``, it
+    can have any status.
     """
     task = await _fetch_one(
         conn,
@@ -4644,7 +4776,7 @@ async def _lock_task(
         raise TaskNotFound(short_id)
     if closed and task['status'] != 'closed':
         raise TaskOpen(short_id)
-    if not closed and task['status'] == 'closed':
+    if closed is False and task['status'] == 'closed':
         raise TaskClosed(short_id)
     return task
 
@@ -4822,6 +4954,17 @@ async def _update_task(
     if row is None:  # pragma: no cover - the row is locked
         raise TaskNotFound(str(task_id))
     return row
+
+
+async def _has_comment(conn: Conn, task_id: uuid.UUID, key: str) -> bool:
+    cursor = await conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM tickets.events'
+        " WHERE ticket_id = %s AND type = 'turn'"
+        " AND payload ->> 'comment_key' = %s)",
+        (task_id, key),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
 
 
 async def _session_open(

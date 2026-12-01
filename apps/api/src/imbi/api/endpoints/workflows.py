@@ -55,6 +55,7 @@ from imbi.common.workflows.registry import (
     model_decision,
     ticket_commented,
     ticket_state_changed,
+    update_ticket,
 )
 from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import script as script_step
@@ -318,11 +319,7 @@ def _resource_ids(
             add('webhook', node.id, params.get('webhook_id'))
         elif node.type == deployment_recorded.TYPE:
             # A trigger's project filter cannot be a template.
-            # A non-list value is an invalid_param issue already.
-            projects: typing.Any = params.get('projects')
-            if not isinstance(projects, list):
-                continue
-            for project_id in typing.cast(abc.Iterable[typing.Any], projects):
+            for project_id in _listed(params.get('projects')):
                 add('project', node.id, project_id, literal=True)
         elif node.type in ('agent', ticket_state_changed.TYPE):
             # A trigger's agent filter cannot be a template.
@@ -334,10 +331,28 @@ def _resource_ids(
             )
             if node.type == 'agent':
                 add('project', node.id, params.get('project_id'))
+        elif node.type == update_ticket.STEP.type:
+            add('agent', node.id, _hand_off_agent(params))
         elif node.type == 'email':
             for kind, value in _email_recipients(params.get('to')):
                 add(kind, node.id, value)
     return found, invalid
+
+
+def _listed(value: typing.Any) -> list[typing.Any]:
+    """Return ``value`` when it is a list, else nothing: a value that
+    is not a list is an ``invalid_param`` issue already."""
+    if not isinstance(value, list):
+        return []
+    return list(typing.cast(abc.Iterable[typing.Any], value))
+
+
+def _hand_off_agent(params: dict[str, typing.Any]) -> typing.Any:
+    """Return the agent of the hand-off of an update_ticket step."""
+    hand_off: typing.Any = params.get('hand_off')
+    if not isinstance(hand_off, dict):
+        return None
+    return typing.cast(dict[str, typing.Any], hand_off).get('agent_id')
 
 
 def _email_recipients(raw: typing.Any) -> list[tuple[str, typing.Any]]:

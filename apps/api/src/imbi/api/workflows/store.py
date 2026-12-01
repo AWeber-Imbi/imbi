@@ -20,6 +20,7 @@ from imbi.common.workflows import runtime
 from imbi.common.workflows.registry import (
     model_decision,
     ticket_state_changed,
+    update_ticket,
 )
 
 type Pool = psycopg_pool.AsyncConnectionPool[
@@ -380,8 +381,9 @@ class WorkflowStore:
     ) -> int:
         """Return how many workflows use the agent.
 
-        A workflow uses the agent when an agent step or a
-        ``ticket_state_changed`` trigger names it in its latest or active
+        A workflow uses the agent when an agent step, a
+        ``ticket_state_changed`` trigger, or the hand-off of an
+        ``update_ticket`` step names it in its latest or active
         version, or in the pinned version of a run
         that is not closed. Other versions cannot run.
         """
@@ -395,12 +397,16 @@ class WorkflowStore:
             ' AND NOT (r.status = ANY(%s))))'
             ' AND EXISTS (SELECT 1'
             " FROM jsonb_array_elements(v.graph->'nodes') AS n"
-            " WHERE n->>'type' = ANY(%s)"
-            " AND n->'params'->>'agent_id' = %s)",
+            " WHERE (n->>'type' = ANY(%s)"
+            " AND n->'params'->>'agent_id' = %s)"
+            " OR (n->>'type' = %s"
+            " AND n->'params'->'hand_off'->>'agent_id' = %s))",
             (
                 organization_id,
                 list(runtime.CLOSED),
                 ['agent', ticket_state_changed.TYPE],
+                agent_id,
+                update_ticket.STEP.type,
                 agent_id,
             ),
         )

@@ -51,6 +51,7 @@ from imbi.api.email import client as email_client
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.tickets import store as ticket_rows
+from imbi.api.workflows import ticket_steps
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
@@ -60,11 +61,13 @@ from imbi.common.workflows import history, registry, validation, walk
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import email as email_step
+from imbi.common.workflows.registry import get_ticket as get_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     ticket_commented,
     ticket_state_changed,
 )
+from imbi.common.workflows.registry import update_ticket as update_step
 
 LOGGER = logging.getLogger(__name__)
 
@@ -975,6 +978,12 @@ _TICKET_PAYLOAD_PUBLIC = frozenset(
 )
 
 
+#: The step types whose output holds ticket content.
+_TICKET_STEPS = frozenset(
+    {agent_step.STEP.type, get_step.STEP.type, update_step.STEP.type}
+)
+
+
 def _without_ticket(output: dict[str, typing.Any]) -> dict[str, typing.Any]:
     return {k: v for k, v in output.items() if k in _TICKET_PAYLOAD_PUBLIC}
 
@@ -998,8 +1007,9 @@ def _run_for(
     """Return ``run`` without agent task content, for a caller who
     cannot read agent tasks.
 
-    A run that a closed task started, or that has an agent step, can
-    hold task content in any value that a template rendered. For such
+    A run that a closed task started, or that has an agent,
+    ``get_ticket``, or ``update_ticket`` step, can hold task content
+    in any value that a template rendered. For such
     a run, set the dedupe and concurrency keys to ``None``, remove
     the ``input`` and ``output`` of each of ``steps``, and keep only
     the code of the run and step errors. Keep only the keys in
@@ -1015,7 +1025,9 @@ def _run_for(
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
     )
-    task_content = from_task or any(s['node_type'] == 'agent' for s in found)
+    task_content = from_task or any(
+        s['node_type'] in _TICKET_STEPS for s in found
+    )
     if _can_read_tasks(auth) or (steps is not None and not task_content):
         return run if steps is None else {**run, 'steps': found}
     hidden = {**run, 'error': _error_code(run['error'])}
@@ -2056,6 +2068,114 @@ async def assign_step_ticket(
 
     return await runs.once(
         auth.principal_name, 'step-assign-ticket', idempotency_key, call
+    )
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/get-ticket',
+    response_model=get_step.Output,
+)
+async def get_step_ticket(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    _auth: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Read the ticket of a running get_ticket step. Engine only.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running get_ticket step.
+        422: ``ticket_not_found``: the ticket is not a ticket of the
+            organization.
+        503: ``pull_requests_unavailable``: ClickHouse did not answer.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != get_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running get_ticket step',
+        )
+    params = get_step.Params.model_validate(step['input'])
+    return await ticket_steps.read(db, tasks, org_id, params.ticket)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/update-ticket',
+    response_model=update_step.Output,
+)
+async def update_step_ticket(
+    org_slug: str,
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    tasks: ticket_store.Store,
+    auth: EngineAuth,
+    idempotency_key: IdempotencyKey,
+) -> dict[str, typing.Any]:
+    """Change the ticket of a running update_ticket step. Engine only.
+
+    The changes go through the ticket writes that people use, with the
+    workflow service account as the actor (see
+    :func:`ticket_steps.update`). A repeat with the same
+    ``Idempotency-Key`` returns the first result and changes nothing.
+    A refusal after an earlier write of the step is that result, with
+    its code in ``error``.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a running update_ticket step, the ticket
+            cannot change now (``ticket_closed``, ``session_open``,
+            ``chain_pinned``, ``cancel_pending``, ``agent_ticket``,
+            ``triggers_pending``, ``not_closed``), its roles, labels,
+            or stage changed (``roles_changed``, ``ticket_changed``),
+            the owner cannot make agent tickets
+            (``owner_forbidden``), the agent is disabled
+            (``agent_disabled``), or a call with this key did not
+            finish (``outcome_unknown``).
+        422: ``ticket_not_found``, ``assignee_not_member``,
+            ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
+            ``invalid_roles``, ``invalid_due_date``, or
+            ``custom_fields_invalid``.
+
+    """
+    step = await _running_step(store, runs, org_id, slug, run_id, node_id)
+    if step['node_type'] != update_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a running update_ticket step',
+        )
+    params = update_step.Params.model_validate(step['input'])
+    caller = ticket_steps.Caller(
+        db,
+        tasks,
+        org_id,
+        org_slug,
+        ticket_store.Actor('system', auth.principal_name, 'api'),
+    )
+
+    async def call() -> dict[str, typing.Any]:
+        return await ticket_steps.update(
+            caller,
+            params,
+            reason=f'Reopened by workflow {slug}',
+            comment_key=ticket_steps.default_comment_key(
+                run_id, str(step['node_key'])
+            ),
+        )
+
+    return await runs.once(
+        auth.principal_name, 'step-update-ticket', idempotency_key, call
     )
 
 

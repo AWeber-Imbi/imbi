@@ -7519,6 +7519,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/get-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Step Ticket
+         * @description Read the ticket of a running get_ticket step. Engine only.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running get_ticket step.
+         *         422: ``ticket_not_found``: the ticket is not a ticket of the
+         *             organization.
+         *         503: ``pull_requests_unavailable``: ClickHouse did not answer.
+         */
+        post: operations["get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/update-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update Step Ticket
+         * @description Change the ticket of a running update_ticket step. Engine only.
+         *
+         *     The changes go through the ticket writes that people use, with the
+         *     workflow service account as the actor (see
+         *     :func:`ticket_steps.update`). A repeat with the same
+         *     ``Idempotency-Key`` returns the first result and changes nothing.
+         *     A refusal after an earlier write of the step is that result, with
+         *     its code in ``error``.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a running update_ticket step, the ticket
+         *             cannot change now (``ticket_closed``, ``session_open``,
+         *             ``chain_pinned``, ``cancel_pending``, ``agent_ticket``,
+         *             ``triggers_pending``, ``not_closed``), its roles, labels,
+         *             or stage changed (``roles_changed``, ``ticket_changed``),
+         *             the owner cannot make agent tickets
+         *             (``owner_forbidden``), the agent is disabled
+         *             (``agent_disabled``), or a call with this key did not
+         *             finish (``outcome_unknown``).
+         *         422: ``ticket_not_found``, ``assignee_not_member``,
+         *             ``agent_not_found``, ``role_not_member``, ``invalid_labels``,
+         *             ``invalid_roles``, ``invalid_due_date``, or
+         *             ``custom_fields_invalid``.
+         */
+        post: operations["update_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__update_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/failure-notice": {
         parameters: {
             query?: never;
@@ -21175,6 +21245,26 @@ export interface components {
              */
             consumers: string[];
         };
+        /**
+         * PullRequest
+         * @description A pull request of the ticket.
+         */
+        PullRequest: {
+            /** Url */
+            url: string;
+            /** Repo */
+            repo?: string | null;
+            /** Number */
+            number?: number | null;
+            /** State */
+            state?: ("open" | "draft" | "merged" | "closed") | null;
+            /** Merged At */
+            merged_at?: string | null;
+            /** Merge Sha */
+            merge_sha?: string | null;
+            /** Environments */
+            environments?: string[];
+        };
         /** PullRequestListResponse */
         PullRequestListResponse: {
             /** Data */
@@ -25729,6 +25819,64 @@ export interface components {
             assignee: string | null;
         };
         /** Output */
+        imbi__common__workflows__registry__get_ticket__Output: {
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Project */
+            project?: string | null;
+            /** Agent */
+            agent?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Type */
+            type?: string | null;
+            /** Priority */
+            priority?: string | null;
+            /** Due Date */
+            due_date?: string | null;
+            /** Labels */
+            labels?: string[] | null;
+            /** Roles */
+            roles?: {
+                [key: string]: string;
+            } | null;
+            /** Team */
+            team?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
+            /** Task Id */
+            task_id: string;
+            /** Status */
+            status?: string | null;
+            /** Outcome */
+            outcome?: string | null;
+            /** Outcome Reason */
+            outcome_reason?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Origin Kind */
+            origin_kind?: string | null;
+            /** Owner */
+            owner?: string | null;
+            /** Assignee Kind */
+            assignee_kind?: string | null;
+            /** Assignee */
+            assignee?: string | null;
+            /** Stage */
+            stage?: string | null;
+            /**
+             * Session Open
+             * @default false
+             */
+            session_open: boolean;
+            /** Pull Requests */
+            pull_requests?: components["schemas"]["PullRequest"][];
+        };
+        /** Output */
         imbi__common__workflows__registry__script__Output: {
             /** Result */
             result: {
@@ -25738,6 +25886,32 @@ export interface components {
             branch?: string | null;
             /** Stdout */
             stdout?: string | null;
+        };
+        /** Output */
+        imbi__common__workflows__registry__update_ticket__Output: {
+            /** Task Id */
+            task_id: string;
+            /** Stage */
+            stage?: string | null;
+            /** Assignee */
+            assignee?: string | null;
+            /** Assignee Kind */
+            assignee_kind?: string | null;
+            /** Roles */
+            roles?: {
+                [key: string]: string;
+            } | null;
+            /** Labels */
+            labels?: string[] | null;
+            /**
+             * Changed
+             * @default false
+             */
+            changed: boolean;
+            /** Handed Off */
+            handed_off?: boolean | null;
+            /** Error */
+            error?: string | null;
         };
         /** Environment */
         EnvironmentBlueprintRequest: {
@@ -38394,6 +38568,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["imbi__common__workflows__registry__assign_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__get_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__get_ticket__Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_step_ticket_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__update_ticket_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__update_ticket__Output"];
                 };
             };
             /** @description Validation Error */
