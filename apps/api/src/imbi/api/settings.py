@@ -395,11 +395,7 @@ class DriftClassifier(pydantic_settings.BaseSettings):
 
 
 class OrganizationPurge(pydantic_settings.BaseSettings):
-    """The purge of the data of deleted organizations.
-
-    The ``org-purge`` maintenance operation reads it on each run, so it
-    has no singleton.
-    """
+    """The purge of the data of deleted organizations."""
 
     model_config = settings.base_settings_config(
         env_prefix='IMBI_ORGANIZATION_PURGE_'
@@ -427,6 +423,7 @@ _anthropic_settings: llm.AnthropicSettings | None = None
 _harness_egress_proxy: HarnessEgressProxy | None = None
 _slack_settings: Slack | None = None
 _drift_classifier: DriftClassifier | None = None
+_organization_purge: OrganizationPurge | None = None
 
 
 def get_auth_settings() -> Auth:
@@ -513,6 +510,14 @@ def get_drift_classifier_settings() -> DriftClassifier:
     return _drift_classifier
 
 
+def get_organization_purge_settings() -> OrganizationPurge:
+    """Get the singleton OrganizationPurge settings instance."""
+    global _organization_purge
+    if _organization_purge is None:
+        _organization_purge = OrganizationPurge()
+    return _organization_purge
+
+
 def get_harness_egress_proxy() -> HarnessEgressProxy:
     """Get the singleton HarnessEgressProxy settings instance."""
     global _harness_egress_proxy
@@ -530,7 +535,7 @@ def clear_caches() -> None:
     global _auth_settings, _server_config, _storage_settings
     global _internal_services, _iggy_connectors, _ai_providers
     global _harness_egress_proxy, _slack_settings, _anthropic_settings
-    global _drift_classifier
+    global _drift_classifier, _organization_purge
     _auth_settings = None
     _server_config = None
     _storage_settings = None
@@ -541,6 +546,7 @@ def clear_caches() -> None:
     _slack_settings = None
     _anthropic_settings = None
     _drift_classifier = None
+    _organization_purge = None
 
 
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:

@@ -1,18 +1,13 @@
 """The ``org-purge`` maintenance operation against a live ClickHouse
 and Postgres."""
 
-import os
-import typing
-import unittest
 import uuid
 from unittest import mock
 
-import psycopg
-
-from imbi.api import org_purge
+from apps.api.tests import support
+from imbi.api import org_purge, settings
 from imbi.api.maintenance import operations
 from imbi.common import clickhouse, graph, relational
-from imbi.common.clickhouse import client
 
 #: The first sort key column of each table whose sort key does not start
 #: with the organization. Each org gets its own value, so that a
@@ -42,15 +37,9 @@ _TTL_COLUMN = {
 }
 
 
-class OrgPurgeTestCase(unittest.IsolatedAsyncioTestCase):
+class OrgPurgeTestCase(support.LiveClickhouseTestCase):
     async def asyncSetUp(self) -> None:
-        # The client binds to the loop that opened it; take a private
-        # instance, as test_clickhouse_orgs does.
-        self._previous = client.Clickhouse._instance
-        client.Clickhouse._instance = None
-        self.addAsyncCleanup(self._restore_singleton)
-        await clickhouse.initialize()
-        await clickhouse.setup_schema()
+        await super().asyncSetUp()
         await relational.initialize_deleted_organizations()
         await graph.initialize()
         self.db = graph.Graph()
@@ -63,42 +52,14 @@ class OrgPurgeTestCase(unittest.IsolatedAsyncioTestCase):
             await self._seed(org_id)
         self.addAsyncCleanup(org_purge.purge, self.kept)
         self.addAsyncCleanup(org_purge.purge, self.deleted)
-        self.addAsyncCleanup(self._sql, 'DELETE', None)
+        self.addAsyncCleanup(self._undelete)
 
-    async def _restore_singleton(self) -> None:
-        await clickhouse.aclose()
-        client.Clickhouse._instance = self._previous
-
-    async def _sql(self, action: str, days: int | None) -> list[typing.Any]:
-        """Mark the delete ``days`` ago, read the row, or delete it."""
-
-        async def run(
-            _execute: graph.CypherExecute,
-            conn: psycopg.AsyncConnection[typing.Any],
-        ) -> list[typing.Any]:
-            if action == 'INSERT':
-                await conn.execute(
-                    'INSERT INTO organizations.deleted'
-                    ' (organization_id, deleted_at)'
-                    " VALUES (%s, NOW() - %s * INTERVAL '1 day')",
-                    (self.deleted, days),
-                )
-                return []
-            if action == 'DELETE':
-                await conn.execute(
-                    'DELETE FROM organizations.deleted'
-                    ' WHERE organization_id = %s',
-                    (self.deleted,),
-                )
-                return []
-            cursor = await conn.execute(
-                'SELECT purged_at FROM organizations.deleted'
-                ' WHERE organization_id = %s',
+    async def _undelete(self) -> None:
+        async with self.db.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM organizations.deleted WHERE organization_id = %s',
                 (self.deleted,),
             )
-            return [row[0] for row in await cursor.fetchall()]
-
-        return await self.db.locked_with_connection('test-org-purge', run)
 
     async def _seed(self, org_id: str) -> None:
         for table, column in org_purge.TABLES:
@@ -129,14 +90,23 @@ class OrgPurgeTestCase(unittest.IsolatedAsyncioTestCase):
         return counts
 
     async def _enumerate(self, grace_days: int) -> list[str]:
-        env = {'IMBI_ORGANIZATION_PURGE_GRACE_DAYS': str(grace_days)}
-        with mock.patch.dict(os.environ, env):
+        with mock.patch.object(
+            settings,
+            'get_organization_purge_settings',
+            return_value=settings.OrganizationPurge(grace_days=grace_days),
+        ):
             return await operations.enumerate_org_purge(self.db)
 
     async def test_purges_after_the_grace_period(self) -> None:
         seeded = await self._counts(self.deleted)
         self.assertEqual(seeded, dict.fromkeys(seeded, 1))
-        await self._sql('INSERT', 10)
+        async with self.db.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO organizations.deleted'
+                ' (organization_id, deleted_at)'
+                " VALUES (%s, NOW() - INTERVAL '10 days')",
+                (self.deleted,),
+            )
 
         # In the grace period: not due, and nothing changes.
         self.assertNotIn(self.deleted, await self._enumerate(30))
@@ -154,7 +124,14 @@ class OrgPurgeTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(set((await self._counts(self.deleted)).values()), {0})
         self.assertEqual(seeded, await self._counts(self.kept))
-        self.assertIsNotNone((await self._sql('SELECT', None))[0])
+        async with self.db.pool.connection() as conn:
+            cursor = await conn.execute(
+                'SELECT purged_at FROM organizations.deleted'
+                ' WHERE organization_id = %s',
+                (self.deleted,),
+            )
+            row = await cursor.fetchone()
+        self.assertIsNotNone(row and row[0])
 
         # A second run finds nothing to do.
         self.assertNotIn(self.deleted, await self._enumerate(0))

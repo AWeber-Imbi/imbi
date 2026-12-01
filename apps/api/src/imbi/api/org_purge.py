@@ -15,8 +15,7 @@ organization), or a table with no organization column
 
 import typing
 
-import psycopg
-
+from imbi.api import clickhouse_orgs
 from imbi.common import clickhouse, graph
 
 #: Each table with rows of one organization, and its organization column.
@@ -41,15 +40,6 @@ TABLES: tuple[tuple[str, str], ...] = (
     ('document_read_sessions', 'org_id'),
 )
 
-#: Project IDs per delete. ClickHouse rejects a bound parameter longer
-#: than 131072 bytes (as ``clickhouse_orgs.CHUNK``).
-CHUNK = 2000
-
-#: The lock of the reads and writes of ``organizations.deleted`` here.
-#: Two purges of one organization do the same deletes, so the lock only
-#: gives this module a connection.
-_LOCK_KEY = 'organization-purge'
-
 _DUE: typing.LiteralString = (
     'SELECT organization_id FROM organizations.deleted'
     ' WHERE purged_at IS NULL'
@@ -65,27 +55,15 @@ _MARK_PURGED: typing.LiteralString = (
 async def due(db: graph.Graph, grace_days: int) -> list[str]:
     """Return the IDs of the organizations deleted ``grace_days`` or
     more days ago and not purged yet, oldest delete first."""
-
-    async def run(
-        _execute: graph.CypherExecute,
-        conn: psycopg.AsyncConnection[typing.Any],
-    ) -> list[str]:
+    async with db.pool.connection() as conn:
         cursor = await conn.execute(_DUE, (grace_days,))
         return [str(row[0]) for row in await cursor.fetchall()]
-
-    return await db.locked_with_connection(_LOCK_KEY, run)
 
 
 async def mark_purged(db: graph.Graph, org_id: str) -> None:
     """Set ``purged_at``, so that the next run skips the organization."""
-
-    async def run(
-        _execute: graph.CypherExecute,
-        conn: psycopg.AsyncConnection[typing.Any],
-    ) -> None:
+    async with db.pool.connection() as conn:
         await conn.execute(_MARK_PURGED, (org_id,))
-
-    await db.locked_with_connection(_LOCK_KEY, run)
 
 
 async def purge(org_id: str) -> int:
@@ -132,11 +110,12 @@ async def _purge_score_latest(org_id: str) -> int:
         {'org_id': org_id},
     )
     ids = [str(row['project_id']) for row in rows]
-    for start in range(0, len(ids), CHUNK):
+    chunk = clickhouse_orgs.CHUNK
+    for start in range(0, len(ids), chunk):
         await clickhouse.command(
             'ALTER TABLE imbi.score_latest_org_data DELETE'
             ' WHERE has({ids:Array(String)}, project_id)'
             ' SETTINGS mutations_sync = 2',
-            {'ids': ids[start : start + CHUNK]},
+            {'ids': ids[start : start + chunk]},
         )
     return len(ids)

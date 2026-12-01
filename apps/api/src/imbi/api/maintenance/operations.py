@@ -1404,7 +1404,8 @@ async def enumerate_org_purge(db: graph.Graph) -> list[str]:
     """The deleted organizations whose grace period ended, not purged."""
     from imbi.api import org_purge, settings
 
-    return await org_purge.due(db, settings.OrganizationPurge().grace_days)
+    grace_days = settings.get_organization_purge_settings().grace_days
+    return await org_purge.due(db, grace_days)
 
 
 async def execute_org_purge(
