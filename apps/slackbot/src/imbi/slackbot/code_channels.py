@@ -106,8 +106,10 @@ async def create(
     async with identity.api_client(user) as client:
         # Check first, so that a person who cannot change the ticket is
         # not invited, and no channel is made that cannot be connected.
-        if not _may_manage(
-            await _api(client.get('/users/me'), short_id), user
+        if not user.is_admin and not identity.has_permission(
+            await _api(client.get('/users/me'), short_id),
+            user.org_slug,
+            'ticket:manage',
         ):
             raise CreateError(
                 f'You need the ticket:manage permission for {short_id}.'
@@ -186,17 +188,6 @@ async def run_tool(
     except CreateError as err:
         return str(err), True
     return f'The code channel of {short_id} is <#{channel}>.', False
-
-
-def _may_manage(me: Entry, user: identity.ImbiUser) -> bool:
-    """Whether ``me`` (``/users/me``) has ``ticket:manage`` in the
-    organization of ``user``."""
-    memberships: list[Entry] = me.get('organizations') or []
-    return bool(me.get('is_admin')) or any(
-        m.get('organization_slug') == user.org_slug
-        and 'ticket:manage' in (m.get('permissions') or [])
-        for m in memberships
-    )
 
 
 async def start(slack: SlackClient, entry: Entry) -> None:
@@ -309,6 +300,7 @@ async def post(slack: SlackClient, entry: Entry) -> None:
     except errors.SlackApiError as err:
         if not handoffs.gone(err):
             raise
+        forget(channel)
         LOGGER.info('The code channel of %s is gone', entry['short_id'])
 
 
@@ -416,6 +408,12 @@ def _turn(channel: str, event: Entry) -> str | None:
     if not body or event['actor_kind'] != 'human':
         return body or None
     return f'**{event["actor_id"]}**: {body}'
+
+
+def forget(channel: str) -> None:
+    """Drop what :func:`is_code_channel` keeps of a channel that is
+    gone, so that it is not used again."""
+    _kinds[channel] = False
 
 
 async def is_code_channel(slack: SlackClient, channel: str) -> bool:

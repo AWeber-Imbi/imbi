@@ -212,6 +212,7 @@ async def run_turn(
 
     """
     manager = mcp.get_manager()
+    local_tools = local_tools or {}
     accumulated: list[str] = []
     # Work on a copy so appending assistant/tool-result turns does not
     # mutate the caller-supplied list.
@@ -277,7 +278,7 @@ async def run_turn(
                 tool_use['name'],
                 tool_input,
                 auth_token,
-                local_tools or {},
+                local_tools,
             )
             if len(result_text) > max_tool_result_chars:
                 LOGGER.warning(

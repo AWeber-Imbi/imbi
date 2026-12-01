@@ -266,6 +266,7 @@ async def _process(
         if skill_list:
             tools = [*(tools or []), skills.TOOL]
         tools = [*(tools or []), code_channels.TOOL]
+        # The tools that the slackbot runs itself, by name.
         local_tools: agent.LocalTools = {
             code_channels.TOOL_NAME: functools.partial(
                 code_channels.run_tool,
@@ -289,7 +290,7 @@ async def _process(
                 *external.get_tool_names(),
                 *(tool['name'] for tool in toolkit.anthropic()),
                 *([skills.TOOL_NAME] if skill_list else []),
-                code_channels.TOOL_NAME,
+                *local_tools,
             ],
             skill_list,
         )

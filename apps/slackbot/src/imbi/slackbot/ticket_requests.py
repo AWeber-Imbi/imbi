@@ -223,11 +223,9 @@ async def post(
         # Add the close, so that it closes the forms that were posted.
         await _add_close(entry, resolved)
         return
-    if not entry.get('escalation') and await _post_to_code_channel(
-        slack, runtime, entry
-    ):
-        return
     if not entry.get('escalation'):
+        if await _post_to_code_channel(slack, runtime, entry):
+            return
         # An entry from an earlier imbi-api has ``owner``, not
         # ``recipient``.
         recipient = entry.get('recipient') or entry['owner']
@@ -287,9 +285,9 @@ async def _post_to_code_channel(
             return False
         await _post_form(slack, runtime, entry, channel)
     except errors.SlackApiError as err:
-        response: typing.Any = err.response
-        if response.get('error') not in _NO_CHANNEL:
+        if not handoffs.gone(err):
             raise
+        code_channels.forget(channel)
         LOGGER.info('The code channel of %s is gone', entry['short_id'])
         return False
     return True
