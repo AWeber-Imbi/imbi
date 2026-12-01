@@ -18,7 +18,8 @@ holds the bot token.
 
 The two agent task routes are for the engine only too. They make,
 read, and cancel the agent task of a running ``agent`` step (ADR 0021,
-Agent tasks from workflows).
+Agent tasks from workflows). The two run workflow routes start and
+cancel the child run of a running ``run_workflow`` step.
 
 The side-effect routes let an operator (``workflow:recover``) find the
 calls that started and did not finish, resolve each one, and retry its
@@ -51,6 +52,7 @@ from imbi.api.email import client as email_client
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.tickets import store as ticket_rows
+from imbi.api.workflows import manual, ticket_trigger
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
@@ -60,6 +62,7 @@ from imbi.common.workflows import history, registry, validation, walk
 from imbi.common.workflows.registry import agent as agent_step
 from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import email as email_step
+from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     ticket_commented,
@@ -113,6 +116,14 @@ class RunCreate(pydantic.BaseModel):
     )
 
 
+class ChildRun(pydantic.BaseModel):
+    """The run that a ``run_workflow`` step started."""
+
+    #: The slug of the target workflow.
+    workflow: str
+    run_id: str
+
+
 class StepRun(pydantic.BaseModel):
     node_id: str
     node_key: str
@@ -126,6 +137,12 @@ class StepRun(pydantic.BaseModel):
     port: int | None
     started_at: datetime.datetime | None
     finished_at: datetime.datetime | None
+    child_run: ChildRun | None = pydantic.Field(
+        default=None,
+        description='The run that a ``run_workflow`` step started, from '
+        'its state while it waits and its output after. ``None`` for '
+        'other steps, and before the step starts a run.',
+    )
 
 
 class Run(pydantic.BaseModel):
@@ -136,7 +153,8 @@ class Run(pydantic.BaseModel):
     origin_id: str
     origin: dict[str, typing.Any] = pydantic.Field(
         description='The scheduler task id, the webhook id and delivery '
-        'id, or the person.'
+        'id, the person, or the run and step that started a ``workflow`` '
+        'run.'
     )
     payload: dict[str, typing.Any]
     status: RunStatus
@@ -317,16 +335,21 @@ class StepAgentTask(agent_step.TicketAttributes):
     result: dict[str, typing.Any] | None = None
 
 
+class StepChildRun(pydantic.BaseModel):
+    """The child run of a ``run_workflow`` step."""
+
+    #: The slug of the target workflow.
+    workflow: str
+    run_id: uuid.UUID
+    #: The current status of the child run.
+    status: RunStatus
+
+
 # --- Helpers -----------------------------------------------------------
 
 _AGENT_SLUG_QUERY: typing.LiteralString = """
 MATCH (a:Agent {{id: {id}}})-[:BELONGS_TO]->(:Organization {{id: {org}}})
 RETURN a.slug AS slug
-"""
-
-_TEAM_MEMBER_QUERY: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{id: {team}}})
-RETURN u.email AS email
 """
 
 #: The service account of the engine (``auth/internal_services.py``).
@@ -344,13 +367,6 @@ MATCH (u:User)-[:MEMBER_OF]->(t:Team)-[:BELONGS_TO]->
 WHERE t.id = {id} AND u.is_active
 RETURN u.email AS email
 """
-
-_INPUT_TYPES: dict[str, tuple[type, ...]] = {
-    'string': (str,),
-    'text': (str,),
-    'number': (int, float),
-    'boolean': (bool,),
-}
 
 
 def _not_found(slug: str) -> fastapi.HTTPException:
@@ -383,43 +399,13 @@ async def _version_graph(
     )
 
 
-def _manual_trigger(wf_graph: wf.Graph, node_id: str | None) -> wf.Node:
-    manual = [n for n in wf_graph.nodes if n.type == 'manual']
-    if node_id is not None:
-        manual = [n for n in manual if n.id == node_id]
-    if len(manual) != 1:
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail='Name the manual trigger to start'
-            if manual
-            else 'The active version has no such manual trigger',
-        )
-    return manual[0]
-
-
-async def _check_who(
-    db: graph.Graph,
-    trigger: wf.Node,
-    workflow: workflows.Row,
-    auth: permissions.AuthContext,
-    action: str = 'start',
-) -> None:
-    """Apply the ``who`` parameter of the trigger.
-
-    A trigger without ``who`` (schedule, webhook) allows the owner team.
-    """
-    who = trigger.params.get('who', 'owner_team')
-    if auth.is_admin or who == 'anyone':
-        return
-    if who == 'owner_team' and await db.execute(
-        _TEAM_MEMBER_QUERY,
-        {'email': auth.principal_name, 'team': workflow['owner_team_id']},
-        ['email'],
-    ):
-        return
-    raise fastapi.HTTPException(
-        status_code=403,
-        detail=f'Only {who.replace("_", " ")} can {action} this workflow',
+def _refused(error: manual.Refused) -> fastapi.HTTPException:
+    """Return the error of a refused manual start or cancel."""
+    if isinstance(error, manual.InvalidInputs):
+        return fastapi.HTTPException(status_code=422, detail=error.errors)
+    return fastapi.HTTPException(
+        status_code=403 if isinstance(error, manual.Forbidden) else 422,
+        detail=str(error),
     )
 
 
@@ -428,28 +414,6 @@ async def _check_who(
 _MANUAL_ORIGINS = frozenset(
     {tickets.HUMAN_ORIGIN, tickets.SERVICE_ACCOUNT_ORIGIN}
 )
-
-
-def _check_inputs(
-    trigger: wf.Node, inputs: dict[str, str | int | float | bool]
-) -> None:
-    """Every declared input is required and typed. Others are refused."""
-    declared = {
-        str(i['name']): str(i.get('type', 'string'))
-        for i in trigger.params.get('inputs', [])
-    }
-    errors = [f'Unknown input {n!r}' for n in sorted(inputs.keys() - declared)]
-    for name, kind in declared.items():
-        if name not in inputs:
-            errors.append(f'Input {name!r} is required')
-            continue
-        value = inputs[name]
-        if not isinstance(value, _INPUT_TYPES[kind]) or (
-            kind == 'number' and isinstance(value, bool)
-        ):
-            errors.append(f'Input {name!r} must be a {kind}')
-    if errors:
-        raise fastapi.HTTPException(status_code=422, detail=errors)
 
 
 async def _service_trigger(
@@ -760,7 +724,8 @@ async def _agent_step(
 
 
 def _task_key(run_id: uuid.UUID, node_key: str, attempt: int) -> str:
-    """Return the key of the task of an agent step, for an attempt."""
+    """Return the key of the task of an agent step, or of the child run
+    of a ``run_workflow`` step, for an attempt."""
     return f'{run_id}:{node_key}' + (f':r{attempt}' if attempt else '')
 
 
@@ -961,7 +926,9 @@ def _run_for(
     the ``input`` and ``output`` of each of ``steps``, and keep only
     the code of the run and step errors. Keep only the keys in
     :data:`_TICKET_PAYLOAD_PUBLIC` in the payload of a run that a task
-    started. The keys come only
+    started. A ``workflow`` run counts as one with agent
+    ticket content, and its payload is removed: an earlier step of the
+    parent run rendered it. The keys come only
     from the payload (:func:`validation.dedupe_key`), so a list
     without ``steps`` cannot show the content of an agent step. The
     run error can, and a list cannot see the agent steps, so a list
@@ -972,7 +939,10 @@ def _run_for(
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
     )
-    task_content = from_task or any(s['node_type'] == 'agent' for s in found)
+    child = run['origin_kind'] == workflows.runs.CHILD_KIND
+    task_content = (
+        from_task or child or any(s['node_type'] == 'agent' for s in found)
+    )
     if _can_read_tasks(auth) or (steps is not None and not task_content):
         return run if steps is None else {**run, 'steps': found}
     hidden = {**run, 'error': _error_code(run['error'])}
@@ -981,6 +951,8 @@ def _run_for(
     hidden |= {'dedupe_key': None, 'concurrency_key': None}
     if from_task:
         hidden['payload'] = _without_ticket(run['payload'])
+    elif child:
+        hidden['payload'] = {}
     if steps is not None:
         hidden['steps'] = [
             {
@@ -992,6 +964,24 @@ def _run_for(
             for s in found
         ]
     return hidden
+
+
+def _child_run(step: dict[str, typing.Any]) -> dict[str, str] | None:
+    """Return the run that a ``run_workflow`` step started, from its
+    state, else its output."""
+    if step['node_type'] != run_workflow_step.STEP.type:
+        return None
+    for source in ('state', 'output'):
+        found: typing.Any = step.get(source)
+        if not isinstance(found, dict):
+            continue
+        known = typing.cast('dict[str, typing.Any]', found)
+        if known.get('workflow') and known.get('run_id'):
+            return {
+                'workflow': str(known['workflow']),
+                'run_id': str(known['run_id']),
+            }
+    return None
 
 
 def _step_agent_task(
@@ -1126,12 +1116,22 @@ async def start_run(
         store, org_id, slug, workflow['active_version']
     )
     project_id: str | None = None
-    manual = origin.kind in _MANUAL_ORIGINS
-    if manual:
-        trigger = _manual_trigger(wf_graph, data.trigger)
-        await _check_who(db, trigger, workflow, auth)
-        _check_inputs(trigger, data.inputs)
-        payload: dict[str, typing.Any] = dict(data.inputs)
+    by_hand = origin.kind in _MANUAL_ORIGINS
+    if by_hand:
+        try:
+            trigger = manual.manual_trigger(wf_graph, data.trigger)
+            await manual.check_who(
+                db,
+                trigger,
+                workflow['owner_team_id'],
+                auth.principal_name,
+                auth.is_admin,
+            )
+            payload: dict[str, typing.Any] = manual.check_inputs(
+                trigger, data.inputs
+            )
+        except manual.Refused as error:
+            raise _refused(error) from error
         origin_id = auth.principal_name
     else:
         trigger = await _service_trigger(
@@ -1171,7 +1171,7 @@ async def start_run(
         raise fastapi.HTTPException(
             status_code=422,
             detail=['The input that the concurrency key uses is empty']
-            if manual
+            if by_hand
             else {'error': str(e)},
         ) from e
     try:
@@ -1190,7 +1190,7 @@ async def start_run(
                 activated_by=workflow['activated_by'],
                 dedupe_key=validation.dedupe_key(settings, payload),
                 dedupe_window_seconds=settings.dedupe_window_seconds,
-                skip_duplicate=not manual,
+                skip_duplicate=not by_hand,
                 project_id=project_id,
             )
         )
@@ -1258,6 +1258,7 @@ async def get_run(
             raise fastapi.HTTPException(
                 status_code=503, detail='The run history is not available'
             ) from e
+    steps = [{**s, 'child_run': _child_run(s)} for s in steps]
     return _run_for(auth, row, steps)
 
 
@@ -1291,7 +1292,17 @@ async def cancel_run(
         (n for n in wf_graph.nodes if n.id == run['trigger_node_id']), None
     )
     if trigger is not None:
-        await _check_who(db, trigger, workflow, auth, 'cancel')
+        try:
+            await manual.check_who(
+                db,
+                trigger,
+                workflow['owner_team_id'],
+                auth.principal_name,
+                auth.is_admin,
+                'cancel',
+            )
+        except manual.Forbidden as error:
+            raise _refused(error) from error
     elif not auth.is_admin:
         raise fastapi.HTTPException(
             status_code=403, detail='Only admins can cancel this run'
@@ -2218,6 +2229,264 @@ async def cancel_step_agent_task(
     await tasks.cancel_tree(
         task, ticket_store.Actor('system', auth.principal_name, 'api')
     )
+
+
+#: The status of each error of the run workflow route.
+_CHILD_REFUSALS: dict[str, int] = {
+    'workflow_not_found': 404,
+    'workflow_not_active': 409,
+    manual.NoManualTrigger.code: 422,
+    manual.InvalidInputs.code: 422,
+    manual.Forbidden.code: 403,
+    'lineage_limit_reached': 409,
+    'step_not_running': 409,
+}
+
+
+def _child_refused(code: str, message: str) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=_CHILD_REFUSALS[code],
+        detail={'error': code, 'retry': False, 'message': message},
+    )
+
+
+async def _run_workflow_step(
+    runs: workflows.RunStore,
+    workflow: workflows.Row,
+    run_id: uuid.UUID,
+    node_id: str,
+) -> tuple[workflows.Row, workflows.Row, str]:
+    """Return the run, its ``run_workflow`` step, and the idempotency
+    key of the step's child run, ``<run_id>:<node_key>``, and
+    ``<run_id>:<node_key>:r<n>`` after operator retry ``n`` reopened
+    the step (:func:`_task_key`).
+
+    Raises:
+        404: No such run or step.
+        409: The step is not a ``run_workflow`` step.
+
+    """
+    run = await _run(runs, workflow, run_id)
+    step = next(
+        (s for s in await runs.steps(run_id) if s['node_id'] == node_id),
+        None,
+    )
+    if step is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Run {run_id} has no step {node_id!r}'
+        )
+    if step['node_type'] != run_workflow_step.STEP.type:
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Step {node_id!r} is not a run_workflow step',
+        )
+    return run, step, _task_key(run_id, step['node_key'], step['task_attempt'])
+
+
+def _child_origin(
+    workflow: workflows.Row, run: workflows.Row, node_id: str
+) -> dict[str, typing.Any]:
+    """Return the origin record of the child run of a step of ``run``.
+
+    The depth is one more than the parent's, and the lineage is the
+    parent's, else the parent run. The person of the
+    parent's origin owns the tickets of the child run too.
+    """
+    parent: dict[str, typing.Any] = run['origin'] or {}
+    origin: dict[str, typing.Any] = {
+        'kind': workflows.runs.CHILD_KIND,
+        'parent_run_id': str(run['id']),
+        'parent_workflow': workflow['slug'],
+        'parent_node_id': node_id,
+        'depth': int(parent.get('depth', 0)) + 1,
+        'lineage': str(parent.get('lineage') or run['id']),
+    }
+    if parent.get('user'):
+        origin['user'] = parent['user']
+    return origin
+
+
+async def _start_child(
+    db: graph.Graph,
+    store: workflows.WorkflowStore,
+    runs: workflows.RunStore,
+    org_id: str,
+    workflow: workflows.Row,
+    run: workflows.Row,
+    step: workflows.Row,
+    key: str,
+) -> workflows.Row:
+    """Start the child run of a ``run_workflow`` step, as the activator
+    of the parent run.
+
+    Raises:
+        HTTPException: An error of :data:`_CHILD_REFUSALS`.
+
+    """
+    step_input: dict[str, typing.Any] = step['input'] or {}
+    slug = str(step_input.get('workflow') or '')
+    target = await store.get(org_id, slug) if slug else None
+    if target is None:
+        raise _child_refused('workflow_not_found', f'No workflow {slug!r}')
+    if target['status'] != 'active' or target['active_version'] is None:
+        raise _child_refused(
+            'workflow_not_active', f'Workflow {slug!r} is not active'
+        )
+    wf_graph, settings = await _version_graph(
+        store, org_id, slug, target['active_version']
+    )
+    activator: str = run['activated_by']
+    try:
+        trigger = manual.manual_trigger(wf_graph, step_input.get('trigger'))
+        await manual.check_who(
+            db,
+            trigger,
+            target['owner_team_id'],
+            activator,
+            await manual.is_admin(db, activator),
+        )
+        payload: dict[str, typing.Any] = manual.check_inputs(
+            trigger, step_input.get('inputs') or {}, convert=True
+        )
+    except manual.Refused as error:
+        raise _child_refused(error.code, str(error)) from error
+    origin = _child_origin(workflow, run, step['node_id'])
+    if origin['depth'] > ticket_trigger.MAX_DEPTH:
+        raise _lineage_limit_reached()
+    try:
+        concurrency_key = validation.concurrency_key(
+            settings, str(target['id']), payload
+        )
+    except ValueError as error:
+        raise _child_refused(
+            manual.InvalidInputs.code,
+            'The input that the concurrency key uses is empty',
+        ) from error
+    try:
+        child, _ = await runs.start_child(
+            workflows.NewRun(
+                organization_id=org_id,
+                workflow_id=target['id'],
+                version=target['active_version'],
+                trigger_node_id=trigger.id,
+                origin_kind=workflows.runs.CHILD_KIND,
+                origin_id=str(run['id']),
+                origin=origin,
+                idempotency_key=key,
+                payload=payload,
+                concurrency_key=concurrency_key,
+                activated_by=target['activated_by'],
+                dedupe_key=validation.dedupe_key(settings, payload),
+                dedupe_window_seconds=settings.dedupe_window_seconds,
+            ),
+            ticket_trigger.MAX_LINEAGE_RUNS,
+        )
+    except workflows.runs.LineageLimitReached as error:
+        raise _lineage_limit_reached() from error
+    except workflows.NotActive as error:
+        raise _child_refused(
+            'workflow_not_active', f'Workflow {slug!r} is not active'
+        ) from error
+    return child
+
+
+def _lineage_limit_reached() -> fastapi.HTTPException:
+    return _child_refused(
+        'lineage_limit_reached',
+        f'A lineage is at most {ticket_trigger.MAX_DEPTH} runs deep '
+        f'and holds {ticket_trigger.MAX_LINEAGE_RUNS} runs',
+    )
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/run-workflow',
+    response_model=StepChildRun,
+)
+async def step_run_workflow(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    _: EngineAuth,
+) -> dict[str, typing.Any]:
+    """Start the child run of a running ``run_workflow`` step, or return
+    it. Engine only.
+
+    The target, its trigger, and the inputs come from the rendered
+    input of the step. The child run has the idempotency key
+    ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after
+    operator retry ``n`` reopened the step; a repeat returns that run
+    with no other check, even when the target or the lineage changed
+    since. The lookup waits for a request with the same key that is
+    writing its child run, so a repeat that overlaps that write gets
+    its run, never a refusal.
+
+    The target's ``who`` is checked against the activator of the
+    parent run. A string that a template rendered for a ``number`` or
+    ``boolean`` input is converted when it parses as one.
+
+    A refused child run has ``detail.error`` and ``detail.retry``
+    (``False``).
+
+    Raises:
+        403: ``forbidden``: the activator does not pass ``who``.
+        404: No such workflow, run, or step; ``workflow_not_found``.
+        409: The step is not a ``run_workflow`` step;
+            ``step_not_running``, ``workflow_not_active``,
+            ``lineage_limit_reached``.
+        422: ``no_manual_trigger``, ``invalid_inputs``.
+
+    """
+    workflow = await _workflow(store, org_id, slug)
+    run, step, key = await _run_workflow_step(runs, workflow, run_id, node_id)
+    child = await runs.child_run(org_id, run_id, key)
+    if child is None:
+        if step['status'] != 'running':
+            raise _child_refused(
+                'step_not_running', f'Step {node_id!r} is not running'
+            )
+        child = await _start_child(
+            db, store, runs, org_id, workflow, run, step, key
+        )
+    step_input: dict[str, typing.Any] = step['input'] or {}
+    return {
+        'workflow': str(step_input.get('workflow') or ''),
+        'run_id': child['id'],
+        'status': child['status'],
+    }
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/run-workflow/cancel',
+    status_code=204,
+)
+async def cancel_step_run_workflow(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    _: EngineAuth,
+) -> None:
+    """Ask the engine to stop the child run of a ``run_workflow`` step.
+    Engine only.
+
+    A step with no child run, or with a closed one, is not an error. A
+    cancel that overlaps a request writing the child run waits for it
+    and cancels that run.
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The step is not a ``run_workflow`` step.
+
+    """
+    workflow = await _workflow(store, org_id, slug)
+    key = (await _run_workflow_step(runs, workflow, run_id, node_id))[2]
+    await runs.cancel_child(org_id, run_id, key)
 
 
 @workflow_runs_router.post(

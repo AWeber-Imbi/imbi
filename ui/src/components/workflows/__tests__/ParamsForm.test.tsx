@@ -73,7 +73,7 @@ describe('ParamsForm recipients', () => {
       }),
     )
 
-    expect(onChange).toHaveBeenCalledWith('to', [{ id: 'u1', kind: 'user' }])
+    expect(onChange).toHaveBeenCalledWith({ to: [{ id: 'u1', kind: 'user' }] })
   })
 
   it('shows the id of a user that is not a member', async () => {
@@ -90,7 +90,7 @@ describe('ParamsForm recipients', () => {
       await screen.findByRole('option', { name: /Use a reference/ }),
     )
 
-    expect(onChange).toHaveBeenCalledWith('to', [{ id: '', kind: 'user' }])
+    expect(onChange).toHaveBeenCalledWith({ to: [{ id: '', kind: 'user' }] })
     expect(screen.getByRole('button', { name: 'Pick a user' })).toBeVisible()
   })
 

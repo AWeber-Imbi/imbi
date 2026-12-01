@@ -67,7 +67,7 @@ describe('ParamsForm choices', () => {
       { field: 'datasource', params: { region: 'us' } },
       expect.anything(),
     )
-    expect(onChange).toHaveBeenCalledWith('datasource', 'prom')
+    expect(onChange).toHaveBeenCalledWith({ datasource: 'prom' })
   })
 
   it('skips the lookup without an integration or with a template', async () => {
@@ -87,7 +87,7 @@ describe('ParamsForm choices', () => {
     })
     fireEvent.click(await screen.findByRole('option', { name: /Use/ }))
 
-    expect(onChange).toHaveBeenCalledWith('datasource', '{{ trigger.ds }}')
+    expect(onChange).toHaveBeenCalledWith({ datasource: '{{ trigger.ds }}' })
   })
 
   it('says when the choices fail to load', async () => {
@@ -110,7 +110,7 @@ describe('ParamsForm choices', () => {
     expect(await screen.findByText('Prometheus')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Remove other' }))
 
-    expect(onChange).toHaveBeenCalledWith('labels', ['prom'])
+    expect(onChange).toHaveBeenCalledWith({ labels: ['prom'] })
     await waitFor(() =>
       expect(endpoints.listWorkflowStepChoices).toHaveBeenCalledTimes(1),
     )

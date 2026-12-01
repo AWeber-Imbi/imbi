@@ -1660,3 +1660,164 @@ class LLMCallStepTestCase(WorkflowTestCase):
         response = await self.client.get(url)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['latest_version'], 1)
+
+
+class RunWorkflowActivationTestCase(WorkflowTestCase):
+    """Activation checks the target of each ``run_workflow`` step."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions.add('workflow:run')
+
+    async def _target(
+        self,
+        name: str = 'Target',
+        *,
+        triggers: tuple[str, ...] = ('start',),
+        team: str | None = None,
+        who: str = 'owner_team',
+        activate: bool = True,
+    ) -> str:
+        nodes = [
+            _node(
+                trigger,
+                'manual',
+                {'inputs': [{'name': 'count', 'type': 'number'}], 'who': who},
+            )
+            for trigger in triggers
+        ]
+        response = await self._create(
+            name=name,
+            owner_team_slug=team or self.team,
+            graph={'nodes': nodes, 'edges': []},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        slug = str(response.json()['slug'])
+        if activate:
+            response = await self.client.post(f'{self.base}/{slug}/activate')
+            self.assertEqual(response.status_code, 200, response.text)
+        return slug
+
+    async def _activate_parent(self, **params: typing.Any) -> httpx.Response:
+        """Save a parent whose ``go`` step has ``params`` and activate
+        it."""
+        response = await self._create(
+            name='Parent',
+            graph={
+                'nodes': [
+                    _node('start', 'manual'),
+                    _node(
+                        'go',
+                        'run_workflow',
+                        {'inputs': {'count': '{{ trigger.n }}'}} | params,
+                    ),
+                ],
+                'edges': [{'source': 'start', 'port': 0, 'target': 'go'}],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return await self.client.post(f'{self.base}/parent/activate')
+
+    def _assert_issue(self, response: httpx.Response, code: str) -> None:
+        self.assertEqual(response.status_code, 422, response.text)
+        detail = response.json()['detail']
+        self.assertEqual(detail['error'], 'validation_failed')
+        self.assertEqual(
+            [(i['code'], i['node_id']) for i in detail['issues']],
+            [(code, 'go')],
+        )
+
+    async def test_active_target_with_matching_inputs_activates(self) -> None:
+        target = await self._target()
+        response = await self._activate_parent(workflow=target)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_missing_target_is_refused(self) -> None:
+        response = await self._activate_parent(workflow='no-such')
+        self._assert_issue(response, 'workflow_not_found')
+
+    async def test_draft_target_is_refused(self) -> None:
+        target = await self._target(activate=False)
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'workflow_not_active')
+
+    async def test_paused_target_is_refused(self) -> None:
+        target = await self._target()
+        response = await self.client.post(f'{self.base}/{target}/pause')
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'workflow_not_active')
+
+    async def test_target_without_a_manual_trigger_is_refused(self) -> None:
+        self.permissions.add('webhook:update')
+        response = await self._create(
+            name='Hooked',
+            graph={
+                'nodes': [
+                    _node('start', 'webhook', {'webhook_id': self.webhook})
+                ],
+                'edges': [],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        target = str(response.json()['slug'])
+        response = await self.client.post(f'{self.base}/{target}/activate')
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'no_manual_trigger')
+
+    async def test_activator_without_workflow_run_is_refused(self) -> None:
+        target = await self._target()
+        self.permissions.discard('workflow:run')
+        response = await self._activate_parent(workflow=target)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail'],
+            {'error': 'missing_permissions', 'permissions': ['workflow:run']},
+        )
+
+    async def test_two_manual_triggers_need_a_name(self) -> None:
+        target = await self._target(triggers=('one', 'two'))
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'no_manual_trigger')
+
+    async def test_named_manual_trigger_must_exist(self) -> None:
+        target = await self._target(triggers=('one', 'two'))
+        response = await self._activate_parent(
+            workflow=target, trigger='three'
+        )
+        self._assert_issue(response, 'no_manual_trigger')
+
+    async def test_named_manual_trigger_activates(self) -> None:
+        target = await self._target(triggers=('one', 'two'))
+        response = await self._activate_parent(workflow=target, trigger='two')
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_workflow_cannot_start_itself(self) -> None:
+        response = await self._activate_parent(workflow='parent')
+        self._assert_issue(response, 'workflow_is_self')
+
+    async def test_other_input_names_are_refused(self) -> None:
+        target = await self._target()
+        response = await self._activate_parent(
+            workflow=target, inputs={'total': 1}
+        )
+        self._assert_issue(response, 'invalid_inputs')
+
+    async def _other_team_target(self) -> str:
+        """Return an active target of a team the caller is not in."""
+        self.user.is_admin = True
+        target = await self._target(team=self.team2)
+        self.user.is_admin = False
+        return target
+
+    async def test_activator_outside_who_is_refused(self) -> None:
+        target = await self._other_team_target()
+        response = await self._activate_parent(workflow=target)
+        self._assert_issue(response, 'forbidden')
+
+    async def test_admin_activator_passes_who(self) -> None:
+        target = await self._other_team_target()
+        self.user.is_admin = True
+        response = await self._activate_parent(workflow=target)
+        self.assertEqual(response.status_code, 200, response.text)

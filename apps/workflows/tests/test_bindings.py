@@ -15,7 +15,7 @@ import httpx
 
 from imbi.api import workflows
 from imbi.common import graph
-from imbi.workflows import bindings, executors, settings
+from imbi.workflows import bindings, executors, settings, store
 
 
 class FakeScheduler:
@@ -127,7 +127,10 @@ class ReconcilerTestCase(unittest.IsolatedAsyncioTestCase):
             self.pool,
             self.http,
             executors.Executors(
-                executors.Api(self.http, config), self.graph, config
+                executors.Api(self.http, config),
+                self.graph,
+                config,
+                store.Store(self.pool, 'worker-a', self.org),
             ),
             config,
             self.org,

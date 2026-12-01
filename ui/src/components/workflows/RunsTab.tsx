@@ -57,6 +57,7 @@ const TRIGGERS = [
   ['service_account', 'Service account'],
   ['schedule', 'Schedule'],
   ['webhook', 'Webhook'],
+  ['workflow', 'Workflow'],
 ]
 /** A run that waited this long for an engine shows the wait. */
 const QUEUED_NOTE_MS = 30_000

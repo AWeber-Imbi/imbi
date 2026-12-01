@@ -17,6 +17,11 @@ An agent step asks imbi-api for the agent task of the step: imbi-api
 makes it with the key ``<run_id>:<node_key>`` the first time, and
 returns it after that. The step polls it until it is closed.
 
+A run workflow step asks imbi-api for the child run of the step:
+imbi-api starts it with the key ``<run_id>:<node_key>`` the first time,
+and returns it after that. With ``wait``, the step reads the child
+run's status from ``workflow_runtime`` until it is closed.
+
 A script step runs its code in the sandbox of
 :mod:`imbi.common.workflows.script_runner` (ADR 0027).
 
@@ -48,7 +53,7 @@ from imbi.common.llm import drivers, spend, typesafe
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.plugins import base
 from imbi.common.workflows import graph as wf
-from imbi.common.workflows import registry, script_runner, step_type
+from imbi.common.workflows import registry, runtime, script_runner, step_type
 from imbi.common.workflows.registry import (
     agent,
     assign_ticket,
@@ -59,12 +64,13 @@ from imbi.common.workflows.registry import (
     model_decision,
     release,
     rollback,
+    run_workflow,
     script,
     search_logs,
     slack,
     wait,
 )
-from imbi.workflows import settings
+from imbi.workflows import settings, store
 
 LOGGER = logging.getLogger(__name__)
 
@@ -347,14 +353,16 @@ class Executors:
         api: Api,
         db: graph.Graph,
         config: settings.Workflows,
+        runs: store.Store,
         scripts: script_runner.Runner | None = None,
     ) -> None:
         self.api = api
         self.db = db
         self.config = config
         self.scripts = scripts
+        self.runs = runs
 
-    async def run(self, call: Call) -> Outcome:  # noqa: PLR0911, PLR0912
+    async def run(self, call: Call) -> Outcome:  # noqa: C901, PLR0911, PLR0912
         match call.node.type:
             case 'wait':
                 return self._wait(call)
@@ -378,6 +386,8 @@ class Executors:
                 return await self._agent(call)
             case 'assign_ticket':
                 return await self._assign_ticket(call)
+            case 'run_workflow':
+                return await self._run_workflow(call)
             case 'llm_call':
                 return await self._llm_call(call)
             case 'search_logs':
@@ -605,11 +615,12 @@ class Executors:
         params = _params(agent.Params, call)
         task = await self.api.request(
             'POST',
-            await self._agent_task_path(
+            await self._step_path(
                 call.organization_id,
                 call.workflow_slug,
                 call.run_id,
                 call.node.id,
+                'agent-task',
             ),
         )
         if task['outcome'] is None:
@@ -636,6 +647,62 @@ class Executors:
             port=port,
             failed=port == 1,
             state={'task_id': task['task_id']},
+        )
+
+    async def _run_workflow(self, call: Call) -> Outcome:
+        params = _params(run_workflow.Params, call)
+        if 'run_id' in call.state:
+            return await self._child_run(call)
+        child = await self.api.request(
+            'POST',
+            await self._step_path(
+                call.organization_id,
+                call.workflow_slug,
+                call.run_id,
+                call.node.id,
+                'run-workflow',
+            ),
+        )
+        state = {
+            'workflow': str(child['workflow']),
+            'run_id': str(child['run_id']),
+        }
+        if not params.wait:
+            return Outcome(
+                output={**state, 'status': str(child['status'])}, state=state
+            )
+        return self._child_outcome(state, str(child['status']))
+
+    async def _child_run(self, call: Call) -> Outcome:
+        status = await self.runs.run_status(
+            call.organization_id, uuid.UUID(call.state['run_id'])
+        )
+        if status is None:
+            raise StepError('child_run_not_found', retry=False)
+        return self._child_outcome(call.state, status)
+
+    def _child_outcome(
+        self, state: dict[str, typing.Any], status: str
+    ) -> Outcome:
+        """Finish the step when the child run is closed, else poll."""
+        if status not in runtime.CLOSED:
+            return Outcome(
+                resume_at=_now()
+                + datetime.timedelta(
+                    seconds=self.config.run_workflow_poll_seconds
+                ),
+                state=state,
+            )
+        port = 0 if status == run_workflow.SUCCEEDED else 1
+        return Outcome(
+            output={
+                'workflow': state['workflow'],
+                'run_id': state['run_id'],
+                'status': status,
+            },
+            port=port,
+            failed=port == 1,
+            state=state,
         )
 
     async def _llm_call(self, call: Call) -> Outcome:
@@ -838,16 +905,36 @@ class Executors:
         """Ask imbi-api to cancel the task of an agent step, if open."""
         await self.api.request(
             'POST',
-            await self._agent_task_path(organization_id, slug, run_id, node_id)
+            await self._step_path(
+                organization_id, slug, run_id, node_id, 'agent-task'
+            )
             + '/cancel',
         )
 
-    async def _agent_task_path(
+    async def cancel_child_run(
         self,
         organization_id: str,
         slug: str,
         run_id: uuid.UUID,
         node_id: str,
+    ) -> None:
+        """Ask imbi-api to cancel the child run of a run workflow step,
+        if open."""
+        await self.api.request(
+            'POST',
+            await self._step_path(
+                organization_id, slug, run_id, node_id, 'run-workflow'
+            )
+            + '/cancel',
+        )
+
+    async def _step_path(
+        self,
+        organization_id: str,
+        slug: str,
+        run_id: uuid.UUID,
+        node_id: str,
+        route: str,
     ) -> str:
         return _path(
             'organizations',
@@ -858,7 +945,7 @@ class Executors:
             run_id,
             'steps',
             node_id,
-            'agent-task',
+            route,
         )
 
     async def notify_failure(

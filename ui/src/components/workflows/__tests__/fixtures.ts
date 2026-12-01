@@ -147,6 +147,33 @@ export const SCRIPT: StepType = stepType({
   type: 'script',
 })
 
+export const RUN_WORKFLOW: StepType = stepType({
+  category: 'action',
+  label: 'Run workflow',
+  params_schema: {
+    properties: {
+      inputs: {
+        default: {},
+        type: 'object',
+        'x-imbi-manual-inputs': 'workflow',
+      },
+      trigger: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+        default: null,
+      },
+      wait: { default: true, type: 'boolean' },
+      workflow: {
+        type: 'string',
+        'x-imbi-source': 'workflow',
+      },
+    },
+    required: ['workflow'],
+    type: 'object',
+  },
+  ports: ['Succeeded', 'Failed'],
+  type: 'run_workflow',
+})
+
 export const TYPES = Object.fromEntries(STEP_TYPES.map((t) => [t.type, t]))
 
 export function node(overrides: Partial<WorkflowNode> = {}): WorkflowNode {

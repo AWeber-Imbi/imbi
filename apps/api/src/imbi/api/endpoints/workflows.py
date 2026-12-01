@@ -37,6 +37,7 @@ from imbi.api.endpoints import prompts
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
+from imbi.api.workflows import manual
 from imbi.common import graph, lifespan
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import AnthropicClient
@@ -57,6 +58,7 @@ from imbi.common.workflows.registry import (
     ticket_state_changed,
 )
 from imbi.common.workflows.registry import llm_call as llm_call_step
+from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import script as script_step
 
 LOGGER = logging.getLogger(__name__)
@@ -502,6 +504,87 @@ def _check_trigger_project(
                     node_id=node.id,
                 )
             )
+
+
+async def _run_workflow_problem(
+    db: graph.Graph,
+    store: workflows.WorkflowStore,
+    org_id: str,
+    slug: str,
+    node: wf.Node,
+    auth: permissions.AuthContext,
+) -> tuple[str, str] | None:
+    """Return the code and message of what is wrong with the target of
+    a ``run_workflow`` step, or ``None``."""
+    target_slug = str(node.params.get('workflow') or '')
+    if target_slug == slug:
+        return 'workflow_is_self', 'A workflow cannot start itself'
+    target = await store.get(org_id, target_slug)
+    if target is None:
+        return 'workflow_not_found', f'No workflow {target_slug!r}'
+    if target['status'] != 'active' or target['active_graph'] is None:
+        return (
+            'workflow_not_active',
+            f'Workflow {target_slug!r} is not active',
+        )
+    try:
+        trigger = manual.manual_trigger(
+            wf.Graph.model_validate(target['active_graph']),
+            node.params.get('trigger'),
+        )
+        await manual.check_who(
+            db,
+            trigger,
+            target['owner_team_id'],
+            auth.principal_name,
+            auth.is_admin,
+        )
+    except manual.Refused as error:
+        return error.code, f'Workflow {target_slug!r}: {error}'
+    declared = {str(i['name']) for i in trigger.params.get('inputs', [])}
+    inputs: dict[str, typing.Any] = node.params.get('inputs') or {}
+    if declared != set(inputs):
+        return (
+            'invalid_inputs',
+            f'Workflow {target_slug!r} takes the inputs '
+            f'{sorted(declared)}, not {sorted(inputs)}',
+        )
+    return None
+
+
+async def _check_run_workflow_steps(
+    db: graph.Graph,
+    store: workflows.WorkflowStore,
+    org_id: str,
+    slug: str,
+    wf_graph: wf.Graph,
+    auth: permissions.AuthContext,
+) -> list[wf.ValidationIssue]:
+    """Return an issue for each ``run_workflow`` step whose target the
+    caller cannot activate the workflow with.
+
+    The target must exist, be active, and not be the workflow itself.
+    Its manual trigger must be the only one or the one the step names,
+    its ``who`` must include the caller, and its inputs must be the
+    names in the step's ``inputs``.
+    """
+    issues: list[wf.ValidationIssue] = []
+    for node in wf_graph.nodes:
+        if node.type != run_workflow_step.STEP.type:
+            continue
+        problem = await _run_workflow_problem(
+            db, store, org_id, slug, node, auth
+        )
+        if problem is not None:
+            issues.append(
+                wf.ValidationIssue(
+                    severity='error',
+                    code=problem[0],
+                    message=problem[1],
+                    node_id=node.id,
+                )
+            )
+    return issues
 
 
 _LLM_CALL_MODEL_QUERY: typing.LiteralString = """
@@ -1308,7 +1391,8 @@ async def activate_workflow(
             permission that the steps of the version need.
         404: No such workflow or version.
         422: ``validation_failed``: the version has issues other than
-            advisory warnings.
+            advisory warnings, or a ``run_workflow`` step has a target
+            that the caller cannot start.
 
     """
     workflow = await _get(store, db, org_id, slug)
@@ -1327,7 +1411,9 @@ async def activate_workflow(
         issue
         for issue in result.issues
         if issue.code not in validation.ADVISORY_CODES
-    ]
+    ] + await _check_run_workflow_steps(
+        db, store, org_id, slug, wf_graph, auth
+    )
     if blocking:
         raise fastapi.HTTPException(
             status_code=422,

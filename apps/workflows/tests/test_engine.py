@@ -106,6 +106,10 @@ class FakeApi:
         self.latest_tag: str | None = None
         #: The answers of ``promote-status``, in turn; the last repeats.
         self.promote_statuses: list[dict[str, typing.Any]] = []
+        #: Takes the run workflow calls when set.
+        self.run_workflow: (
+            abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
+        ) = None
         #: Takes the prompt run calls when set.
         self.llm_call: (
             abc.Callable[
@@ -166,6 +170,8 @@ class FakeApi:
         """The test handler that takes ``path``, if set."""
         if '/agent-task' in path:
             return self.agent
+        if '/run-workflow' in path:
+            return self.run_workflow
         if path.endswith('/prompts/run'):
             return self.llm_call
         if '/workflow-steps/' in path:
@@ -385,9 +391,35 @@ class EngineTestCase(unittest.IsolatedAsyncioTestCase):
                 executors.Api(self.http, self.config),
                 self.graph,
                 self.config,
+                runs=store.Store(self.pool, worker_id, self.org),
             ),
             self.config,
         )
+
+    async def _crash_on(self, run_id: uuid.UUID, node_id: str) -> None:
+        """Run until ``node_id`` acts, then die before the result is
+        recorded, and let the lease expire."""
+        real = self.engine.steps.run
+
+        async def crashing(call: executors.Call) -> executors.Outcome:
+            outcome = await real(call)
+            if call.node.id == node_id:
+                raise Crash
+            return outcome
+
+        self.engine.steps.run = crashing  # type: ignore[method-assign]
+        with self.assertRaises(Crash):
+            await self._drive(run_id)
+        run = await self._run(run_id)
+        self.assertEqual(run['steps'][node_id]['status'], 'running')
+        self.assertIsNotNone(run['steps'][node_id]['call_started_at'])
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.leases'
+                " SET expires_at = NOW() - INTERVAL '1 second'"
+                ' WHERE run_id = %s',
+                (run_id,),
+            )
 
     async def _cleanup(self) -> None:
         await self.http.aclose()
@@ -1137,31 +1169,6 @@ class StoreTestCase(EngineTestCase):
 
 
 class CrashTestCase(EngineTestCase):
-    async def _crash_on(self, run_id: uuid.UUID, node_id: str) -> None:
-        """Run until ``node_id`` acts, then die before the result is
-        recorded, and let the lease expire."""
-        real = self.engine.steps.run
-
-        async def crashing(call: executors.Call) -> executors.Outcome:
-            outcome = await real(call)
-            if call.node.id == node_id:
-                raise Crash
-            return outcome
-
-        self.engine.steps.run = crashing  # type: ignore[method-assign]
-        with self.assertRaises(Crash):
-            await self._drive(run_id)
-        run = await self._run(run_id)
-        self.assertEqual(run['steps'][node_id]['status'], 'running')
-        self.assertIsNotNone(run['steps'][node_id]['call_started_at'])
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                'UPDATE workflow_runtime.leases'
-                " SET expires_at = NOW() - INTERVAL '1 second'"
-                ' WHERE run_id = %s',
-                (run_id,),
-            )
-
     async def test_resume_without_second_deployment(self) -> None:
         workflow_id = await self._workflow(
             [
@@ -3523,6 +3530,423 @@ class AgentStepTestCase(EngineTestCase):
         )
 
 
+class RunWorkflowStepTestCase(EngineTestCase):
+    """The run workflow step, with a fake of imbi-api's child run routes.
+
+    The fake starts a real run of the target workflow with the key
+    ``<run_id>:<node_key>``, so the step reads the status of the child
+    run from ``workflow_runtime``. The child run holds in a long wait,
+    and a test closes it by setting its status.
+    """
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.config.run_workflow_poll_seconds = 1
+        self.target_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('hold', 'wait', {'duration': '1h'}),
+            ],
+            [_edge('start', 'hold')],
+        )
+        self.target = self.slug
+        #: The status code and error code that refuse the next create.
+        self.refusal: tuple[int, str] | None = None
+        #: Answers of the create that are lost after the route ran.
+        self.lost: list[int] = []
+        #: The node ids of the create calls.
+        self.creates: list[str] = []
+        #: The node ids of the cancel calls.
+        self.cancels: list[str] = []
+        self.api.run_workflow = self._route
+
+    async def _route(self, request: httpx.Request) -> httpx.Response:
+        parts = request.url.path.split('/')
+        run_id = parts[parts.index('runs') + 1]
+        node_id = parts[parts.index('steps') + 1]
+        if parts[-1] == 'cancel':
+            self.cancels.append(node_id)
+            return httpx.Response(204)
+        self.creates.append(node_id)
+        if self.refusal is not None:
+            status, code = self.refusal
+            return httpx.Response(
+                status, json={'detail': {'error': code, 'retry': False}}
+            )
+        child, _ = await self.runs.create(
+            workflows.NewRun(
+                organization_id=self.org,
+                workflow_id=self.target_id,
+                version=1,
+                trigger_node_id='start',
+                origin_kind='workflow',
+                origin_id=run_id,
+                origin={'parent_run_id': run_id},
+                idempotency_key=f'{run_id}:{node_id}',
+                payload={},
+                concurrency_key=None,
+                activated_by=self.email,
+            )
+        )
+        if self.lost:
+            return httpx.Response(self.lost.pop(0), json={})
+        return httpx.Response(
+            200,
+            json={
+                'workflow': self.target,
+                'run_id': str(child['id']),
+                'status': child['status'],
+            },
+        )
+
+    async def _parent(
+        self,
+        wait: bool = True,
+        settings_: dict[str, typing.Any] | None = None,
+        inputs: dict[str, typing.Any] | None = None,
+        **go: typing.Any,
+    ) -> uuid.UUID:
+        """``go`` sets node fields of the run workflow step."""
+        return await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'go',
+                    'run_workflow',
+                    {
+                        'workflow': self.target,
+                        'inputs': inputs or {},
+                        'wait': wait,
+                    },
+                )
+                | go,
+                _node('ok', 'wait', {'duration': '1s'}),
+                _node('bad', 'wait', {'duration': '1s'}),
+            ],
+            [
+                _edge('start', 'go'),
+                _edge('go', 'ok', 0),
+                _edge('go', 'bad', 1),
+            ],
+            settings_,
+        )
+
+    async def _children(self) -> list[dict[str, typing.Any]]:
+        async with (
+            self.pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cur,
+        ):
+            await cur.execute(
+                'SELECT * FROM workflow_runtime.runs WHERE workflow_id = %s',
+                (self.target_id,),
+            )
+            return await cur.fetchall()
+
+    async def _waiting(
+        self, run_id: uuid.UUID, runner: engine.Engine | None = None
+    ) -> str:
+        """Tick until the step waits on its child run; return its id."""
+        run = await self._drive(
+            run_id,
+            until=lambda r: 'run_id'
+            in r['steps'].get('go', {}).get('state', {}),
+            runner=runner,
+        )
+        return str(run['steps']['go']['state']['run_id'])
+
+    async def _close_child(self, child_id: str, status: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.runs SET status = %s,'
+                ' closed_at = NOW() WHERE id = %s',
+                (status, child_id),
+            )
+
+    async def test_no_wait_takes_succeeded_once_the_child_exists(
+        self,
+    ) -> None:
+        run_id = await self._start(await self._parent(wait=False))
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        go = run['steps']['go']
+        (child,) = await self._children()
+        self.assertEqual((go['status'], go['port']), ('succeeded', 0))
+        self.assertEqual(
+            go['output'],
+            {
+                'workflow': self.target,
+                'run_id': str(child['id']),
+                'status': 'queued',
+            },
+        )
+        self.assertEqual(run['steps']['bad']['status'], 'skipped')
+
+    async def test_parent_does_not_cancel_a_child_it_does_not_wait_on(
+        self,
+    ) -> None:
+        run_id = await self._start(await self._parent(wait=False, retries=0))
+        # The child starts, and the step fails on the lost answer.
+        self.lost = [503]
+        run = await self._drive(run_id)
+        go = run['steps']['go']
+        self.assertEqual((go['status'], go['error']), ('failed', 'http_503'))
+        self.assertEqual(len(await self._children()), 1)
+        self.assertEqual(self.cancels, [])
+
+    async def test_none_input_reaches_the_input_check_of_imbi_api(
+        self,
+    ) -> None:
+        """imbi-api refuses a value of the wrong type."""
+        workflow_id = await self._parent(
+            inputs={'severity': '{{ trigger.severity }}'}
+        )
+        self.refusal = (422, 'invalid_inputs')
+        run = await self._drive(
+            await self._start(workflow_id, {'severity': None})
+        )
+        go = run['steps']['go']
+        self.assertEqual(go['input']['inputs'], {'severity': None})
+        self.assertEqual(
+            (go['status'], go['error']), ('failed', 'invalid_inputs')
+        )
+
+    async def test_child_succeeded_takes_succeeded(self) -> None:
+        run_id = await self._start(await self._parent())
+        child_id = await self._waiting(run_id)
+        run = await self._run(run_id)
+        self.assertEqual(run['steps']['go']['status'], 'running')
+        await self._close_child(child_id, 'succeeded')
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        go = run['steps']['go']
+        self.assertEqual((go['status'], go['port']), ('succeeded', 0))
+        self.assertEqual(
+            go['output'],
+            {
+                'workflow': self.target,
+                'run_id': child_id,
+                'status': 'succeeded',
+            },
+        )
+        self.assertEqual(run['steps']['bad']['status'], 'skipped')
+        self.assertEqual(self.cancels, [])
+
+    async def test_child_that_does_not_succeed_takes_failed(self) -> None:
+        workflow_id = await self._parent()
+        for status in ('failed', 'cancelled', 'timed_out'):
+            with self.subTest(status=status):
+                run_id = await self._start(workflow_id)
+                child_id = await self._waiting(run_id)
+                await self._close_child(child_id, status)
+                run = await self._drive(run_id)
+                self.assertEqual(run['status'], 'succeeded', run)
+                go = run['steps']['go']
+                self.assertEqual((go['status'], go['port']), ('failed', 1))
+                self.assertEqual(go['output']['status'], status)
+                self.assertEqual(run['steps']['ok']['status'], 'skipped')
+                self.assertEqual(run['steps']['bad']['status'], 'succeeded')
+
+    async def test_refused_create_fails_without_retry(self) -> None:
+        workflow_id = await self._parent()
+        for status, code in (
+            (404, 'workflow_not_found'),
+            (409, 'workflow_not_active'),
+            (422, 'no_manual_trigger'),
+            (422, 'invalid_inputs'),
+            (403, 'forbidden'),
+            (409, 'lineage_limit_reached'),
+        ):
+            with self.subTest(code=code):
+                self.refusal = (status, code)
+                run_id = await self._start(workflow_id)
+                run = await self._drive(run_id)
+                go = run['steps']['go']
+                self.assertEqual(
+                    (go['status'], go['error'], go['port'], go['attempt']),
+                    ('failed', code, 1, 1),
+                )
+        self.assertEqual(await self._children(), [])
+
+    async def test_retry_keeps_one_child(self) -> None:
+        run_id = await self._start(await self._parent())
+        # The first create starts the child, and its answer is lost.
+        self.lost = [503]
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            child_id = await self._waiting(run_id)
+        run = await self._run(run_id)
+        self.assertEqual(run['steps']['go']['attempt'], 2)
+        await self._close_child(child_id, 'succeeded')
+        run = await self._drive(run_id)
+        self.assertEqual(run['steps']['go']['output']['run_id'], child_id)
+        self.assertEqual(
+            [str(c['id']) for c in await self._children()], [child_id]
+        )
+
+    async def test_replay_of_a_cut_create_waits_on_the_same_child(
+        self,
+    ) -> None:
+        """The process dies after the create, before the step stores
+        the child run id: the next call creates again and gets it."""
+        run_id = await self._start(await self._parent())
+        await self._crash_on(run_id, 'go')
+        (child,) = await self._children()
+        other = self._engine('worker-b')
+        child_id = await self._waiting(run_id, runner=other)
+        self.assertEqual(child_id, str(child['id']))
+        await self._close_child(child_id, 'succeeded')
+        run = await self._drive(run_id, runner=other)
+        go = run['steps']['go']
+        self.assertEqual((go['status'], go['attempt']), ('succeeded', 1))
+        self.assertEqual(go['output']['run_id'], child_id)
+        self.assertEqual(self.creates, ['go', 'go'])
+        self.assertEqual(len(await self._children()), 1)
+
+    async def test_retried_create_of_a_closed_child_finishes_at_once(
+        self,
+    ) -> None:
+        # A poll would wait an hour, past the end of _drive.
+        self.config.run_workflow_poll_seconds = 3600
+        workflow_id = await self._parent()
+        for status, port in (('succeeded', 0), ('failed', 1)):
+            with self.subTest(status=status):
+                run_id = await self._start(workflow_id)
+                self.lost = [503]
+                with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+                    await self._drive(
+                        run_id,
+                        until=lambda r: r['steps'].get('go', {}).get('attempt')
+                        == 2,
+                    )
+                    (child,) = [
+                        c
+                        for c in await self._children()
+                        if c['origin_id'] == str(run_id)
+                    ]
+                    await self._close_child(str(child['id']), status)
+                    run = await self._drive(run_id)
+                go = run['steps']['go']
+                self.assertEqual(
+                    (go['port'], go['attempt'], go['output']['status']),
+                    (port, 2, status),
+                )
+
+    async def test_output_after_a_retried_poll_has_only_the_child(
+        self,
+    ) -> None:
+        run_id = await self._start(await self._parent())
+        child_id = await self._waiting(run_id)
+        await self._close_child(child_id, 'succeeded')
+        runs = self.engine.steps.runs
+        read = runs.run_status
+        failures = [ConnectionError('lost')]
+
+        async def flaky(organization_id: str, child: uuid.UUID) -> str | None:
+            if failures:
+                raise failures.pop()
+            return await read(organization_id, child)
+
+        with (
+            mock.patch.object(runs, 'run_status', flaky),
+            mock.patch.object(engine, 'RETRY_BACKOFF', 0),
+        ):
+            run = await self._drive(run_id)
+        go = run['steps']['go']
+        self.assertEqual(go['attempt'], 2)
+        self.assertEqual(
+            go['output'],
+            {
+                'workflow': self.target,
+                'run_id': child_id,
+                'status': 'succeeded',
+            },
+        )
+
+    async def test_child_that_is_gone_fails_the_step(self) -> None:
+        workflow_id = await self._parent()
+        other_org = f'org-{uuid.uuid4().hex[:8]}'
+        for change in (
+            'DELETE FROM workflow_runtime.runs WHERE id = %s',
+            'UPDATE workflow_runtime.runs SET organization_id = %s'
+            ' WHERE id = %s',
+        ):
+            with self.subTest(change=change.split()[0]):
+                run_id = await self._start(workflow_id)
+                child_id = await self._waiting(run_id)
+                self.addAsyncCleanup(self._delete_run, child_id)
+                async with self.pool.connection() as conn:
+                    await conn.execute(
+                        change,
+                        (other_org, child_id)
+                        if change.startswith('UPDATE')
+                        else (child_id,),
+                    )
+                run = await self._drive(run_id)
+                go = run['steps']['go']
+                self.assertEqual(
+                    (go['status'], go['error'], go['port'], go['attempt']),
+                    ('failed', 'child_run_not_found', 1, 1),
+                )
+
+    async def _delete_run(self, run_id: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflow_runtime.runs WHERE id = %s', (run_id,)
+            )
+
+    async def test_cancel_run_cancels_the_child(self) -> None:
+        run_id = await self._start(await self._parent())
+        await self._waiting(run_id)
+        self.assertTrue(await self.runs.cancel(run_id))
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'cancelled')
+        self.assertEqual(self.cancels, ['go'])
+
+    def _later(self, seconds: int) -> typing.Any:
+        """Move the engine's clock ``seconds`` ahead."""
+        now = engine._now
+        return mock.patch.object(
+            engine,
+            '_now',
+            lambda: now() + datetime.timedelta(seconds=seconds),
+        )
+
+    async def test_max_run_time_cancels_the_child(self) -> None:
+        run_id = await self._start(
+            await self._parent(settings_={'max_run_time_seconds': 600})
+        )
+        await self._waiting(run_id)
+        with self._later(601):
+            run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'timed_out')
+        self.assertEqual(self.cancels, ['go'])
+
+    async def test_step_timeout_cancels_the_child(self) -> None:
+        run_id = await self._start(
+            await self._parent(timeout_seconds=600, retries=0)
+        )
+        await self._waiting(run_id)
+        with self._later(601):
+            run = await self._drive(
+                run_id,
+                until=lambda r: r['steps']['go']['status'] != 'running',
+            )
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['error'], go['port']), ('failed', 'timeout', 1)
+        )
+        self.assertEqual(self.cancels, ['go'])
+
+    async def test_step_failure_cancels_the_child(self) -> None:
+        run_id = await self._start(await self._parent(retries=0))
+        # The child starts, and the step fails on the lost answer.
+        self.lost = [503]
+        run = await self._drive(run_id)
+        go = run['steps']['go']
+        self.assertEqual((go['status'], go['error']), ('failed', 'http_503'))
+        self.assertEqual(len(await self._children()), 1)
+        self.assertEqual(self.cancels, ['go'])
+
+
 COUNT = [{'name': 'count', 'type': 'integer'}]
 
 
@@ -4648,8 +5072,9 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
-class CancelAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
-    """Which agent steps get the cancel of their tickets."""
+class CancelStepWorkTestCase(unittest.IsolatedAsyncioTestCase):
+    """Which agent steps get the cancel of their tickets, and which run
+    workflow steps get the cancel of their child run."""
 
     STEPS: typing.ClassVar[dict[str, dict[str, typing.Any]]] = {
         node: {
@@ -4657,12 +5082,21 @@ class CancelAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
             'node_key': node,
             'node_type': node_type,
             'status': status,
+            'input': params,
         }
-        for node, node_type, status in (
-            ('done', 'agent', 'succeeded'),
-            ('busy', 'agent', 'running'),
-            ('later', 'agent', 'pending'),
-            ('tell', 'slack', 'succeeded'),
+        for node, node_type, status, params in (
+            ('done', 'agent', 'succeeded', {}),
+            ('busy', 'agent', 'running', {}),
+            ('later', 'agent', 'pending', {}),
+            ('tell', 'slack', 'succeeded', {}),
+            ('waits', 'run_workflow', 'running', {'workflow': 'fix'}),
+            (
+                'fires',
+                'run_workflow',
+                'running',
+                {'workflow': 'fix', 'wait': False},
+            ),
+            ('waited', 'run_workflow', 'succeeded', {'workflow': 'fix'}),
         )
     }
 
@@ -4675,13 +5109,28 @@ class CancelAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
         calls = self.engine.steps.cancel_agent_task.await_args_list
         return [c.args[3] for c in calls]
 
+    def _cancelled_children(self) -> list[str]:
+        calls = self.engine.steps.cancel_child_run.await_args_list
+        return [c.args[3] for c in calls]
+
     async def test_step_close_cancels_only_the_running_step(self) -> None:
-        await self.engine._cancel_agent_tasks(self.run, self.STEPS, 'wf')
+        await self.engine._cancel_step_work(self.run, self.STEPS, 'wf')
         self.assertEqual(self._cancelled(), ['busy'])
 
     async def test_run_close_cancels_every_agent_step(self) -> None:
         """A finished step can leave child tickets open."""
-        await self.engine._cancel_agent_tasks(
+        await self.engine._cancel_step_work(
             self.run, self.STEPS, 'wf', every=True
         )
         self.assertEqual(self._cancelled(), ['done', 'busy', 'later'])
+
+    async def test_cancels_only_a_child_run_that_a_running_step_waits_on(
+        self,
+    ) -> None:
+        for every in (False, True):
+            with self.subTest(every=every):
+                self.engine.steps.reset_mock()
+                await self.engine._cancel_step_work(
+                    self.run, self.STEPS, 'wf', every=every
+                )
+                self.assertEqual(self._cancelled_children(), ['waits'])

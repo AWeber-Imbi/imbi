@@ -103,6 +103,20 @@ export function useSourceOptions(
         )
         .map((i) => ({ label: i.name, value: i.slug })),
   })
+  const workflows = useQuery({
+    enabled: source === 'workflow',
+    queryFn: ({ signal }) => listWorkflows(orgSlug, signal),
+    queryKey: queryKeys.workflows(orgSlug),
+    select: (rows) =>
+      rows
+        .filter(
+          (workflow) =>
+            workflow.status === 'active' &&
+            workflow.active_version !== null &&
+            workflow.active_trigger_types.includes('manual'),
+        )
+        .map((workflow) => ({ label: workflow.name, value: workflow.slug })),
+  })
   const query = {
     agent: agents,
     environment: environments,
@@ -111,6 +125,7 @@ export function useSourceOptions(
     project: projects,
     team: teams,
     webhook: webhooks,
+    workflow: workflows,
   }[source]
   return { loading: query.isLoading, options: query.data ?? [] }
 }

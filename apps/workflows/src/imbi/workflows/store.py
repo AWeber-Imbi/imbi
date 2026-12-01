@@ -168,6 +168,19 @@ class Store:
             )
         return steps, version
 
+    async def run_status(
+        self, organization_id: str, run_id: uuid.UUID
+    ) -> str | None:
+        """Return the status of a run of the organization, or ``None``."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status FROM workflow_runtime.runs'
+                ' WHERE id = %s AND organization_id = %s',
+                (run_id, organization_id),
+            )
+            row = await cur.fetchone()
+            return str(row[0]) if row else None
+
     async def next_due(self) -> datetime.datetime | None:
         async with self.pool.connection() as conn:
             cur = await conn.execute(_NEXT_DUE, self._params())

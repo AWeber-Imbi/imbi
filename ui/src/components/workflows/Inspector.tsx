@@ -250,14 +250,15 @@ export function NodePanel({
             <ParamsForm
               fields={fields}
               idPrefix={`workflow-node-${node.id}`}
-              onChange={(name, value) =>
-                onChange({ params: { ...node.params, [name]: value } })
+              onChange={(patch) =>
+                onChange({ params: { ...node.params, ...patch } })
               }
               onRemoveItem={onRemoveItem}
               orgSlug={orgSlug}
               params={node.params}
               references={references}
               webhookProject={graph.nodes.some((n) => n.type === 'webhook')}
+              workflowSlug={workflowSlug}
             />
           )}
           {node.type === 'script' && !readOnly && (
