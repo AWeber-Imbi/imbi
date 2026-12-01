@@ -152,6 +152,9 @@ class LifecycleContextBundle:
     dependencies: list[ProjectDependency] | None = dataclasses.field(
         default_factory=list
     )
+    #: The id of the organization that owns the project, for the
+    #: ``events`` rows of the dispatch.
+    organization_id: str = ''
 
 
 async def build_lifecycle_context_bundle(
@@ -167,6 +170,7 @@ async def build_lifecycle_context_bundle(
         lookup_project_exists_in,
         lookup_project_links,
         lookup_project_name_description,
+        lookup_project_organization_id,
         lookup_project_slugs,
         lookup_project_type_slugs,
     )
@@ -197,6 +201,7 @@ async def build_lifecycle_context_bundle(
         project_name=project_name,
         project_description=project_description,
         dependencies=dependencies,
+        organization_id=await lookup_project_organization_id(db, project_id),
     )
 
 
@@ -332,7 +337,12 @@ async def dispatch_lifecycle(
     # was paying N CH round trips on every lifecycle tick.
     if results:
         await _emit_events_batch(
-            project_id, event, resolved_list, results, auth
+            project_id,
+            event,
+            resolved_list,
+            results,
+            auth,
+            bundle.organization_id,
         )
     return results
 
@@ -622,6 +632,7 @@ async def _emit_events_batch(
     resolved_list: list[ResolvedCapability],
     invocations: list[LifecycleInvocation],
     auth: permissions.AuthContext,
+    organization_id: str = '',
 ) -> None:
     """Publish all per-plugin lifecycle events in one batch.
 
@@ -648,6 +659,7 @@ async def _emit_events_batch(
                 'message': invocation.message,
                 'artifacts': invocation.artifacts,
             },
+            'organization_id': organization_id,
         }
         for resolved, invocation in zip(
             resolved_list, invocations, strict=True

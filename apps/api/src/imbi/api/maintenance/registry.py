@@ -46,6 +46,7 @@ MaintenanceSlug = typing.Literal[
     'conversation-org-backfill',
     'document-org-backfill',
     'document-clickhouse-org-backfill',
+    'clickhouse-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -464,6 +465,26 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_document_clickhouse_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='clickhouse-org-backfill',
+            label='Backfill Organization IDs to Project Analytics',
+            description=(
+                'Fill the organization ID in on the ClickHouse rows of '
+                'projects written before rows recorded it: events, pull '
+                'requests and their reviews, commits, tags, drift '
+                'verdicts, score history, and the maintenance log. Each '
+                'row gets the organization that owns its project now. A '
+                'row of a deleted project, or with no project, is not '
+                'changed. Rows queued before the upgrade can arrive '
+                'after the first run, so make sure the ClickHouse sink '
+                'consumers have no lag, then run it again. Safe to '
+                're-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_clickhouse_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

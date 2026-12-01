@@ -198,6 +198,12 @@ class BackfillVerdictsTests(unittest.IsolatedAsyncioTestCase):
         )
         record_patcher.start()
         self.addCleanup(record_patcher.stop)
+        org_patcher = mock.patch(
+            'imbi.api.endpoints._helpers.lookup_project_organization_id',
+            mock.AsyncMock(return_value='org-1'),
+        )
+        org_patcher.start()
+        self.addCleanup(org_patcher.stop)
 
     @staticmethod
     def _listing(complete: bool = True) -> base.NotesListing:
@@ -226,6 +232,9 @@ class BackfillVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             'imbi-drift',
             self.handler.list_commit_notes.await_args.kwargs['namespace'],
+        )
+        self.assertEqual(
+            'org-1', self.record.await_args.kwargs['organization_id']
         )
         self.assertTrue(self._marked())
 
@@ -515,6 +524,10 @@ class SweepProjectTests(unittest.IsolatedAsyncioTestCase):
                 'imbi.api.endpoints.project_deployments.resolve_drift_blocker',
                 mock.AsyncMock(),
             ),
+            (
+                'imbi.api.endpoints._helpers.lookup_project_organization_id',
+                mock.AsyncMock(return_value='org-1'),
+            ),
         ):
             patcher = mock.patch(target, replacement)
             patcher.start()
@@ -665,6 +678,10 @@ class ResyncVerdictsTests(unittest.IsolatedAsyncioTestCase):
             (
                 'imbi.api.endpoints.project_deployments.resolve_drift_blocker',
                 mock.AsyncMock(),
+            ),
+            (
+                'imbi.api.endpoints._helpers.lookup_project_organization_id',
+                mock.AsyncMock(return_value='org-1'),
             ),
         ):
             patcher = mock.patch(target, replacement)

@@ -88,6 +88,20 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    the pull request syncs again. A resync does not fill `merged_by`:
    the GitHub list endpoint that it reads does not have it. Only a
    webhook event of the pull request fills it.
+3. The `setup-clickhouse` run of step 1 also adds the
+   `organization_id` column to `events`, `pull_requests`,
+   `pull_request_reviews`, `pull_request_review_requests`,
+   `score_history`, `commits`, `commit_drift`, `tags`,
+   `maintenance_log`, and `email_audit`. Run it before you deploy
+   imbi-api and imbi-gateway, which write the column.
+4. After you deploy imbi-api and imbi-gateway, run **Backfill
+   Organization IDs to Project Analytics** (`clickhouse-org-backfill`).
+   It fills in `organization_id` on the rows of those tables from
+   before the upgrade, from the organization that owns each project
+   now. It does not change a row of a deleted project, a row with no
+   project, or an `email_audit` row. Rows queued in Iggy before the
+   upgrade can arrive after this run, so when the ClickHouse sink
+   consumers have no lag, run the operation again.
 
 ## 2.68.0
 

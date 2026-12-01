@@ -170,6 +170,7 @@ async def record_verdicts(
     *,
     source: str = 'note',
     recorded_at: collections.abc.Mapping[str, datetime.datetime] | None = None,
+    organization_id: str = '',
 ) -> int | None:
     """Persist per-commit verdicts, one publish for the whole batch.
 
@@ -205,6 +206,7 @@ async def record_verdicts(
             'drift_detected': verdict.drift_detected,
             'paths': verdict.paths,
             'recorded_at': stamps.get(sha.lower(), now),
+            'organization_id': organization_id,
         }
         if source != 'note':
             row['source'] = source
@@ -361,7 +363,7 @@ async def apply_notes_diff(
     by rewriting the ref, and the alternative -- deleting the row -- would
     silently turn a range clean on a force push.
     """
-    from imbi.api.endpoints import project_deployments
+    from imbi.api.endpoints import _helpers, project_deployments
     from imbi.api.plugins import call_with_timeout
 
     (
@@ -383,6 +385,9 @@ async def apply_notes_diff(
     await record_verdicts(
         project_id,
         {sha: parse_note_verdict(body) for sha, body in changed.items()},
+        organization_id=await _helpers.lookup_project_organization_id(
+            db, project_id
+        ),
     )
     updated = 0
     for full_sha, body in changed.items():
@@ -453,7 +458,7 @@ async def backfill_verdicts(
     operation turns that into a failed item, where returning zero would
     have reported a ClickHouse outage as "nothing to do".
     """
-    from imbi.api.endpoints import project_deployments
+    from imbi.api.endpoints import _helpers, project_deployments
     from imbi.api.plugins import call_with_timeout
 
     marked = await db.execute(
@@ -482,6 +487,9 @@ async def backfill_verdicts(
     recorded = await record_verdicts(
         project_id,
         {sha: parse_note_verdict(body) for sha, body in listing.notes.items()},
+        organization_id=await _helpers.lookup_project_organization_id(
+            db, project_id
+        ),
     )
     if recorded is None:
         # Raised rather than returned as zero: the caller cannot tell a
@@ -716,7 +724,7 @@ async def resync_verdicts(
     stored, so a caller reports a ClickHouse outage as a failure rather
     than as "nothing to do".
     """
-    from imbi.api.endpoints import project_deployments
+    from imbi.api.endpoints import _helpers, project_deployments
     from imbi.api.plugins import call_with_timeout
 
     try:
@@ -769,7 +777,13 @@ async def resync_verdicts(
             for sha, verdict in verdicts.items()
             if sha.lower() not in raced
         }
-    recorded = await record_verdicts(project_id, verdicts)
+    recorded = await record_verdicts(
+        project_id,
+        verdicts,
+        organization_id=await _helpers.lookup_project_organization_id(
+            db, project_id
+        ),
+    )
     if recorded is None:
         raise RuntimeError(
             f'could not store drift verdicts for project {project_id}'

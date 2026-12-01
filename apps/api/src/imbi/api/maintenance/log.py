@@ -177,6 +177,7 @@ class ItemLog:
         project_id: str = '',
         project_slug: str = '',
         started_by: str = '',
+        organization_id: str = '',
     ) -> None:
         self.slug = slug
         self.run_id = run_id
@@ -185,6 +186,7 @@ class ItemLog:
         self.project_id = project_id
         self.project_slug = project_slug
         self.started_by = started_by
+        self.organization_id = organization_id
         self._rows: list[models.MaintenanceLogRecord] = []
         self._dropped = 0
 
@@ -305,6 +307,7 @@ class ItemLog:
                 message=message[:MAX_MESSAGE_LEN],
                 detail=_sanitize_detail(detail),
                 started_by=self.started_by,
+                organization_id=self.organization_id,
             )
         except Exception:
             LOGGER.exception(

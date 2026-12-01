@@ -2649,6 +2649,8 @@ class Event(pydantic.BaseModel):
     metadata: dict[str, typing.Any] = {}
     payload: dict[str, typing.Any] = {}
     version: int = pydantic.Field(default=0, ge=0, lt=2**8)
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
     @pydantic.field_validator('attributed_to', mode='before')
     @classmethod
@@ -2698,6 +2700,8 @@ class CommitRecord(pydantic.BaseModel):
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
 
 class TagRecord(pydantic.BaseModel):
@@ -2728,6 +2732,8 @@ class TagRecord(pydantic.BaseModel):
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
 
 class ReleaseComponentBatch(pydantic.BaseModel):
@@ -2859,6 +2865,9 @@ class MaintenanceLogRecord(pydantic.BaseModel):
     detail: dict[str, typing.Any] = {}
     duration_ms: int = 0
     started_by: str = ''
+    #: The id of the organization that owns ``project_id``; ``''``
+    #: when the row has no project.
+    organization_id: str = ''
 
 
 class PullRequestRecord(pydantic.BaseModel):
@@ -2897,6 +2906,8 @@ class PullRequestRecord(pydantic.BaseModel):
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
 
 class PullRequestReviewRequestsRecord(pydantic.BaseModel):
@@ -2919,6 +2930,8 @@ class PullRequestReviewRequestsRecord(pydantic.BaseModel):
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
 
 class PullRequestReviewRecord(pydantic.BaseModel):
@@ -2940,6 +2953,8 @@ class PullRequestReviewRecord(pydantic.BaseModel):
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )
+    #: The id of the organization that owns the project.
+    organization_id: str = ''
 
 
 # Authentication principals. These lived in ``imbi.api.domain.models``

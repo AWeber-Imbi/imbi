@@ -1,0 +1,101 @@
+"""``clickhouse_orgs.backfill`` against a live ClickHouse and graph."""
+
+import datetime
+import unittest
+import uuid
+
+from apps.api.tests import support
+from imbi.api import clickhouse_orgs
+from imbi.common import clickhouse, graph, iggy, models
+from imbi.common.clickhouse import client
+
+
+class BackfillTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        # The client binds to the loop that opened it; take a private
+        # instance, as test_document_reads_sql does.
+        self._previous = client.Clickhouse._instance
+        client.Clickhouse._instance = None
+        self.addAsyncCleanup(self._restore_singleton)
+        await clickhouse.initialize()
+        await clickhouse.setup_schema()
+        await graph.initialize()
+        self.db = graph.Graph()
+        await self.db.open()
+        self.addAsyncCleanup(self.db.close)
+        suffix = uuid.uuid4().hex
+        self.org_id = f'org-{suffix}'
+        self.project_id = f'project-{suffix}'
+        self.gone_id = f'gone-{suffix}'
+        await self.db.execute(
+            'CREATE (o:Organization {{id: {org_id}, slug: {org_id},'
+            ' name: {org_id}}})'
+            ' CREATE (t:Team {{id: {org_id}, slug: {org_id},'
+            ' name: {org_id}}})-[:BELONGS_TO]->(o)'
+            ' CREATE (:Project {{id: {project_id}, slug: {project_id},'
+            ' name: {project_id}}})-[:OWNED_BY]->(t)'
+            ' RETURN 1 AS ok',
+            {'org_id': self.org_id, 'project_id': self.project_id},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (n) WHERE n.id IN [{org_id}, {project_id}]'
+            ' DETACH DELETE n RETURN 1 AS ok',
+            {'org_id': self.org_id, 'project_id': self.project_id},
+            ['ok'],
+        )
+
+    async def _restore_singleton(self) -> None:
+        await clickhouse.aclose()
+        client.Clickhouse._instance = self._previous
+
+    async def _org_ids(self, table: str) -> dict[str, str]:
+        rows = await clickhouse.query(
+            f'SELECT project_id, organization_id FROM imbi.{table}'
+            ' WHERE project_id IN {ids:Array(String)}',
+            {'ids': [self.project_id, self.gone_id]},
+        )
+        return {str(r['project_id']): str(r['organization_id']) for r in rows}
+
+    async def test_fills_rows_of_projects_in_the_graph(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        with support.sink_to_clickhouse():
+            await iggy.publish(
+                'commits',
+                'github',
+                [
+                    models.CommitRecord(
+                        project_id=project_id,
+                        sha=uuid.uuid4().hex,
+                        short_sha='abc1234',
+                        ref='main',
+                        message='m',
+                        authored_at=now,
+                        pushed_at=now,
+                    )
+                    for project_id in (self.project_id, self.gone_id)
+                ],
+            )
+            # ``events`` has JSON columns, which a mutation must keep.
+            await iggy.publish(
+                'events',
+                'projects',
+                [
+                    models.Event(
+                        project_id=self.project_id,
+                        integration='internal',
+                        payload={'field': 'name'},
+                    )
+                ],
+            )
+
+        self.assertGreaterEqual(await clickhouse_orgs.backfill(self.db), 2)
+        filled = {self.project_id: self.org_id, self.gone_id: ''}
+        self.assertEqual(filled, await self._org_ids('commits'))
+        self.assertEqual(
+            {self.project_id: self.org_id}, await self._org_ids('events')
+        )
+        # A second run changes nothing of these rows.
+        await clickhouse_orgs.backfill(self.db)
+        self.assertEqual(filled, await self._org_ids('commits'))

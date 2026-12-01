@@ -320,6 +320,7 @@ async def classify_project(
             verdicts,
             source='classifier',
             recorded_at=dict.fromkeys(verdicts, CLASSIFIER_RECORDED_AT),
+            organization_id=org_id,
         )
     if recorded is None:
         raise RuntimeError(

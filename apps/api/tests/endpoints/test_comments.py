@@ -56,6 +56,12 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         )
 
         self.client = TestClient(self.test_app)
+        self.enterContext(
+            mock.patch(
+                'imbi.api.endpoints._helpers.lookup_organization_id',
+                mock.AsyncMock(return_value='org-1'),
+            )
+        )
 
     def _set_permissions(self, perms: set[str]) -> None:
         from imbi.api.auth import permissions
@@ -218,6 +224,7 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(record['attributed_to'], 'alice@example.com')
         self.assertEqual(record['payload']['action'], 'created')
         self.assertEqual(record['payload']['document_id'], 'doc-1')
+        self.assertEqual(record['organization_id'], 'org-1')
 
     def test_create_thread_publish_failure_is_best_effort(self) -> None:
         # A failed event publish must not fail the comment request.

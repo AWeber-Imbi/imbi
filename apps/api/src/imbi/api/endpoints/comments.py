@@ -24,7 +24,11 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import permissions
-from imbi.api.endpoints import _document_scope, _search_index
+from imbi.api.endpoints import (
+    _document_scope,
+    _helpers,
+    _search_index,
+)
 from imbi.common import graph, iggy, models
 from imbi.common import patch as json_patch
 
@@ -39,6 +43,8 @@ _COMMENT_EVENT_TYPE: typing.LiteralString = 'document-comment'
 
 async def _emit_comment_event(
     *,
+    db: graph.Pool,
+    org_slug: str,
     project_id: str | None,
     document_id: str,
     thread_id: str,
@@ -54,6 +60,7 @@ async def _emit_comment_event(
     failed analytics write must not fail the comment request.
     """
     try:
+        organization_id = await _helpers.lookup_organization_id(db, org_slug)
         await iggy.publish_rows(
             'events',
             'comments',
@@ -74,6 +81,7 @@ async def _emit_comment_event(
                         'action': action,
                         'excerpt': body[:140],
                     },
+                    'organization_id': organization_id,
                 }
             ],
         )
@@ -490,6 +498,8 @@ async def create_comment_thread(
             detail='Thread created but could not be read back',
         )
     await _emit_comment_event(
+        db=db,
+        org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,
         thread_id=thread_id,
@@ -572,6 +582,8 @@ async def create_reply(
             detail=f'Thread {thread_id!r} not found',
         )
     await _emit_comment_event(
+        db=db,
+        org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,
         thread_id=thread_id,

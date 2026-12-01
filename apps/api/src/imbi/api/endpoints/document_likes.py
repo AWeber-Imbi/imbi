@@ -150,6 +150,7 @@ async def like_document(
     state, project_id = _parse_like_state(records[0])
     background_tasks.add_task(
         _document_events.emit_like_event,
+        db=db,
         org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,
@@ -202,6 +203,7 @@ async def unlike_document(
     state, project_id = _parse_like_state(records[0])
     background_tasks.add_task(
         _document_events.emit_like_event,
+        db=db,
         org_slug=org_slug,
         project_id=project_id,
         document_id=document_id,

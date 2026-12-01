@@ -445,6 +445,19 @@ async def lookup_project_organization_id(
     return str(value) if value else ''
 
 
+_ORG_ID_QUERY: typing.LiteralString = (
+    'MATCH (o:Organization {{slug: {org_slug}}}) RETURN o.id AS id LIMIT 1'
+)
+
+
+async def lookup_organization_id(db: graph.Graph, org_slug: str) -> str:
+    """The id of the organization with the slug, or ``''`` when there
+    is none. For a ClickHouse row of a document that has no project."""
+    records = await db.execute(_ORG_ID_QUERY, {'org_slug': org_slug}, ['id'])
+    value = graph.parse_agtype(records[0]['id']) if records else None
+    return str(value) if value else ''
+
+
 _PROJECT_ORG_SLUG_QUERY: typing.LiteralString = (
     'MATCH (p:Project {{id: {project_id}}})-[:OWNED_BY]->(:Team)'
     '-[:BELONGS_TO]->(o:Organization) RETURN o.slug AS slug LIMIT 1'

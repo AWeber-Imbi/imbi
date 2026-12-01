@@ -560,7 +560,11 @@ def _email_client(
 
 
 async def _send(
-    client: email_client.EmailClient, to: list[str], subject: str, body: str
+    client: email_client.EmailClient,
+    org_id: str,
+    to: list[str],
+    subject: str,
+    body: str,
 ) -> dict[str, typing.Any]:
     """Send to every address, and report which sends failed.
 
@@ -571,7 +575,11 @@ async def _send(
     failed: list[str] = []
     for address in to:
         audit = await email.send_workflow_email(
-            client, to_email=address, subject=subject, body=body
+            client,
+            to_email=address,
+            subject=subject,
+            body=body,
+            organization_id=org_id,
         )
         (failed if audit.status == 'failed' else sent).append(address)
     return {'recipients': sent, 'failed': failed}
@@ -1663,7 +1671,7 @@ async def send_step_email(
             raise fastapi.HTTPException(
                 status_code=422, detail={'error': 'no_recipients'}
             )
-        return await _send(client, to, params.subject, params.body)
+        return await _send(client, org_id, to, params.subject, params.body)
 
     return await runs.once(
         auth.principal_name, 'step-email', idempotency_key, call
@@ -2056,6 +2064,7 @@ async def send_failure_notice(
         )
         return await _send(
             client,
+            org_id,
             to,
             f'Workflow {workflow["name"]} failed',
             f'Run {run_id} of workflow {workflow["name"]} failed: '

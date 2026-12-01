@@ -47,6 +47,9 @@ class EmailAudit(pydantic.BaseModel):
     user_id: str | None = None
     related_entity_type: str | None = None
     related_entity_id: str | None = None
+    #: The organization of a workflow email; ``''`` for an
+    #: email to a user, such as a password reset.
+    organization_id: str = ''
 
     @pydantic.computed_field  # type: ignore[prop-decorator]
     @property
