@@ -104,6 +104,14 @@ async def create(
     """
     path = f'/organizations/{user.org_slug}/tickets/{short_id}'
     async with identity.api_client(user) as client:
+        # Check first, so that a person who cannot change the ticket is
+        # not invited, and no channel is made that cannot be connected.
+        if not _may_manage(
+            await _api(client.get('/users/me'), short_id), user
+        ):
+            raise CreateError(
+                f'You need the ticket:manage permission for {short_id}.'
+            )
         ticket = await _api(client.get(path), short_id)
         if ticket.get('slack_channel_id'):
             channel = str(ticket['slack_channel_id'])
@@ -178,6 +186,17 @@ async def run_tool(
     except CreateError as err:
         return str(err), True
     return f'The code channel of {short_id} is <#{channel}>.', False
+
+
+def _may_manage(me: Entry, user: identity.ImbiUser) -> bool:
+    """Whether ``me`` (``/users/me``) has ``ticket:manage`` in the
+    organization of ``user``."""
+    memberships: list[Entry] = me.get('organizations') or []
+    return bool(me.get('is_admin')) or any(
+        m.get('organization_slug') == user.org_slug
+        and 'ticket:manage' in (m.get('permissions') or [])
+        for m in memberships
+    )
 
 
 async def start(slack: SlackClient, entry: Entry) -> None:

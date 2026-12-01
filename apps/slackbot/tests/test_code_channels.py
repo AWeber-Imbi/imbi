@@ -297,7 +297,15 @@ class CreateTests(ValkeyTestCase):
             'slack_channel_id': None,
         }
 
+        self.me: dict[str, typing.Any] = {
+            'organizations': [
+                {'organization_slug': 'acme', 'permissions': ['ticket:manage']}
+            ]
+        }
+
         def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path == '/users/me':
+                return httpx.Response(200, json=self.me)
             self.requests.append(request)
             return httpx.Response(200, json=self.ticket)
 
@@ -366,6 +374,16 @@ class CreateTests(ValkeyTestCase):
         )
         self.assertTrue(is_error)
         self.assertIn('name_taken', text)
+
+    async def test_without_ticket_manage_nothing_is_made(self) -> None:
+        self.ticket['slack_channel_id'] = 'C5'
+        self.me['organizations'][0]['permissions'] = ['ticket:read']
+        slack = FakeSlack()
+        with self.assertRaisesRegex(
+            code_channels.CreateError, 'ticket:manage'
+        ):
+            await code_channels.create(slack, USER, 'U1', 'T-7')
+        self.assertEqual(slack.calls, [])
 
     async def test_a_slack_refusal_is_a_create_error(self) -> None:
         slack = FakeSlack({'agents.conversations.create': 'name_taken'})
