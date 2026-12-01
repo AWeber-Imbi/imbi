@@ -166,8 +166,7 @@ class ContributionsTests(_Base):
         self.assertEqual(resp.status_code, 404)
 
     def test_aggregates_all_legs(self) -> None:
-        # _ensure_user_exists, _resolve_user_subjects, the org projects,
-        # then 3 graph legs
+        # _ensure_user_exists, _resolve_user_subjects, then 3 graph legs
         self._execute_returns(
             [
                 [{'id': 'u1'}],
@@ -177,7 +176,6 @@ class ContributionsTests(_Base):
                         'oauth_subjects': ['oauth-1'],
                     }
                 ],
-                [{'id': 'p1'}],  # _org_project_ids
                 [
                     {
                         'ts': datetime.datetime(
@@ -215,7 +213,10 @@ class ContributionsTests(_Base):
             for call in self.mock_query.call_args_list
             if 'FROM events' in call.args[0]
         )
-        self.assertEqual(['p1'], events.args[1]['project_ids'])
+        self.assertIn(
+            'organization_id IN {org_ids:Array(String)}', events.args[0]
+        )
+        self.assertEqual(['org-1'], events.args[1]['org_ids'])
 
     def test_invalid_tz_returns_400(self) -> None:
         self._execute_returns([[{'id': 'u1'}]])
@@ -231,7 +232,6 @@ class StatsTests(_Base):
             [
                 [{'id': 'u1'}],
                 [{'conn_subjects': [], 'oauth_subjects': []}],
-                [],  # _projects_touched -> _org_project_ids
                 [],  # _projects_touched -> graph
             ]
         )
@@ -264,7 +264,6 @@ class StatsTests(_Base):
             [
                 [{'id': 'u1'}],
                 [{'conn_subjects': [], 'oauth_subjects': []}],
-                [],
                 [],
             ]
         )

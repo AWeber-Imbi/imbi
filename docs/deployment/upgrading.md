@@ -115,6 +115,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    does not delete them. Rows queued in Iggy before the upgrade can
    arrive after this run, so when the ClickHouse sink consumers have
    no lag, run the operation again.
+5. The dashboard metrics (events and pull requests) and the activity,
+   contributions and stats of a user profile (events) now read only
+   the rows of the caller's organizations, by `organization_id`. A row
+   with no organization does not show. Deploy this change only after
+   `clickhouse-org-backfill` has run, and run again when the ClickHouse
+   sink consumers have no lag (step 4). Otherwise the rows from before
+   the upgrade disappear from these views until the operation runs.
 
 ## 2.68.0
 

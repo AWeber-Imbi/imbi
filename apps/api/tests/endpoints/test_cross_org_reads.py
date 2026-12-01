@@ -460,12 +460,21 @@ class UserActivityTests(CrossOrgTestCase):
         self.query = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def events_project_ids(self) -> list[list[str]]:
-        return [
-            call.args[1]['project_ids']
+    def assert_events_scoped(self) -> None:
+        """Every ``events`` read filters on the caller's orgs only."""
+        calls = [
+            call
             for call in self.query.call_args_list
             if 'FROM events' in call.args[0]
         ]
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertIn(
+                'organization_id IN {org_ids:Array(String)}', call.args[0]
+            )
+            self.assertEqual(
+                {self.org, self.other_org}, set(call.args[1]['org_ids'])
+            )
 
     async def test_activity(self) -> None:
         response = await self.get(f'/users/{self.email}/activity')
@@ -476,10 +485,7 @@ class UserActivityTests(CrossOrgTestCase):
         self.assertNotIn('rel-foreign', ids)
         self.assertNotIn('conv-foreign', ids)
         self.assertNotIn(f'upl-{self.org}', ids)
-        self.assertTrue(self.events_project_ids())
-        for project_ids in self.events_project_ids():
-            self.assertIn(self.project_id, project_ids)
-            self.assertNotIn(self.foreign_project, project_ids)
+        self.assert_events_scoped()
 
     async def test_contributions(self) -> None:
         response = await self.get(
@@ -491,14 +497,10 @@ class UserActivityTests(CrossOrgTestCase):
             for source, count in bucket['by_source'].items():
                 sources[source] = sources.get(source, 0) + count
         self.assertEqual({'release': 1, 'conversation': 1}, sources)
-        self.assertTrue(self.events_project_ids())
-        for project_ids in self.events_project_ids():
-            self.assertNotIn(self.foreign_project, project_ids)
+        self.assert_events_scoped()
 
     async def test_projects_touched(self) -> None:
         response = await self.get(f'/users/{self.email}/stats?{WINDOW}')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(1, response.json()['projects_touched'])
-        self.assertTrue(self.events_project_ids())
-        for project_ids in self.events_project_ids():
-            self.assertNotIn(self.foreign_project, project_ids)
+        self.assert_events_scoped()
