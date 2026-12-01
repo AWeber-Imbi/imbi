@@ -103,7 +103,7 @@ def _scheduled(task: models.Task) -> models.Task:
 )
 async def list_tasks(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     organization: str | None = None,
     kind: typing.Literal['system', 'user'] | None = None,
     enabled: bool | None = None,
@@ -135,10 +135,10 @@ async def create_task(
 ) -> models.Task:
     """Create a task owned by the authenticated caller.
 
-    The caller must be a member of the organization of the task. Only a
-    platform admin can make a task of no organization.
+    The caller must be a member of the organization of the task, and have
+    ``scheduled_task:create`` there. Only a platform admin can make a task
+    of no organization.
     """
-    dependencies.authorize_system_kind(auth, body.kind)
     try:
         task = created(body, auth.principal_name)
     except pydantic.ValidationError as err:
@@ -148,9 +148,11 @@ async def create_task(
         raise fastapi.HTTPException(
             status_code=422, detail=_errors(err)
         ) from err
-    task = task.model_copy(
-        update={'organization_id': await scope.resolve(task.organization_slug)}
+    organization_id = await scope.resolve(task.organization_slug)
+    dependencies.authorize_system_kind(
+        scope.require(dependencies.CREATE, organization_id), body.kind
     )
+    task = task.model_copy(update={'organization_id': organization_id})
     try:
         return await tasks.create(task)
     except store.UnresolvableIdentity as err:
@@ -173,7 +175,7 @@ async def create_task(
 )
 async def get_task(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     slug: str,
 ) -> models.Task:
     """Return one task, including its computed ``next_run_at``."""
@@ -200,7 +202,9 @@ async def patch_task(
     daily trigger to hourly and have the old time stand until it fired once
     more -- the change would appear to have been accepted and then ignored.
     """
-    task = await dependencies.load_for_management(tasks, slug, auth)
+    task = await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.WRITE
+    )
     document = task.model_dump(mode='json')
     patched = json_patch.apply_patch(
         document, operations, readonly_paths=READONLY_PATHS
@@ -222,22 +226,22 @@ async def patch_task(
     # `scheduled_task:write` could otherwise patch `/kind` to `system` and
     # take a task creation would never have let them make. Deliberately not
     # a readonly path, so an admin can still promote one.
-    dependencies.authorize_system_kind(auth, updated.kind)
+    organization_id = task.organization_id
+    if updated.organization_slug != task.organization_slug:
+        # A patch that moves the task to a different organization needs
+        # the membership and the permission there that creation needs.
+        organization_id = await scope.resolve(updated.organization_slug)
+        updated = updated.model_copy(
+            update={'organization_id': organization_id}
+        )
+    dependencies.authorize_system_kind(
+        scope.require(dependencies.WRITE, organization_id), updated.kind
+    )
     # The same predicate ``Tasks.create`` and fire time use, so a patch cannot
     # put a task into a state creation would have refused.
     reason = identity.unresolvable(updated.identity, settings.get_settings())
     if reason is not None:
         raise fastapi.HTTPException(status_code=422, detail=reason)
-    if updated.organization_slug != task.organization_slug:
-        # A patch that moves the task to another organization needs the
-        # membership that creation needs.
-        updated = updated.model_copy(
-            update={
-                'organization_id': await scope.resolve(
-                    updated.organization_slug
-                )
-            }
-        )
     if not _only_disables(task, updated):
         # The patcher answers for what the task does from now on: imbi-api
         # makes them the owner of the agent tasks that it makes (ADR 0020).
@@ -301,15 +305,18 @@ def _reschedules(before: models.Task, after: models.Task) -> bool:
     status_code=204,
     summary='Delete a scheduled task',
     operation_id='deleteTask',
+    dependencies=[dependencies.requires(dependencies.DELETE)],
 )
 async def delete_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
-    auth: dependencies.RequiresDelete,
+    scope: dependencies.Scoped,
 ) -> fastapi.Response:
     """Delete a task. Its run history in ClickHouse is left alone."""
-    await dependencies.load_for_management(tasks, slug, auth)
+    await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.DELETE
+    )
     await tasks.delete(slug)
     return fastapi.Response(status_code=204)
 
@@ -318,15 +325,18 @@ async def delete_task(
     '/tasks/{slug}/pause',
     summary='Disable a scheduled task',
     operation_id='pauseTask',
+    dependencies=[dependencies.requires(dependencies.WRITE)],
 )
 async def pause_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
-    auth: dependencies.RequiresWrite,
+    scope: dependencies.Scoped,
 ) -> models.Task:
     """Disable a task without deleting it."""
-    await dependencies.load_for_management(tasks, slug, auth)
+    await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.WRITE
+    )
     return await _set_enabled(tasks, slug, enabled=False)
 
 
@@ -334,22 +344,25 @@ async def pause_task(
     '/tasks/{slug}/resume',
     summary='Re-enable a scheduled task',
     operation_id='resumeTask',
+    dependencies=[dependencies.requires(dependencies.WRITE)],
 )
 async def resume_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
-    auth: dependencies.RequiresWrite,
+    scope: dependencies.Scoped,
 ) -> models.Task:
     """Re-enable a task, rescheduling it from now.
 
     The stored ``next_run_at`` is in the past by the time anyone resumes, so
     without the reschedule the first tick would read it as a misfire.
     """
-    await dependencies.load_for_management(tasks, slug, auth)
+    await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.WRITE
+    )
     # Whoever lets the task run again answers for it (ADR 0020).
     return await _set_enabled(
-        tasks, slug, enabled=True, updated_by=auth.principal_name
+        tasks, slug, enabled=True, updated_by=scope.auth.principal_name
     )
 
 
@@ -372,13 +385,14 @@ async def _set_enabled(
     '/tasks/{slug}/run',
     summary='Fire a scheduled task now',
     operation_id='runTask',
+    dependencies=[dependencies.requires(dependencies.RUN)],
 )
 async def run_task(
     *,
     tasks: dependencies.Tasks,
     engine: dependencies.Engine,
     slug: str,
-    auth: dependencies.RequiresRun,
+    scope: dependencies.Scoped,
 ) -> runs.Run:
     """Fire the task immediately and return the resulting run.
 
@@ -390,14 +404,16 @@ async def run_task(
         409: The scheduler is paused (ADR 0034).
 
     """
-    task = await dependencies.load_for_management(tasks, slug, auth)
+    task = await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.RUN
+    )
     if await tasks.paused():
         raise fastapi.HTTPException(
             status_code=409, detail='The scheduler is paused'
         )
     # Whoever fires the task answers for this run only (ADR 0020). Nothing
     # is stored, so every scheduled run keeps the accountable person.
-    return await engine.run_now(task, accountable=auth.principal_name)
+    return await engine.run_now(task, accountable=scope.auth.principal_name)
 
 
 @router.post(
@@ -408,7 +424,7 @@ async def run_task(
 )
 async def dry_run_task(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     engine: dependencies.Engine,
     slug: str,
 ) -> executor.DryRun:

@@ -143,11 +143,37 @@ class EndpointTestCase(test_store.StoreTestCase):
         )
 
     def in_scope(
-        self, organizations: dict[str, str], *, everything: bool = False
+        self,
+        organizations: dict[str, str],
+        *,
+        everything: bool = False,
+        grants: dict[str, set[str]] | None = None,
     ) -> None:
-        """Make every subsequent request see these organizations."""
-        scope = dependencies.Scope(dict(organizations), everything)
-        self.app.dependency_overrides[dependencies.scope] = lambda: scope
+        """Make every subsequent request see these organizations.
+
+        Without `grants`, the caller has all of their permissions in each
+        organization.
+        """
+
+        def scope(
+            auth: typing.Annotated[
+                permissions.AuthContext,
+                fastapi.Depends(permissions.get_current_user),
+            ],
+        ) -> dependencies.Scope:
+            return dependencies.Scope(
+                auth,
+                dict(organizations),
+                everything,
+                grants={
+                    org_id: set(auth.permissions)
+                    for org_id in organizations.values()
+                }
+                if grants is None
+                else grants,
+            )
+
+        self.app.dependency_overrides[dependencies.scope] = scope
 
     async def given_task(self, **overrides: typing.Any) -> models.Task:
         """Store a task owned by ``OWNER``, in ``acme`` by default."""
@@ -1170,6 +1196,66 @@ class OrganizationScopeTests(EndpointTestCase):
         self.assertEqual('org-acme', run.organization_id)
 
 
+class PerOrganizationPermissionTests(EndpointTestCase):
+    """A permission counts only in the organization of the role that
+    gives it."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        # Every permission in acme, only read in aweber, none in other.
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': set(ALL_PERMISSIONS),
+                'org-aweber': {dependencies.READ},
+                'org-other': set(),
+            },
+        )
+
+    async def test_create_needs_the_permission_in_the_organization(
+        self,
+    ) -> None:
+        refused = await self.client.post(
+            '/api/tasks', json=task_body(organization='aweber')
+        )
+        self.assertEqual(403, refused.status_code)
+        created = await self.client.post('/api/tasks', json=task_body())
+        self.assertEqual(201, created.status_code)
+
+    async def test_a_read_only_organization_cannot_be_managed(self) -> None:
+        task = await self.given_task(organization='aweber')
+        self.assertEqual(
+            200, (await self.client.get(f'/api/tasks/{task.slug}')).status_code
+        )
+        for method, path in (
+            ('POST', f'/api/tasks/{task.slug}/pause'),
+            ('POST', f'/api/tasks/{task.slug}/resume'),
+            ('POST', f'/api/tasks/{task.slug}/run'),
+            ('DELETE', f'/api/tasks/{task.slug}'),
+        ):
+            with self.subTest(route=f'{method} {path}'):
+                response = await self.client.request(method, path)
+                self.assertEqual(403, response.status_code)
+
+    async def test_a_move_needs_the_permission_in_the_new_organization(
+        self,
+    ) -> None:
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(403, response.status_code)
+
+    async def test_an_organization_with_no_read_is_hidden(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(slug='unreadable', organization='other')
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+
+
 class ScopeTests(helpers.TestCase):
     """`dependencies.scope` against the real graph."""
 
@@ -1188,15 +1274,33 @@ class ScopeTests(helpers.TestCase):
             'b': self.b,
             'email': self.email,
             'account': self.account,
+            'full': f'full-{suffix}',
+            'reader': f'reader-{suffix}',
+            'read': dependencies.READ,
+            'create': dependencies.CREATE,
         }
-        # The user is in a only; the service account in a and b.
+        for name in (dependencies.READ, dependencies.CREATE):
+            await self.db.execute(
+                'MERGE (:Permission {{name: {name}}}) RETURN 1 AS ok',
+                {'name': name},
+                ['ok'],
+            )
+        # The user is in a only. The service account is in a with a role
+        # that can create tasks, and in b with a role that can only read.
         await self.db.execute(
-            'CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})'
+            'MATCH (pr:Permission {{name: {read}}}),'
+            ' (pc:Permission {{name: {create}}})'
+            ' CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})'
             ' CREATE (b:Organization {{id: {b}, slug: {b}, name: {b}}})'
+            ' CREATE (full:Role {{slug: {full}}})'
+            ' CREATE (reader:Role {{slug: {reader}}})'
+            ' CREATE (full)-[:GRANTS]->(pr)'
+            ' CREATE (full)-[:GRANTS]->(pc)'
+            ' CREATE (reader)-[:GRANTS]->(pr)'
             ' CREATE (:User {{email: {email}}})-[:MEMBER_OF]->(a)'
             ' CREATE (s:ServiceAccount {{slug: {account}}})'
-            ' CREATE (s)-[:MEMBER_OF]->(a)'
-            ' CREATE (s)-[:MEMBER_OF]->(b)'
+            ' CREATE (s)-[:MEMBER_OF {{role: {full}}}]->(a)'
+            ' CREATE (s)-[:MEMBER_OF {{role: {reader}}}]->(b)'
             ' RETURN 1 AS ok',
             params,
             ['ok'],
@@ -1204,7 +1308,8 @@ class ScopeTests(helpers.TestCase):
         self.addAsyncCleanup(
             self.db.execute,
             'MATCH (n) WHERE n.id IN [{a}, {b}] OR n.email = {email}'
-            ' OR n.slug = {account} DETACH DELETE n RETURN 1 AS ok',
+            ' OR n.slug IN [{account}, {full}, {reader}]'
+            ' DETACH DELETE n RETURN 1 AS ok',
             params,
             ['ok'],
         )
@@ -1271,3 +1376,32 @@ class ScopeTests(helpers.TestCase):
         )
         scope = await dependencies.scope(self.db, auth)
         self.assertTrue(scope.everything)
+
+    async def test_an_org_bound_admin_token_gets_only_its_organization(
+        self,
+    ) -> None:
+        auth = self._auth(admin=True).model_copy(
+            update={'organization_slug': self.a}
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertFalse(scope.everything)
+        self.assertEqual({self.a: self.a}, scope.organizations)
+
+    async def test_permissions_are_those_of_the_role_in_each_org(
+        self,
+    ) -> None:
+        scope = await dependencies.scope(
+            self.db,
+            self._account(
+                permissions={dependencies.READ, dependencies.CREATE}
+            ),
+        )
+        self.assertEqual(
+            {dependencies.READ, dependencies.CREATE}, scope.grants[self.a]
+        )
+        self.assertEqual({dependencies.READ}, scope.grants[self.b])
+        self.assertCountEqual([self.a, self.b], scope.readable)
+        scope.require(dependencies.CREATE, self.a)
+        with self.assertRaises(fastapi.HTTPException) as caught:
+            scope.require(dependencies.CREATE, self.b)
+        self.assertEqual(403, caught.exception.status_code)

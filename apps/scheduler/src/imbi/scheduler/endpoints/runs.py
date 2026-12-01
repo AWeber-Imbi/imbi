@@ -59,12 +59,13 @@ async def _load(run_id: str) -> runs_module.Run:
     '/tasks/{slug}/runs',
     summary='List a task run history',
     operation_id='listTaskRuns',
+    dependencies=[dependencies.requires(dependencies.READ)],
 )
 async def list_task_runs(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     slug: str,
-    auth: dependencies.RequiresRead,
+    scope: dependencies.Scoped,
     limit: typing.Annotated[
         int, fastapi.Query(ge=1, le=MAX_HISTORY_LIMIT)
     ] = DEFAULT_HISTORY_LIMIT,
@@ -77,8 +78,9 @@ async def list_task_runs(
     part of the target's reply -- so ownership is enforced here even though
     ``GET /tasks/{slug}`` deliberately does not enforce it.
     """
-    task = await dependencies.load(tasks, slug)
-    dependencies.authorize(auth, task)
+    task = await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.READ
+    )
     return await runs_module.for_task(task.id, limit=limit, offset=offset)
 
 
@@ -86,12 +88,12 @@ async def list_task_runs(
     '/runs/{run_id}',
     summary='Fetch a single run',
     operation_id='getRun',
+    dependencies=[dependencies.requires(dependencies.READ)],
 )
 async def get_run(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     run_id: str,
-    auth: dependencies.RequiresRead,
     scope: dependencies.Scoped,
 ) -> runs_module.Run:
     """Return one run with its response excerpt and timings.
@@ -110,13 +112,18 @@ async def get_run(
     task = await tasks.get_by_id(uuid.UUID(run.task_id))
     if task is None:
         if not (
-            dependencies.is_admin(auth) and scope.allows(run.organization_id)
+            scope.allows(run.organization_id)
+            and dependencies.is_admin(
+                scope.require(dependencies.READ, run.organization_id)
+            )
         ):
             raise fastapi.HTTPException(
                 status_code=404, detail=f'No such run: {run_id}'
             )
     else:
-        dependencies.authorize(auth, task)
+        dependencies.authorize(
+            scope.require(dependencies.READ, task.organization_id), task
+        )
     return run
 
 
@@ -124,13 +131,13 @@ async def get_run(
     '/runs/{run_id}/cancel',
     summary='Cancel an in-flight run',
     operation_id='cancelRun',
+    dependencies=[dependencies.requires(dependencies.RUN)],
 )
 async def cancel_run(
     *,
     tasks: dependencies.Tasks,
     engine: dependencies.Engine,
     run_id: str,
-    auth: dependencies.RequiresRun,
     scope: dependencies.Scoped,
 ) -> CancelResult:
     """Ask the replica running `run_id` to stop it.
@@ -144,12 +151,14 @@ async def cancel_run(
     """
     run = await _load(run_id)
     task = await tasks.get_by_id(uuid.UUID(run.task_id))
-    if task is not None:
-        dependencies.authorize(auth, task)
-    elif not scope.allows(run.organization_id):
+    organization_id = task.organization_id if task else run.organization_id
+    if task is None and not scope.allows(organization_id):
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such run: {run_id}'
         )
+    auth = scope.require(dependencies.RUN, organization_id)
+    if task is not None:
+        dependencies.authorize(auth, task)
     if run.is_terminal:
         raise fastapi.HTTPException(
             status_code=409,

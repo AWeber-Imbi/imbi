@@ -189,7 +189,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 11. Scheduled jobs are now per organization. A caller sees and changes
     only the jobs of the organizations that they are a member of, and
     must give an organization (of the job or of its API target) when
-    they make a job. Only a platform admin, `imbi-scheduler` and
+    they make a job. The `scheduled_task:*` permissions count only in
+    the organization of the role that gives them. Only a platform admin, `imbi-scheduler` and
     `imbi-workflows` see all jobs, also the jobs with no organization
     (the system tasks). The `setup-clickhouse` run of step 1 also adds
     the `organization_id` column to `scheduler_runs`. imbi-scheduler
