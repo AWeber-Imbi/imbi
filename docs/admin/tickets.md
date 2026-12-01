@@ -196,6 +196,39 @@ ticket does not get an outcome. Use it when a person must do the rest of
 the work, or must decide something that can take days. A new session of
 an agent reads the handoffs and their notes in the ticket history.
 
+### Handoff messages in Slack
+
+When a ticket goes to a person, the Imbi Slack bot sends them a direct
+message: the ticket id and title as a link, who handed it over, and the
+handoff note. This covers every handoff to a person: from the ticket
+page, the API, an agent's `hand_off` tool, a workflow, a reopen with a
+new assignee, and an agent ticket that goes back to its owner as
+`needs_review`.
+
+- Each person has one thread for each ticket. The first message starts
+  it; a later handoff of the same ticket to the same person is a reply in
+  it. A [Slack message](workflows.md#slack-message) step with `user` and
+  `ticket` posts in the same thread.
+- The message waits 2 minutes. When the ticket goes to someone else in
+  that time, only the last person gets a message, and a ticket that went
+  to an agent or closed sends nothing. So a workflow that moves a ticket
+  on right after the owner gets it back does not message the owner.
+- Nobody gets a message for a handoff that they made themselves, and the
+  bot never messages an agent, a Slack bot, or a person with no Slack
+  account. A handoff with `notify` set to `false` sends no message, so
+  that a workflow can send one message for many tickets.
+- A reply in the thread becomes a comment on the ticket, as the person
+  who wrote it, with the `slack` channel. It starts
+  [Ticket commented](workflows.md#ticket-commented) workflows like any
+  other comment. The bot marks the reply with a check mark. You need
+  `ticket:manage`; when Imbi refuses the comment, the bot says why in the
+  thread.
+
+The threads are kept in Valkey for 180 days after the last message that
+the bot or a step posts in them. When a thread is lost, the next message
+starts a new one, and a reply in the old thread goes to the assistant as
+any other direct message.
+
 ## Create a ticket
 
 You need `ticket:create`. There are three places to start:

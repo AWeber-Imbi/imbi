@@ -1,17 +1,20 @@
 """Tests for ticket handoff (ADR 0028, plan P4)."""
 
 import decimal
+import time
 import typing
 import uuid
 from unittest import mock
 
 import httpx
 import orjson
+from valkey import asyncio as valkey_asyncio
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_harness
 from imbi.api import tickets
 from imbi.api.endpoints import harness as harness_api
-from imbi.api.tickets import announce
+from imbi.api.tickets import announce, handoffs
+from imbi.common import settings as imbi_settings
 
 
 class HandOffTestCase(test_agent_task_harness.HarnessTestCase):
@@ -677,3 +680,316 @@ class ReviewTests(HandOffTestCase):
             tickets.Actor('agent', self.agent_id, 'harness'),
         )
         self.assertEqual((await self.task_row('T-2'))['status'], 'closed')
+
+
+class HandOffMessageTests(HandOffTestCase):
+    """The handoff messages that wait, then go to the slackbot."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.valkey = valkey_asyncio.Valkey.from_url(
+            str(imbi_settings.Valkey().url)
+        )
+        self.addAsyncCleanup(self.valkey.aclose)
+        suffix = uuid.uuid4().hex
+        self.due_key = f'test:handoffs:due:{suffix}'
+        self.entries_key = f'test:handoffs:entries:{suffix}'
+        self.stream = f'test:handoffs:stream:{suffix}'
+        for target, value in (
+            (handoffs, {'DUE_KEY': self.due_key}),
+            (handoffs, {'ENTRIES_KEY': self.entries_key}),
+            (handoffs.valkey, {'TICKET_REQUESTS_STREAM': self.stream}),
+        ):
+            patcher = mock.patch.multiple(target, **value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(
+            handoffs.valkey, 'get_client', return_value=self.valkey
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addAsyncCleanup(self._forget)
+        self.ticket_id = self.task['id']
+
+    async def _forget(self) -> None:
+        await self.valkey.delete(
+            self.due_key,
+            self.entries_key,
+            self.stream,
+            f'{handoffs.SEQ_PREFIX}:{self.ticket_id}',
+        )
+
+    async def waiting(self) -> dict[str, typing.Any] | None:
+        raw = await self.valkey.hget(self.entries_key, self.ticket_id)
+        return orjson.loads(raw) if raw else None
+
+    async def due(self) -> float | None:
+        return await self.valkey.zscore(self.due_key, self.ticket_id)
+
+    async def sent(self) -> list[dict[str, typing.Any]]:
+        entries = await self.valkey.xrange(self.stream)
+        return [orjson.loads(fields[b'request']) for _, fields in entries]
+
+    async def test_hand_off_to_a_person_waits(self) -> None:
+        before = time.time()
+        response = await self.to_person(note='Please review.')
+        self.assertEqual(response.status_code, 200, response.text)
+        handed = next(
+            e for e in await self.events() if e['type'] == 'handed_off'
+        )
+        self.assertEqual(
+            await self.waiting(),
+            {
+                'handoff': True,
+                'org_id': self.org,
+                'ticket_id': self.ticket_id,
+                'short_id': 'T-1',
+                'ticket_title': self.task['title'],
+                'recipient': self.member,
+                'by': self.email,
+                'by_kind': 'human',
+                'note': 'Please review.',
+                'seq': handed['seq'],
+            },
+        )
+        due = await self.due()
+        assert due is not None
+        self.assertGreaterEqual(due, before + handoffs.DEBOUNCE_SECONDS)
+        # Not sent before it is due.
+        self.assertEqual(await handoffs.deliver(self.store), 0)
+        self.assertEqual(await self.sent(), [])
+
+    async def test_due_hand_off_goes_to_the_slackbot(self) -> None:
+        response = await self.to_person(note='Please review.')
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 1)
+        (entry,) = await self.sent()
+        self.assertEqual(entry['recipient'], self.member)
+        self.assertEqual(entry['note'], 'Please review.')
+        self.assertIsNone(await self.waiting())
+        self.assertIsNone(await self.due())
+        # Taken once.
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+
+    async def test_only_the_last_person_is_told(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        other = f'other-{self.org}@example.com'
+        await self.store.hand_off(
+            self.org,
+            'T-1',
+            tickets.HandOff('person', other),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], other)
+        self.assertEqual(await self.valkey.zcard(self.due_key), 1)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 1)
+        self.assertEqual([e['recipient'] for e in await self.sent()], [other])
+
+    async def test_hand_off_to_an_agent_drops_the_message(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.to_agent()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(await self.waiting())
+        self.assertIsNone(await self.due())
+
+    async def test_person_who_made_the_change_is_not_told(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        # The owner takes the ticket themselves: nobody is told.
+        response = await self.to_person(assignee=self.email)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(await self.waiting())
+
+    async def test_notify_false_is_kept_and_tells_nobody(self) -> None:
+        await self.store.hand_off(
+            self.org,
+            'T-1',
+            tickets.HandOff('person', self.member, notify=False),
+            tickets.Actor('system', 'imbi-workflows', 'api'),
+        )
+        handed = next(
+            e for e in await self.events() if e['type'] == 'handed_off'
+        )
+        self.assertIs(handed['payload']['notify'], False)
+        self.assertIsNone(await self.waiting())
+
+    async def test_usual_hand_off_has_no_notify(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        handed = next(
+            e for e in await self.events() if e['type'] == 'handed_off'
+        )
+        self.assertNotIn('notify', handed['payload'])
+
+    async def test_review_hand_back_tells_the_owner(self) -> None:
+        """An agent outcome on a ticket that a person made goes to the
+        owner as ``needs_review`` (P1), with a message."""
+        await self.store.set_outcome(
+            self.org,
+            'T-1',
+            'done_acted',
+            'Opened the PR.',
+            tickets.Actor('agent', self.agent_id, 'harness'),
+        )
+        task = await self.task_row()
+        self.assertEqual(task['status'], 'needs_review')
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], self.email)
+        self.assertEqual(waiting['by_kind'], 'agent')
+        self.assertEqual(waiting['note'], 'Opened the PR.')
+
+    async def test_reassigned_ticket_is_not_sent(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        # A change that skipped the schedule, such as one of a release
+        # that wrote no handoff: the ticket is with someone else now.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET assignee = %s WHERE id = %s',
+                ('else@example.com', uuid.UUID(self.ticket_id)),
+            )
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+        self.assertEqual(await self.sent(), [])
+
+    async def test_late_hook_of_an_earlier_change_is_ignored(self) -> None:
+        """The hooks run after the commits, so the hook of an earlier
+        change can run after the hook of a later one."""
+        task = await self.task_row()
+
+        def handed(seq: int, email: str | None) -> dict[str, typing.Any]:
+            to = (
+                {'kind': 'person', 'assignee': email}
+                if email
+                else {'kind': 'agent', 'agent_id': 'x', 'agent_version': 1}
+            )
+            return {
+                'type': 'handed_off',
+                'seq': seq,
+                'actor_id': self.email,
+                'actor_kind': 'human',
+                'payload': {'to': to, 'note': None},
+            }
+
+        await handoffs.schedule(task, [handed(5, 'new@example.com')])
+        await handoffs.schedule(task, [handed(4, 'old@example.com')])
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], 'new@example.com')
+        # A late drop does not remove the later handoff either.
+        await handoffs.schedule(task, [handed(3, None)])
+        self.assertIsNotNone(await self.waiting())
+        await handoffs.schedule(task, [handed(6, None)])
+        self.assertIsNone(await self.waiting())
+
+    async def test_failed_send_is_kept_for_the_next_poll(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        with mock.patch.object(
+            self.store, 'get', side_effect=RuntimeError('db down')
+        ):
+            self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], self.member)
+        # Held until the lease ends.
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.POLL_SECONDS
+            ),
+            0,
+        )
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.LEASE_SECONDS
+            ),
+            1,
+        )
+        self.assertEqual(len(await self.sent()), 1)
+        self.assertIsNone(await self.waiting())
+
+    async def take(self, now: float) -> list[bytes]:
+        """Take the due handoffs as a poll that stops before it sends
+        them."""
+        client: typing.Any = self.valkey
+        taken: list[bytes] = await client.eval(
+            handoffs._TAKE,  # pyright: ignore[reportPrivateUsage]
+            2,
+            self.due_key,
+            self.entries_key,
+            now,
+            10,
+            now + handoffs.LEASE_SECONDS,
+        )
+        return taken
+
+    async def test_handoff_of_a_stopped_poll_is_sent_later(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        self.assertEqual(len(await self.take(later)), 1)
+        self.assertEqual(await handoffs.deliver(self.store, now=later), 0)
+        self.assertEqual(
+            await handoffs.deliver(
+                self.store, now=later + handoffs.LEASE_SECONDS
+            ),
+            1,
+        )
+        self.assertEqual(len(await self.sent()), 1)
+
+    async def test_change_while_taken_is_kept(self) -> None:
+        response = await self.to_person()
+        self.assertEqual(response.status_code, 200, response.text)
+        later = time.time() + handoffs.DEBOUNCE_SECONDS + 1
+        (raw,) = await self.take(later)
+        other = f'other-{self.org}@example.com'
+        await self.store.hand_off(
+            self.org,
+            'T-1',
+            tickets.HandOff('person', other),
+            tickets.Actor('human', self.email, 'web'),
+        )
+        await handoffs._done(  # pyright: ignore[reportPrivateUsage]
+            self.valkey, orjson.loads(raw), raw
+        )
+        waiting = await self.waiting()
+        assert waiting is not None
+        self.assertEqual(waiting['recipient'], other)
+
+    def test_change_reads_each_kind_of_event(self) -> None:
+        def event(kind: str, payload: dict[str, typing.Any]) -> typing.Any:
+            return {'type': kind, 'payload': payload}
+
+        person = {'kind': 'person', 'assignee': 'a@example.com'}
+        agent = {'kind': 'agent', 'agent_id': 'x', 'agent_version': 1}
+        for events, email in (
+            ([event('assignee.changed', {'to': 'a@example.com'})], 'a@'),
+            ([event('handed_off', {'to': person})], 'a@'),
+            ([event('handed_off', {'to': agent})], None),
+            (
+                [event('reopened', {'assignee': {'to': person}})],
+                'a@',
+            ),
+            (
+                [
+                    event('handed_off', {'to': person}),
+                    event('handed_off', {'to': agent}),
+                ],
+                None,
+            ),
+        ):
+            found = handoffs.change(events)
+            assert found is not None
+            self.assertEqual(found[0] and found[0][:2], email, events)
+        self.assertIsNone(
+            handoffs.change([event('reopened', {'reason': 'x'})])
+        )
+        self.assertIsNone(handoffs.change([event('turn', {'body': 'x'})]))

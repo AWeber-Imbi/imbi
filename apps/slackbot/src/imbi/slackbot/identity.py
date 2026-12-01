@@ -46,7 +46,7 @@ RETURN u, o.slug AS slug, o.id AS org_id
 """
 _WORKSPACE_ORG_QUERY = """
 MATCH (o:Organization {{slack_team_id: {team_id}}})
-RETURN o.slug AS slug
+RETURN o.slug AS slug, o.id AS id
 """
 
 
@@ -78,8 +78,8 @@ _graph: graph.Graph | None = None
 _cache: dict[str, _CacheEntry] = {}
 # The team id of the Slack workspace, from ``auth.test`` at startup.
 _team_id: str | None = None
-# The workspace's organization slug, and when to read it again.
-_workspace_org: tuple[str | None, datetime.datetime] | None = None
+# The workspace's organization slug and id, and when to read them again.
+_workspace_org: tuple[str, str | None, datetime.datetime] | None = None
 
 
 def set_team_id(team_id: str | None) -> None:
@@ -172,25 +172,43 @@ async def workspace_org_slug(
     ``None`` when no organization has its team id. A found slug is kept
     for the identity cache TTL; ``None`` is not kept, so a workspace
     linked later takes effect at the next request."""
+    found = await _workspace_org_row(now)
+    return found[0] if found else None
+
+
+async def workspace_org_id(
+    *, now: datetime.datetime | None = None
+) -> str | None:
+    """Return the id of the organization of the Slack workspace, or
+    ``None``, as :func:`workspace_org_slug` does."""
+    found = await _workspace_org_row(now)
+    return found[1] if found else None
+
+
+async def _workspace_org_row(
+    now: datetime.datetime | None,
+) -> tuple[str, str | None] | None:
     global _workspace_org
     now = now or datetime.datetime.now(datetime.UTC)
-    if _workspace_org is not None and _workspace_org[1] > now:
-        return _workspace_org[0]
+    if _workspace_org is not None and _workspace_org[2] > now:
+        return _workspace_org[0], _workspace_org[1]
     if _graph is None or not _team_id:
         return None
     records = await _graph.execute(
-        _WORKSPACE_ORG_QUERY, {'team_id': _team_id}, ['slug']
+        _WORKSPACE_ORG_QUERY, {'team_id': _team_id}, ['slug', 'id']
     )
-    slug = str(graph.parse_agtype(records[0]['slug'])) if records else None
-    if slug is None:
+    if not records:
         LOGGER.warning(
             'Slack workspace %s is not linked to an Imbi organization',
             _team_id,
         )
         return None
+    slug = str(graph.parse_agtype(records[0]['slug']))
+    raw_id = graph.parse_agtype(records[0].get('id'))
+    org_id = str(raw_id) if raw_id else None
     ttl = settings.get_slackbot_settings().identity_cache_ttl
-    _workspace_org = (slug, now + datetime.timedelta(seconds=ttl))
-    return slug
+    _workspace_org = (slug, org_id, now + datetime.timedelta(seconds=ttl))
+    return slug, org_id
 
 
 async def resolve(
