@@ -686,14 +686,18 @@ comment on the ticket.
 
 Imbi keeps the thread in Valkey, for 180 days after its last message. A
 message starts a new thread only when Imbi cannot read a thread of the
-person for the ticket as it sends the message. When Valkey fails as the
+person for the ticket as it sends the message, or when the thread it
+reads is in another channel than the person's direct message channel
+now. The new thread then takes the place of the old one. When Slack
+reports that a thread it read is gone, the step fails and sends
+nothing. When Valkey fails as the
 message is sent, the message is still sent. If it went in a thread
 that Imbi read, that thread stays as it was, and a reply to the message
 is still a comment. If it started a new thread, Imbi could not keep
 that thread: a reply to the message goes to the assistant and is not a
 comment, and the next message joins the earlier thread of the ticket,
-or starts another one when there is none. When Valkey fails later, as a reply comes in, the
-bot answers "Imbi is not available. Try again." in the thread and does
+or starts another one when there is none. When Valkey fails later, as
+a reply comes in, the bot answers "Imbi is not available. Try again." in the thread and does
 not pass the reply to the assistant, because the thread can be a
 ticket's.
 

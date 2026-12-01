@@ -14,6 +14,7 @@ as the person who wrote it, with the ``slack`` channel.
 
 from __future__ import annotations
 
+import collections.abc
 import logging
 import typing
 
@@ -87,24 +88,36 @@ async def post(slack: SlackClient, entry: Entry, org_slug: str) -> None:
             # Keep the thread in use for another TTL.
             await _keep(client, entry, email, thread)
             return
-    posted = await _post(
-        slack, channel, None, message(entry, org_slug, first=True)
+
+    async def keep_root(ts: str) -> None:
+        await _keep(client, entry, email, slack_threads.Thread(channel, ts))
+
+    await _post(
+        slack,
+        channel,
+        None,
+        message(entry, org_slug, first=True),
+        on_root=keep_root,
     )
-    if posted:
-        await _keep(
-            client, entry, email, slack_threads.Thread(channel, posted[0])
-        )
 
 
 async def _post(
-    slack: SlackClient, channel: str, thread_ts: str | None, text: str
+    slack: SlackClient,
+    channel: str,
+    thread_ts: str | None,
+    text: str,
+    *,
+    on_root: collections.abc.Callable[[str], collections.abc.Awaitable[None]]
+    | None = None,
 ) -> list[str]:
     """Post ``text`` in parts, as :func:`render.post_markdown` does, and
     return the ``ts`` of each message.
 
     With no ``thread_ts``, the first message starts a thread and the
     later parts go in it, so a reply to any of them is a reply in the
-    thread of the ticket.
+    thread of the ticket. ``on_root`` gets the ``ts`` of that first
+    message before the later parts are sent, so the thread is kept even
+    when a later part fails.
 
     The client retries a request that Slack rejects with HTTP 429. A
     rate limit that is left on the first part sent nothing, so it is
@@ -133,6 +146,8 @@ async def _post(
         timestamps.append(response['ts'])
         if thread_ts is None:
             thread_ts = str(response['ts'])
+            if on_root is not None:
+                await on_root(thread_ts)
     return timestamps
 
 

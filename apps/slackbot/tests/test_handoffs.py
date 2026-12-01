@@ -194,6 +194,12 @@ class PostTests(HandOffTestCase):
             await handoffs.post(self.slack, entry(note=note), 'acme')
         self.assertEqual(1, len(self.slack.posts))
         self.assertEqual(1, len(uploads))
+        # The delivered first message is the thread of the ticket, so a
+        # reply to it is a comment.
+        self.assertEqual(
+            slack_threads.Thread('D-U1', '1700000000.000001'),
+            await slack_threads.get(self.valkey, 'id-7', 'ada@example.com'),
+        )
 
     async def test_later_parts_go_in_the_new_thread(self) -> None:
         """A reply to any part is a reply in the thread of the ticket."""
