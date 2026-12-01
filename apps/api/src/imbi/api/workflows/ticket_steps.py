@@ -493,20 +493,31 @@ class _Progress:
     task: dict[str, typing.Any]
     #: A write of this update committed.
     changed: bool = False
+    #: The target of the hand-off has the ticket.
+    handed_off: bool = False
 
 
 def _stale_check(
     task: dict[str, typing.Any], plan: _Plan
 ) -> abc.Callable[[dict[str, typing.Any]], bool]:
     """Return the check of the locked row for :meth:`set_fields`: the
-    labels and the stage that the plan read are still there."""
+    labels and the stage that the plan read are still there. A stage
+    move also needs the type and the priority, which select the
+    blueprints that checked it."""
     labels = list(task['labels'] or [])
     stage = stage_of(task)
+    staged = 'custom_fields' in plan.changes
 
     def check(row: dict[str, typing.Any]) -> bool:
-        if 'labels' in plan.changes and list(row['labels'] or []) != labels:
+        if ('labels' in plan.changes or staged) and list(
+            row['labels'] or []
+        ) != labels:
             return False
-        return 'custom_fields' not in plan.changes or stage_of(row) == stage
+        return not staged or (
+            stage_of(row) == stage
+            and (row['type'], row['priority'])
+            == (task['type'], task['priority'])
+        )
 
     return check
 
@@ -565,7 +576,15 @@ async def _apply(
             org_id, short_id, params.comment, actor, comment_key=key
         )
         progress.changed = True
-    if target is not None and not _same_assignee(progress.task, target.to):
+    if target is None:
+        return
+    if _same_assignee(progress.task, target.to):
+        if from_role:
+            # No hand-off write checks the role, so check it here.
+            await tasks.set_fields(
+                org_id, short_id, {}, actor, roles_read=plan.roles
+            )
+    else:
         progress.task = await tasks.hand_off(
             org_id,
             short_id,
@@ -574,6 +593,7 @@ async def _apply(
             roles_read=plan.roles if from_role else None,
         )
         progress.changed = True
+    progress.handed_off = True
 
 
 def _output(
@@ -591,7 +611,7 @@ def _output(
         roles=task['roles'] or {},
         labels=list(task['labels'] or []),
         changed=progress.changed,
-        handed_off=None if params.hand_off is None else target is not None,
+        handed_off=None if params.hand_off is None else progress.handed_off,
         error=error,
     ).model_dump(mode='json')
 

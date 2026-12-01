@@ -3768,6 +3768,8 @@ class TicketStore:
             before, after = _assignee_of(task), _assignee_of(changes)
             if before != after:
                 payload['assignee'] = {'from': before, 'to': after}
+                if to.note:
+                    payload['note'] = to.note
                 payload.update(_quiet(to))
             if task['log_archived_at'] is not None:
                 changes['log_archived_at'] = None

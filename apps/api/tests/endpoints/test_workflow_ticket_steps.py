@@ -548,6 +548,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
         self.assertEqual(first.status_code, 200, first.text)
         body = first.json()
         self.assertEqual(body['error'], 'session_open')
+        self.assertIs(body['handed_off'], False)
         self.assertTrue(body['changed'])
         self.assertEqual(body['labels'], ['one'])
         # A repeat with the key gets the same result and writes nothing.
@@ -654,6 +655,36 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'notify': False,
             },
         )
+
+    async def test_same_assignee_rechecks_the_role(self) -> None:
+        task = await self.ticket(
+            assignee=self.tester, roles={'tester': self.tester}
+        )
+        short_id = task['short_id']
+        real = self.tasks.set_fields
+
+        async def racing(*args: typing.Any, **kw: typing.Any) -> typing.Any:
+            if 'labels' in args[2]:
+                await real(
+                    self.org,
+                    short_id,
+                    {'roles': {'tester': self.lead}},
+                    tickets.Actor('human', self.email, 'web'),
+                )
+            return await real(*args, **kw)
+
+        with mock.patch.object(self.tasks, 'set_fields', racing):
+            response = await self.update(
+                {
+                    'ticket': short_id,
+                    'labels_add': ['x'],
+                    'hand_off': {'roles': ['tester']},
+                }
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['error'], 'roles_changed')
+        self.assertIs(body['handed_off'], False)
 
     async def test_hand_off_email_then_owner(self) -> None:
         task = await self.ticket(assignee=self.lead)
@@ -799,7 +830,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
                 'ticket': short_id,
                 'reopen': True,
                 'comment': 'Back again',
-                'hand_off': {'email': self.tester},
+                'hand_off': {'email': self.tester, 'note': 'Test it'},
             }
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -813,6 +844,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
             reopened[0]['payload']['reason'],
             f'Reopened by workflow {self.slug}',
         )
+        self.assertEqual(reopened[0]['payload']['note'], 'Test it')
 
     async def test_not_found(self) -> None:
         response = await self.update({'ticket': 'T-999999', 'comment': 'x'})
