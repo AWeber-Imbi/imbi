@@ -28,7 +28,9 @@ def _ctx(item_id: str = 'p1') -> log.MaintenanceContext:
         item_id=item_id,
         project_id=item_id,
         project_slug='',
-        log=log.ItemLog('slug', 'run1', 'attempt1', item_id, item_id),
+        log=log.ItemLog(
+            'slug', 'run1', 'attempt1', item_id, item_id, organization_id=''
+        ),
     )
 
 

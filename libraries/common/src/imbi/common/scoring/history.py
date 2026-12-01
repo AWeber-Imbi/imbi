@@ -36,6 +36,8 @@ async def record_score_change(
     previous_score: float,
     change_reason: str,
     breakdown: ScoreBreakdown | None = None,
+    *,
+    organization_id: str,
 ) -> None:
     """Append a history row, then update the project's materialized score.
 
@@ -53,6 +55,7 @@ async def record_score_change(
         'previous_score': previous_score,
         'change_reason': change_reason,
         'breakdown': breakdown_data,
+        'organization_id': organization_id,
     }
     await iggy.publish_rows('score_history', 'scoring', [row])
     await database.execute(

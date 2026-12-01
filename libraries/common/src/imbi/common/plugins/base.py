@@ -589,6 +589,10 @@ class PluginContext(pydantic.BaseModel):
     project_id: str
     project_slug: str
     org_slug: str
+    # The id of the organization. A capability that writes ClickHouse
+    # rows records it as ``organization_id``. ``''`` when the host does
+    # not populate it.
+    org_id: str = ''
     team_slug: str | None = None
     environment: str | None = None
     assignment_options: dict[str, typing.Any] = {}

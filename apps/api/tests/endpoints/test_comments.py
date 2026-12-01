@@ -197,7 +197,7 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         # ClickHouse events table so it surfaces in the activity feeds.
         self.mock_db.execute.side_effect = [
             [{'id': 'doc-1'}],
-            [{'id': 'thread-1'}],
+            [{'id': 'thread-1', 'org_id': 'org-1'}],
             [self._thread_row()],
         ]
         ch = mock.AsyncMock()
@@ -218,6 +218,7 @@ class CommentEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(record['attributed_to'], 'alice@example.com')
         self.assertEqual(record['payload']['action'], 'created')
         self.assertEqual(record['payload']['document_id'], 'doc-1')
+        self.assertEqual(record['organization_id'], 'org-1')
 
     def test_create_thread_publish_failure_is_best_effort(self) -> None:
         # A failed event publish must not fail the comment request.

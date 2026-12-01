@@ -24,10 +24,24 @@ CREATE TABLE IF NOT EXISTS imbi.events {on_cluster}(
   attributed_to        LowCardinality(String) DEFAULT '',
   metadata             JSON,
   payload              JSON,
-  version              UInt8 DEFAULT 0
+  version              UInt8 DEFAULT 0,
+  organization_id      LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(version)
 PARTITION BY toYYYYMM(recorded_at)
 ORDER BY (project_id, id);
+"""
+enabled = true
+
+# Adds `organization_id` to the project-keyed tables made before the
+# column. A row records the id of the organization that owns its
+# project, so a read can filter by organization and an organization
+# delete can remove its rows. ORDER BY does not change, as for
+# `operations_log_organization_id`. The `clickhouse-org-backfill`
+# maintenance operation fills it in on the rows written before.
+[events_organization_id]
+query = """
+ALTER TABLE imbi.events {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -89,7 +103,8 @@ CREATE TABLE IF NOT EXISTS imbi.pull_requests {on_cluster}(
     additions       UInt32,
     deletions       UInt32,
     changed_files   UInt32,
-    recorded_at     DateTime64(3, 'UTC')
+    recorded_at     DateTime64(3, 'UTC'),
+    organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (project_id, pr_id);
@@ -108,6 +123,14 @@ ADD COLUMN IF NOT EXISTS merged_by String DEFAULT '';
 """
 enabled = true
 
+# As `events_organization_id`.
+[pull_requests_organization_id]
+query = """
+ALTER TABLE imbi.pull_requests {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
+"""
+enabled = true
+
 # A PR's pending review requests. Separate from `pull_requests` because
 # `pull_request_review` deliveries carry the current request lists but no
 # diff stats, so they refresh this row without zeroing the PR row.
@@ -118,9 +141,18 @@ CREATE TABLE IF NOT EXISTS imbi.pull_request_review_requests {on_cluster}(
     pr_id               String,
     requested_reviewers Array(String),
     requested_teams     Array(String),
-    recorded_at         DateTime64(3, 'UTC')
+    recorded_at         DateTime64(3, 'UTC'),
+    organization_id     LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 ORDER BY (project_id, pr_id);
+"""
+enabled = true
+
+# As `events_organization_id`.
+[pull_request_review_requests_organization_id]
+query = """
+ALTER TABLE imbi.pull_request_review_requests {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -136,10 +168,19 @@ CREATE TABLE IF NOT EXISTS imbi.pull_request_reviews {on_cluster}(
     reviewer        String,
     state           LowCardinality(String),
     submitted_at    DateTime64(3, 'UTC'),
-    recorded_at     DateTime64(3, 'UTC')
+    recorded_at     DateTime64(3, 'UTC'),
+    organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYYYYMM(submitted_at)
 ORDER BY (project_id, pr_id, review_id);
+"""
+enabled = true
+
+# As `events_organization_id`.
+[pull_request_reviews_organization_id]
+query = """
+ALTER TABLE imbi.pull_request_reviews {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -151,39 +192,86 @@ CREATE TABLE IF NOT EXISTS imbi.score_history {on_cluster}(
   score          Float32,
   previous_score Float32,
   change_reason  LowCardinality(String),
-  breakdown      JSON
+  breakdown      JSON,
+  organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}MergeTree()
 PARTITION BY toYear(timestamp)
 ORDER BY (project_id, timestamp);
 """
 enabled = true
 
-[score_latest_data]
+# As `events_organization_id`.
+[score_history_organization_id]
 query = """
-CREATE MATERIALIZED VIEW IF NOT EXISTS imbi.score_latest_data {on_cluster}
+ALTER TABLE imbi.score_history {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
+"""
+enabled = true
+
+# The latest score of each project, with its organization. A
+# materialized view cannot get a column, so this replaced
+# `score_latest_data` when `organization_id` was added.
+#
+# `organization_id` is the organization of the latest row, so a project
+# moved to another organization shows the new one. The key is
+# `(timestamp, organization_id)`: when the '' state of a row written
+# before the column and its backfilled state have the same timestamp,
+# the non-empty organization wins.
+# There is no average: an average state counts a row again each time
+# the populate step below runs. Nothing read it.
+[score_latest_org_data]
+query = """
+CREATE MATERIALIZED VIEW IF NOT EXISTS imbi.score_latest_org_data {on_cluster}
 ENGINE = {replicated}AggregatingMergeTree()
 ORDER BY project_id
 AS SELECT
     project_id,
     argMaxState(score, timestamp)     AS latest_score,
-    avgState(score)                   AS avg_score,
-    maxState(timestamp)               AS last_updated
+    maxState(timestamp)               AS last_updated,
+    argMaxState(organization_id, (timestamp, organization_id))
+                                      AS organization_id
 FROM imbi.score_history
 GROUP BY project_id;
 """
 enabled = true
 
+# Copies the score history that the view did not see into
+# `score_latest_org_data`: all of it on the first run. Each run writes
+# the states again, and because they are `argMax` and `max` states, the
+# result does not change. The `clickhouse-org-backfill` maintenance
+# operation runs the same statement after it fills in
+# `score_history.organization_id`, because a mutation does not go
+# through the view.
+[score_latest_org_data_populate]
+query = """
+INSERT INTO imbi.score_latest_org_data
+SELECT project_id, argMaxState(score, timestamp),
+       maxState(timestamp),
+       argMaxState(organization_id, (timestamp, organization_id))
+FROM imbi.score_history GROUP BY project_id;
+"""
+enabled = true
+ddl = false
+
+# `OR REPLACE` because an install before `organization_id` has this
+# view over `score_latest_data`.
 [score_latest]
 query = """
-CREATE VIEW IF NOT EXISTS imbi.score_latest {on_cluster}AS
+CREATE OR REPLACE VIEW imbi.score_latest {on_cluster}AS
 SELECT
     project_id,
-    argMaxMerge(latest_score) AS latest_score,
-    avgMerge(avg_score)       AS avg_score,
-    maxMerge(last_updated)    AS last_updated
-FROM imbi.score_latest_data
+    argMaxMerge(latest_score)  AS latest_score,
+    maxMerge(last_updated)     AS last_updated,
+    argMaxMerge(organization_id) AS organization_id
+FROM imbi.score_latest_org_data
 GROUP BY project_id;
 """
+enabled = true
+
+# The view `score_latest_org_data` replaced. Runs after `score_latest`
+# reads the new view.
+[drop_score_latest_data]
+query = "DROP VIEW IF EXISTS imbi.score_latest_data {on_cluster}"
 enabled = true
 
 [commits]
@@ -204,10 +292,19 @@ CREATE TABLE IF NOT EXISTS imbi.commits {on_cluster}(
   committed_at  Nullable(DateTime64(3, 'UTC')),
   url           String DEFAULT '',
   pushed_at     DateTime64(3, 'UTC'),
-  recorded_at   DateTime64(3, 'UTC')
+  recorded_at   DateTime64(3, 'UTC'),
+  organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYear(authored_at)
 ORDER BY (project_id, sha);
+"""
+enabled = true
+
+# As `events_organization_id`.
+[commits_organization_id]
+query = """
+ALTER TABLE imbi.commits {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -240,7 +337,8 @@ CREATE TABLE IF NOT EXISTS imbi.commit_drift {on_cluster}(
   drift_detected  Bool,
   paths           Array(String),
   recorded_at     DateTime64(3, 'UTC'),
-  source          LowCardinality(String) DEFAULT 'note'
+  source          LowCardinality(String) DEFAULT 'note',
+  organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 ORDER BY (project_id, sha);
 """
@@ -253,6 +351,14 @@ enabled = true
 query = """
 ALTER TABLE imbi.commit_drift {on_cluster}
 ADD COLUMN IF NOT EXISTS source LowCardinality(String) DEFAULT 'note';
+"""
+enabled = true
+
+# As `events_organization_id`.
+[commit_drift_organization_id]
+query = """
+ALTER TABLE imbi.commit_drift {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -285,10 +391,19 @@ CREATE TABLE IF NOT EXISTS imbi.tags {on_cluster}(
   tagger_email  String DEFAULT '',
   tagged_at     Nullable(DateTime64(3, 'UTC')),
   url           String DEFAULT '',
-  recorded_at   DateTime64(3, 'UTC')
+  recorded_at   DateTime64(3, 'UTC'),
+  organization_id LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}ReplacingMergeTree(recorded_at)
 PARTITION BY toYear(recorded_at)
 ORDER BY (project_id, name);
+"""
+enabled = true
+
+# As `events_organization_id`.
+[tags_organization_id]
+query = """
+ALTER TABLE imbi.tags {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -582,6 +697,7 @@ CREATE TABLE IF NOT EXISTS imbi.maintenance_log {on_cluster}(
   detail        JSON,
   duration_ms   UInt32 DEFAULT 0,
   started_by    LowCardinality(String) DEFAULT '',
+  organization_id LowCardinality(String) DEFAULT '',
   INDEX idx_event event_type TYPE set(8) GRANULARITY 4,
   INDEX idx_slug slug TYPE set(64) GRANULARITY 4,
   INDEX idx_disposition disposition TYPE set(16) GRANULARITY 4,
@@ -592,6 +708,16 @@ CREATE TABLE IF NOT EXISTS imbi.maintenance_log {on_cluster}(
 PARTITION BY toYYYYMM(occurred_at)
 ORDER BY (occurred_at, id)
 TTL toDateTime(occurred_at) + INTERVAL 90 DAY;
+"""
+enabled = true
+
+# As `events_organization_id`. Only a row with a `project_id` gets an
+# organization; a `run` row, and a row of an operation whose items are
+# not projects, keeps ''.
+[maintenance_log_organization_id]
+query = """
+ALTER TABLE imbi.maintenance_log {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 
@@ -612,7 +738,8 @@ CREATE TABLE IF NOT EXISTS imbi.email_audit {on_cluster}(
   to_email_domain      LowCardinality(String),
   user_id              String DEFAULT '',
   related_entity_type  LowCardinality(String) DEFAULT '',
-  related_entity_id    String DEFAULT ''
+  related_entity_id    String DEFAULT '',
+  organization_id      LowCardinality(String) DEFAULT ''
 ) ENGINE = {replicated}MergeTree()
 PARTITION BY toYYYYMM(sent_at)
 ORDER BY (sent_at, to_email_hash)
@@ -620,6 +747,18 @@ ORDER BY (sent_at, to_email_hash)
 -- safe; `toDateTime` because DateTime64 + INTERVAL is rejected with
 -- BAD_TTL_EXPRESSION, as scheduler_runs notes.
 TTL toDateTime(sent_at) + INTERVAL 1 YEAR;
+"""
+enabled = true
+
+# Adds `organization_id` to an `email_audit` made before the column. A
+# workflow email records the organization of its workflow. A welcome or
+# password reset email is to a user, not to an organization, and keeps
+# ''. A workflow row written before has no workflow to find the
+# organization from, so `clickhouse-org-backfill` deletes it.
+[email_audit_organization_id]
+query = """
+ALTER TABLE imbi.email_audit {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
 """
 enabled = true
 

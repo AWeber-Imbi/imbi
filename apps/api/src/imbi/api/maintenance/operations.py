@@ -823,6 +823,9 @@ async def execute_opslog_backfill(
 
     existing_run_ids, existing_rows = await _existing_opslog_rows(project_id)
     existing_env_versions = set(existing_rows)
+    # Not ``ctx``: the worker builds it best-effort, so a lookup failure
+    # there leaves ``organization_id`` empty. These rows are permanent
+    # (a rerun skips them), so a failed organization lookup must raise.
     project_slug, _team_slug = await lookup_project_slugs(db, project_id)
     org_id = await lookup_project_organization_id(db, project_id)
 
@@ -1279,6 +1282,26 @@ async def execute_document_clickhouse_org_backfill(
         'succeeded',
         'document-clickhouse-org-backfill',
         f'Filled the organization ID in on {changed} document rows',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
+async def execute_clickhouse_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fill ``organization_id`` in on the project-keyed ClickHouse rows."""
+    from imbi.api import clickhouse_orgs
+
+    changed = await clickhouse_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'clickhouse-org-backfill',
+        f'Filled the organization ID in on {changed} rows',
         changed=changed,
     )
     return 'succeeded'

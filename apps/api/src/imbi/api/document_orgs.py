@@ -16,7 +16,8 @@ organizations) is logged and keeps no edge: no organization shows it.
 import logging
 import typing
 
-from imbi.common import clickhouse, graph
+from imbi.api import clickhouse_orgs
+from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
 
@@ -67,11 +68,7 @@ async def backfill(db: graph.Graph) -> int:
 
 
 # The ClickHouse read rows written before they had ``org_id``, matched
-# on their org slug. Two parallel arrays, not a Map: the driver sends a
-# dict parameter as JSON, which ClickHouse cannot parse as a Map.
-# ``mutations_sync = 2`` waits until every replica has the change, so
-# the next run sees it. The WHERE matches only rows without ``org_id``,
-# so a re-run changes nothing that an earlier run filled in.
+# on their org slug (see :func:`imbi.api.clickhouse_orgs.fill`).
 _READ_TABLES: tuple[str, ...] = (
     'document_read_events',
     'document_read_sessions',
@@ -79,16 +76,6 @@ _READ_TABLES: tuple[str, ...] = (
 _ORGS: typing.LiteralString = (
     'MATCH (o:Organization) WHERE o.id IS NOT NULL'
     ' RETURN o.slug AS slug, o.id AS id'
-)
-_MISSING = (
-    "SELECT count() AS c FROM imbi.{table} WHERE org_id = ''"
-    ' AND has({{slugs:Array(String)}}, org_slug)'
-)
-_FILL = (
-    'ALTER TABLE imbi.{table} UPDATE org_id = transform('
-    "org_slug, {{slugs:Array(String)}}, {{ids:Array(String)}}, '')"
-    " WHERE org_id = '' AND has({{slugs:Array(String)}}, org_slug)"
-    ' SETTINGS mutations_sync = 2'
 )
 
 
@@ -100,19 +87,15 @@ async def clickhouse_backfill(db: graph.Graph) -> int:
     ``org_id``.
     """
     records = await db.execute(_ORGS, {}, ['slug', 'id'])
-    if not records:
-        return 0
-    params = {
-        'slugs': [str(graph.parse_agtype(r['slug'])) for r in records],
-        'ids': [str(graph.parse_agtype(r['id'])) for r in records],
-    }
+    pairs = [
+        (str(graph.parse_agtype(r['slug'])), str(graph.parse_agtype(r['id'])))
+        for r in records
+    ]
     changed = 0
     for table in _READ_TABLES:
-        rows = await clickhouse.query(_MISSING.format(table=table), params)
-        missing = int(rows[0]['c']) if rows else 0
-        if missing:
-            await clickhouse.command(_FILL.format(table=table), params)
-        changed += missing
+        changed += await clickhouse_orgs.fill(
+            table, 'org_id', 'org_slug', pairs
+        )
     if changed:
         LOGGER.info('Filled org_id in on %d document read rows', changed)
     return changed

@@ -20,6 +20,7 @@ LIKE_EVENT_TYPE = 'document-like'
 
 async def emit_like_event(
     *,
+    organization_id: str,
     org_slug: str,
     project_id: str,
     document_id: str,
@@ -49,6 +50,7 @@ async def emit_like_event(
                         'document_id': document_id,
                         'action': action,
                     },
+                    organization_id=organization_id,
                 )
             ],
         )

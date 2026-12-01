@@ -88,6 +88,33 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    the pull request syncs again. A resync does not fill `merged_by`:
    the GitHub list endpoint that it reads does not have it. Only a
    webhook event of the pull request fills it.
+3. The `setup-clickhouse` run of step 1 also adds the
+   `organization_id` column to `events`, `pull_requests`,
+   `pull_request_reviews`, `pull_request_review_requests`,
+   `score_history`, `commits`, `commit_drift`, `tags`,
+   `maintenance_log`, and `email_audit`. Run it before you deploy
+   imbi-api and imbi-gateway, which write the column. It also replaces
+   the `score_latest_data` materialized view with
+   `score_latest_org_data`, which has the organization, copies the
+   score history into it, points the `score_latest` view at it, and
+   drops `score_latest_data`. `score_latest` no longer has the
+   `avg_score` column. Each `setup-clickhouse` run copies the score
+   history again; the result does not change.
+4. After you deploy imbi-api and imbi-gateway, run **Backfill
+   Organization IDs to Project Analytics** (`clickhouse-org-backfill`).
+   It fills in `organization_id` on the rows of those tables from
+   before the upgrade, from the organization that owns each project
+   now, and copies the score history into `score_latest_org_data`
+   again. It does not change a row of a deleted project or a row with
+   no project. In `email_audit` it **deletes** the workflow email rows
+   (`template_name = 'workflow'`) that have no organization: every
+   workflow email sent after the upgrade has one, so only rows from
+   before the upgrade match. Welcome and password reset emails are to
+   a user, not to an organization. They keep an empty
+   `organization_id` before and after the upgrade, and the operation
+   does not delete them. Rows queued in Iggy before the upgrade can
+   arrive after this run, so when the ClickHouse sink consumers have
+   no lag, run the operation again.
 
 ## 2.68.0
 

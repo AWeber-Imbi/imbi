@@ -103,6 +103,7 @@ class RecordVerdictsTests(unittest.IsolatedAsyncioTestCase):
                 FULL_SHA.upper(): drift.NoteVerdict(True, ['a.py']),
                 'e' * 40: drift.NoteVerdict(False, []),
             },
+            organization_id='org-1',
         )
         self.assertEqual(2, written)
         stream, topic, rows = self.publish.await_args.args
@@ -112,10 +113,11 @@ class RecordVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FULL_SHA, rows[0]['sha'])
         self.assertEqual(True, rows[0]['drift_detected'])
         self.assertEqual(['a.py'], rows[0]['paths'])
+        self.assertEqual('org-1', rows[0]['organization_id'])
 
     async def test_absent_verdict_writes_no_row(self) -> None:
         written = await drift.record_verdicts(
-            'p1', {FULL_SHA: drift.NoteVerdict(None, [])}
+            'p1', {FULL_SHA: drift.NoteVerdict(None, [])}, organization_id=''
         )
         self.assertEqual(0, written)
         self.publish.assert_not_awaited()
@@ -126,7 +128,9 @@ class RecordVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.publish.side_effect = RuntimeError('boom')
         with self.assertLogs(drift.LOGGER, level='ERROR'):
             written = await drift.record_verdicts(
-                'p1', {FULL_SHA: drift.NoteVerdict(True, [])}
+                'p1',
+                {FULL_SHA: drift.NoteVerdict(True, [])},
+                organization_id='',
             )
         self.assertIsNone(written)
 
@@ -183,7 +187,11 @@ class BackfillVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.db.execute.return_value = [{'at': None}]
         self.handler = mock.AsyncMock()
         self.resolve = mock.AsyncMock(
-            return_value=(self.handler, mock.Mock(), {'access_token': 't'})
+            return_value=(
+                self.handler,
+                mock.Mock(org_id='org-1'),
+                {'access_token': 't'},
+            )
         )
         patcher = mock.patch(
             'imbi.api.endpoints.project_deployments'
@@ -226,6 +234,9 @@ class BackfillVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             'imbi-drift',
             self.handler.list_commit_notes.await_args.kwargs['namespace'],
+        )
+        self.assertEqual(
+            'org-1', self.record.await_args.kwargs['organization_id']
         )
         self.assertTrue(self._marked())
 
@@ -503,7 +514,11 @@ class SweepProjectTests(unittest.IsolatedAsyncioTestCase):
         self.db = mock.AsyncMock(spec=graph.Graph)
         self.handler = mock.AsyncMock()
         self.resolve = mock.AsyncMock(
-            return_value=(self.handler, mock.Mock(), {'access_token': 't'})
+            return_value=(
+                self.handler,
+                mock.Mock(org_id='org-1'),
+                {'access_token': 't'},
+            )
         )
         for target, replacement in (
             (
@@ -652,7 +667,11 @@ class ResyncVerdictsTests(unittest.IsolatedAsyncioTestCase):
         self.db.execute.return_value = []
         self.handler = mock.AsyncMock()
         self.resolve = mock.AsyncMock(
-            return_value=(self.handler, mock.Mock(), {'access_token': 't'})
+            return_value=(
+                self.handler,
+                mock.Mock(org_id='org-1'),
+                {'access_token': 't'},
+            )
         )
         self.known = mock.AsyncMock(return_value={})
         self.record = mock.AsyncMock(return_value=1)

@@ -12,7 +12,16 @@ from imbi.api.maintenance import log
 
 
 def _item_log() -> log.ItemLog:
-    return log.ItemLog('op', 'run1', 'attempt1', 'p1', 'p1', 'proj', 'admin')
+    return log.ItemLog(
+        'op',
+        'run1',
+        'attempt1',
+        'p1',
+        'p1',
+        'proj',
+        'admin',
+        organization_id='',
+    )
 
 
 class SanitizeDetailTests(unittest.TestCase):
@@ -90,7 +99,9 @@ class ItemLogTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({'survivor': 'r1', 'folded': 2}, row.detail)
 
     async def test_a_non_project_item_leaves_project_id_empty(self) -> None:
-        item = log.ItemLog('search-reindex', 'run1', 'a1', 'Project:n1')
+        item = log.ItemLog(
+            'search-reindex', 'run1', 'a1', 'Project:n1', organization_id=''
+        )
         item.attempt('succeeded')
         await item.flush()
         row = self.write.await_args.args[0][0]

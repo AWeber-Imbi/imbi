@@ -40,9 +40,11 @@ for row in results:
 ## Built-in Tables
 
 `schemata.toml` holds the ClickHouse tables and views that every Imbi
-service shares. `setup_schema()` applies the DDL. It runs only
-`CREATE ... IF NOT EXISTS`, so it adds new tables but does not change
-existing ones.
+service shares. `setup_schema()` applies the DDL. Most statements are
+`CREATE ... IF NOT EXISTS` or `ALTER ... ADD COLUMN IF NOT EXISTS`, so a
+second run is safe. Some statements change an existing install: setup
+fills `score_latest_org_data` from `score_history`, points
+`score_latest` at it, and drops the old `score_latest_data` view.
 
 Each table has an Iggy stream with the same name. The topics split the
 stream by the feature that makes the rows. The sink writes every stream
@@ -58,7 +60,7 @@ to its table. See [Iggy](iggy.md) for `TOPICS` and the publish API.
 | `pull_request_review_requests` | table | `ReplacingMergeTree` | `(project_id, pr_id)` | `github` |
 | `pull_request_reviews` | table | `ReplacingMergeTree` | `(project_id, pr_id, review_id)` | `github` |
 | `score_history` | table | `MergeTree` | `(project_id, timestamp)` | `scoring` |
-| `score_latest_data` | materialized view | `AggregatingMergeTree` | `project_id` |  |
+| `score_latest_org_data` | materialized view | `AggregatingMergeTree` | `project_id` |  |
 | `score_latest` | view |  |  |  |
 | `commits` | table | `ReplacingMergeTree` | `(project_id, sha)` | `github`, `maintenance` |
 | `commit_drift` | table | `ReplacingMergeTree` | `(project_id, sha)` | `drift` |

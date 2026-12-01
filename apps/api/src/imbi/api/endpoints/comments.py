@@ -39,6 +39,7 @@ _COMMENT_EVENT_TYPE: typing.LiteralString = 'document-comment'
 
 async def _emit_comment_event(
     *,
+    organization_id: str,
     project_id: str | None,
     document_id: str,
     thread_id: str,
@@ -74,6 +75,7 @@ async def _emit_comment_event(
                         'action': action,
                         'excerpt': body[:140],
                     },
+                    'organization_id': organization_id,
                 }
             ],
         )
@@ -446,7 +448,9 @@ async def create_comment_thread(
         updated_at: {updated_at}
     }})
     CREATE (c)-[:IN_THREAD]->(t)
-    RETURN t.id AS id
+    WITH t, d
+    OPTIONAL MATCH (d)-[:BELONGS_TO]->(o:Organization)
+    RETURN t.id AS id, o.id AS org_id
     """
     )
     records = await db.execute(
@@ -474,7 +478,7 @@ async def create_comment_thread(
             'acknowledged_by': [],
             'edited': False,
         },
-        columns=['id'],
+        columns=['id', 'org_id'],
     )
     if not records:
         raise fastapi.HTTPException(
@@ -490,6 +494,9 @@ async def create_comment_thread(
             detail='Thread created but could not be read back',
         )
     await _emit_comment_event(
+        organization_id=str(
+            graph.parse_agtype(records[0].get('org_id')) or ''
+        ),
         project_id=project_id,
         document_id=document_id,
         thread_id=thread_id,
@@ -545,7 +552,9 @@ async def create_reply(
         updated_at: {updated_at}
     }})
     CREATE (c)-[:IN_THREAD]->(t)
-    RETURN c
+    WITH c, d
+    OPTIONAL MATCH (d)-[:BELONGS_TO]->(o:Organization)
+    RETURN c, o.id AS org_id
     """
     )
     records = await db.execute(
@@ -564,7 +573,7 @@ async def create_reply(
             'created_at': now.isoformat(),
             'updated_at': None,
         },
-        columns=['c'],
+        columns=['c', 'org_id'],
     )
     if not records:
         raise fastapi.HTTPException(
@@ -572,6 +581,9 @@ async def create_reply(
             detail=f'Thread {thread_id!r} not found',
         )
     await _emit_comment_event(
+        organization_id=str(
+            graph.parse_agtype(records[0].get('org_id')) or ''
+        ),
         project_id=project_id,
         document_id=document_id,
         thread_id=thread_id,

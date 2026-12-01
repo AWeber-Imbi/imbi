@@ -481,6 +481,7 @@ def _commit_record(
     pushed_at: datetime.datetime,
     author_user: str = '',
     ci_status: CheckStatus = 'unknown',
+    organization_id: str,
 ) -> CommitRecord:
     """Map a GitHub commit object onto a :class:`CommitRecord`.
 
@@ -513,6 +514,7 @@ def _commit_record(
         committed_at=_parse_iso(committer_meta.get('date')),
         url=str(item.get('html_url') or ''),
         pushed_at=pushed_at,
+        organization_id=organization_id,
     )
 
 
@@ -1096,6 +1098,7 @@ async def sync_commits(
         _commit_record(
             item,
             project_id=ctx.project_id,
+            organization_id=ctx.org_id,
             ref=ref,
             pushed_at=stored.get(str(item['sha']), pushed_at),
             author_user=_author_user(item, user_map),
@@ -1244,6 +1247,7 @@ def _tag_record(
     url: str = '',
     published_at: datetime.datetime | None = None,
     fallback_tagged_at: datetime.datetime | None = None,
+    organization_id: str,
 ) -> TagRecord | None:
     """Build the ClickHouse row for one tag, ``None`` to skip it.
 
@@ -1277,6 +1281,7 @@ def _tag_record(
             sha=sha,
             url=url,
             tagged_at=published_at or fallback_tagged_at,
+            organization_id=organization_id,
         )
     tagger: dict[str, typing.Any] = annotated.get('tagger') or {}
     target: dict[str, typing.Any] = annotated.get('object') or {}
@@ -1304,11 +1309,16 @@ def _tag_record(
         tagger_name=str(tagger.get('name') or ''),
         tagger_email=str(tagger.get('email') or ''),
         tagged_at=published_at or _parse_iso(tagger.get('date')),
+        organization_id=organization_id,
     )
 
 
 async def _reconcile_tags(
-    client: httpx.AsyncClient, project_id: str, *, max_wait: float
+    client: httpx.AsyncClient,
+    project_id: str,
+    *,
+    max_wait: float,
+    organization_id: str,
 ) -> list[TagRecord]:
     """Upsert the repo's full tag list via the git-refs API.
 
@@ -1377,6 +1387,7 @@ async def _reconcile_tags(
                     if annotated is None and published is None
                     else None
                 ),
+                organization_id=organization_id,
             )
             if record is not None:
                 out.append(record)
@@ -1433,6 +1444,7 @@ async def sync_tags(
             if conclusive:
                 pushed = _tag_record(
                     project_id=ctx.project_id,
+                    organization_id=ctx.org_id,
                     name=name,
                     sha=after,
                     annotated=annotated,
@@ -1459,7 +1471,10 @@ async def sync_tags(
             )
             if action_config.reconcile_all:
                 extra = await _reconcile_tags(
-                    client, ctx.project_id, max_wait=_WEBHOOK_MAX_WAIT_SECONDS
+                    client,
+                    ctx.project_id,
+                    max_wait=_WEBHOOK_MAX_WAIT_SECONDS,
+                    organization_id=ctx.org_id,
                 )
                 # Only reserve the pushed name when it actually produced a
                 # row: when it was skipped, the reconcile pass may have
@@ -1600,7 +1615,10 @@ class GitHubCommitSync(CommitSyncCapability):
                 client, branch, max_wait=_BACKFILL_MAX_WAIT_SECONDS
             )
             tags = await _reconcile_tags(
-                client, ctx.project_id, max_wait=_BACKFILL_MAX_WAIT_SECONDS
+                client,
+                ctx.project_id,
+                max_wait=_BACKFILL_MAX_WAIT_SECONDS,
+                organization_id=ctx.org_id,
             )
             # CI status only for the most-recent commits: one /check-runs
             # call per commit is too costly across full history, and old
@@ -1631,6 +1649,7 @@ class GitHubCommitSync(CommitSyncCapability):
             _commit_record(
                 item,
                 project_id=ctx.project_id,
+                organization_id=ctx.org_id,
                 ref=branch,
                 pushed_at=stored.get(str(item['sha']), pushed_at),
                 author_user=_author_user(item, user_map),
@@ -1723,6 +1742,7 @@ class GitHubCommitSync(CommitSyncCapability):
             )
             record = _tag_record(
                 project_id=ctx.project_id,
+                organization_id=ctx.org_id,
                 name=tag,
                 sha=sha,
                 annotated=annotated,
@@ -1797,6 +1817,7 @@ class GitHubCommitSync(CommitSyncCapability):
             _commit_record(
                 item,
                 project_id=ctx.project_id,
+                organization_id=ctx.org_id,
                 ref=branch,
                 pushed_at=stored.get(str(item['sha']), pushed_at),
                 author_user=_author_user(item, user_map),

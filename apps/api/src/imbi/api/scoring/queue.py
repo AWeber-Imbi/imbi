@@ -312,6 +312,9 @@ async def _process_message(
     db: graph.Graph,
     fields: dict[str, str],
 ) -> None:
+    # Imported here: ``imbi.api.endpoints`` imports this module.
+    from imbi.api.endpoints import _helpers
+
     project_id = fields.get('project_id')
     reason = fields.get('reason') or 'attribute_change'
     if not project_id:
@@ -336,7 +339,15 @@ async def _process_message(
             'Project %s score: %.1f -> %.1f', project_id, previous, score
         )
         await record_score_change(
-            db, project, score, previous, reason, breakdown
+            db,
+            project,
+            score,
+            previous,
+            reason,
+            breakdown,
+            organization_id=await _helpers.lookup_project_organization_id(
+                db, project_id
+            ),
         )
 
 

@@ -161,6 +161,7 @@ async def send_workflow_email(
     to_email: str,
     subject: str,
     body: str,
+    organization_id: str,
 ) -> models.EmailAudit:
     """Send the plain-text message of a workflow email step (ADR 0021).
 
@@ -176,6 +177,7 @@ async def send_workflow_email(
             template_name='workflow',
         )
     )
+    audit.organization_id = organization_id
     await _save_audit(audit)
     return audit
 

@@ -22,7 +22,12 @@ class RecordScoreChangeTests(unittest.IsolatedAsyncioTestCase):
     async def test_skip_when_equal(self) -> None:
         graph = mock.AsyncMock()
         await history.record_score_change(
-            graph, _project(50.0), 50.0, 50.0, 'attribute_change'
+            graph,
+            _project(50.0),
+            50.0,
+            50.0,
+            'attribute_change',
+            organization_id='o1',
         )
         self.publish.assert_not_called()
         graph.execute.assert_not_called()
@@ -33,7 +38,12 @@ class RecordScoreChangeTests(unittest.IsolatedAsyncioTestCase):
         graph = mock.AsyncMock()
         graph.execute.side_effect = lambda *a, **k: calls.append('age')
         await history.record_score_change(
-            graph, _project(), 80.0, 70.0, 'attribute_change'
+            graph,
+            _project(),
+            80.0,
+            70.0,
+            'attribute_change',
+            organization_id='o1',
         )
         self.assertEqual(['iggy', 'age'], calls)
         self.publish.assert_awaited_once()
@@ -44,6 +54,7 @@ class RecordScoreChangeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(80.0, row['score'])
         self.assertEqual(70.0, row['previous_score'])
         self.assertEqual('attribute_change', row['change_reason'])
+        self.assertEqual('o1', row['organization_id'])
         query = graph.execute.call_args.args[0]
         self.assertTrue(query.rstrip().endswith('RETURN p'))
         self.assertEqual(['p'], graph.execute.call_args.kwargs['columns'])
@@ -53,7 +64,12 @@ class RecordScoreChangeTests(unittest.IsolatedAsyncioTestCase):
         graph.execute.side_effect = RuntimeError('age down')
         with self.assertRaises(RuntimeError):
             await history.record_score_change(
-                graph, _project(), 80.0, 70.0, 'attribute_change'
+                graph,
+                _project(),
+                80.0,
+                70.0,
+                'attribute_change',
+                organization_id='o1',
             )
         self.publish.assert_awaited_once()
 

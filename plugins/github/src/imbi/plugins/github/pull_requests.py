@@ -146,6 +146,7 @@ def _pr_record(
     pr: dict[str, typing.Any],
     *,
     project_id: str,
+    organization_id: str,
 ) -> PullRequestRecord | None:
     """Map a GitHub PR object onto a :class:`PullRequestRecord`.
 
@@ -185,6 +186,7 @@ def _pr_record(
         changed_files=int(pr.get('changed_files') or 0),
         head_ref=str(head.get('ref') or ''),
         merged_by=str(merger.get('login') or ''),
+        organization_id=organization_id,
     )
 
 
@@ -192,6 +194,7 @@ def _review_requests_record(
     pr: dict[str, typing.Any],
     *,
     project_id: str,
+    organization_id: str,
 ) -> PullRequestReviewRequestsRecord | None:
     """The PR's pending review requests, or ``None`` without an id.
 
@@ -209,6 +212,7 @@ def _review_requests_record(
         pr_id=str(pr_id),
         requested_reviewers=_logins(pr.get('requested_reviewers'), 'login'),
         requested_teams=_logins(pr.get('requested_teams'), 'slug'),
+        organization_id=organization_id,
     )
     updated_at = _parse_pr_datetime(pr.get('updated_at'))
     if updated_at is not None:
@@ -234,6 +238,7 @@ def _review_record(
     *,
     project_id: str,
     pr_id: str,
+    organization_id: str,
 ) -> PullRequestReviewRecord | None:
     """Map a GitHub review object onto a review record.
 
@@ -260,6 +265,7 @@ def _review_record(
         reviewer=login,
         state=state,
         submitted_at=submitted_at,
+        organization_id=organization_id,
     )
 
 
@@ -321,6 +327,7 @@ async def _open_pr_reviews(
     *,
     project_id: str,
     max_wait: float,
+    organization_id: str,
 ) -> list[pydantic.BaseModel]:
     """Fetch review records for the open PRs in ``raw_prs``.
 
@@ -361,7 +368,12 @@ async def _open_pr_reviews(
                 return []
         out: list[pydantic.BaseModel] = []
         for review in reviews:
-            record = _review_record(review, project_id=project_id, pr_id=pr_id)
+            record = _review_record(
+                review,
+                project_id=project_id,
+                pr_id=pr_id,
+                organization_id=organization_id,
+            )
             if record is not None:
                 out.append(record)
         return out
@@ -591,7 +603,9 @@ async def sync_pull_requests(
     if not isinstance(pr_raw, dict):
         return
     pr_obj = typing.cast('dict[str, typing.Any]', pr_raw)
-    record = _pr_record(pr_obj, project_id=ctx.project_id)
+    record = _pr_record(
+        pr_obj, project_id=ctx.project_id, organization_id=ctx.org_id
+    )
     if record is None:
         LOGGER.warning(
             'github-pr-sync: skipping malformed PR payload for project %s '
@@ -608,14 +622,18 @@ async def sync_pull_requests(
             record.pr_number,
             ctx.project_id,
         )
-    await _publish_review_requests(pr_obj, ctx.project_id)
+    await _publish_review_requests(
+        pr_obj, ctx.project_id, organization_id=ctx.org_id
+    )
 
 
 async def _publish_review_requests(
-    pr: dict[str, typing.Any], project_id: str
+    pr: dict[str, typing.Any], project_id: str, *, organization_id: str
 ) -> None:
     """Record the PR's pending review requests, best-effort."""
-    requests = _review_requests_record(pr, project_id=project_id)
+    requests = _review_requests_record(
+        pr, project_id=project_id, organization_id=organization_id
+    )
     if requests is None:
         return
     try:
@@ -699,6 +717,7 @@ async def sync_pull_request_reviews(
         typing.cast('dict[str, typing.Any]', review_raw),
         project_id=ctx.project_id,
         pr_id=str(pr_obj['id']),
+        organization_id=ctx.org_id,
     )
     if record is not None:
         try:
@@ -709,7 +728,9 @@ async def sync_pull_request_reviews(
                 record.review_id,
                 ctx.project_id,
             )
-    await _publish_review_requests(pr_obj, ctx.project_id)
+    await _publish_review_requests(
+        pr_obj, ctx.project_id, organization_id=ctx.org_id
+    )
 
 
 sync_pull_request_reviews_descriptor = ActionDescriptor(
@@ -838,12 +859,18 @@ class GitHubPullRequestSync(PullRequestSyncCapability):
             records: list[pydantic.BaseModel] = []
             requests: list[pydantic.BaseModel] = []
             for pr in raw_prs:
-                record = _pr_record(pr, project_id=ctx.project_id)
+                record = _pr_record(
+                    pr,
+                    project_id=ctx.project_id,
+                    organization_id=ctx.org_id,
+                )
                 if record is not None:
                     records.append(record)
                 if pr.get('state') == 'open':
                     request = _review_requests_record(
-                        pr, project_id=ctx.project_id
+                        pr,
+                        project_id=ctx.project_id,
+                        organization_id=ctx.org_id,
                     )
                     if request is not None:
                         requests.append(request)
@@ -860,6 +887,7 @@ class GitHubPullRequestSync(PullRequestSyncCapability):
                 raw_prs,
                 project_id=ctx.project_id,
                 max_wait=_BACKFILL_MAX_WAIT_SECONDS,
+                organization_id=ctx.org_id,
             )
             await _publish_best_effort(
                 'pull_request_reviews', reviews, ctx.project_id

@@ -388,7 +388,8 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         webhook_id=webhook_id,
     )
     _set_access_log_context(request, user_id=user_id, event=event_type)
-    recorder = DeliveryRecorder()
+    org_id = str(org.get('id') or '')
+    recorder = DeliveryRecorder(org_id)
     context = await _record_and_build_filter_context(
         project_records,
         recorder=recorder,
@@ -444,6 +445,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
             )
             await _run_handlers(
                 org_slug=str(org['slug']),
+                org_id=org_id,
                 project_id=project_id,
                 project_slug=str(
                     graph.parse_agtype(proj_record['project_slug'])
@@ -1004,6 +1006,7 @@ def _resolve_rule_handler(
 async def _run_handlers(  # noqa: PLR0913
     *,
     org_slug: str,
+    org_id: str,
     project_id: ProjectId,
     project_slug: str,
     team_slug: str | None,
@@ -1030,6 +1033,7 @@ async def _run_handlers(  # noqa: PLR0913
         project_id=project_id,
         project_slug=project_slug,
         org_slug=org_slug,
+        org_id=org_id,
         team_slug=team_slug,
         actor_user_id=user_id,
         integration_slug=integration_slug,
@@ -1490,7 +1494,8 @@ class DeliveryRecorder:
     fails, the phase-1 row remains the source of truth.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, organization_id: str = '') -> None:
+        self._organization_id = organization_id
         self._events: dict[ProjectId, models.Event] = {}
         self._outcomes: dict[ProjectId, list[HandlerOutcome]] = {}
         self._headers: dict[str, str] = {'producer': 'gateway'}
@@ -1539,6 +1544,7 @@ class DeliveryRecorder:
                 },
                 payload=payload,
                 version=0,
+                organization_id=self._organization_id,
             )
             for record in records
         ]
@@ -1583,6 +1589,7 @@ class DeliveryRecorder:
                 },
                 payload=event.payload,
                 version=1,
+                organization_id=event.organization_id,
             )
             for project_id, event in self._events.items()
         ]

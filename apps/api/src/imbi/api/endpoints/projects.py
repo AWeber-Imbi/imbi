@@ -1662,6 +1662,8 @@ async def _emit_change_events(
     principal: str,
     before: dict[str, typing.Any],
     after: dict[str, typing.Any],
+    *,
+    organization_id: str,
 ) -> None:
     """Publish one ``events`` row per changed field to the Iggy stream.
 
@@ -1687,6 +1689,7 @@ async def _emit_change_events(
                 'attributed_to': principal,
                 'metadata': {},
                 'payload': {'field': key, 'old': old_val, 'new': new_val},
+                'organization_id': organization_id,
             }
         )
     if not rows:
@@ -3863,12 +3866,16 @@ async def patch_project(
     # it off the hot path. The graph write already succeeded; the
     # events row exists to feed the activity log and can lag by
     # milliseconds without anyone noticing.
+    organization = typing.cast(
+        'dict[str, typing.Any]', team_data.get('organization') or {}
+    )
     background.add_task(
         _emit_change_events,
         project_id,
         auth.principal_name,
         before_snapshot,
         patched,
+        organization_id=str(organization.get('id') or ''),
     )
     # Only dispatch ``updated`` when the slug or description actually
     # changed: lifecycle plugins translate those into remote rename /

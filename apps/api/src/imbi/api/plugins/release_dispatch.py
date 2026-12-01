@@ -39,7 +39,7 @@ _TASKS: set[asyncio.Task[None]] = set()
 _ORG_QUERY: typing.LiteralString = """
 MATCH (:Project {{id: {project_id}}})
       -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
-RETURN o.slug AS org_slug
+RETURN o.slug AS org_slug, o.id AS org_id
 """
 
 
@@ -111,7 +111,9 @@ async def dispatch_release_created(
             project_links,
             service_connections,
         ) = await asyncio.gather(
-            db.execute(_ORG_QUERY, {'project_id': project_id}, ['org_slug']),
+            db.execute(
+                _ORG_QUERY, {'project_id': project_id}, ['org_slug', 'org_id']
+            ),
             lookup_project_slugs(db, project_id),
             lookup_project_links(db, project_id),
             lookup_project_exists_in(db, project_id),
@@ -119,6 +121,7 @@ async def dispatch_release_created(
         if not org_rows:
             return
         org_slug = str(graph.parse_agtype(org_rows[0]['org_slug']))
+        org_id = str(graph.parse_agtype(org_rows[0].get('org_id')) or '')
         results = await asyncio.gather(
             *(
                 _invoke(
@@ -128,6 +131,7 @@ async def dispatch_release_created(
                         project_id=project_id,
                         project_slug=project_slug,
                         org_slug=org_slug,
+                        org_id=org_id,
                         team_slug=team_slug,
                         project_links=project_links,
                         service_connections=service_connections,
@@ -158,6 +162,7 @@ async def dispatch_release_created(
                         'message': result.message,
                         'artifacts': result.artifacts,
                     },
+                    'organization_id': org_id,
                 }
                 for resolved, result in zip(
                     resolved_list, results, strict=True
