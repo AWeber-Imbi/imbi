@@ -310,13 +310,13 @@ describe('the Run workflow step form', () => {
     ).toBeVisible()
   })
 
-  it('keeps the values while the trigger changes', async () => {
+  it('drops the values that a new trigger does not declare', async () => {
     vi.mocked(endpoints.listWorkflows).mockResolvedValue([
       ...WORKFLOWS,
       summary({ name: 'Branching', slug: 'branching' }),
     ])
     const onChange = renderStep({
-      inputs: { alpha: '1', beta: '2' },
+      inputs: { alpha: '1' },
       trigger: 'first',
       workflow: 'branching',
     })
@@ -325,11 +325,25 @@ describe('the Run workflow step form', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Trigger' }), {
       target: { value: 'second' },
     })
-    await screen.findByRole('textbox', { name: 'beta' })
 
-    expect(onChange).not.toHaveBeenCalledWith(
-      expect.objectContaining({ inputs: expect.anything() }),
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith({ inputs: {} }),
     )
+  })
+
+  it('stores a cleared trigger as null', async () => {
+    vi.mocked(endpoints.listWorkflows).mockResolvedValue([
+      ...WORKFLOWS,
+      summary({ name: 'Branching', slug: 'branching' }),
+    ])
+    const onChange = renderStep({ trigger: 'first', workflow: 'branching' })
+    await screen.findByRole('textbox', { name: 'alpha' })
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Trigger' }), {
+      target: { value: '' },
+    })
+
+    expect(onChange).toHaveBeenCalledWith({ trigger: null })
   })
 
   it('clears the trigger when the target changes', async () => {

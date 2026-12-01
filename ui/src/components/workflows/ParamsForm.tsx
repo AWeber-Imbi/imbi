@@ -572,6 +572,8 @@ function paramsPatch(
   previous: unknown,
   next: unknown,
 ): Record<string, unknown> {
+  const runsWorkflow = fields.some((field) => field.kind === 'workflowInputs')
+  if (runsWorkflow && name === 'trigger') return { trigger: next || null }
   const isTarget = fields.some(
     (field) => field.kind === 'workflowInputs' && field.target === name,
   )

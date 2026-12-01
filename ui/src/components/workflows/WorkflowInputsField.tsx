@@ -42,10 +42,11 @@ export function WorkflowInputsField({
       ? (manualTrigger(version.data.graph, trigger)?.inputs ?? null)
       : null
 
-  const loadedFor = useRef(target)
+  const selection = `${target}\n${trigger ?? ''}`
+  const loadedFor = useRef(selection)
   useEffect(() => {
-    if (!inputs || loadedFor.current === target) return
-    loadedFor.current = target
+    if (!inputs || loadedFor.current === selection) return
+    loadedFor.current = selection
     const names = new Set(inputs.map((input) => input.name))
     if (Object.keys(value).every((name) => names.has(name))) return
     onChange(
@@ -53,7 +54,7 @@ export function WorkflowInputsField({
         Object.entries(value).filter(([name]) => names.has(name)),
       ),
     )
-  }, [inputs, onChange, target, value])
+  }, [inputs, onChange, selection, value])
 
   const hint = (text: string) => (
     <p className="text-secondary text-xs" id={id}>
