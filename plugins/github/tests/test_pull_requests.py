@@ -174,6 +174,26 @@ class PrRecordTestCase(unittest.TestCase):
         self.assertEqual(record.requested_reviewers, [])
         self.assertEqual(record.requested_teams, [])
 
+    def test_head_branch_and_merger(self) -> None:
+        record = pull_requests._pr_record(
+            _pr(
+                state='closed',
+                merged=True,
+                merged_at='2026-01-03T00:00:00Z',
+                head={'ref': 'feature/t-12-fix', 'sha': 'abc'},
+                merged_by={'login': 'hubot'},
+            ),
+            project_id='p1',
+        )
+        assert record is not None
+        self.assertEqual(record.head_ref, 'feature/t-12-fix')
+        self.assertEqual(record.merged_by, 'hubot')
+
+    def test_missing_head_branch_and_merger_are_empty(self) -> None:
+        record = pull_requests._pr_record(_pr(), project_id='p1')
+        assert record is not None
+        self.assertEqual((record.head_ref, record.merged_by), ('', ''))
+
     def test_closed_without_merge_is_not_merged(self) -> None:
         pr = _pr(state='closed')
         del pr['merged']

@@ -2889,6 +2889,11 @@ class PullRequestRecord(pydantic.BaseModel):
     additions: int = 0
     deletions: int = 0
     changed_files: int = 0
+    #: The head branch of the PR.
+    head_ref: str = ''
+    #: The login of the person who merged the PR. Only the webhook and
+    #: the single-PR endpoint carry it; a backfill row leaves it empty.
+    merged_by: str = ''
     recorded_at: datetime.datetime = pydantic.Field(
         default_factory=lambda: datetime.datetime.now(datetime.UTC),
     )

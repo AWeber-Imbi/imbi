@@ -13434,14 +13434,15 @@ export interface components {
          *     origin also has ``webhook_id`` and ``delivery_id``. A
          *     ``ticket_state_changed`` or ``ticket_commented`` origin is a
          *     workflow run that a ticket change or comment started; it also has
-         *     ``task_id``.
+         *     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
+         *     a finished deployment started; it also has ``deployment_id``.
          */
         AgentTaskOrigin: {
             /**
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "service_account";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "deployment_recorded" | "service_account";
             /** User */
             user?: string | null;
         } & {

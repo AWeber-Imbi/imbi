@@ -162,6 +162,8 @@ def _pr_record(
         return None
     updated_at = _parse_pr_datetime(pr.get('updated_at')) or created_at
     user: dict[str, typing.Any] = pr.get('user') or {}
+    head: dict[str, typing.Any] = pr.get('head') or {}
+    merger: dict[str, typing.Any] = pr.get('merged_by') or {}
     return PullRequestRecord(
         project_id=project_id,
         pr_id=str(pr_id),
@@ -181,6 +183,8 @@ def _pr_record(
         additions=int(pr.get('additions') or 0),
         deletions=int(pr.get('deletions') or 0),
         changed_files=int(pr.get('changed_files') or 0),
+        head_ref=str(head.get('ref') or ''),
+        merged_by=str(merger.get('login') or ''),
     )
 
 
