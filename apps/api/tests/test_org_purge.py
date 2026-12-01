@@ -124,6 +124,32 @@ class OrgPurgeTestCase(support.LiveClickhouseTestCase):
         )
         self.assertEqual(set((await self._counts(self.deleted)).values()), {0})
         self.assertEqual(seeded, await self._counts(self.kept))
+
+        # Rows can arrive late, so it stays due until a run finds none.
+        self.assertIsNone(await self._purged_at())
+        self.assertIn(self.deleted, await self._enumerate(0))
+        await self._seed(self.deleted)
+        await operations.execute_org_purge(
+            self.db, mock.AsyncMock(), self.deleted, ctx=ctx
+        )
+        self.assertEqual(
+            ctx.log.record.call_args.kwargs['deleted'], len(seeded)
+        )
+        self.assertEqual(set((await self._counts(self.deleted)).values()), {0})
+        self.assertIsNone(await self._purged_at())
+        self.assertIn(self.deleted, await self._enumerate(0))
+        await operations.execute_org_purge(
+            self.db, mock.AsyncMock(), self.deleted, ctx=ctx
+        )
+        self.assertEqual(ctx.log.record.call_args.kwargs['deleted'], 0)
+        self.assertIsNotNone(await self._purged_at())
+
+        # A third run finds nothing to do.
+        self.assertNotIn(self.deleted, await self._enumerate(0))
+        self.assertEqual(await org_purge.purge(self.deleted), 0)
+        self.assertEqual(seeded, await self._counts(self.kept))
+
+    async def _purged_at(self) -> object:
         async with self.db.pool.connection() as conn:
             cursor = await conn.execute(
                 'SELECT purged_at FROM organizations.deleted'
@@ -131,9 +157,4 @@ class OrgPurgeTestCase(support.LiveClickhouseTestCase):
                 (self.deleted,),
             )
             row = await cursor.fetchone()
-        self.assertIsNotNone(row and row[0])
-
-        # A second run finds nothing to do.
-        self.assertNotIn(self.deleted, await self._enumerate(0))
-        self.assertEqual(await org_purge.purge(self.deleted), 0)
-        self.assertEqual(seeded, await self._counts(self.kept))
+        return row and row[0]

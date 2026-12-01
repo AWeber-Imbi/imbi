@@ -539,6 +539,20 @@ describe('ConversationTab', () => {
     expect(screen.getByText('Webhook')).toBeInTheDocument()
   })
 
+  it('opens with the workflow that started the task', () => {
+    const t = task({
+      description: 'Remediate the ingest service',
+      origin: { kind: 'workflow' },
+      status: 'closed',
+    }) as unknown as Ticket
+    render(
+      <div className="flex h-150 flex-col">
+        <ConversationTab events={LOG} orgSlug="acme" requests={[]} task={t} />
+      </div>,
+    )
+    expect(screen.getByText('Workflow')).toBeInTheDocument()
+  })
+
   it('does not repeat a request a person already sent', () => {
     const t = task({
       description: 'fix it',

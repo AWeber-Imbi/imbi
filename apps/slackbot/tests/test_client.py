@@ -125,7 +125,7 @@ class ObservabilityTests(helpers.TestCase):
             type(client.client_for('a@b.c', 'acme', None)),
             anthropic.AsyncAnthropic,
         )
-        self.assertEqual(client.tracking('a@b.c', 'thread'), {})
+        self.assertEqual(client.tracking('a@b.c', 'turn', 'thread'), {})
 
     @mock.patch('imbi.common.posthog.init', return_value=True)
     async def test_wrapper_when_switch_on(self, _init: mock.MagicMock) -> None:
@@ -143,9 +143,10 @@ class ObservabilityTests(helpers.TestCase):
             client.client_for('a@b.c', 'acme', None), AsyncAnthropic
         )
         self.assertEqual(
-            client.tracking('A@B.c', 'thread'),
+            client.tracking('A@B.c', 'turn', 'thread'),
             {
                 'posthog_distinct_id': hashlib.sha256(b'a@b.c').hexdigest(),
-                'posthog_trace_id': 'thread',
+                'posthog_trace_id': 'turn',
+                'posthog_properties': {'$ai_session_id': 'thread'},
             },
         )

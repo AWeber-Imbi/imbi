@@ -28,6 +28,17 @@ const LIVE_MS = 2000
 /** How often the runs of every workflow refresh while one is open. */
 const LIST_MS = 15_000
 
+export function useActiveVersion(orgSlug: string, slug: string) {
+  const workflows = useWorkflowList(orgSlug)
+  const summary = workflows.data?.find((workflow) => workflow.slug === slug)
+  const version = useWorkflowVersion(
+    orgSlug,
+    slug || undefined,
+    summary?.status === 'active' ? summary.active_version : null,
+  )
+  return { summary, version, workflows }
+}
+
 /** The runs of every workflow of the org in the last `days` days.
  * Refreshes while one is open and not stuck. */
 export function useOrgRuns(orgSlug: string | undefined, days: number) {
@@ -103,6 +114,20 @@ export function useSourceOptions(
         )
         .map((i) => ({ label: i.name, value: i.slug })),
   })
+  const workflows = useQuery({
+    enabled: source === 'workflow',
+    queryFn: ({ signal }) => listWorkflows(orgSlug, signal),
+    queryKey: queryKeys.workflows(orgSlug),
+    select: (rows) =>
+      rows
+        .filter(
+          (workflow) =>
+            workflow.status === 'active' &&
+            workflow.active_version !== null &&
+            workflow.active_trigger_types.includes('manual'),
+        )
+        .map((workflow) => ({ label: workflow.name, value: workflow.slug })),
+  })
   const query = {
     agent: agents,
     environment: environments,
@@ -111,6 +136,7 @@ export function useSourceOptions(
     project: projects,
     team: teams,
     webhook: webhooks,
+    workflow: workflows,
   }[source]
   return { loading: query.isLoading, options: query.data ?? [] }
 }

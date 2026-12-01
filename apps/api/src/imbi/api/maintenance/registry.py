@@ -394,9 +394,11 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'included) of each organization deleted more than '
                 'IMBI_ORGANIZATION_PURGE_GRACE_DAYS days ago (default 30). '
                 'It finds rows by organization ID only, so a row with no '
-                'organization ID stays. Each organization is purged one '
-                'time. Safe to re-run. The scheduler runs this daily at '
-                '03:15 UTC.'
+                'organization ID stays. An organization stays due until '
+                'a run finds no rows of it, so rows that arrive late go '
+                'on the next run. A row that arrives after the run that '
+                'finds no rows stays. Safe to re-run. The scheduler runs '
+                'this daily at 03:15 UTC.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_org_purge,

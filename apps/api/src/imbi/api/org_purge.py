@@ -3,14 +3,20 @@
 An organization delete removes the graph and relational rows at once
 and records the delete in ``organizations.deleted``. The ClickHouse
 rows of the organization stay for ``IMBI_ORGANIZATION_PURGE_GRACE_DAYS``.
-Then the ``org-purge`` maintenance operation deletes them and sets
-``purged_at``.
+Then the ``org-purge`` maintenance operation deletes them. It sets
+``purged_at`` only on a run that finds no rows, so rows that the sink
+writes late are deleted on the next run. A run that finds no rows does
+not prove that the sink has drained: a row that arrives after the run
+that sets ``purged_at`` stays.
 
 The purge finds rows by organization ID only, so a new organization
 with the slug of a deleted one keeps its rows. It does not find a row
 with no organization ID (written before the column, or with no
 organization), or a table with no organization column
 (``document_versions``, the release components, ``scheduler_runs``).
+In ``score_latest_org_data`` it deletes all rows of each project whose
+latest score is of the organization, also the aggregate states of that
+project for other or empty organization IDs.
 """
 
 import typing
@@ -72,12 +78,14 @@ async def purge(org_id: str) -> int:
     If a delete fails, the deletes before it stay done, and the next
     run continues.
     """
-    deleted = await _purge_score_latest(org_id)
+    deleted = 0
     for table, column in TABLES:
         deleted += await clickhouse_orgs.delete_rows(
             table, f'{column} = {{org_id:String}}', {'org_id': org_id}
         )
-    return deleted
+    # After ``score_history``: the populate step of the schemata copies
+    # ``score_history`` into ``score_latest_org_data`` again.
+    return deleted + await _purge_score_latest(org_id)
 
 
 async def _purge_score_latest(org_id: str) -> int:
@@ -94,12 +102,11 @@ async def _purge_score_latest(org_id: str) -> int:
         {'org_id': org_id},
     )
     ids = [str(row['project_id']) for row in rows]
-    deleted = 0
     chunk = clickhouse_orgs.CHUNK
     for start in range(0, len(ids), chunk):
-        deleted += await clickhouse_orgs.delete_rows(
+        await clickhouse_orgs.delete_rows(
             'score_latest_org_data',
             'has({ids:Array(String)}, project_id)',
             {'ids': ids[start : start + chunk]},
         )
-    return deleted
+    return len(ids)

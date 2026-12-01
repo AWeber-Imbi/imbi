@@ -61,6 +61,44 @@ CREATE INDEX CONCURRENTLY runs_comment_lineage_idx
 """,
 ]
 
+[[steps]]
+name = "runs-workflow-lineage-index"
+after_tables = true
+transaction = false
+when = """
+SELECT NOT EXISTS (
+  SELECT 1 FROM pg_index
+   WHERE indexrelid = to_regclass('workflow_runtime.runs_workflow_lineage_idx')
+     AND indisvalid)
+"""
+sql = [
+  "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_workflow_lineage_idx",
+  """
+CREATE INDEX CONCURRENTLY runs_workflow_lineage_idx
+  ON workflow_runtime.runs (organization_id, (origin->>'lineage'))
+  WHERE origin_kind = 'workflow'
+""",
+]
+
+[[steps]]
+name = "runs-workflow-child-index"
+after_tables = true
+transaction = false
+when = """
+SELECT NOT EXISTS (
+  SELECT 1 FROM pg_index
+   WHERE indexrelid = to_regclass('workflow_runtime.runs_workflow_child_idx')
+     AND indisvalid)
+"""
+sql = [
+  "DROP INDEX CONCURRENTLY IF EXISTS workflow_runtime.runs_workflow_child_idx",
+  """
+CREATE INDEX CONCURRENTLY runs_workflow_child_idx
+  ON workflow_runtime.runs (organization_id, origin_id, idempotency_key)
+  WHERE origin_kind = 'workflow'
+""",
+]
+
 # One row per run. The row stays after archive (W4).
 #
 # `last_seq` is the sequence number of the newest event. An event write

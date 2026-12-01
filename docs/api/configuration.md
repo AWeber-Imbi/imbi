@@ -376,6 +376,7 @@ unset.
 | `IMBI_WORKFLOWS_LEASE_SECONDS` | int | `300` | How long a claim lasts. One step call must end inside it. |
 | `IMBI_WORKFLOWS_DEPLOY_POLL_SECONDS` | int | `15` | Seconds between deployment polls |
 | `IMBI_WORKFLOWS_AGENT_POLL_SECONDS` | int | `30` | Seconds between agent task polls |
+| `IMBI_WORKFLOWS_RUN_WORKFLOW_POLL_SECONDS` | int | `15` | Seconds between child run polls |
 | `IMBI_WORKFLOWS_SCHEDULER_URL` | str | `http://localhost:8005/api` | imbi-scheduler's task API, with its route prefix |
 | `IMBI_WORKFLOWS_RECONCILE_INTERVAL` | float | `300.0` | Seconds between passes of the trigger reconciler. imbi-api also wakes it after each activation and pause. |
 | `IMBI_WORKFLOWS_SCRIPT_MAX_MEMORY_MB` | int | `64` | Memory one script step can use, in MiB |

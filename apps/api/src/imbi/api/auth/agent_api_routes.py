@@ -372,6 +372,8 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/email',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/get-ticket',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/retry',
+        'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow',
+        'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/run-workflow/cancel',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/slack',
         'POST /organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/update-ticket',
         'GET /organizations/{org_slug}/workflow-runs/side-effects/deployments',

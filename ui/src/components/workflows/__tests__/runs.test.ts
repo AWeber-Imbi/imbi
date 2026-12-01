@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  childRunPath,
   duplicateOf,
   failureCauses,
   failureReason,
   formatDuration,
   manualTrigger,
+  originLabel,
+  parentRunPath,
   runResults,
   stepNodeId,
   testResults,
@@ -13,7 +16,19 @@ import {
   windowSeconds,
   workflowFailures,
 } from '../runs'
-import { node, orgRun, TYPES } from './fixtures'
+import { node, orgRun, RUN, TYPES } from './fixtures'
+
+const CHILD = {
+  ...RUN,
+  origin: {
+    kind: 'workflow',
+    parent_node_id: 'n1',
+    parent_run_id: 'r-parent',
+    parent_workflow: 'triage',
+  },
+  origin_id: 'r-parent',
+  origin_kind: 'workflow',
+}
 
 describe('runs', () => {
   it('maps the step of a For each item to its node', () => {
@@ -201,5 +216,41 @@ describe('runs', () => {
         { name: 'n', type: 'number' },
       ],
     })
+  })
+
+  it('reads the manual trigger that the id names', () => {
+    const graph = {
+      edges: [],
+      nodes: [
+        node({ id: 'm1', params: { inputs: [{ name: 'a' }] }, type: 'manual' }),
+        node({ id: 'm2', params: { inputs: [{ name: 'b' }] }, type: 'manual' }),
+      ],
+    }
+    expect(manualTrigger(graph, 'm2')?.inputs).toEqual([
+      { name: 'b', type: 'string' },
+    ])
+    expect(manualTrigger(graph, 'nope')).toBeNull()
+  })
+
+  it('names the workflow that started a run', () => {
+    expect(originLabel(CHILD)).toBe('Started by workflow triage')
+  })
+
+  it('names the parent run when the origin has no parent workflow', () => {
+    expect(originLabel({ ...CHILD, origin: {} })).toBe(
+      'Started by workflow r-parent',
+    )
+  })
+
+  it('links a run started by a workflow to the run that started it', () => {
+    expect(parentRunPath(CHILD)).toBe('/agents/workflows/triage/runs/r-parent')
+    expect(parentRunPath(RUN)).toBeNull()
+  })
+
+  it('links a Run workflow step to the run it started', () => {
+    expect(
+      childRunPath({ child_run: { run_id: 'r-child', workflow: 'fix' } }),
+    ).toBe('/agents/workflows/fix/runs/r-child')
+    expect(childRunPath({ child_run: null })).toBeNull()
   })
 })

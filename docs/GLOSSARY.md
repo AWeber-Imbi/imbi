@@ -285,7 +285,7 @@ A root ticket and the child tickets under it, which one runner works together. A
 _Avoid_: ticket tree
 
 **Lineage**:
-The tickets and workflow runs that start one another, beginning with one ticket that no run started.
+The tickets and workflow runs that start one another, beginning with one ticket or workflow run that nothing in the lineage started.
 
 **Assignee**:
 The agent or person currently working a ticket.
@@ -420,6 +420,10 @@ One execution of something. Always say what ran, such as a workflow run or a sch
 
 **Workflow Run**:
 One execution of a workflow's active version.
+
+**Child Run**:
+A workflow run that a Run workflow step of another workflow run started. The run that started it is its parent run.
+_Avoid_: sub-workflow, nested workflow
 
 **Origin**:
 What started a ticket or a workflow run, such as a person, a schedule, a webhook or another ticket.

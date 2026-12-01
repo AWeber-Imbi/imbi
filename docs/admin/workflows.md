@@ -161,6 +161,7 @@ with one output port has no port name.
 | `rollback` | Rollback | Actions | One |
 | `search_logs` | Search logs | Actions | One |
 | `agent` | Agent task | Actions | `Succeeded`, `Failed` |
+| `run_workflow` | Run workflow | Actions | `Succeeded`, `Failed` |
 
 Each step that is not a trigger has a default timeout and a default retry
 count:
@@ -182,6 +183,7 @@ count:
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
 | `agent` | None. The max run time limits it | 2 |
+| `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
 
 A retry waits 5 seconds, then 10, doubling each time. When the step got no
 response from imbi-api at all, such as a refused connection while imbi-api
@@ -1304,6 +1306,111 @@ attributes are the same as in the output of a
 [Ticket state changed](#ticket-state-changed) trigger. Run detail shows `reason`,
 `summary`, and `result` only to people with `ticket:read`.
 
+### Run workflow
+
+Starts a run of another workflow through that workflow's manual trigger.
+Use it to hand work to a workflow that people can also start by hand. For
+example, a triage workflow can start a remediation workflow with the
+findings of an agent step.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `workflow` | The slug of the workflow to start. It is never a template | Required |
+| `trigger` | The node id of the manual trigger to start, when the workflow has more than one. It is never a template | The only manual trigger |
+| `inputs` | A value for each input of the manual trigger. Templates are allowed | None |
+| `wait` | Whether the step waits for the child run to close | `true` |
+
+Only an active workflow with a manual trigger can be the target. A
+workflow cannot start itself. The inspector lists the active workflows
+that have a manual trigger, other than the workflow that you edit. When
+you pick one, the inspector shows one row for each input of its manual
+trigger, read from its active version. Each row shows the name and the
+type of the input, and takes a value with references.
+
+When the target has more than one manual trigger, pick one in
+**Trigger**. It lists the manual triggers of the target's active version
+by title. **None** starts the only manual trigger. A saved trigger that
+the target no longer has stays in the list, so that you can see and
+replace it. When you pick another workflow, the inspector clears
+**Trigger**. When you pick another workflow or another trigger, the
+inspector drops the values of the inputs that the new trigger does not
+declare.
+
+A value that is one reference, such as `{{ triage.result.total }}`, keeps
+its type. Any other value is text. For a `number` input, Imbi converts
+text that is a number. For a `boolean` input, Imbi converts `true` or
+`false`, in any case. Any other value of the wrong type fails the step
+with `invalid_inputs`. A value that is one reference to a skipped step
+has no value, so it also fails the step with `invalid_inputs`. In a
+value with other text, a reference to a skipped step is empty text.
+
+With `wait`, the step waits for the child run to close. It takes
+`Succeeded` when the child run closes `succeeded`. It takes `Failed` when
+the child run closes `failed`, `cancelled`, or `timed_out`. The step
+timeout covers the whole wait, also the time that the child run waits for
+a concurrency slot of its workflow. For a long child workflow, set a
+longer `timeout_seconds` on the node through the API. The max run time of
+the parent still applies. While it waits, the parent run keeps its own
+concurrency slot.
+
+Without `wait`, the step takes `Succeeded` as soon as the child run
+exists, and the parent run goes on.
+
+When the step cannot create the child run, it fails. It takes `Failed`
+when that port has a connection. The step does not retry these errors:
+
+| Error | Cause |
+|---|---|
+| `workflow_not_found` | No workflow has the slug |
+| `workflow_not_active` | The target is a draft or is paused |
+| `no_manual_trigger` | The active version of the target has no manual trigger, or `trigger` names none |
+| `invalid_inputs` | An input is missing, is not declared, or has the wrong type |
+| `forbidden` | The activator of this workflow does not pass the `who` of the target's manual trigger |
+| `lineage_limit_reached` | The depth or the lineage limit is reached |
+
+An automatic retry of the step never starts a second child run. It gets
+the child run that the first attempt created. **Retry step** on a failed
+run (see [Runs](#runs)) is different: when the failure cancelled this
+step, the step runs again with a new key and starts a new child run.
+
+**Authorization.** The child run is authorized as the person who activated
+this workflow, not as the person who started this run. To activate a
+workflow with this step, you need `workflow:run`, and you must pass the
+`who` of each target's manual trigger. An admin passes both. When the step
+runs, Imbi checks the `who` of the target against the activator again. If
+that check fails, the step fails with `forbidden`, and this workflow does
+not pause. So a person who can start this workflow can cause runs of a
+workflow that they could not start themselves. When a person started this
+run, that person also owns the agent tasks of the child run.
+
+**Activation.** Activation refuses (`422`) a step whose target does not
+exist, is not active, or has no manual trigger. It also refuses a step
+whose target has more than one manual trigger when `trigger` is empty, a
+step whose target is this workflow, and a step whose `inputs` names differ
+from the inputs of the target. The target can change after activation, so
+Imbi checks it again each time the step runs. A change to the inputs of a
+manual trigger can break every workflow that starts it.
+
+**Depth and lineage.** The origin of the child run is `workflow`. Its run
+page shows **Started by workflow** and the slug of this workflow, and
+links to this run. On the page of this run, the step links to the child
+run. Runs that start each other form a lineage, which also counts the
+runs that ticket triggers start. The step fails with
+`lineage_limit_reached` when the child run would be more than 5 runs
+deep, or when the lineage already has 25 runs. Runs of one lineage that
+start at the same time can each pass the check, so a lineage can have a
+few more than 25 runs.
+
+**Cancellation.** When the step waits on a child run and ends before the
+child run closes, Imbi cancels the child run. This happens when this run
+is cancelled or passes its max run time, and when the step fails or times
+out. Imbi never cancels a child run that the step started without `wait`.
+
+**Output:** `workflow`, `run_id`, and `status`. With `wait`, `status` is
+the status that the child run closed with. Without `wait`, it is
+`queued`, even when a retry finds that the child run has moved on. The
+step does not return the outputs of the steps of the child run.
+
 ## References
 
 A parameter can use the output of an earlier step with `{{ }}`. The syntax
@@ -1537,6 +1644,7 @@ only. The permissions that steps need:
 | Ticket state changed | `ticket:read` |
 | Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
+| Run workflow | `workflow:run` |
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |
 | Assign ticket to role | `ticket:manage` |
@@ -1648,8 +1756,9 @@ available, run detail of an old run returns `503`, and **Runs 30d** and
 Open the run and click **Cancel run**. The engine stops the run before its
 next step. Steps that did not finish become `cancelled`. Imbi cancels the
 task of an agent step and the open child tickets under it that an agent
-holds; a child ticket that a person holds stays open. Imbi does not stop a
-deployment that already started.
+holds; a child ticket that a person holds stays open. Imbi cancels a run
+that a Run workflow step waits on. Imbi does not stop a deployment that
+already started.
 
 To cancel, you need `workflow:run` and the same `who` as the trigger that
 started the run. A schedule or webhook run allows the owner team.
@@ -1875,6 +1984,7 @@ See [Kubernetes](../deployment/kubernetes.md).
 | `IMBI_WORKFLOWS_LEASE_SECONDS` | How long a claim of a run lasts. More than 30 | `300` |
 | `IMBI_WORKFLOWS_DEPLOY_POLL_SECONDS` | Seconds between deployment checks | `15` |
 | `IMBI_WORKFLOWS_AGENT_POLL_SECONDS` | Seconds between agent task checks | `30` |
+| `IMBI_WORKFLOWS_RUN_WORKFLOW_POLL_SECONDS` | Seconds between child run checks | `15` |
 | `IMBI_WORKFLOWS_SCHEDULER_URL` | imbi-scheduler's task API. Helm sets it from `workflows.schedulerUrl` | `http://localhost:8005/api` |
 | `IMBI_WORKFLOWS_RECONCILE_INTERVAL` | Seconds between trigger binding syncs | `300` |
 | `IMBI_WORKFLOWS_SCRIPT_MAX_MEMORY_MB` | Memory one script step can use, in MiB | `64` |

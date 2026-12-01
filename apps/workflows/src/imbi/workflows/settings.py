@@ -37,6 +37,9 @@ class Workflows(common_settings.InternalApi):
     agent_poll_seconds: int = pydantic.Field(
         default=30, gt=0, description='Seconds between agent task polls'
     )
+    run_workflow_poll_seconds: int = pydantic.Field(
+        default=15, gt=0, description='Seconds between child run polls'
+    )
     scheduler_url: str = pydantic.Field(
         default='http://localhost:8005/api',
         description="imbi-scheduler's task API, with its route prefix",

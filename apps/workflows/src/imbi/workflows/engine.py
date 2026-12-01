@@ -14,6 +14,7 @@ import datetime
 import logging
 import math
 import typing
+import uuid
 from collections import abc
 
 from psycopg import sql
@@ -26,7 +27,7 @@ from imbi.common.prompts import rendering
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, walk
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import for_each
+from imbi.common.workflows.registry import for_each, run_workflow
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
@@ -181,7 +182,7 @@ class Engine:
         wf_graph = wf.Graph.model_validate(version['graph'])
         wf_settings = wf.Settings.model_validate(version['settings'])
         if run['cancel_requested']:
-            await self._cancel_agent_tasks(
+            await self._cancel_step_work(
                 run, steps, version['slug'], every=True
             )
             await self._close(run, steps, 'cancelled')
@@ -208,7 +209,7 @@ class Engine:
             datetime.timedelta(seconds=wf_settings.max_run_time_seconds)
         )
         if _now() > deadline:
-            await self._cancel_agent_tasks(
+            await self._cancel_step_work(
                 run, steps, version['slug'], every=True
             )
             await self._close(run, steps, 'timed_out')
@@ -759,8 +760,9 @@ class Engine:
     ) -> datetime.datetime:
         """Retry the step after a backoff, or fail it.
 
-        A retry keeps the agent task of the step; a failure cancels it
-        first (best effort), so the task does not outlive the step.
+        A retry keeps the agent task or the child run of the step; a
+        failure cancels it first (best effort), so it does not outlive
+        the step.
         ``unreachable`` (no response from imbi-api) waits
         ``UNREACHABLE_BACKOFF`` instead of ``RETRY_BACKOFF``.
         ``unknown`` marks an error that does not tell whether the call
@@ -776,7 +778,7 @@ class Engine:
             retry = False
         fail = not (retry and step['attempt'] <= retries)
         if fail:
-            await self._cancel_agent_tasks(run, {step['node_id']: step}, slug)
+            await self._cancel_step_work(run, {step['node_id']: step}, slug)
         timeout = node.timeout_seconds or step_type.timeout_seconds
         async with self.store.write(run['id']) as conn:
             # The timeout counts the time of this attempt (#990), the
@@ -843,7 +845,7 @@ class Engine:
                 )
                 return resume_at
         if exhausted:
-            await self._cancel_agent_tasks(run, {step['node_id']: step}, slug)
+            await self._cancel_step_work(run, {step['node_id']: step}, slug)
         return _now()
 
     async def _fail(
@@ -879,7 +881,7 @@ class Engine:
 
     # --- Close ---------------------------------------------------------
 
-    async def _cancel_agent_tasks(
+    async def _cancel_step_work(
         self,
         run: store.Row,
         steps: dict[str, store.Row],
@@ -888,34 +890,48 @@ class Engine:
         every: bool = False,
     ) -> None:
         """Cancel the task of each running agent step, and its open
-        child tickets. Best effort.
+        child tickets, and the child run of each running run workflow
+        step that waits. Best effort.
 
         With ``every``, when the whole run closes (a cancel or the max
         run time), cancel the tickets of every agent step: a step that
         finished can leave child tickets open, and imbi-api walks the
-        descendants of a closed task. A step that made no task gets a
-        ``204`` and nothing happens.
+        descendants of a closed task. A step that made no task or child
+        run gets a ``204`` and nothing happens.
 
         An error is logged and never stops the close of the step or the
         run. The reconcile in imbi-api cancels a task that is still open
-        (:func:`imbi.api.workflows.sweeper.cancel_orphan_agent_tasks`).
+        (:func:`imbi.api.workflows.sweeper.cancel_orphan_agent_tasks`),
+        and a child run whose step closed.
         """
         for step in steps.values():
-            if step['node_type'] != 'agent':
-                continue
-            if not every and step['status'] != 'running':
+            cancel = self._canceller(step, every=every)
+            if cancel is None:
                 continue
             try:
-                await self.steps.cancel_agent_task(
+                await cancel(
                     run['organization_id'], slug, run['id'], step['node_id']
                 )
             except Exception:  # noqa: BLE001 -- the reconcile cancels it
                 LOGGER.warning(
-                    'Run %s: could not cancel the task of %s',
+                    'Run %s: could not cancel the work of %s',
                     run['id'],
                     step['node_key'],
                     exc_info=True,
                 )
+
+    def _canceller(
+        self, step: store.Row, *, every: bool
+    ) -> abc.Callable[[str, str, uuid.UUID, str], abc.Awaitable[None]] | None:
+        """Return the cancel of what ``step`` started, if it needs one."""
+        running = step['status'] == 'running'
+        if step['node_type'] == 'agent' and (every or running):
+            return self.steps.cancel_agent_task
+        if step['node_type'] == run_workflow.STEP.type and (
+            running and _waits(step)
+        ):
+            return self.steps.cancel_child_run
+        return None
 
     async def _close(
         self,
@@ -963,6 +979,13 @@ class Engine:
                 run['id'],
                 exc_info=True,
             )
+
+
+def _waits(step: store.Row) -> bool:
+    """Whether a run workflow step waits for its child run. The parent
+    never cancels a child run that it does not wait on."""
+    params: dict[str, typing.Any] = step['input'] or {}
+    return params.get('wait', True) is not False
 
 
 # --- For each ------------------------------------------------------------

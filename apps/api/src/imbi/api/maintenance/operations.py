@@ -1415,11 +1415,16 @@ async def execute_org_purge(
     *,
     ctx: log.MaintenanceContext,
 ) -> ExecuteOutcome:
-    """Delete the ClickHouse rows of one deleted organization."""
+    """Delete the ClickHouse rows of one deleted organization.
+
+    The organization stays due until a run finds no rows of it, so rows
+    that the ClickHouse sink writes after a run go on the next run.
+    """
     from imbi.api import org_purge
 
     deleted = await org_purge.purge(item_id)
-    await org_purge.mark_purged(db, item_id)
+    if not deleted:
+        await org_purge.mark_purged(db, item_id)
     ctx.log.record(
         'succeeded',
         'org-purge',

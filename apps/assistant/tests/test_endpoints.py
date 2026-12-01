@@ -1549,6 +1549,7 @@ class StreamResponseTestCase(
             async for chunk in endpoints._stream_response(
                 org_id='org-1',
                 api_client=mock_api_client,
+                trace_id='turn',
                 db=db,
                 conversation_id='conv-123',
                 auth_ctx=auth_ctx,
@@ -1612,6 +1613,7 @@ class StreamResponseTestCase(
             async for chunk in endpoints._stream_response(
                 org_id='org-1',
                 api_client=mock_api_client,
+                trace_id='turn',
                 db=db,
                 conversation_id='conv-123',
                 auth_ctx=auth_ctx,
@@ -1679,6 +1681,7 @@ class StreamResponseTestCase(
                 async for c in endpoints._stream_response(
                     org_id='org-1',
                     api_client=mock_api_client,
+                    trace_id='turn',
                     db=mock.AsyncMock(),
                     conversation_id='conv-123',
                     auth_ctx=_make_auth_context(),
@@ -1821,6 +1824,7 @@ class StreamResponseTestCase(
         async for chunk in endpoints._stream_response(
             org_id='org-1',
             api_client=mock_api_client,
+            trace_id='turn',
             db=db,
             conversation_id='conv-123',
             auth_ctx=auth_ctx,

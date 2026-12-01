@@ -742,6 +742,58 @@ describe('WorkflowsManagement', () => {
     ).toBeInTheDocument()
   })
 
+  it('links a run started by a workflow to the run that started it', async () => {
+    const child = {
+      ...RUN,
+      origin: {
+        kind: 'workflow',
+        parent_node_id: 'n1',
+        parent_run_id: 'r-parent',
+        parent_workflow: 'triage',
+      },
+      origin_id: 'r-parent',
+      origin_kind: 'workflow',
+    }
+    vi.mocked(endpoints.getWorkflowRun).mockResolvedValue({
+      ...child,
+      steps: [],
+    })
+    renderAt(`/agents/workflows/deploy-guard/runs/${child.id}`)
+
+    expect(
+      await screen.findByRole('link', { name: 'Started by workflow triage' }),
+    ).toHaveAttribute('href', '/agents/workflows/triage/runs/r-parent')
+  })
+
+  it('links a waiting Run workflow step to the run it started', async () => {
+    vi.mocked(endpoints.getWorkflowRun).mockResolvedValue({
+      ...RUN,
+      status: 'running',
+      steps: [
+        {
+          attempt: 1,
+          child_run: { run_id: 'r-child', workflow: 'fix' },
+          error: null,
+          finished_at: null,
+          input: {},
+          node_id: 'b',
+          node_key: 'settle',
+          node_type: 'run_workflow',
+          output: null,
+          port: null,
+          started_at: '2026-10-12T00:00:01Z',
+          status: 'running',
+          title: 'Let traffic settle',
+        },
+      ],
+    })
+    renderAt(`/agents/workflows/deploy-guard/runs/${RUN.id}`)
+
+    expect(
+      await screen.findByRole('link', { name: 'Open the run it started' }),
+    ).toHaveAttribute('href', '/agents/workflows/fix/runs/r-child')
+  })
+
   it('saves a dedupe key and window from the settings', async () => {
     vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
     renderAt('/agents/workflows/deploy-guard')
