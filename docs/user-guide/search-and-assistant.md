@@ -105,6 +105,17 @@ Each message that you send includes a context block with your name, email
 address, roles, and the selected organization. The panel does not show
 this block.
 
+### Page context
+
+When you start a new conversation on a project, ticket, or document page,
+a chip above the message box shows that item, for example
+**Project: AJ**. The first message then tells the assistant which item
+you are looking at, so you can ask "what is failing here?" without
+naming it.
+
+To start without this context, click **×** on the chip. The chip shows
+only on a new conversation. It changes when you go to a different page.
+
 ### Conversations
 
 Imbi stores each conversation. Only you can see your conversations. The
