@@ -931,8 +931,9 @@ controls it.
   on each later check of the task.
   Otherwise the step fails with `forbidden` (`parent_ticket_forbidden`).
 - When `parent_ticket` is a reference, the step fails with
-  `parent_ticket_not_rendered` if it renders to nothing, and with
-  `invalid_params` if it renders to a value that is not a short id.
+  `parent_ticket_not_rendered` if it renders to nothing or to another
+  reference, and with `invalid_params` if it renders to any other value
+  that is not a short id.
 - A closed parent, or a parent that has a cancel, still takes the task.
   The parent is only a relation: the run needs the task to go on, and a
   ticket that a person closes can still start a workflow that works for
