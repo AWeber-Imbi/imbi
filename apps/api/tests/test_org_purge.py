@@ -128,6 +128,16 @@ class OrgPurgeTestCase(support.LiveClickhouseTestCase):
         # Rows can arrive late, so it stays due until a run finds none.
         self.assertIsNone(await self._purged_at())
         self.assertIn(self.deleted, await self._enumerate(0))
+        await self._seed(self.deleted)
+        await operations.execute_org_purge(
+            self.db, mock.AsyncMock(), self.deleted, ctx=ctx
+        )
+        self.assertEqual(
+            ctx.log.record.call_args.kwargs['deleted'], len(seeded)
+        )
+        self.assertEqual(set((await self._counts(self.deleted)).values()), {0})
+        self.assertIsNone(await self._purged_at())
+        self.assertIn(self.deleted, await self._enumerate(0))
         await operations.execute_org_purge(
             self.db, mock.AsyncMock(), self.deleted, ctx=ctx
         )
