@@ -358,8 +358,8 @@ starts no run when:
 
 A deployment starts at most one run of each `Deployment recorded` trigger
 for each status, also when the gateway and the promote both report it. A
-workflow with two such triggers starts two runs, unless its dedupe key
-makes the second a duplicate.
+workflow with two such triggers that both match a deployment starts two
+runs, unless its dedupe key makes the second a duplicate.
 
 | Parameter | What to enter | Default |
 |---|---|---|

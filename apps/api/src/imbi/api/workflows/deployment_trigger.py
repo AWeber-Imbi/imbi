@@ -481,8 +481,10 @@ class DeploymentTrigger:
         await conn.execute(
             'INSERT INTO workflows.deployment_outbox (organization_id,'
             ' deployment_id, project_id, environment, status,'
-            ' performed_by, recorded_at)'
-            ' VALUES (%s, %s, %s, %s, %s, %s, %s)',
+            ' performed_by, recorded_at, created_at)'
+            # clock_timestamp(), not NOW(): a workflow activated after
+            # the transaction began but seen by has_bindings must match.
+            ' VALUES (%s, %s, %s, %s, %s, %s, %s, clock_timestamp())',
             (
                 organization_id,
                 event.deployment_id,
