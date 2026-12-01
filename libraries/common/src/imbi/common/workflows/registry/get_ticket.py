@@ -66,7 +66,7 @@ class Output(agent.TicketAttributes):
     #: An agent session is open on the ticket now.
     session_open: bool = False
     #: The pull requests linked to the ticket, and the ones whose title
-    #: carries its short id.
+    #: or head branch carries its short id.
     pull_requests: list[PullRequest] = pydantic.Field(
         default_factory=list[PullRequest]
     )

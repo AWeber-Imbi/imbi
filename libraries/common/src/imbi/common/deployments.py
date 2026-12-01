@@ -26,12 +26,14 @@ stored edges.
 
 import asyncio
 import collections.abc as abc
+import dataclasses
 import datetime
 import json
 import logging
 import typing
 
 import nanoid
+import psycopg
 
 from imbi.common import graph, models
 
@@ -177,8 +179,105 @@ _UPSERT_TAIL: typing.Final[typing.LiteralString] = """
                  timestamp: {timestamp}, source: {source}}}] END
     RETURN d.id AS id,
            prior_created AS prior_created,
+           prior_status AS prior_status,
            unchanged AS unchanged
 """
+
+
+@dataclasses.dataclass(frozen=True)
+class Recorded:
+    """A deployment write that moved a ``Deployment`` to a new status."""
+
+    #: The id of the ``Deployment`` node.
+    deployment_id: str
+    org_slug: str
+    project_id: str
+    env_slug: str
+    status: DeploymentStatus
+    #: The time of the write: the caller's ``timestamp``, else now.
+    timestamp: datetime.datetime
+    performed_by: str | None
+
+
+class Announcer(typing.Protocol):
+    """Tells imbi-api's workflow triggers about deployment writes.
+
+    :meth:`write` runs in the transaction of a write that a caller
+    announces and that moved the deployment to a new status, so an
+    outbox row it writes commits with the deployment or not at all. It
+    returns whether it wrote one. :meth:`recorded` runs after the
+    commit when it did; a failure there is logged, the write stays.
+    """
+
+    async def write(
+        self,
+        execute: graph.CypherExecute,
+        conn: psycopg.AsyncConnection[typing.Any],
+        event: Recorded,
+    ) -> bool: ...
+
+    async def recorded(self, event: Recorded) -> None: ...
+
+
+_announcer: Announcer | None = None
+
+
+def register_announcer(announcer: Announcer | None) -> None:
+    """Set the announcer. ``None`` announces nothing."""
+    global _announcer
+    _announcer = announcer
+
+
+_UPSERT_COLUMNS: typing.Final[list[str]] = [
+    'id',
+    'prior_created',
+    'prior_status',
+    'unchanged',
+]
+
+
+async def _upsert_announced(
+    db: graph.Graph,
+    announcer: Announcer,
+    query: str,
+    params: dict[str, typing.Any],
+    event: Recorded,
+) -> list[dict[str, typing.Any]]:
+    """Run the upsert and the announcer's outbox write in one
+    transaction, then call the announcer when it wrote a row.
+
+    The transaction holds a lock on the project, so two writes of one
+    deployment cannot both see the old status and both write a row.
+    """
+
+    async def work(
+        execute: graph.CypherExecute,
+        conn: psycopg.AsyncConnection[typing.Any],
+    ) -> tuple[list[dict[str, typing.Any]], Recorded | None]:
+        rows = await execute(query, params, _UPSERT_COLUMNS)
+        if not rows:
+            return rows, None
+        prior = graph.parse_agtype(rows[0]['prior_status'])
+        if prior == event.status:
+            return rows, None
+        written = dataclasses.replace(
+            event, deployment_id=str(graph.parse_agtype(rows[0]['id']))
+        )
+        if not await announcer.write(execute, conn, written):
+            return rows, None
+        return rows, written
+
+    rows, written = await db.locked_with_connection(
+        f'deployment-announce:{event.project_id}', work
+    )
+    if written is not None:
+        try:
+            await announcer.recorded(written)
+        except Exception:
+            LOGGER.exception(
+                'Could not announce deployment %s', written.deployment_id
+            )
+    return rows
 
 
 def _upsert_query(
@@ -222,6 +321,7 @@ async def upsert_deployment(
     release_committish: str | None = None,
     timestamp: datetime.datetime | None = None,
     source: str = 'api',
+    announce: bool = False,
 ) -> UpsertResult | None:
     """Create or advance the ``Deployment`` for this run.
 
@@ -256,6 +356,10 @@ async def upsert_deployment(
     ``origin`` -- which is how a later reader tells a promote's rollout
     from a direct deploy's.
 
+    *announce* tells the registered :class:`Announcer` when the write
+    moves the deployment to a new status. Only a live report of a
+    rollout announces (a gateway event, a promote), not a backfill.
+
     Returns ``None`` when the project, environment, or named release
     does not exist, so the caller can tell a missing target from a
     write.
@@ -263,27 +367,45 @@ async def upsert_deployment(
     ts = (timestamp or datetime.datetime.now(datetime.UTC)).astimezone(
         datetime.UTC
     )
-    rows = await db.execute(
-        _upsert_query(external_run_id=external_run_id, release_id=release_id),
-        {
-            'project_id': project_id,
-            'env_slug': env_slug,
-            'org_slug': org_slug,
-            'release_id': release_id,
-            'external_run_id': external_run_id,
-            'external_run_url': external_run_url,
-            'performed_by': performed_by,
-            'credential': credential,
-            'release_tag': release_tag,
-            'release_committish': release_committish,
-            'status': status,
-            'note': note,
-            'source': source,
-            'id': nanoid.generate(),
-            'timestamp': ts.isoformat(),
-        },
-        ['id', 'prior_created', 'unchanged'],
+    query = _upsert_query(
+        external_run_id=external_run_id, release_id=release_id
     )
+    params: dict[str, typing.Any] = {
+        'project_id': project_id,
+        'env_slug': env_slug,
+        'org_slug': org_slug,
+        'release_id': release_id,
+        'external_run_id': external_run_id,
+        'external_run_url': external_run_url,
+        'performed_by': performed_by,
+        'credential': credential,
+        'release_tag': release_tag,
+        'release_committish': release_committish,
+        'status': status,
+        'note': note,
+        'source': source,
+        'id': nanoid.generate(),
+        'timestamp': ts.isoformat(),
+    }
+    announcer = _announcer
+    if announce and announcer is not None:
+        rows = await _upsert_announced(
+            db,
+            announcer,
+            query,
+            params,
+            Recorded(
+                deployment_id='',
+                org_slug=org_slug,
+                project_id=project_id,
+                env_slug=env_slug,
+                status=status,
+                timestamp=ts,
+                performed_by=performed_by,
+            ),
+        )
+    else:
+        rows = await db.execute(query, params, _UPSERT_COLUMNS)
     if not rows:
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))

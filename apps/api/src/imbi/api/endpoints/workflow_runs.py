@@ -2122,9 +2122,11 @@ async def step_agent_task(
         raise _task_key_conflict()
     if task['status'] != 'closed':
         return _step_agent_task(task)
-    summary, attributes = await asyncio.gather(
+    turn, attributes = await asyncio.gather(
         tasks.last_agent_turn(task), workflow_tickets.attributes(db, task)
     )
+    # Never the thinking of the agent: last_agent_turn reads text turns.
+    summary = turn if turn is not None else task['outcome_reason'] or ''
     return {**_step_agent_task(task, summary), **attributes}
 
 
@@ -2142,11 +2144,15 @@ async def cancel_step_agent_task(
     tasks: ticket_store.Store,
     auth: EngineAuth,
 ) -> None:
-    """Cancel the task of an agent step, when it is open. Engine only.
+    """Cancel the task of an agent step and its open descendants.
+    Engine only.
 
     The engine calls this when it closes a run whose agent step is
-    running. A step with no task, or with a closed task, is not an
-    error.
+    running. The child tickets that the task made run in their own
+    sessions, so they are cancelled too, or they go on (and open pull
+    requests) after the run is cancelled. A step with no task, or with
+    a closed task, is not an error; the open descendants of a closed
+    task are still cancelled.
 
     Raises:
         404: No such workflow, run, or step.
@@ -2159,21 +2165,11 @@ async def cancel_step_agent_task(
         org_id, origin.kind, origin.id, key
     )
     # A task that the step did not make is never cancelled here.
-    if (
-        task is None
-        or task['status'] == 'closed'
-        or not _made_by_step(task, run_id, step['node_key'])
-    ):
+    if task is None or not _made_by_step(task, run_id, step['node_key']):
         return
-    try:
-        await tasks.set_control(
-            org_id,
-            task['short_id'],
-            'cancel',
-            ticket_store.Actor('system', auth.principal_name, 'api'),
-        )
-    except (ticket_store.TaskClosed, ticket_store.CancelPending):
-        pass
+    await tasks.cancel_tree(
+        task, ticket_store.Actor('system', auth.principal_name, 'api')
+    )
 
 
 @workflow_runs_router.post(

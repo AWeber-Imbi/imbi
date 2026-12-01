@@ -663,6 +663,23 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
                 )
                 self.assertEqual(len(issues), expected, (step, project))
 
+    async def test_deployment_trigger_projects_must_be_in_org(self) -> None:
+        issues = await self._resource_issues(
+            'deployment_recorded',
+            {'projects': [self.project, self.foreign['project']]},
+        )
+        self.assertEqual(len(issues), 1)
+        self.assertIn(self.foreign['project'], issues[0])
+
+    async def test_deployment_trigger_projects_not_a_list(self) -> None:
+        """A bad value is a param issue, not a server error."""
+        self.assertEqual(
+            await self._resource_issues(
+                'deployment_recorded', {'projects': 42}
+            ),
+            [],
+        )
+
     async def test_webhook_must_be_in_org(self) -> None:
         for webhook, expected in (
             (self.webhook, 0),

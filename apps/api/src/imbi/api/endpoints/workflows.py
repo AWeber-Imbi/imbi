@@ -50,13 +50,14 @@ from imbi.common.workflows import (
     validation,
 )
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import (
+    deployment_recorded,
     model_decision,
     ticket_commented,
     ticket_state_changed,
     update_ticket,
 )
+from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import script as script_step
 
 LOGGER = logging.getLogger(__name__)
@@ -66,13 +67,15 @@ OrgId = organizations.MemberOrgId
 Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
-#: or (``ticket_state_changed``, ``ticket_commented``) only the binding,
-#: which the change hook reads.
+#: or (``ticket_state_changed``, ``ticket_commented``,
+#: ``deployment_recorded``) only the binding, which imbi-api reads when
+#: a ticket changes or a deployment finishes.
 BOUND_TRIGGERS = (
     'schedule',
     'webhook',
     ticket_state_changed.TYPE,
     ticket_commented.TYPE,
+    deployment_recorded.TYPE,
 )
 
 
@@ -314,6 +317,10 @@ def _resource_ids(
             add('project', node.id, params.get('project_id'))
         elif node.type == 'webhook':
             add('webhook', node.id, params.get('webhook_id'))
+        elif node.type == deployment_recorded.TYPE:
+            # A trigger's project filter cannot be a template.
+            for project_id in _listed(params.get('projects')):
+                add('project', node.id, project_id, literal=True)
         elif node.type in ('agent', ticket_state_changed.TYPE):
             # A trigger's agent filter cannot be a template.
             add(
@@ -330,6 +337,14 @@ def _resource_ids(
             for kind, value in _email_recipients(params.get('to')):
                 add(kind, node.id, value)
     return found, invalid
+
+
+def _listed(value: typing.Any) -> list[typing.Any]:
+    """Return ``value`` when it is a list, else nothing: a value that
+    is not a list is an ``invalid_param`` issue already."""
+    if not isinstance(value, list):
+        return []
+    return list(typing.cast(abc.Iterable[typing.Any], value))
 
 
 def _hand_off_agent(params: dict[str, typing.Any]) -> typing.Any:

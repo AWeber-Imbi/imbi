@@ -269,6 +269,7 @@ class GetTicketTestCase(TicketStepTestCase):
         )
         sql, params = self.query.call_args.args
         self.assertIn('ORDER BY lower(url) IN {urls:Array(String)} DESC', sql)
+        self.assertIn('OR match(head_ref, {pattern:String})', sql)
         self.assertEqual(
             sorted(params['urls']),
             [

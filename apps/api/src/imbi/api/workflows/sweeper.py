@@ -28,7 +28,8 @@ It also starts again the ``ticket_state_changed`` runs of the ticket
 changes that keep a ``trigger_outbox`` row (:func:`retry_task_triggers`).
 The change hook starts them once, after the commit, and a failure there
 is only logged. The run idempotency key makes a repeat start no second
-run.
+run. It does the same for the ``deployment_recorded`` runs of the
+deployments that keep a ``deployment_outbox`` row.
 """
 
 import asyncio
@@ -40,6 +41,7 @@ import uuid
 
 from imbi.api import tickets
 from imbi.api.tickets import store as task_store
+from imbi.api.workflows import deployment_trigger
 from imbi.api.workflows import runs as run_store
 from imbi.common import valkey
 from imbi.common.workflows import history, runtime
@@ -205,11 +207,13 @@ async def sweep_once(
     store: run_store.RunStore,
     tasks: tickets.TicketStore | None = None,
     trigger: task_store.ChangeHook | None = None,
+    deployments: deployment_trigger.DeploymentTrigger | None = None,
 ) -> SweepResult:
     """Republish what ClickHouse does not have and archive complete runs.
 
     With ``tasks``, also cancel the tasks of agent steps that ended, and
-    with ``trigger`` too, start the missed runs of ticket changes.
+    with ``trigger`` too, start the missed runs of ticket changes. With
+    ``deployments``, start the missed runs of finished deployments.
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -226,6 +230,11 @@ async def sweep_once(
                 LOGGER.warning(
                     'ticket_state_changed retry failed', exc_info=True
                 )
+    if deployments is not None:
+        try:
+            await deployments.start()
+        except Exception:  # the next round tries again
+            LOGGER.exception('deployment_recorded retry failed')
     after: tuple[str, uuid.UUID] | None = None
     while page := await store.unarchived(after, PAGE_SIZE):
         after = (page[-1]['organization_id'], page[-1]['id'])
@@ -244,6 +253,7 @@ async def run_sweeper(
     trigger: task_store.ChangeHook,
     *,
     stop: asyncio.Event,
+    deployments: deployment_trigger.DeploymentTrigger | None = None,
 ) -> None:
     """Sweep every :data:`SWEEP_INTERVAL_SECONDS` until ``stop`` is set.
 
@@ -258,6 +268,6 @@ async def run_sweeper(
         else:
             return
         try:
-            await sweep_once(store, tasks, trigger)
+            await sweep_once(store, tasks, trigger, deployments)
         except Exception:  # noqa: BLE001
             LOGGER.warning('Workflow run sweep failed', exc_info=True)

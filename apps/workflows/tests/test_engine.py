@@ -3168,7 +3168,8 @@ class AgentStepTestCase(EngineTestCase):
         ask = run['steps']['ask']
         self.assertEqual((ask['status'], ask['port']), ('failed', 1))
         self.assertEqual(ask['output']['reason'], 'ci_down')
-        self.assertIsNone(ask['output']['summary'])
+        # No text turn: the summary is the outcome reason.
+        self.assertEqual(ask['output']['summary'], 'ci_down')
         self.assertEqual(run['steps']['ok']['status'], 'skipped')
         self.assertEqual(run['steps']['bad']['status'], 'succeeded')
 
@@ -4439,3 +4440,42 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                 'plain': 'no references',
             },
         )
+
+
+class CancelAgentTasksTestCase(unittest.IsolatedAsyncioTestCase):
+    """Which agent steps get the cancel of their tickets."""
+
+    STEPS: typing.ClassVar[dict[str, dict[str, typing.Any]]] = {
+        node: {
+            'node_id': node,
+            'node_key': node,
+            'node_type': node_type,
+            'status': status,
+        }
+        for node, node_type, status in (
+            ('done', 'agent', 'succeeded'),
+            ('busy', 'agent', 'running'),
+            ('later', 'agent', 'pending'),
+            ('tell', 'slack', 'succeeded'),
+        )
+    }
+
+    def setUp(self) -> None:
+        self.engine = engine.Engine.__new__(engine.Engine)
+        self.engine.steps = mock.AsyncMock()
+        self.run = {'organization_id': 'org', 'id': 'run-1'}
+
+    def _cancelled(self) -> list[str]:
+        calls = self.engine.steps.cancel_agent_task.await_args_list
+        return [c.args[3] for c in calls]
+
+    async def test_step_close_cancels_only_the_running_step(self) -> None:
+        await self.engine._cancel_agent_tasks(self.run, self.STEPS, 'wf')
+        self.assertEqual(self._cancelled(), ['busy'])
+
+    async def test_run_close_cancels_every_agent_step(self) -> None:
+        """A finished step can leave child tickets open."""
+        await self.engine._cancel_agent_tasks(
+            self.run, self.STEPS, 'wf', every=True
+        )
+        self.assertEqual(self._cancelled(), ['done', 'busy', 'later'])

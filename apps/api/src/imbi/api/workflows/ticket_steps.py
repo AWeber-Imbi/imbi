@@ -138,7 +138,8 @@ def _from_url(url: str) -> dict[str, typing.Any]:
 
 
 def key_pattern(short_id: str) -> str:
-    """Return the RE2 pattern of a ticket key in a pull request title:
+    """Return the RE2 pattern of a ticket key in a pull request title
+    or branch:
     ``T-12`` but not ``T-123`` or ``XT-12``, in any case, as the
     ``deployment_recorded`` trigger reads keys."""
     number = int(short_id.partition('-')[2])
@@ -161,8 +162,9 @@ async def pull_requests(
 ) -> list[dict[str, typing.Any]]:
     """Return the pull requests of a ticket: its ``pull_request`` links,
     then the stored pull requests of the organization's projects whose
-    title carries the short id of the ticket. Each merged one has the
-    environments that it reached (:func:`_environments`).
+    title or head branch carries the short id of the ticket. Each
+    merged one has the environments that it reached
+    (:func:`_environments`).
 
     Raises:
         503: ``pull_requests_unavailable``: ClickHouse did not answer.
@@ -185,6 +187,7 @@ async def pull_requests(
                 ' merged_at FROM pull_requests FINAL'
                 ' WHERE project_id IN (SELECT project_id FROM project_ids)'
                 ' AND (match(title, {pattern:String})'
+                ' OR match(head_ref, {pattern:String})'
                 ' OR lower(url) IN {urls:Array(String)})'
                 # Linked pull requests first, so the limit keeps them.
                 ' ORDER BY lower(url) IN {urls:Array(String)} DESC,'
