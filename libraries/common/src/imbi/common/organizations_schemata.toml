@@ -13,3 +13,17 @@ purged_at = "TIMESTAMPTZ"
 
 [tables.primary_key]
 columns = ["organization_id"]
+
+# The deleted projects and documents that still have ClickHouse rows,
+# with the time when the orphan-purge maintenance operation first found
+# them (imbi.api.orphan_purge). `kind` is `project` or `document`.
+[[tables]]
+name = "orphans"
+
+[tables.columns]
+kind = "TEXT NOT NULL"
+item_id = "TEXT NOT NULL"
+found_at = "TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["kind", "item_id"]

@@ -695,6 +695,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'Start the org-purge maintenance operation',
     ),
     (
+        'admin:maintenance:orphan-purge',
+        'admin',
+        'maintenance:orphan-purge',
+        'Start the orphan-purge maintenance operation',
+    ),
+    (
         'admin:maintenance:deployment-sweep',
         'admin',
         'maintenance:deployment-sweep',
@@ -1111,12 +1117,14 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             # start any operation, including the purges.
             'admin:maintenance:marketplace-sync',
             # The cve-sync, ai-model-calls-prune,
-            # plugin-step-calls-prune, org-purge, deployment-sweep, and
-            # drift-classify system tasks, for the same reason.
+            # plugin-step-calls-prune, org-purge, orphan-purge,
+            # deployment-sweep, and drift-classify system tasks, for
+            # the same reason.
             'admin:maintenance:cve-sync',
             'admin:maintenance:ai-model-calls-prune',
             'admin:maintenance:plugin-step-calls-prune',
             'admin:maintenance:org-purge',
+            'admin:maintenance:orphan-purge',
             'admin:maintenance:deployment-sweep',
             'admin:maintenance:drift-classify',
             'agent:read',

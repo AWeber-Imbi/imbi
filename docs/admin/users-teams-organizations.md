@@ -83,8 +83,15 @@ The analytics data of the organization (its ClickHouse rows, the
 operations log and the email and secret audit rows included) stays for
 `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days (default 30) after the
 delete. Then the `org-purge` maintenance operation, which the scheduler
-runs daily, deletes it. A row with no organization ID stays. See
-[Maintenance](maintenance.md).
+runs daily, deletes it. A row with no organization ID stays. When it
+belongs to a deleted project or document, the `orphan-purge` operation
+deletes it.
+
+The analytics data of a deleted project or document (project events,
+pull requests, commits, scores, operations log, release components,
+document versions and reads) stays for the same number of days after
+the first daily `orphan-purge` run that finds the delete. Then that
+operation deletes it. See [Maintenance](maintenance.md).
 
 A rename before Imbi moved the prompts left them under the earlier slug.
 The delete does not remove these prompts. An organization that later

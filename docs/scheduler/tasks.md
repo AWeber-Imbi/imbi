@@ -262,6 +262,7 @@ imbi-api as the scheduler's service account.
 | `ai-model-calls-prune` | Daily at 02:30 UTC | `POST /maintenance/operations/ai-model-calls-prune/run` |
 | `plugin-step-calls-prune` | Daily at 02:45 UTC | `POST /maintenance/operations/plugin-step-calls-prune/run` |
 | `org-purge` | Daily at 03:15 UTC | `POST /maintenance/operations/org-purge/run` |
+| `orphan-purge` | Daily at 03:30 UTC | `POST /maintenance/operations/orphan-purge/run` |
 | `deployment-sweep` | Every 6 hours | `POST /maintenance/operations/deployment-sweep/run` |
 | `drift-classify` | Every hour | `POST /maintenance/operations/drift-classify/run` |
 

@@ -1429,6 +1429,27 @@ async def execute_org_purge(
     return 'succeeded'
 
 
+async def execute_orphan_purge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Delete the ClickHouse rows of deleted projects and documents."""
+    from imbi.api import orphan_purge, settings
+
+    grace_days = settings.get_organization_purge_settings().grace_days
+    deleted = await orphan_purge.purge(db, grace_days)
+    ctx.log.record(
+        'succeeded',
+        'orphan-purge',
+        f'Deleted {deleted} analytics rows of deleted projects and documents',
+        deleted=deleted,
+    )
+    return 'succeeded'
+
+
 #: Deployments were once JSON entries in this array property.  They are
 #: ``Deployment`` nodes now, and nothing reads the array.  The edges
 #: stay: :mod:`imbi.api.orphan_releases` counts them.

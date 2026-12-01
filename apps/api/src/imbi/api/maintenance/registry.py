@@ -42,6 +42,7 @@ MaintenanceSlug = typing.Literal[
     'ai-model-calls-prune',
     'plugin-step-calls-prune',
     'org-purge',
+    'orphan-purge',
     'mcp-server-org-backfill',
     'prompt-org-backfill',
     'conversation-org-backfill',
@@ -400,6 +401,24 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_org_purge,
             execute=operations.execute_org_purge,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='orphan-purge',
+            label='Purge Deleted Projects and Documents',
+            description=(
+                'Find the deleted projects and documents that still have '
+                'analytics rows in ClickHouse (project events, pull '
+                'requests, commits, scores, operations log, release '
+                'components; document versions and reads), and delete '
+                'those rows IMBI_ORGANIZATION_PURGE_GRACE_DAYS days '
+                '(default 30) after the first run that found them. Rows '
+                'with no organization ID are included. Safe to re-run. '
+                'The scheduler runs this daily at 03:30 UTC.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_orphan_purge,
             items_are_projects=False,
         ),
         OperationDefinition(

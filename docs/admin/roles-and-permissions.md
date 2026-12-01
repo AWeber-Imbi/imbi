@@ -291,6 +291,7 @@ it.
 | `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | yes |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | yes |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:org-purge` | Start the org-purge maintenance operation | yes |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation | yes |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | yes |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | yes |  |  |  | yes |  |  |  |  |
 | `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | yes |  |  |  |  |  |  |  |  |

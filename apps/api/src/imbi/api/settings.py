@@ -395,7 +395,8 @@ class DriftClassifier(pydantic_settings.BaseSettings):
 
 
 class OrganizationPurge(pydantic_settings.BaseSettings):
-    """The purge of the data of deleted organizations."""
+    """The purge of the data of deleted organizations, projects, and
+    documents."""
 
     model_config = settings.base_settings_config(
         env_prefix='IMBI_ORGANIZATION_PURGE_'
@@ -406,8 +407,10 @@ class OrganizationPurge(pydantic_settings.BaseSettings):
         ge=0,
         description=(
             'Days that the analytics data of a deleted organization stays '
-            'before the `org-purge` maintenance operation deletes it. See '
-            '[Maintenance](../admin/maintenance.md).'
+            'before the `org-purge` maintenance operation deletes it. The '
+            '`orphan-purge` operation uses the same days for deleted '
+            'projects and documents, from the first run that finds them. '
+            'See [Maintenance](../admin/maintenance.md).'
         ),
     )
 

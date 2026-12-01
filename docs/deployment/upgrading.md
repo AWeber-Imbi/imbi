@@ -162,6 +162,22 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    (`document-clickhouse-org-backfill`) before you delete an
    organization. `organizations.deleted` gets the `purged_at` column at
    the start of imbi-api.
+8. The analytics data of deleted projects and documents is now deleted
+   too, by the new **Purge Deleted Projects and Documents**
+   (`orphan-purge`) maintenance operation. It deletes the project rows
+   (events, pull requests and their reviews, commits, commit drift,
+   tags, scores, operations log, maintenance log, release components)
+   and the document rows (versions and reads) of each project or
+   document that the graph does not have,
+   `IMBI_ORGANIZATION_PURGE_GRACE_DAYS` days after the first run that
+   found it. It also deletes rows with no organization ID, so it
+   reaches the rows that step 7 does not. The `setup-permissions` run
+   of step 7 also adds `admin:maintenance:orphan-purge` to the
+   `imbi-scheduler` role, and the new `orphan-purge` system task runs
+   the operation daily at 03:30 UTC. So the rows of the projects and
+   documents deleted before this release go about 30 days after the
+   deploy. The `organizations.orphans` table is created at the start of
+   imbi-api.
 
 ## 2.68.0
 
