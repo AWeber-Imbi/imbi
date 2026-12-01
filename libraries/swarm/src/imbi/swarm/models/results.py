@@ -1,0 +1,118 @@
+"""Results and events of the engine entry points.
+
+These models have no engine dependencies, so that imbi-api can read
+the rows that the planner and the project runs send.
+"""
+
+import enum
+import typing
+
+import pydantic
+
+from . import imbi  # noqa: TC001 - pydantic needs it at run time
+
+
+class NotSelectedReason(enum.StrEnum):
+    """Why selection did not select a project."""
+
+    filter = 'filter'
+    condition = 'condition'
+    open_pull_request = 'open_pull_request'
+    repository_not_readable = 'repository_not_readable'
+    error = 'error'
+
+
+class NotSelected(pydantic.BaseModel):
+    """A candidate that selection did not select."""
+
+    project: imbi.ImbiProject
+    reason: NotSelectedReason
+    detail: str | None = None
+
+
+class Selection(pydantic.BaseModel):
+    """The result of ``entrypoints.select``."""
+
+    candidates: list[imbi.ImbiProject] = []
+    selected: list[imbi.ImbiProject] = []
+    not_selected: list[NotSelected] = []
+
+
+class ProjectRunState(enum.StrEnum):
+    """The end state of one project run.
+
+    The runner adds ``interrupted``: only it can see a lost pod.
+    """
+
+    succeeded = 'succeeded'
+    skipped = 'skipped'
+    failed = 'failed'
+    cancelled = 'cancelled'
+    conflict = 'conflict'
+
+
+class ProjectRunOutcome(enum.StrEnum):
+    """What a ``succeeded`` project run did."""
+
+    pull_request = 'pull_request'
+    pushed = 'pushed'
+    no_change = 'no_change'
+    dry_run = 'dry_run'
+
+
+class ProjectRunResult(pydantic.BaseModel):
+    """The result of ``entrypoints.run_project``.
+
+    A dry run gives ``patch`` and ``diff_stat`` (the committed changes
+    since the clone) and makes no external write.
+    """
+
+    state: ProjectRunState
+    outcome: ProjectRunOutcome | None = None
+    pull_request_url: str | None = None
+    pushed_commit: str | None = None
+    patch: str | None = None
+    diff_stat: str | None = None
+    error: str | None = None
+
+
+class ProjectEventKind(enum.StrEnum):
+    """The kinds of event that the reporter callback gets."""
+
+    action_started = 'action_started'
+    action_finished = 'action_finished'
+    commit = 'commit'
+    external_write = 'external_write'
+    # The start of a shell or callable action. The runner cannot see the
+    # egress of these actions, so it records each as a possible write.
+    possible_external_write = 'possible_external_write'
+    pull_request = 'pull_request'
+    followup_cycle = 'followup_cycle'
+    error_handler = 'error_handler'
+
+
+class ActionResult(enum.StrEnum):
+    """The result in an ``action_finished`` event."""
+
+    executed = 'executed'
+    skipped = 'skipped'
+    failed = 'failed'
+    would_write = 'would_write'
+    skipped_in_dry_run = 'skipped_in_dry_run'
+
+
+class ProjectEvent(pydantic.BaseModel):
+    """One event of a project run, for the reporter callback.
+
+    ``data`` holds the detail of the kind: ``result`` for
+    ``action_finished``, ``commit`` for ``commit``, ``method`` and
+    ``url`` for ``external_write``, ``type`` for
+    ``possible_external_write``, ``url`` for ``pull_request``,
+    ``cycle`` for ``followup_cycle``, ``handler`` and ``behavior`` for
+    ``error_handler``.
+    """
+
+    kind: ProjectEventKind
+    action: str | None = None
+    stage: str | None = None
+    data: dict[str, typing.Any] = {}
