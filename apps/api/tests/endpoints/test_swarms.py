@@ -1103,6 +1103,13 @@ class WorkspaceTests(SwarmTestCase):
             )
         response = await self.client.post(self.action(run_id, first, 'resume'))
         self.assertEqual(response.json()['detail']['error'], 'not_resumable')
+        # The insert checks the expiry too: a purge can run after the
+        # endpoint read the manifest.
+        source = await self.swarms.project_run(
+            self.org, uuid.UUID(run_id), uuid.UUID(first['id'])
+        )
+        assert source is not None
+        self.assertFalse(await self.swarms.add_attempt(source, 'resume'))
 
         deleted: list[str] = []
         client = mock.AsyncMock()
@@ -1112,19 +1119,36 @@ class WorkspaceTests(SwarmTestCase):
         self.assertIsNone((await self.project_runs(run_id))[0]['workspace'])
 
     async def test_delete_keeps_the_swarm_when_an_archive_stays(self) -> None:
-        _, (first, second) = await self.failed_run()
+        run_id, (first, second) = await self.failed_run()
         await self.upload(first['short_id'])
+        [kept] = self.storage.objects
+        await self.upload(second['short_id'])
         await self.close(first['short_id'], outcome='failed_external')
         await self.close(second['short_id'], outcome='failed_external')
-        with mock.patch.object(
-            self.storage, 'delete', side_effect=RuntimeError('storage')
-        ):
+        delete = self.storage.delete
+
+        async def fail_kept(key: str) -> None:
+            if key == kept:
+                raise RuntimeError('storage')
+            await delete(key)
+
+        with mock.patch.object(self.storage, 'delete', side_effect=fail_kept):
             response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'archive_delete_failed'
         )
-        self.assertEqual(len(self.storage.objects), 1)
+        self.assertEqual(list(self.storage.objects), [kept])
+        # Only the manifest of the deleted archive is cleared, so a
+        # resume cannot point to it.
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT id::text, workspace ->> 'key' FROM"
+                ' swarms.project_runs WHERE run_id = %s',
+                (run_id,),
+            )
+            found = dict(await cur.fetchall())
+        self.assertEqual(found, {first['id']: kept, second['id']: None})
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 204, response.text)
         self.assertEqual(self.storage.objects, {})
@@ -1329,7 +1353,8 @@ class RaceTests(SwarmTestCase):
             await self.swarms.save(self.org, checked, fields, version)
         )
         self.assertEqual(
-            await self.swarms.delete(self.org, checked), 'missing'
+            await self.swarms.delete(self.org, checked, mock.AsyncMock()),
+            'missing',
         )
         now = await self.swarms.get(self.org, 'bump')
         assert now is not None

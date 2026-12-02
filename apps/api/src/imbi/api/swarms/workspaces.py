@@ -52,7 +52,10 @@ async def delete(client: StorageClient, keys: list[str]) -> list[str]:
     for name in keys:
         try:
             await client.delete(name)
-        except Exception:  # noqa: BLE001 - the next purge retries
+        except Exception:  # noqa: BLE001
+            # A manifest keeps the key of a failed delete, so the next
+            # purge or swarm delete retries it. A replaced key has no
+            # manifest: only a bucket lifecycle rule removes it.
             LOGGER.warning('Delete of %s failed', name, exc_info=True)
         else:
             deleted.append(name)
