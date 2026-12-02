@@ -1140,7 +1140,76 @@ class WorkspaceTests(SwarmTestCase):
         self.assertEqual(deleted, [key])
         self.assertIsNone((await self.project_runs(run_id))[0]['workspace'])
 
-    async def test_delete_keeps_the_swarm_when_an_archive_stays(self) -> None:
+    async def test_purge_keeps_a_manifest_that_an_upload_replaced(
+        self,
+    ) -> None:
+        run_id, (first, _) = await self.failed_run()
+        await self.upload(first['short_id'])
+        [key] = self.storage.objects
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = workspace ||'
+                ' %s WHERE id = %s',
+                (
+                    orjson.dumps(
+                        {'expires_at': '2020-01-01T00:00:00+00:00'}
+                    ).decode(),
+                    first['id'],
+                ),
+            )
+        replacement = {'key': 'replacement', 'expires_at': '2999-01-01'}
+
+        async def replaced(name: str) -> None:
+            # An upload replaces the manifest while the purge deletes.
+            self.assertEqual(name, key)
+            await self.swarms.set_workspace(first['id'], replacement)
+
+        client = mock.AsyncMock()
+        client.delete.side_effect = replaced
+        await workspaces.purge(self.swarms, client)
+        self.assertEqual(await self.manifest(first['id']), replacement)
+
+    async def manifest(self, project_run_id: str) -> typing.Any:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT workspace FROM swarms.project_runs WHERE id = %s',
+                (project_run_id,),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return row[0]
+
+    async def test_no_manifest_write_after_a_later_attempt(self) -> None:
+        """A resume can have copied the key, so an upload to the
+        attempt that it resumes cannot replace (and delete) it."""
+        run_id, (first, _) = await self.failed_run()
+        await self.upload(first['short_id'])
+        [key] = self.storage.objects
+        # The endpoint refuses, and deletes the archive of the upload.
+        with mock.patch.object(
+            self.swarms, 'set_workspace', side_effect=LookupError('later')
+        ):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'attempt_superseded'
+        )
+        self.assertEqual(list(self.storage.objects), [key])
+        await self.close(first['short_id'], outcome='failed_external')
+        source = await self.swarms.project_run(
+            self.org, uuid.UUID(run_id), uuid.UUID(first['id'])
+        )
+        assert source is not None
+        self.assertTrue(await self.swarms.add_attempt(source, 'resume'))
+        with self.assertRaises(LookupError):
+            await self.swarms.set_workspace(first['id'], {'key': 'other'})
+        self.assertEqual((await self.manifest(first['id']))['key'], key)
+
+    async def test_delete_commits_the_rows_before_the_archives_go(
+        self,
+    ) -> None:
+        """A rollback cannot bring back a manifest of a deleted
+        archive: the archives go only after the rows commit."""
         run_id, (first, second) = await self.failed_run()
         await self.upload(first['short_id'])
         [kept] = self.storage.objects
@@ -1148,36 +1217,36 @@ class WorkspaceTests(SwarmTestCase):
         await self.close(first['short_id'], outcome='failed_external')
         await self.close(second['short_id'], outcome='failed_external')
         delete = self.storage.delete
+        runs_at_delete: list[int] = []
 
         async def fail_kept(key: str) -> None:
+            async with self.pool.connection() as conn:
+                cur = await conn.execute(
+                    'SELECT count(*) FROM swarms.project_runs'
+                    ' WHERE run_id = %s',
+                    (run_id,),
+                )
+                row = await cur.fetchone()
+            assert row is not None
+            runs_at_delete.append(row[0])
             if key == kept:
                 raise RuntimeError('storage')
             await delete(key)
 
         with mock.patch.object(self.storage, 'delete', side_effect=fail_kept):
             response = await self.client.delete(f'{self.base}/bump')
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(
-            response.json()['detail']['error'], 'archive_delete_failed'
-        )
-        self.assertEqual(list(self.storage.objects), [kept])
-        # Only the manifest of the deleted archive is cleared, so a
-        # resume cannot point to it.
-        async with self.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT id::text, workspace ->> 'key' FROM"
-                ' swarms.project_runs WHERE run_id = %s',
-                (run_id,),
-            )
-            found = dict(await cur.fetchall())
-        self.assertEqual(found, {first['id']: kept, second['id']: None})
-        response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(self.storage.objects, {})
+        self.assertEqual(runs_at_delete, [0, 0])
+        # The failed delete leaves an object with no manifest.
+        self.assertEqual(list(self.storage.objects), [kept])
+        response = await self.client.get(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 404, response.text)
 
     async def test_no_attempt_after_a_cancel(self) -> None:
         """A cancel that commits before the insert wins."""
         run_id, (first, _) = await self.failed_run()
+        # With an archive, the cancel is the only reason to refuse.
+        await self.upload(first['short_id'])
         await self.close(first['short_id'], outcome='failed_external')
         async with self.pool.connection() as conn:
             await conn.execute(
@@ -1263,6 +1332,7 @@ class WorkspaceTests(SwarmTestCase):
                 'has_repository_changes': False,
                 'pull_request_number': 5,
                 'push_pending': False,
+                'cycle_committed': False,
             },
         )
 

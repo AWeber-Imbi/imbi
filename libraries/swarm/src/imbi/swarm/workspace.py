@@ -115,13 +115,18 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
 
 
 def _collapses(linkname: str) -> bool:
-    """Return True when ``linkname`` has ``..`` after a name.
+    """Return True when the ``data`` filter changes what ``linkname``
+    resolves to.
 
     The ``data`` filter of :func:`extract` normalizes a link target, so
     ``alias/../note`` becomes ``note``. When ``alias`` is a link, the
-    target is then another file. A leading ``..`` stays.
+    target is then another file. A leading ``..`` stays. The filter also
+    removes a trailing ``/`` or ``/.``, so ``note/`` (which does not
+    resolve to a file) becomes ``note`` (which does).
 
     """
+    if linkname.endswith(('/', '/.')):
+        return True
     parts = [p for p in linkname.split('/') if p not in ('', '.')]
     return '..' in itertools.dropwhile(lambda p: p == '..', parts)
 

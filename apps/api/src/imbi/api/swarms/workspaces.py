@@ -54,8 +54,9 @@ async def delete(client: StorageClient, keys: list[str]) -> list[str]:
             await client.delete(name)
         except Exception:  # noqa: BLE001
             # A manifest keeps the key of a failed delete, so the next
-            # purge or swarm delete retries it. A replaced key has no
-            # manifest: only a bucket lifecycle rule removes it.
+            # purge retries it. A replaced key, or a key of a deleted
+            # swarm, has no manifest: only a bucket lifecycle rule
+            # removes it.
             LOGGER.warning('Delete of %s failed', name, exc_info=True)
         else:
             deleted.append(name)
@@ -66,6 +67,4 @@ async def purge(store: swarm_store.SwarmStore, client: StorageClient) -> None:
     """Delete the expired archives, then their manifests."""
     rows = await store.expired_workspaces()
     deleted = await delete(client, [row['key'] for row in rows])
-    await store.clear_workspaces(
-        [row['id'] for row in rows if row['key'] in deleted]
-    )
+    await store.clear_workspaces(deleted)
