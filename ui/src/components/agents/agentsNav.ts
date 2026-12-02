@@ -1,5 +1,6 @@
 import {
   Bot,
+  Boxes,
   GitBranch,
   LayoutDashboard,
   LockKeyhole,
@@ -37,6 +38,7 @@ export type AgentsSection =
   | 'runners'
   | 'secrets'
   | 'swarm-sources'
+  | 'swarms'
   | 'workflows'
 
 export const AGENTS_BASE_PATH = '/agents'
@@ -94,6 +96,14 @@ const AGENTS_NAV: AgentsNavItem[] = [
     id: 'swarm-sources',
     label: 'Swarm Sources',
     note: 'Git repositories that hold swarm definitions',
+    permission: 'swarm:read',
+  },
+  {
+    group: 'Settings',
+    icon: Boxes,
+    id: 'swarms',
+    label: 'Swarms',
+    note: 'Changes that run across many projects',
     permission: 'swarm:read',
   },
   {

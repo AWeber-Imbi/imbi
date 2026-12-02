@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  activeCount,
   fieldFilters,
   NO_FILTERS,
   readFilters,
   toggleFieldValue,
+  writeFilters,
 } from '../taskFilters'
+
+describe('swarm runs filter', () => {
+  it('keeps the switch in the address and counts it', () => {
+    const filters = { ...NO_FILTERS, swarmRuns: true }
+    const search = writeFilters('', filters)
+    expect(search).toBe('?swarm_runs=1')
+    expect(readFilters(search).swarmRuns).toBe(true)
+    expect(activeCount(filters)).toBe(1)
+    expect(writeFilters(search, NO_FILTERS)).toBe('')
+  })
+})
 
 describe('fieldFilters', () => {
   it('sends a value with a comma as eq, and keeps it in the address', () => {

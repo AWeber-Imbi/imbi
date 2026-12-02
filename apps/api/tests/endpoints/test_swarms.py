@@ -233,6 +233,7 @@ class DefinitionTests(SwarmTestCase):
         self.assertEqual(
             [f['path'] for f in response.json()['files']], ['prompts/a.md']
         )
+        self.assertIs(response.json()['pushes_default_branch'], False)
 
     async def test_bad_writes_are_refused(self) -> None:
         cases = {
@@ -321,6 +322,7 @@ class DefinitionTests(SwarmTestCase):
             response.json()['definition']['github']['create_pull_request'],
             False,
         )
+        self.assertIs(response.json()['pushes_default_branch'], True)
         response = await self.client.post(
             f'{self.base}/bump/activate', json={'version': 1}
         )

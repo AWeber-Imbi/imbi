@@ -185,7 +185,7 @@ function App() {
                       <AgentsPage />
                     </ProtectedRoute>
                   }
-                  path="/agents/:section?/:slug?/:action?/:tab?"
+                  path="/agents/:section?/:slug?/:action?/:tab?/:item?"
                 />
                 <Route
                   element={
