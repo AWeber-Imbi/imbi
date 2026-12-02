@@ -12,6 +12,7 @@ sensitive data, and imbi-api returns the manifest.
 """
 
 import io
+import itertools
 import json
 import os
 import pathlib
@@ -91,6 +92,10 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
             raise UnsafeArchiveError(f'{member.name}: a special file')
         if member.issym() or member.islnk():
             _check_link(member)
+        if member.issym() and _collapses(member.linkname):
+            raise UnsafeArchiveError(
+                f'{member.name}: a link to {member.linkname}'
+            )
         return member
 
     try:
@@ -107,6 +112,18 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
     except BaseException:
         archive.unlink(missing_ok=True)
         raise
+
+
+def _collapses(linkname: str) -> bool:
+    """Return True when ``linkname`` has ``..`` after a name.
+
+    The ``data`` filter of :func:`extract` normalizes a link target, so
+    ``alias/../note`` becomes ``note``. When ``alias`` is a link, the
+    target is then another file. A leading ``..`` stays.
+
+    """
+    parts = [p for p in linkname.split('/') if p not in ('', '.')]
+    return '..' in itertools.dropwhile(lambda p: p == '..', parts)
 
 
 def _check_link(member: tarfile.TarInfo) -> None:
