@@ -101,8 +101,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 2. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.
-   A deployable project (a service) gets no entry for them: its
-   **Deployed** entry records the deployment. Before, both wrote
+   A deployable project (a service) gets no entry for a cut or a
+   publish: its **Deployed** entry records the deployment. A blocker
+   removal writes a **Released** entry for every project. Before, all
+   of them wrote
    **Deployed** entries with no environment. After you deploy
    imbi-api, run **Mark Library Release Actions as Released**
    (`opslog-released-backfill`) one time from **Admin > Global Admin >

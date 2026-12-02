@@ -36,8 +36,11 @@ See [Roles and permissions](../admin/roles-and-permissions.md).
 | Configured | Imbi, when you set or delete a value on the **Configuration** tab. People can also add it |
 | Decommissioned, Migrated, Provisioned, Restarted, Rolled Back, Scaled, Upgraded | People |
 
-A deployable project (a service) gets no **Released** entry: its release
-steps are part of the deployment, which the **Deployed** entry records.
+A deployable project (a service) gets no **Released** entry for a cut or
+a publish: those steps are part of the deployment, which the
+**Deployed** entry records. An administrator who deletes a release
+blocker always gets a **Released** entry, so the deletion stays
+visible.
 
 A **Deployed** entry that Imbi writes has the version (the tag, or the
 commit), the environment, and a link to the CI run. While the deployment

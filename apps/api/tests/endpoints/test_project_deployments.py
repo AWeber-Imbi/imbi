@@ -3126,7 +3126,11 @@ class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
     """A release-action row is complete when it is written (#488)."""
 
     async def _record(
-        self, environment_slug: str, *, deployable: bool = False
+        self,
+        environment_slug: str,
+        *,
+        deployable: bool = False,
+        action: str | None = None,
     ) -> list[dict[str, typing.Any]]:
         db = mock.AsyncMock()
         delivery = common_models.Delivery(
@@ -3151,7 +3155,8 @@ class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
                 project_slug='webform',
                 environment_slug=environment_slug,
                 recorded_by='dang@aweber.com',
-                action='release' if not environment_slug else 'deploy',
+                action=action
+                or ('release' if not environment_slug else 'deploy'),
                 tag='1.2.3',
                 committish='c67213d',
                 plugin_slug='github',
@@ -3178,6 +3183,12 @@ class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_service_release_action_writes_no_row(self) -> None:
         self.assertEqual([], await self._record('', deployable=True))
+
+    async def test_service_blocker_delete_is_audited(self) -> None:
+        [row] = await self._record(
+            '', deployable=True, action='blocker-deleted'
+        )
+        self.assertEqual('Released', row['entry_type'])
 
     async def test_rollout_row_stays_open(self) -> None:
         [row] = await self._record('production', deployable=True)

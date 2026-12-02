@@ -387,6 +387,7 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
         )
         releases_sql = query.call_args_list[1].args[0]
         self.assertIn("entry_type = 'Released'", releases_sql)
+        self.assertIn("!= 'blocker-deleted'", releases_sql)
         self.assertIn('GROUP BY project_id, version', releases_sql)
 
     def test_metrics_aggregates_and_aligns_daily(self) -> None:

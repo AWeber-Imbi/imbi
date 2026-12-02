@@ -1191,14 +1191,18 @@ async def _record_deployment_audit(
     the request, looks it up first, so a failed lookup stops the request
     before the change.
 
-    A row with no environment records a release action (cut, publish,
-    blocker delete). Only a releasable project (a library) gets one, as
-    a ``Released`` row. For a deployable project the action is a step
-    of a deployment, which its ``Deployed`` row records.
+    A row with no environment records a release action, as a
+    ``Released`` row. For a project that is not a library, a cut or a
+    publish is a step of a deployment, which its ``Deployed`` row
+    records, so it writes no row. A blocker delete always writes one:
+    it erases a record, so the erasure must stay visible.
     """
-    if not environment_slug:
-        if not (await _project_delivery(db, project_id)).releases_only:
-            return
+    if (
+        not environment_slug
+        and action in ('release', 'publish')
+        and not (await _project_delivery(db, project_id)).releases_only
+    ):
+        return
     if organization_id is None:
         organization_id = await lookup_project_organization_id(db, project_id)
     entry = deployed_operation_log(
