@@ -311,7 +311,6 @@ class Reconciler:
                     'trigger': binding['node_id'],
                     'payload': {'fired_at': '{{ run.fired_at }}'},
                 },
-                'organization': None,
             },
         }
 

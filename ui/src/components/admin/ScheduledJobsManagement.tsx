@@ -21,6 +21,7 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 import { Switch } from '@/components/ui/switch'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -64,14 +65,20 @@ export function ScheduledJobsManagement() {
 function ScheduledJobsList() {
   const { detailPath, goToCreate } = useAdminNav()
   const { user } = useAuth()
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const queryClient = useQueryClient()
   const canCreate = useHasPermission('scheduled_task:create')
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
 
+  // A platform admin also sees the system jobs, which have no organization.
+  const listFilter = user?.is_admin
+    ? { include_unscoped: true, organization: orgSlug }
+    : { organization: orgSlug }
   const tasksQuery = useQuery({
-    queryFn: ({ signal }) => listScheduledTasks(signal),
-    queryKey: ['scheduler', 'tasks'],
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listScheduledTasks(listFilter, signal),
+    queryKey: ['scheduler', 'tasks', listFilter],
   })
   const tasks = tasksQuery.data ?? []
 
