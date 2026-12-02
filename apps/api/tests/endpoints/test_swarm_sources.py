@@ -32,6 +32,7 @@ class FakeRepository:
         self.commits: dict[str, dict[str, str]] = {}
         self.head = ''
         self.fail = False
+        self.error = 'GitHub is down'
 
     def commit(self, files: dict[str, str]) -> str:
         self.head = _sha(repr(sorted(files.items())))
@@ -40,7 +41,7 @@ class FakeRepository:
 
     def _check(self) -> None:
         if self.fail:
-            raise RuntimeError('GitHub is down')
+            raise RuntimeError(self.error)
 
     async def list_refs(
         self, _ctx: object, _credentials: object, /, kind: str = 'all'
@@ -230,6 +231,35 @@ class SyncTests(SourceTestCase):
         self.assertIn('GitHub is down', source['sync_error'])
         self.assertEqual(source['head_sha'], sha)
         self.assertEqual(len(source['directories']), 1)
+
+    async def test_a_sync_error_has_no_credential(self) -> None:
+        self.repo.fail = True
+        self.repo.error = (
+            'GET https://user:secret@github.com/acme?token=t1#x failed'
+        )
+        source = await self.add()
+        self.assertIn('https://github.com/acme failed', source['sync_error'])
+        for leak in ('secret', 'user', 't1'):
+            self.assertNotIn(leak, source['sync_error'])
+        response = await self.client.post(
+            self.sources + '/test', json={'repository_url': URL}
+        )
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertNotIn('secret', response.text)
+
+    async def test_the_url_carries_no_credential(self) -> None:
+        for url in (
+            'http://github.com/acme/swarms',
+            'https://user@github.com/acme/swarms',
+            'https://user:secret@github.com/acme/swarms',
+            'https://github.com/acme/swarms?token=t1',
+            'https://github.com/acme/swarms#t1',
+        ):
+            with self.subTest(url=url):
+                response = await self.client.post(
+                    self.sources + '/test', json={'repository_url': url}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
 
     async def test_a_swarm_of_imbi_keeps_its_slug(self) -> None:
         response = await self.create_swarm()

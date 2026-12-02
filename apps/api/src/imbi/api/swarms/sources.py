@@ -234,7 +234,8 @@ async def sync(
         snapshot = await test(db, runners, org_slug, source)
     except SyncError as error:
         await store.set_source_sync(
-            source['id'], {'sync_error': str(error)[:2000]}
+            source['id'],
+            {'sync_error': marketplaces.safe_text(str(error))[:2000]},
         )
         return
     for found in snapshot.directories:

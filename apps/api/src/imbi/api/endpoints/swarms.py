@@ -713,7 +713,10 @@ async def activate_swarm(
 def source_unreadable(err: sources.SyncError) -> fastapi.HTTPException:
     return fastapi.HTTPException(
         status_code=502,
-        detail={'error': 'source_unreadable', 'message': str(err)},
+        detail={
+            'error': 'source_unreadable',
+            'message': marketplaces.safe_text(str(err)),
+        },
     )
 
 

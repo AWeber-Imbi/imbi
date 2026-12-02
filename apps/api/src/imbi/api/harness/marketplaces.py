@@ -601,6 +601,26 @@ async def _public_handlers(
     return handlers
 
 
+def safe_url(url: str) -> str:
+    """Return ``url`` without the parts that can carry a credential: the
+    user information, the query, and the fragment."""
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit(
+        parts._replace(
+            netloc=parts.netloc.rsplit('@', 1)[-1], query='', fragment=''
+        )
+    )
+
+
+_URL = re.compile(r'https?://[^\s\'"<>]+')
+
+
+def safe_text(text: str) -> str:
+    """Return ``text`` with :func:`safe_url` applied to each URL in it,
+    for an error message that is stored or shown."""
+    return _URL.sub(lambda match: safe_url(match.group()), text)
+
+
 def _public_readers(
     handlers: list[tuple[str, type[base.DeploymentCapability]]], url: str
 ) -> list[base.RepositoryReader]:
@@ -611,19 +631,10 @@ def _public_readers(
         try:
             reader = handler.public_reader(url)
         except Exception as error:  # noqa: BLE001 - skip this plugin
-            # Do not log credentials in the userinfo or query.
-            parts = urllib.parse.urlsplit(url)
-            safe_url = urllib.parse.urlunsplit(
-                parts._replace(
-                    netloc=parts.netloc.rsplit('@', 1)[-1],
-                    query='',
-                    fragment='',
-                )
-            )
             LOGGER.info(
                 'Plugin %s cannot offer a public reader for %s: %s',
                 slug,
-                safe_url,
+                safe_url(url),
                 error,
             )
             continue

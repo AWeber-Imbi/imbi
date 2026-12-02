@@ -57,6 +57,22 @@ class SourceLocation(pydantic.BaseModel):
         'Empty: the root.',
     )
 
+    @pydantic.field_validator('repository_url')
+    @classmethod
+    def _url(cls, url: pydantic.HttpUrl) -> pydantic.HttpUrl:
+        # The URL is stored and shown: it must not carry a credential.
+        if (
+            url.scheme != 'https'
+            or url.username
+            or url.password
+            or url.query
+            or url.fragment
+        ):
+            raise ValueError(
+                'Give an https URL with no user, password, query, or fragment'
+            )
+        return url
+
     @pydantic.field_validator('ref')
     @classmethod
     def _ref(cls, ref: str | None) -> str | None:
