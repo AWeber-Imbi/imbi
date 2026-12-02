@@ -46,6 +46,17 @@ Stage = typing.Literal['primary', 'followup']
 POSSIBLE_WRITE_TYPES = frozenset(
     {models.WorkflowActionTypes.shell, models.WorkflowActionTypes.callable}
 )
+# The error context of an error handler: a workspace archive does not
+# keep it, nor a variable whose name starts with "_".
+_ERROR_VARIABLES = frozenset(
+    {
+        'exception',
+        'exception_type',
+        'failed_action',
+        'max_retries',
+        'retry_attempt',
+    }
+)
 
 
 def _remote_conditions_for_any(
@@ -137,11 +148,16 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             dir=self.configuration.workspace_dir
         ) as working_directory:
             path = pathlib.Path(working_directory)
+            variables: dict[str, typing.Any] = {}
             if archive is not None:
                 await asyncio.to_thread(workspace.extract, archive, path)
+                variables = workspace.read_variables(path)
             context = self._setup_workflow_run(
                 project, working_directory, github_repository
             )
+            # The skipped actions do not run again to make their
+            # variables: they can write to other systems.
+            context.variables.update(variables)
             try:
                 if resume is None:
                     return await self._execute(context, clone_url)
@@ -149,18 +165,27 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     context, resume, clone_url, archive is not None
                 )
             except Exception:
-                await self._keep(path, keep_workspace)
+                await self._keep(path, keep_workspace, context.variables)
                 raise
 
     async def _keep(
-        self, directory: pathlib.Path, archive: pathlib.Path | None
+        self,
+        directory: pathlib.Path,
+        archive: pathlib.Path | None,
+        variables: dict[str, typing.Any],
     ) -> None:
-        """Archive the workspace of a failed action, else clear
-        ``resume_point``: a resume needs the archive."""
+        """Archive the workspace of a failed action, with its variables,
+        else clear ``resume_point``: a resume needs the archive."""
         if self.resume_point is None or archive is None:
             self.resume_point = None
             return
+        kept = {
+            name: value
+            for name, value in variables.items()
+            if not name.startswith('_') and name not in _ERROR_VARIABLES
+        }
         try:
+            await asyncio.to_thread(workspace.write_variables, directory, kept)
             await asyncio.to_thread(workspace.create, directory, archive)
         except (OSError, workspace.UnsafeArchiveError) as error:
             self.logger.warning('No workspace archive: %s', error)
@@ -248,9 +273,6 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             raise ValueError('Only a followup re-run starts with no archive')
         context.starting_commit = point.starting_commit
         context.has_repository_changes = point.has_repository_changes
-        # The skipped actions do not run again to make their variables:
-        # they can write to other systems.
-        context.variables.update(point.variables)
         self.logger.info(
             '%s resuming the %s stage at action %s',
             context.imbi_project.slug,
@@ -283,8 +305,11 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         if archived and point.push_pending:
             # The archive has a followup commit that the broker did not
             # accept. An action that finds its change made does not
-            # commit again, so push it now.
+            # commit again, so push it now. If the push fails, the run
+            # keeps this point and its workspace.
+            self.resume_point = point
             await self._push_followup(context)
+            self.resume_point = None
         return await self._followup(context, followup_actions, result)
 
     async def _run_stages(
@@ -581,7 +606,6 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 context.pull_request.number if context.pull_request else None
             ),
             push_pending=self._push_pending,
-            variables=dict(context.variables),
         )
 
     async def _push_followup(self, context: models.WorkflowContext) -> None:

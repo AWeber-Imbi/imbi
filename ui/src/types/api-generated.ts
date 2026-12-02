@@ -23677,10 +23677,6 @@ export interface components {
              * @default false
              */
             push_pending: boolean;
-            /** Variables */
-            variables?: {
-                [key: string]: unknown;
-            };
         };
         /**
          * Role

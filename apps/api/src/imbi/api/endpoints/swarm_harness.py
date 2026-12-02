@@ -480,15 +480,15 @@ async def upload_swarm_workspace(
     await archive.seek(0)
     # Each upload has its own key: the previous archive stays usable
     # until the new manifest is written.
-    manifest: Row | None = project_run.get('workspace')
-    previous: str | None = manifest['key'] if manifest else None
     key = workspaces.key(
         project_run['organization_id'], project_run['id'], uuid.uuid4()
     )
     now = datetime.datetime.now(datetime.UTC)
     await storage_client.upload(key, archive.file, workspaces.CONTENT_TYPE)
     try:
-        await store.set_workspace(
+        # Delete only the key that this write replaced: a concurrent
+        # upload replaces (and deletes) a different one.
+        previous = await store.set_workspace(
             project_run['id'],
             {
                 'key': key,
@@ -506,7 +506,7 @@ async def upload_swarm_workspace(
     except Exception:
         await workspaces.delete(storage_client, [key])
         raise
-    if previous:
+    if previous and previous != key:
         await workspaces.delete(storage_client, [previous])
 
 

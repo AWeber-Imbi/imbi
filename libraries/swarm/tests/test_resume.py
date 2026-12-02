@@ -1,15 +1,17 @@
 """Tests for the workspace archive, resume, and the followup re-run."""
 
 import io
+import json
 import os
 import pathlib
 import shlex
 import tarfile
 import tempfile
+import typing
 import unittest
 from unittest import mock
 
-from imbi.swarm import models, workspace
+from imbi.swarm import models, workflow_engine, workspace
 from libraries.swarm.tests import test_entrypoints as te
 
 
@@ -79,6 +81,37 @@ class WorkspaceTestCase(unittest.TestCase):
             ):
                 workspace.create(source, self.archive)
             self.assertFalse(self.archive.exists())
+
+    def test_create_refuses_links_that_extract_refuses(self) -> None:
+        for name, target in (
+            ('out', '../outside'),
+            ('abs', '/etc/passwd'),
+            ('into', 'workflow/definition.toml'),
+        ):
+            with self.subTest(name):
+                source = self.tmp / name
+                source.mkdir()
+                (source / 'workflow').symlink_to(self.tmp)
+                (source / 'link').symlink_to(target)
+                with self.assertRaises(workspace.UnsafeArchiveError):
+                    workspace.create(source, self.archive)
+                self.assertFalse(self.archive.exists())
+
+    def test_variables_round_trip_and_extract_accepts_them(self) -> None:
+        source = self.tmp / 'source'
+        source.mkdir()
+        # An action left a link at the reserved path: the write does not
+        # follow it.
+        (source / '.imbi-swarm').symlink_to(self.tmp)
+        workspace.write_variables(source, {'release': '1.2'})
+        self.assertFalse((source / '.imbi-swarm').is_symlink())
+        workspace.create(source, self.archive)
+        workspace.extract(self.archive, self.dest)
+        self.assertEqual(
+            workspace.read_variables(self.dest), {'release': '1.2'}
+        )
+        self.assertFalse((self.dest / '.imbi-swarm').exists())
+        self.assertEqual(workspace.read_variables(self.dest), {})
 
     def test_extract_refuses(self) -> None:
         for member in (
@@ -282,9 +315,11 @@ class ResumeTestCase(te.RunProjectBase):
             ['imbi-automations/definition'],
         )
 
-    async def test_resume_restores_the_variables(self) -> None:
+    async def test_resume_restores_the_variables_from_the_archive(
+        self,
+    ) -> None:
         workflow = self._workflow(
-            te.WRITE,
+            self._flaky(),
             {
                 'name': 'release',
                 'type': 'shell',
@@ -292,22 +327,74 @@ class ResumeTestCase(te.RunProjectBase):
                 'committable': False,
             },
         )
+        setup = workflow_engine.WorkflowEngine._setup_workflow_run
+
+        def seeded(
+            engine: workflow_engine.WorkflowEngine, *args: typing.Any
+        ) -> models.WorkflowContext:
+            context = setup(engine, *args)
+            context.variables.update(
+                {
+                    'release': '1.2',
+                    '_commit_context': {'x': 1},
+                    'exception': 'boom',
+                    'failed_action': 'flaky',
+                }
+            )
+            return context
+
         archive = self.tmp / 'kept.tar.gz'
-        failed = await self._run(
-            workflow, dry_run=False, keep_workspace=archive
-        )
-        self.assertIsNotNone(failed.resume)
+        with mock.patch.object(
+            workflow_engine.WorkflowEngine, '_setup_workflow_run', seeded
+        ):
+            failed = await self._run(
+                workflow, dry_run=False, keep_workspace=archive
+            )
         assert failed.resume is not None
-        self.assertEqual(failed.resume.variables, {})
-        point = failed.resume.model_copy(
-            update={'variables': {'release': '1.2'}}
-        )
+        self.assertNotIn('variables', failed.resume.model_dump())
+        with tarfile.open(archive, 'r:gz') as tar:
+            member = tar.extractfile('.imbi-swarm/variables.json')
+            assert member is not None
+            self.assertEqual(json.load(member), {'release': '1.2'})
+
+        (self.tmp / 'fixed').touch()
         result = await self._run(
-            workflow, dry_run=False, resume=point, archive=archive
+            workflow, dry_run=False, resume=failed.resume, archive=archive
         )
         self.assertEqual(
             result.state, models.ProjectRunState.succeeded, result
         )
+
+    async def test_failed_pending_push_on_resume_keeps_the_point(
+        self,
+    ) -> None:
+        workflow = self._workflow(
+            {
+                'name': 'followup',
+                'type': 'shell',
+                'stage': 'followup',
+                'command': 'sh -c "test -f F.md || echo f > F.md"',
+            },
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        again = self.tmp / 'again.tar.gz'
+        with mock.patch.object(
+            self.broker, 'push', side_effect=RuntimeError('no push')
+        ):
+            failed = await self._run(
+                workflow, dry_run=False, keep_workspace=archive
+            )
+            assert failed.resume is not None
+            result = await self._run(
+                workflow,
+                dry_run=False,
+                resume=failed.resume,
+                archive=archive,
+                keep_workspace=again,
+            )
+        self.assertEqual(result.state, models.ProjectRunState.failed)
+        self.assertEqual(result.resume, failed.resume)
+        self.assertTrue(again.is_file())
 
     async def test_resume_pushes_a_pending_followup_commit(self) -> None:
         workflow = self._workflow(

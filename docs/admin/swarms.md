@@ -204,7 +204,8 @@ stays: try again.
   state, with an archive that has not expired. The new attempt (mode
   `resume`) extracts the archive and starts at the failed action, with
   no condition check. The actions before it do not run again: the
-  variables that they set come from the resume point. A followup
+  variables that they set come from the archive (not from the
+  manifest, which the API returns). A followup
   commit that the broker did not accept is pushed first. It keeps
   the recorded branch heads, so a branch that changed since the failure
   gives `conflict`. An archive of another archive format (a later
