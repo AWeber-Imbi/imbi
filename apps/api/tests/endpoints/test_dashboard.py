@@ -377,7 +377,7 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             self.assertEqual(['org-1'], call.args[1]['org_ids'])
 
     def test_metrics_deployments_skip_release_rows(self) -> None:
-        """Release-publish rows count as releases, not deployments."""
+        """Released rows count as releases, not deployments."""
         query = mock.AsyncMock(return_value=[])
         with mock.patch.object(dashboard.clickhouse, 'query', query):
             response = self.client.get('/admin/dashboard/metrics')
@@ -386,7 +386,8 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             "environment_slug != ''", query.call_args_list[0].args[0]
         )
         releases_sql = query.call_args_list[1].args[0]
-        self.assertIn("environment_slug = ''", releases_sql)
+        self.assertIn("entry_type = 'Released'", releases_sql)
+        self.assertIn("!= 'blocker-deleted'", releases_sql)
         self.assertIn('GROUP BY project_id, version', releases_sql)
 
     def test_metrics_aggregates_and_aligns_daily(self) -> None:

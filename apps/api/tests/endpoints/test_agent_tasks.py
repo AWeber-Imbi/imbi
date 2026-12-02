@@ -384,20 +384,24 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
         self, kind: str = ticket_trigger.KIND, **params: typing.Any
     ) -> None:
         """Activate a workflow of the org with a ``kind`` trigger
-        (``ticket_state_changed`` or ``ticket_commented``), and register
-        its outbox filter."""
+        (``ticket_state_changed``, ``ticket_commented``, or
+        ``ticket_fields_changed``), and register its outbox filter."""
         await workflows.initialize()
-        filter_patch = (
-            mock.patch.object(
-                tickets.store,
+        filters = {
+            ticket_trigger.KIND: (
+                '_outbox_filter',
+                ticket_trigger.has_bindings,
+            ),
+            ticket_trigger.COMMENT_KIND: (
                 '_comment_filter',
                 ticket_trigger.has_comment_bindings,
-            )
-            if kind == ticket_trigger.COMMENT_KIND
-            else mock.patch.object(
-                tickets.store, '_outbox_filter', ticket_trigger.has_bindings
-            )
-        )
+            ),
+            ticket_trigger.FIELDS_KIND: (
+                '_fields_filter',
+                ticket_trigger.has_fields_bindings,
+            ),
+        }
+        filter_patch = mock.patch.object(tickets.store, *filters[kind])
         filter_patch.start()
         self.addCleanup(filter_patch.stop)
         definitions = workflows.WorkflowStore(self.pool)
@@ -1896,6 +1900,33 @@ class DeleteTests(AgentTaskTestCase):
         response = await self.client.delete(self.url('T-1'))
         self.assertEqual(response.status_code, 204, response.text)
 
+    async def test_root_with_pending_chain_field_change_is_refused(
+        self,
+    ) -> None:
+        """A custom field change run reads its depth from the root too,
+        so the root stays while a closed chain task still has a
+        fields_outbox row."""
+        child = (await self.create_task()).json()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET chain_id = %s WHERE id = %s',
+                (uuid.UUID(self.task['id']), uuid.UUID(child['id'])),
+            )
+        await self.cancel('T-1')
+        await self.cancel('T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.fields_outbox'
+                " (ticket_id, status, changes) VALUES (%s, 'open', '[]')",
+                (uuid.UUID(child['id']),),
+            )
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 409, response.text)
+        rows = await self.store.field_changes(uuid.UUID(child['id']))
+        await self.store.field_changes_started([r['id'] for r in rows])
+        response = await self.client.delete(self.url('T-1'))
+        self.assertEqual(response.status_code, 204, response.text)
+
     async def test_unknown_task_is_404(self) -> None:
         response = await self.client.delete(self.url('T-9'))
         self.assertEqual(response.status_code, 404, response.text)
@@ -2155,6 +2186,155 @@ class StoreTests(AgentTaskTestCase):
         self.assertEqual(second['id'], first['id'])
         third, _ = await self.store.create(self.new_task(None), actor, {})
         self.assertEqual(third['short_id'], 'T-2')
+
+
+class FieldsOutboxTests(AgentTaskTestCase):
+    """The ``fields_outbox`` rows of ``ticket_fields_changed``."""
+
+    def new_task(self, **values: typing.Any) -> tickets.NewTask:
+        return tickets.NewTask(
+            organization_id=self.org,
+            agent_id=None,
+            agent_version=None,
+            prompt_version=None,
+            service_account_id=None,
+            title='Stage it',
+            description='Move it through the stages.',
+            origin_kind='human',
+            origin_id=self.user_id,
+            origin={'kind': 'human', 'user': self.email},
+            idempotency_key=None,
+            owner=self.email,
+            budget=None,
+            assignee_kind='person',
+            assignee=self.email,
+            **values,
+        )
+
+    @property
+    def actor(self) -> tickets.Actor:
+        return tickets.Actor('human', self.email, 'web')
+
+    async def rows(self, task: dict[str, typing.Any]) -> list[typing.Any]:
+        return [
+            (r['status'], r['changes'])
+            for r in await self.store.field_changes(task['id'])
+        ]
+
+    async def test_field_change_writes_one_row(self) -> None:
+        """One write is one row, with each changed field, by name; a
+        cleared field goes to ``None``."""
+        await self.bind(ticket_trigger.FIELDS_KIND)
+        hook = mock.AsyncMock()
+        with mock.patch.object(tickets.store, '_change_hooks', [hook]):
+            task, _ = await self.store.create(
+                self.new_task(custom_fields={'stage': 'triage', 'sev': 2}),
+                self.actor,
+                {},
+            )
+            await self.store.set_fields(
+                self.org,
+                task['short_id'],
+                {'custom_fields': {'stage': 'implementing', 'sev': None}},
+                self.actor,
+            )
+        self.assertEqual(
+            await self.rows(task),
+            [
+                (
+                    'open',
+                    [
+                        {'field': 'sev', 'from': None, 'to': 2},
+                        {'field': 'stage', 'from': None, 'to': 'triage'},
+                    ],
+                ),
+                (
+                    'open',
+                    [
+                        {'field': 'sev', 'from': 2, 'to': None},
+                        {
+                            'field': 'stage',
+                            'from': 'triage',
+                            'to': 'implementing',
+                        },
+                    ],
+                ),
+            ],
+        )
+        # The hook runs for the field change, which changed no status.
+        self.assertEqual(
+            [call.args[1] for call in hook.await_args_list], [True, True]
+        )
+        self.assertIn(
+            task['id'], {r['id'] for r in await self.store.pending_triggers()}
+        )
+
+    async def test_no_field_change_writes_no_row(self) -> None:
+        """A create without custom fields, a write of the same value,
+        and a write of other fields write none."""
+        await self.bind(ticket_trigger.FIELDS_KIND)
+        task, _ = await self.store.create(self.new_task(), self.actor, {})
+        await self.store.set_fields(
+            self.org,
+            task['short_id'],
+            {'custom_fields': {'stage': 'triage'}},
+            self.actor,
+        )
+        rows = await self.store.field_changes(task['id'])
+        await self.store.field_changes_started([r['id'] for r in rows])
+        for changes in (
+            {'custom_fields': {'stage': 'triage'}},
+            {'custom_fields': {'other': None}},
+            {'labels': ['api']},
+        ):
+            await self.store.set_fields(
+                self.org, task['short_id'], changes, self.actor
+            )
+        self.assertEqual(await self.rows(task), [])
+
+    async def test_true_is_a_change_from_one(self) -> None:
+        """``1`` and ``True`` are equal in Python, not as field values."""
+        await self.bind(ticket_trigger.FIELDS_KIND)
+        task, _ = await self.store.create(
+            self.new_task(custom_fields={'flag': 1, 'tags': [0]}),
+            self.actor,
+            {},
+        )
+        rows = await self.store.field_changes(task['id'])
+        await self.store.field_changes_started([r['id'] for r in rows])
+        row, changed = await self.store.set_fields_changed(
+            self.org,
+            task['short_id'],
+            {'custom_fields': {'flag': True, 'tags': [False]}},
+            self.actor,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(row['custom_fields'], {'flag': True, 'tags': [False]})
+        self.assertEqual(
+            await self.rows(task),
+            [
+                (
+                    'open',
+                    [
+                        {'field': 'flag', 'from': 1, 'to': True},
+                        {'field': 'tags', 'from': [0], 'to': [False]},
+                    ],
+                )
+            ],
+        )
+
+    async def test_without_a_fields_binding_writes_no_row(self) -> None:
+        await self.bind()
+        task, _ = await self.store.create(
+            self.new_task(custom_fields={'stage': 'triage'}), self.actor, {}
+        )
+        await self.store.set_fields(
+            self.org,
+            task['short_id'],
+            {'custom_fields': {'stage': 'implementing'}},
+            self.actor,
+        )
+        self.assertEqual(await self.rows(task), [])
 
 
 class MembershipTests(AgentTaskTestCase):

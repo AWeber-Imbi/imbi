@@ -400,6 +400,11 @@ Each automatic caller must send the required fields:
 | Workflow | Set `custom_fields` on the agent step. See [Agent task](workflows.md#agent-task) |
 | Child ticket | An agent's child ticket is a `task` of `normal` priority with no labels. It gets the values of the parent for the fields that its matching blueprints declare. The values that the agent sends replace them, and the defaults fill the remaining fields. A required field gets its value from one of these three sources |
 
+A change of a custom field, and a ticket made with custom fields, can
+start a workflow: see [Ticket fields
+changed](workflows.md#ticket-fields-changed). A change by a person, an
+API caller, or a workflow step counts.
+
 The agent of a ticket gets the custom fields that have a value in its
 instruction. People and webhooks write the values, so the agent reads
 them as data, not instructions.

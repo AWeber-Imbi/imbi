@@ -228,7 +228,8 @@ def deployed_operation_log(
     ci_override: bool = False,
     credential: str | None = None,
 ) -> common_models.OperationLog:
-    """Build a ``Deployed`` ``operations_log`` row.
+    """Build a ``Deployed`` ``operations_log`` row, or a ``Released``
+    row when ``environment_slug`` is empty.
 
     Shared by the in-product deploy/promote audit writer and the
     maintenance ops-log backfill so the history pane renders every
@@ -287,7 +288,7 @@ def deployed_operation_log(
         'organization_id': organization_id,
         'project_slug': project_slug,
         'environment_slug': environment_slug,
-        'entry_type': 'Deployed',
+        'entry_type': 'Deployed' if environment_slug else 'Released',
         'description': description,
         'link': safe_run_url,
         'version': version,
@@ -299,9 +300,9 @@ def deployed_operation_log(
     return common_models.OperationLog(**fields)
 
 
-# The release actions (cut, publish, blocker removal) also write
-# 'Deployed' rows, but with no environment. Only a row with an
-# environment is a deployment.
+# Only a row with an environment is a deployment. A hand-written
+# 'Deployed' entry, or one from before 'Released' existed, can have no
+# environment.
 DEPLOYED_TO_ENVIRONMENT: typing.LiteralString = (
     "entry_type = 'Deployed' AND environment_slug != ''"
 )

@@ -27,7 +27,9 @@ steps that waited and ended the same way
 (:func:`cancel_orphan_child_runs`).
 
 It also starts again the ``ticket_state_changed`` runs of the ticket
-changes that keep a ``trigger_outbox`` row (:func:`retry_task_triggers`).
+changes that keep a ``trigger_outbox`` row (:func:`retry_task_triggers`),
+and the ``ticket_commented`` and ``ticket_fields_changed`` runs of the
+rows of ``comment_outbox`` and ``fields_outbox``.
 The change hook starts them once, after the commit, and a failure there
 is only logged. The run idempotency key makes a repeat start no second
 run. It does the same for the ``deployment_recorded`` runs of the
@@ -214,8 +216,8 @@ async def cancel_orphan_child_runs(store: run_store.RunStore) -> int:
 async def retry_task_triggers(
     tasks: tickets.TicketStore, trigger: task_store.ChangeHook
 ) -> None:
-    """Call ``trigger`` again for each ticket with a ``trigger_outbox``
-    row."""
+    """Call ``trigger`` again for each ticket with a ``trigger_outbox``,
+    ``comment_outbox``, or ``fields_outbox`` row."""
     for task in await tasks.pending_triggers():
         try:
             await trigger(task, True)
