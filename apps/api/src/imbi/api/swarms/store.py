@@ -166,30 +166,34 @@ class SwarmStore:
     async def save(
         self,
         organization_id: str,
-        slug: str,
+        swarm: Row,
         fields: Fields,
         version: Version,
     ) -> bool:
         """Change the swarm and write its draft. The first save after an
         activation starts a new draft with the next number. Return
-        ``False`` when there is no swarm."""
+        ``False`` when the swarm is gone or its owner team changed since
+        the caller read ``swarm``: the write must not reach a swarm that
+        the caller was not checked against."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
-            swarm = await _one(
+            updated = await _one(
                 conn,
                 'UPDATE swarms.swarms SET name = %s, description = %s,'
                 ' owner_team_id = %s, agent_id = %s, updated_at = NOW()'
-                ' WHERE organization_id = %s AND slug = %s RETURNING id',
+                ' WHERE organization_id = %s AND id = %s'
+                ' AND owner_team_id = %s RETURNING id',
                 (
                     fields.name,
                     fields.description,
                     fields.owner_team_id,
                     fields.agent_id,
                     organization_id,
-                    slug,
+                    swarm['id'],
+                    swarm['owner_team_id'],
                 ),
             )
-            if swarm is None:
+            if updated is None:
                 return False
             # The row lock of the update makes saves take turns.
             found = await _one(
@@ -198,27 +202,29 @@ class SwarmStore:
                 " FILTER (WHERE state = 'draft') AS draft"
                 ' FROM swarms.swarm_versions'
                 ' WHERE organization_id = %s AND swarm_id = %s',
-                (organization_id, swarm['id']),
+                (organization_id, updated['id']),
             )
             number = (found or {}).get('draft') or (
                 ((found or {}).get('last') or 0) + 1
             )
             await _write_draft(
-                conn, organization_id, swarm['id'], number, version
+                conn, organization_id, updated['id'], number, version
             )
         return True
 
     async def delete(
-        self, organization_id: str, slug: str
+        self, organization_id: str, checked: Row
     ) -> typing.Literal['deleted', 'missing', 'open_runs']:
-        """Delete a swarm with no open run, and its ended runs."""
+        """Delete a swarm with no open run, and its ended runs.
+        ``missing``: the swarm is gone, or its owner team changed since
+        the caller read ``checked``."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
             swarm = await _one(
                 conn,
                 'SELECT id FROM swarms.swarms WHERE organization_id = %s'
-                ' AND slug = %s FOR UPDATE',
-                (organization_id, slug),
+                ' AND id = %s AND owner_team_id = %s FOR UPDATE',
+                (organization_id, checked['id'], checked['owner_team_id']),
             )
             if swarm is None:
                 return 'missing'
@@ -257,21 +263,19 @@ class SwarmStore:
     async def version(
         self, organization_id: str, swarm_id: uuid.UUID, number: int
     ) -> Row | None:
-        """Return a version with its definition and ``files``."""
-        row = await self._one(
-            'SELECT * FROM swarms.swarm_versions WHERE organization_id = %s'
-            ' AND swarm_id = %s AND version = %s',
+        """Return a version with its definition and ``files``. One
+        statement reads both, so they come from one snapshot."""
+        return await self._one(
+            'SELECT v.*, COALESCE((SELECT jsonb_agg(jsonb_build_object('
+            " 'path', f.path, 'content', f.content, 'hash', f.hash)"
+            ' ORDER BY f.path) FROM swarms.swarm_files AS f'
+            ' WHERE f.organization_id = v.organization_id'
+            ' AND f.swarm_id = v.swarm_id AND f.version = v.version),'
+            " '[]'::jsonb) AS files FROM swarms.swarm_versions AS v"
+            ' WHERE v.organization_id = %s AND v.swarm_id = %s'
+            ' AND v.version = %s',
             (organization_id, swarm_id, number),
         )
-        if row is not None:
-            files = await self._all(
-                'SELECT path, content, hash FROM swarms.swarm_files'
-                ' WHERE organization_id = %s AND swarm_id = %s'
-                ' AND version = %s ORDER BY path',
-                (organization_id, swarm_id, number),
-            )
-            row['files'] = files
-        return row
 
     async def activate(
         self,
@@ -279,9 +283,14 @@ class SwarmStore:
         swarm_id: uuid.UUID,
         number: int,
         email: str,
+        checked_at: typing.Any,
     ) -> bool:
         """Make the draft ``number`` active and the active version before
-        it retired. Return ``False`` when ``number`` is not the draft."""
+        it retired. Return ``False`` when ``number`` is not the draft, or
+        a save changed it after the read whose ``updated_at`` is
+        ``checked_at``: the gates checked that content only. A save
+        writes the definition, the files, and ``updated_at`` in one
+        transaction."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
             await conn.execute(
@@ -292,8 +301,9 @@ class SwarmStore:
                 "UPDATE swarms.swarm_versions SET state = 'active',"
                 ' activated_by = %s, activated_at = NOW(),'
                 ' updated_at = NOW() WHERE organization_id = %s'
-                " AND swarm_id = %s AND version = %s AND state = 'draft'",
-                (email, organization_id, swarm_id, number),
+                " AND swarm_id = %s AND version = %s AND state = 'draft'"
+                ' AND updated_at = %s',
+                (email, organization_id, swarm_id, number, checked_at),
             )
             if not cur.rowcount:
                 return False
@@ -322,15 +332,17 @@ class SwarmStore:
                 conn,
                 'INSERT INTO swarms.runs (id, organization_id, swarm_id,'
                 ' version, target, options, started_by, accountable,'
-                ' cost_limit, candidates, plugins) VALUES (%(id)s,'
+                ' cost_limit, candidates, plugins, snapshot) VALUES (%(id)s,'
                 ' %(organization_id)s, %(swarm_id)s, %(version)s,'
                 ' %(target)s, %(options)s, %(started_by)s, %(accountable)s,'
-                ' %(cost_limit)s, %(candidates)s, %(plugins)s) RETURNING *',
+                ' %(cost_limit)s, %(candidates)s, %(plugins)s, %(snapshot)s)'
+                ' RETURNING *',
                 {
                     **values,
                     'target': pg_json.Jsonb(values['target']),
                     'options': pg_json.Jsonb(values['options']),
                     'plugins': pg_json.Jsonb(values['plugins']),
+                    'snapshot': pg_json.Jsonb(values['snapshot']),
                 },
             )
         if row is None:  # pragma: no cover - RETURNING
@@ -449,8 +461,11 @@ class SwarmStore:
 
         A repeat of a row replaces it. A selected project with an open
         project run of the swarm in another run is not selected, with
-        the reason ``active_project_run``. With ``done`` the selection
-        ends and a ``selecting`` run goes to ``running``.
+        the reason ``active_project_run``. A row that reverses a
+        selection removes the pending project run; when dispatch has
+        already started it, the reversal is ignored and the selection
+        stays. With ``done`` the selection ends and a ``selecting`` run
+        goes to ``running``.
         """
         org_id = run['organization_id']
         async with self._pool.connection() as conn, conn.transaction():
@@ -486,6 +501,23 @@ class SwarmStore:
                         (org_id, run['id'], row.project_id),
                     ):
                         selected, reason = False, 'active_project_run'
+                else:
+                    # The row lock of the delete orders it with the
+                    # reservation of dispatch: one of the two wins.
+                    await conn.execute(
+                        'DELETE FROM swarms.project_runs'
+                        ' WHERE organization_id = %s AND run_id = %s'
+                        " AND project_id = %s AND state = 'pending'",
+                        (org_id, run['id'], row.project_id),
+                    )
+                    if await _one(
+                        conn,
+                        'SELECT 1 AS found FROM swarms.project_runs'
+                        ' WHERE organization_id = %s AND run_id = %s'
+                        ' AND project_id = %s',
+                        (org_id, run['id'], row.project_id),
+                    ):
+                        continue  # Dispatched: the selection stays.
                 await conn.execute(
                     'INSERT INTO swarms.selections (organization_id,'
                     ' run_id, project_id, selected, reason, detail)'
@@ -571,7 +603,9 @@ class SwarmStore:
 
         The places are the free places of the run (its ``concurrency``)
         and of the organization (``org_limit``). The lock on the
-        organization makes concurrent calls count one at a time.
+        organization makes concurrent calls count one at a time. The
+        row lock on the run orders the reservation with a pause or a
+        cancel: when one commits first, no project run starts.
         """
         org_id = run['organization_id']
         async with self._pool.connection() as conn, conn.transaction():
@@ -586,7 +620,7 @@ class SwarmStore:
                 " organization_id = %s AND state = 'active') AS in_org,"
                 ' (SELECT count(*) FROM swarms.project_runs WHERE'
                 " run_id = %s AND state = 'active') AS in_run"
-                ' FROM swarms.runs WHERE id = %s',
+                ' FROM swarms.runs WHERE id = %s FOR UPDATE',
                 ('concurrency', org_id, run['id'], run['id']),
             )
             if current is None or current['state'] not in DISPATCHING:
@@ -618,14 +652,32 @@ class SwarmStore:
         )
 
     async def set_ticket(
-        self, project_run_id: uuid.UUID, ticket_id: uuid.UUID
-    ) -> None:
-        async with self._pool.connection() as conn:
-            await conn.execute(
-                'UPDATE swarms.project_runs SET ticket_id = %s,'
-                ' updated_at = NOW() WHERE id = %s',
-                (ticket_id, project_run_id),
+        self, project_run: Row, ticket_id: uuid.UUID
+    ) -> str | None:
+        """Link the ticket to its active project run. Return the run
+        state, or ``None`` when the project run is no longer active (a
+        cancel ended it): the caller then cancels the ticket.
+
+        The share lock on the run conflicts with the update of a pause
+        or a cancel, so the caller sees the state that a pause or a
+        cancel after this link must handle (it finds the ticket).
+        """
+        async with self._pool.connection() as conn, conn.transaction():
+            run = await _one(
+                conn,
+                'SELECT state FROM swarms.runs WHERE id = %s FOR SHARE',
+                (project_run['run_id'],),
             )
+            linked = await _one(
+                conn,
+                'UPDATE swarms.project_runs SET ticket_id = %s,'
+                " updated_at = NOW() WHERE id = %s AND state = 'active'"
+                ' RETURNING id',
+                (ticket_id, project_run['id']),
+            )
+        if run is None or linked is None:
+            return None
+        return str(run['state'])
 
     async def end_project_run(
         self, project_run_id: uuid.UUID, state: str, result: Row | None
@@ -647,11 +699,15 @@ class SwarmStore:
             )
 
     async def cancel_pending(self, run_id: uuid.UUID) -> list[Row]:
-        """End the pending project runs of a run as ``cancelled``."""
+        """End the project runs of a run that no ticket runs as
+        ``cancelled``: the pending ones, and the active ones whose
+        ticket dispatch has not linked yet (:meth:`set_ticket` then
+        finds them ended)."""
         return await self._all(
             "UPDATE swarms.project_runs SET state = 'cancelled',"
             ' ended_at = NOW(), updated_at = NOW()'
-            " WHERE run_id = %s AND state = 'pending' RETURNING *",
+            " WHERE run_id = %s AND (state = 'pending' OR"
+            " (state = 'active' AND ticket_id IS NULL)) RETURNING *",
             (run_id,),
         )
 
@@ -679,6 +735,15 @@ class SwarmStore:
             await relational.lock_organization_shared(
                 conn, run['organization_id']
             )
+            # A cancel or a failure that commits first wins.
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
+                " AND state IN ('finished', 'running', 'selecting')"
+                ' FOR UPDATE',
+                (run['id'],),
+            ):
+                return 0
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
                 ' run_id, swarm_id, project_id, project_slug, attempt,'
@@ -716,12 +781,38 @@ class SwarmStore:
                 (run_id, run_id, list(OPEN_STATES)),
             )
 
-    async def record_write(self, project_run: Row, write: Row) -> None:
+    async def record_write(
+        self, project_run: Row, write: Row, attempt: Row | None
+    ) -> bool:
         """Record an external write, or the start of an action that can
         write, before the runner sends it. The ticket gets
         ``external_write_at`` too, so a lost runner does not queue it
-        again (:func:`imbi.api.tickets.store.requeue_chain`)."""
+        again (:func:`imbi.api.tickets.store.requeue_chain`).
+
+        ``attempt`` has the ``chain_id``, ``attempt``, and ``runner_id``
+        of the caller's agent token. Return ``False`` and record nothing
+        when the ticket is closed, or that attempt is not the running
+        attempt of the chain: a requeue came first, so the new attempt
+        must not see a write that it did not make. The ticket row lock
+        is the lock that ``requeue_chain`` takes.
+        """
         async with self._pool.connection() as conn, conn.transaction():
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM tickets.tickets WHERE id = %s'
+                " AND status <> 'closed' FOR UPDATE",
+                (project_run['ticket_id'],),
+            ):
+                return False
+            if attempt is not None and not await _one(
+                conn,
+                'SELECT 1 AS found FROM harness.chains'
+                ' WHERE root_ticket_id = %(chain_id)s'
+                ' AND attempt = %(attempt)s AND runner_id = %(runner_id)s'
+                " AND state = 'running'",
+                attempt,
+            ):
+                return False
             await conn.execute(
                 'UPDATE swarms.project_runs SET external_write_at ='
                 ' COALESCE(external_write_at, NOW()), external_writes ='
@@ -733,6 +824,7 @@ class SwarmStore:
                 ' COALESCE(external_write_at, NOW()) WHERE id = %s',
                 (project_run['ticket_id'],),
             )
+        return True
 
     async def set_branch_head(
         self,

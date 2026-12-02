@@ -171,7 +171,8 @@ draft of the release notes also uses the formats to suggest the next
 version.
 
 The organization has a list of formats on **Admin > &lt;Org&gt; Admin >
-Default Settings**. A project type can override the list.
+Default Settings**. A project type can override the list, and one project
+can override it again.
 
 ### Organization formats
 
@@ -274,15 +275,33 @@ Examples, for a release on 17 April 2026:
 When the switch is off, the project type uses the formats of the
 organization.
 
+### Project formats
+
+1. Open the project and click the **Settings** tab.
+2. Under **Version formats**, turn on the override switch. The list starts
+   with the formats that the project inherits.
+3. Turn on the formats to accept, or add custom formats. Imbi saves each
+   change immediately.
+
+When the switch is off, the project uses the formats of its project types,
+or of the organization.
+
 ### How Imbi applies the formats
 
-1. If one or more project types of the project have formats, Imbi uses the
-   formats of all those project types together.
-2. If not, Imbi uses the formats of the organization.
-3. If neither has formats, Imbi accepts any tag.
+1. If the project has formats, Imbi uses them.
+2. If not, and one or more project types of the project have formats, Imbi
+   uses the formats of all those project types together.
+3. If not, Imbi uses the formats of the organization.
+4. If none has formats, Imbi accepts any tag.
+
+Imbi ignores a stored format that is not valid. If all the formats at one
+level are not valid, Imbi goes to the next level.
 
 A tag is valid when it matches one of the formats. Imbi matches the whole
-tag. When a user cuts a release with a tag that matches no format, Imbi
+tag with [RE2](https://github.com/google/re2/wiki/Syntax), so a pattern
+cannot use backreferences (`\1`) or lookaround assertions (`(?=…)`,
+`(?<!…)`). The API refuses such a pattern with `400`. A tag longer than
+128 characters matches no format. When a user cuts a release with a tag that matches no format, Imbi
 refuses it with `400`. A promote accepts a Git commit SHA (7 to 40 lowercase
 hexadecimal characters) as well as a matching tag.
 

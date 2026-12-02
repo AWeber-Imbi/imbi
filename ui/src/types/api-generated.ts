@@ -924,7 +924,9 @@ export interface paths {
          * @description Return 7-day activity metrics with per-day counts for the tiles.
          *
          *     The days are calendar days in the requester's ``tz``.  The pull
-         *     request series skips drafts and archived projects.
+         *     request series skips drafts and archived projects.  ``org`` limits
+         *     the per-environment rollup to one of the caller's organizations;
+         *     the series always cover all of them.
          */
         get: operations["get_dashboard_metrics_api_admin_dashboard_metrics_get"];
         put?: never;
@@ -8241,7 +8243,8 @@ export interface paths {
          *             default branch and the caller lacks
          *             ``swarm:push_default_branch``.
          *         404: No such swarm or version.
-         *         409: ``not_draft``: the version is not the draft.
+         *         409: ``not_draft``: the version is not the draft, or a save
+         *             changed it while the gates ran.
          *         422: ``invalid_definition``: the definition is not valid now
          *             (for example a marketplace is no longer allowed), or a plugin
          *             cannot be pinned.
@@ -8467,10 +8470,12 @@ export interface paths {
         /**
          * Cancel Swarm Run
          * @description Cancel the planner and the project runs that are not finished.
+         *     A repeat on a cancelled run cancels what an earlier cancel left
+         *     open, for example after an error.
          *
          *     Raises:
          *         404: No such swarm or run.
-         *         409: ``run_ended``.
+         *         409: ``run_ended``: the run finished or failed.
          */
         post: operations["cancel_swarm_run_api_organizations__org_slug__swarms__slug__runs__run_id__cancel_post"];
         delete?: never;
@@ -9768,9 +9773,11 @@ export interface paths {
          * Get Tag Formats
          * @description The tag formats a release or promote tag is validated against.
          *
-         *     The same cascade the write endpoints enforce (project type, then
-         *     organization; see :func:`_resolve_tag_formats`), so the UI can
-         *     validate a tag before submitting it.  Empty means no policy.
+         *     The same cascade the write endpoints enforce (project, then project
+         *     type, then organization; see :func:`_resolve_tag_formats`), so the
+         *     UI can validate a tag before submitting it.  Empty means no policy.
+         *     With ``inherited``, the project's own override is left out, which
+         *     gives what the project falls back to without it.
          */
         get: operations["get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get"];
         put?: never;
@@ -11259,7 +11266,10 @@ export interface paths {
          *     Raises:
          *         403: The caller is not the service account of the ticket's agent.
          *         404: No such ticket, or it is not of a swarm run.
-         *         409: ``task_closed`` or ``not_project_run``.
+         *         409: ``task_closed``, ``not_project_run``, or
+         *             ``attempt_not_current``: the chain was requeued after the
+         *             claim of the token (the write is not recorded; do not send
+         *             it).
          */
         post: operations["record_swarm_external_write_api_organizations__org_slug__tickets__short_id__swarm_external_writes_post"];
         delete?: never;
@@ -11323,6 +11333,8 @@ export interface paths {
          *         The created organization.
          *
          *     Raises:
+         *         403: The ``swarm`` settings are not the defaults and the caller
+         *             lacks ``swarm_source:write``.
          *         409: Organization with slug already exists.
          */
         post: operations["create_organization_api_organizations__post"];
@@ -11368,8 +11380,8 @@ export interface paths {
          *     deletes only rows that have the organization ID, in the tables of
          *     ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
          *     with no organization ID, and a table with no organization column
-         *     (``document_versions``, the release components,
-         *     ``scheduler_runs``), stay. One exception: in
+         *     (``document_versions``, the release components),
+         *     stay. One exception: in
          *     ``score_latest_org_data`` it deletes all rows of each project whose
          *     latest score is of the organization, also the aggregate states of
          *     that project for other or empty organization IDs. A row that
@@ -16858,12 +16870,13 @@ export interface components {
              * Format: date-time
              */
             since: string;
+            deployments: components["schemas"]["MetricSeries"];
             releases: components["schemas"]["MetricSeries"];
             events: components["schemas"]["MetricSeries"];
             ops_log: components["schemas"]["MetricSeries"];
             pull_requests: components["schemas"]["MetricSeries"];
-            /** Releases By Environment */
-            releases_by_environment: components["schemas"]["EnvironmentCount"][];
+            /** Deployments By Environment */
+            deployments_by_environment: components["schemas"]["EnvironmentCount"][];
         };
         /**
          * DashboardStatus
@@ -17920,7 +17933,7 @@ export interface components {
         };
         /**
          * EnvironmentCount
-         * @description Release count for one environment over the window.
+         * @description Deployment count for one environment over the window.
          */
         EnvironmentCount: {
             /** Slug */
@@ -26251,9 +26264,11 @@ export interface components {
          *     A tag is accepted when it matches *any* configured ``TagFormat`` --
          *     see ``imbi.common.versioning.matches_tag_formats``.
          *
-         *     Patterns are matched with :func:`re.fullmatch` and validated as
-         *     compilable at assignment time so an invalid expression is rejected at
-         *     the API boundary rather than at deploy/release time.
+         *     Patterns are matched with RE2 (no backreferences or lookarounds; see
+         *     ``imbi.common.versioning.compile_tag_pattern``) and validated as
+         *     compilable at assignment time, so an invalid expression is rejected
+         *     at the API boundary rather than at deploy/release time.  An earlier
+         *     spelling of a built-in pattern is rewritten to the current one.
          *
          *     ``scheme`` is an optional calver.org scheme such as ``YY.0M.MICRO``.
          *     When it is set, ``pattern`` is derived from it (any ``pattern`` sent
@@ -28386,6 +28401,11 @@ export interface components {
              * @enum {string}
              */
             delivery_mode: "project-type" | "deployable" | "releasable" | "disabled";
+            /**
+             * Tag Formats
+             * @default []
+             */
+            tag_formats: components["schemas"]["TagFormat"][];
             /** @default null */
             relationships: components["schemas"]["ProjectRelationships"] | null;
         };
@@ -28453,6 +28473,11 @@ export interface components {
              * @enum {string}
              */
             delivery_mode: "project-type" | "deployable" | "releasable" | "disabled";
+            /**
+             * Tag Formats
+             * @default []
+             */
+            tag_formats: components["schemas"]["TagFormat"][];
             /** @default null */
             relationships: components["schemas"]["ProjectRelationships"] | null;
         };
@@ -30009,6 +30034,7 @@ export interface operations {
     get_dashboard_metrics_api_admin_dashboard_metrics_get: {
         parameters: {
             query?: {
+                org?: string | null;
                 /** @description IANA time zone of the requester; dates use the date in this zone. */
                 tz?: string;
             };
@@ -44016,7 +44042,9 @@ export interface operations {
     };
     get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                inherited?: boolean;
+            };
             header?: never;
             path: {
                 org_slug: string;

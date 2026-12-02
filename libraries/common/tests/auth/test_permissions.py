@@ -536,6 +536,23 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
         # A copy: a cached context must not change.
         self.assertEqual({'project:read', 'workflow:run'}, ctx.permissions)
 
+    async def test_header_does_not_replace_a_signed_principal(self) -> None:
+        """The ``accountable`` claim of an agent API token narrows first;
+        the scheduler header cannot replace it or its membership check."""
+        signed = self._scheduler().model_copy(
+            update={
+                'permissions': {'project:read'},
+                'on_behalf_of': ('User', 'email', 'signed@example.com'),
+            }
+        )
+        narrowed = await self._narrow(
+            signed,
+            'dev@example.com',
+            principals=[self._user()],
+            granted={'project:read'},
+        )
+        self.assertIs(narrowed, signed)
+
     async def test_an_old_name_counts_for_its_ticket_name(self) -> None:
         ctx = self._scheduler()
         ctx = ctx.model_copy(
