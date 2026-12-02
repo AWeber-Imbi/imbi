@@ -23,6 +23,7 @@ from imbi.common.plugins.base import (
 )
 from imbi.common.plugins.errors import (
     CursorExpiredError,
+    PluginQueryInvalid,
 )
 from imbi.common.plugins.registry import RegistryEntry
 
@@ -336,6 +337,33 @@ class ProjectLogsEndpointTestCase(support.SharedAppTestCase):
                     response = client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual([q.query for q in queries], [expected])
+
+    def test_bad_q_returns_400(self) -> None:
+        class _BadQuery(_FakeLogsHandler):
+            async def search(self, ctx, credentials, query):  # type: ignore[override]
+                raise PluginQueryInvalid('bad query')
+
+        base = '/organizations/myorg/projects/proj1/logs/?q=a|b'
+        for path in (base, base + '&environment=prod&environment=stage'):
+            with (
+                self.subTest(path=path),
+                mock.patch(
+                    'imbi.api.endpoints.project_logs.require_org_environments'
+                ),
+                mock.patch(
+                    'imbi.api.endpoints.project_logs.resolve_capability',
+                    return_value=_resolved(_BadQuery),
+                ),
+                mock.patch(
+                    'imbi.api.endpoints.project_logs'
+                    '.decrypt_integration_credentials',
+                    return_value={'token': 'x'},
+                ),
+                testclient.TestClient(self.test_app) as client,
+            ):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'bad query')
 
 
 class ParseFiltersTestCase(unittest.TestCase):

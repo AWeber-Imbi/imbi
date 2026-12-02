@@ -144,7 +144,7 @@ class OrgLogsTestCase(support.SharedAppTestCase):
 
         with (
             mock.patch(
-                'imbi.api.plugins.resolution.org_integrations',
+                'imbi.api.plugins.assignments.org_integrations',
                 side_effect=org_integrations,
             ),
             mock.patch(
