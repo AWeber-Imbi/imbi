@@ -6,6 +6,7 @@ agent ``triage``, its service account, and its ticket ``T-1``.
 """
 
 import asyncio
+import contextlib
 import typing
 import unittest
 import uuid
@@ -858,8 +859,23 @@ class WorkspaceTests(SwarmTestCase):
             {'branch': 'imbi/bump', 'head': sha, 'by': 'push'},
         )
         self.assertEqual(response.status_code, 204, response.text)
+        response = await self.upload(first['short_id'], b'old')
+        self.assertEqual(response.status_code, 204, response.text)
+        [old] = self.storage.objects
+        # A failed manifest write keeps the previous archive.
+        with (
+            mock.patch.object(
+                self.swarms, 'set_workspace', side_effect=RuntimeError('db')
+            ),
+            contextlib.suppress(RuntimeError),
+        ):
+            await self.upload(first['short_id'])
+        self.assertEqual(list(self.storage.objects), [old])
+        # A repeat upload replaces the archive.
         response = await self.upload(first['short_id'])
         self.assertEqual(response.status_code, 204, response.text)
+        [new] = self.storage.objects
+        self.assertNotEqual(new, old)
         manifest = (await self.project_runs(run_id))[0]['workspace']
         self.assertEqual(manifest['size'], 7)
         self.assertEqual(manifest['resume']['action_name'], 'flaky')
@@ -917,6 +933,7 @@ class WorkspaceTests(SwarmTestCase):
     async def test_expired_archive_does_not_resume(self) -> None:
         run_id, (first, _) = await self.failed_run()
         await self.upload(first['short_id'])
+        [key] = self.storage.objects
         await self.close(first['short_id'], outcome='failed_external')
         async with self.pool.connection() as conn:
             await conn.execute(
@@ -936,10 +953,42 @@ class WorkspaceTests(SwarmTestCase):
         client = mock.AsyncMock()
         client.delete.side_effect = deleted.append
         await workspaces.purge(self.swarms, client)
-        self.assertEqual(
-            deleted, [workspaces.key(self.org, uuid.UUID(first['id']))]
-        )
+        self.assertEqual(deleted, [key])
         self.assertIsNone((await self.project_runs(run_id))[0]['workspace'])
+
+    async def test_delete_keeps_the_swarm_when_an_archive_stays(self) -> None:
+        _, (first, second) = await self.failed_run()
+        await self.upload(first['short_id'])
+        await self.close(first['short_id'], outcome='failed_external')
+        await self.close(second['short_id'], outcome='failed_external')
+        with mock.patch.object(
+            self.storage, 'delete', side_effect=RuntimeError('storage')
+        ):
+            response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'archive_delete_failed'
+        )
+        self.assertEqual(len(self.storage.objects), 1)
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(self.storage.objects, {})
+
+    async def test_no_attempt_after_a_cancel(self) -> None:
+        """A cancel that commits before the insert wins."""
+        run_id, (first, _) = await self.failed_run()
+        await self.close(first['short_id'], outcome='failed_external')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'cancelled' WHERE id = %s",
+                (run_id,),
+            )
+        source = await self.swarms.project_run(
+            self.org, uuid.UUID(run_id), uuid.UUID(first['id'])
+        )
+        assert source is not None
+        self.assertFalse(await self.swarms.add_attempt(source, 'resume'))
+        self.assertEqual(len(await self.project_runs(run_id)), 2)
 
     async def test_upload_needs_the_option_and_a_size(self) -> None:
         _, (first, _) = await self.failed_run(keep_workspace_on_failure=False)
@@ -1014,6 +1063,8 @@ class WorkspaceTests(SwarmTestCase):
                 'starting_commit': None,
                 'has_repository_changes': False,
                 'pull_request_number': 5,
+                'push_pending': False,
+                'variables': {},
             },
         )
 

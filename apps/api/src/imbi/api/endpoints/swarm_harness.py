@@ -479,24 +479,36 @@ async def upload_swarm_workspace(
             )
         digest.update(chunk)
     await archive.seek(0)
-    key = workspaces.key(project_run['organization_id'], project_run['id'])
+    # Each upload has its own key: the previous archive stays usable
+    # until the new manifest is written.
+    manifest: Row | None = project_run.get('workspace')
+    previous: str | None = manifest['key'] if manifest else None
+    key = workspaces.key(
+        project_run['organization_id'], project_run['id'], uuid.uuid4()
+    )
     now = datetime.datetime.now(datetime.UTC)
     await storage_client.upload(key, archive.file, workspaces.CONTENT_TYPE)
-    await store.set_workspace(
-        project_run['id'],
-        {
-            'key': key,
-            'size': size,
-            'sha256': digest.hexdigest(),
-            'format': archive_format,
-            'engine_version': engine_version,
-            'swarm_version': run['version'],
-            'resume': resume.model_dump(mode='json'),
-            'branch_heads': project_run['branch_heads'],
-            'created_at': now.isoformat(),
-            'expires_at': (now + workspaces.RETENTION).isoformat(),
-        },
-    )
+    try:
+        await store.set_workspace(
+            project_run['id'],
+            {
+                'key': key,
+                'size': size,
+                'sha256': digest.hexdigest(),
+                'format': archive_format,
+                'engine_version': engine_version,
+                'swarm_version': run['version'],
+                'resume': resume.model_dump(mode='json'),
+                'branch_heads': project_run['branch_heads'],
+                'created_at': now.isoformat(),
+                'expires_at': (now + workspaces.RETENTION).isoformat(),
+            },
+        )
+    except Exception:
+        await workspaces.delete(storage_client, [key])
+        raise
+    if previous:
+        await workspaces.delete(storage_client, [previous])
 
 
 @swarm_harness_router.get(

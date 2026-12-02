@@ -29,8 +29,14 @@ FORMAT = workspace.FORMAT
 CONTENT_TYPE = 'application/gzip'
 
 
-def key(organization_id: str, project_run_id: uuid.UUID) -> str:
-    return f'swarms/{organization_id}/workspaces/{project_run_id}.tar.gz'
+def key(
+    organization_id: str, project_run_id: uuid.UUID, upload_id: uuid.UUID
+) -> str:
+    """The storage key of one upload: a repeat upload has a new key."""
+    return (
+        f'swarms/{organization_id}/workspaces/{project_run_id}/'
+        f'{upload_id}.tar.gz'
+    )
 
 
 def expired(manifest: dict[str, str] | None) -> bool:
