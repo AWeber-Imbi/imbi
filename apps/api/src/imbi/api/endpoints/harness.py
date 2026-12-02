@@ -1930,9 +1930,13 @@ def _event_entry(event: dict[str, typing.Any], webhook: bool) -> HistoryEntry:
     An agent can quote the text of a webhook ticket in the note of its
     handoff, so that note of a webhook ticket is untrusted. A result can
     also quote content that a tool fetched (a web page, a log, a PR
-    comment), so a result is always untrusted.
+    comment), so a result is always untrusted. A turn or a hand-off
+    written by an agent or by a workflow (the ``system`` account) can
+    copy text from an outside source, so it is untrusted as well; only
+    a human's text is trusted.
     """
     payload: dict[str, typing.Any] = event['payload']
+    untrusted = event['actor_kind'] != 'human'
     if event['type'] == 'turn':
         agent = event['actor_kind'] == 'agent'
         return HistoryEntry(
@@ -1940,7 +1944,7 @@ def _event_entry(event: dict[str, typing.Any], webhook: bool) -> HistoryEntry:
             at=event['at'],
             actor=event['actor_id'],
             text=payload.get('body') or '',
-            webhook=agent,
+            webhook=untrusted,
         )
     reopen = event['type'] == 'reopened'
     sides: dict[str, typing.Any] = (
@@ -1963,7 +1967,7 @@ def _event_entry(event: dict[str, typing.Any], webhook: bool) -> HistoryEntry:
         at=event['at'],
         actor=event['actor_id'],
         text='\n'.join(lines),
-        webhook=webhook,
+        webhook=webhook or untrusted,
     )
 
 
