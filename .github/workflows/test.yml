@@ -143,6 +143,10 @@ jobs:
     # the action (no comment-only mode yet). Same-repo PRs only.
     name: "Projections comment"
     needs: "projections"
+    # One run at a time per PR, so two runs cannot both create a comment.
+    concurrency:
+      group: projections-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: "ubuntu-latest"
     permissions:
