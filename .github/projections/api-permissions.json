@@ -1,0 +1,17 @@
+{
+  "id": "api-permissions",
+  "title": "API route permissions",
+  "extractor": {
+    "sources": [
+      ".github/projections/api-permissions/extract.py"
+    ],
+    "command": [
+      "uv", "run", "--no-project", "--python", ">=3.14", "python",
+      ".github/projections/api-permissions/extract.py"
+    ]
+  },
+  "execution": {
+    "scope": ["apps/api/src/imbi/api"]
+  },
+  "renderer": "graph"
+}
