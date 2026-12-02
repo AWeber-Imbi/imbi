@@ -99,7 +99,7 @@ Calls `imbi-api` as the task's identity.
 {
   "kind": "api",
   "method": "GET",
-  "path": "/organizations/acme/projects/",
+  "path": "/projects/",
   "query": {},
   "body": null
 }
@@ -120,12 +120,34 @@ The scheduler checks them when you create the task (`422`). It checks them
 again on the rendered path when the task fires. A rendered path that breaks
 them is a `failed` run, and no request is made.
 
-`organization` scopes the request. Set it on the target or on the task; the
-target value wins. It must be a bare organization slug, for example `acme`.
-When it is set and `path` does not start with `/organizations/<slug>/`, the
-scheduler adds that prefix. So `"path": "/tickets/"` with
-`"organization": "acme"` calls `/organizations/acme/tickets/`. A path
-that names a different organization also gets the prefix.
+The `organization` of the task scopes the request. It must be a bare
+organization slug, for example `acme`. The `path` of a task of an
+organization is always relative to `/organizations/<slug>`: the scheduler
+adds that prefix. So `"path": "/projects/"` on a task with
+`"organization": "acme"` calls `/organizations/acme/projects/`. A create
+or a `PATCH` that gives a task of an organization a path that starts with
+`/organizations` gets a `422`. Only a task with no organization (a system task) calls `path` from
+the root of the API. The target has no `organization` field: a create that
+sends one gets a `422`.
+
+The same organization owns the task. You must be a member of it to make
+the task or to move the task to it, and the scheduler stores its ID in
+`organization_id`. A caller sees only the tasks and runs of the
+organizations where their role has `scheduled_task:read`, or where they
+are a platform admin. To change,
+run, or delete a task, the role of the caller in the organization of the
+task must have the permission: a role in a different organization does
+not count. Only a platform admin and the `imbi-scheduler` and
+`imbi-workflows` service accounts see all tasks, also the tasks with no
+organization. They can make a task with no organization when they have
+`scheduled_task:create`. This applies only when the token is not bound to
+an organization and the request is not on behalf of a different
+principal. A token that is bound to one organization works only in it,
+also for a platform admin. A request on behalf of a principal gets only
+the organizations of that principal. `GET
+/tasks?organization=<slug>&include_unscoped=true` returns the tasks of
+that organization and, for a caller that sees all tasks, also the tasks
+with no organization. For other callers the flag changes nothing.
 
 The same organization owns the task. You must be a member of it to make
 the task or to move the task to it, and the scheduler stores its ID in
@@ -165,14 +187,13 @@ To start agent work on a schedule, post to the agent tasks of an organization.
 `imbi-api` records the task with a `schedule` origin, and a retry of the run
 returns the first task. The person accountable for the scheduled task owns the
 agent task, so that person must be a member of the
-organization and hold `ticket:create`. The scheduled task must name that organization in
-`organization`, on the task or on the target:
+organization and hold `ticket:create`. The `organization` of the scheduled
+task must be that organization:
 
 ```json
 {
   "kind": "api",
   "method": "POST",
-  "organization": "acme",
   "path": "/tickets/",
   "body": {
     "agent_slug": "triage",

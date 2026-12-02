@@ -41,6 +41,8 @@ class TopicsTestCase(unittest.TestCase):
                 'release_component_batches',
                 'release_components',
                 'scheduler_runs',
+                'swarm_project_runs',
+                'swarm_runs',
                 'score_history',
                 'secret_audit_events',
                 'tags',

@@ -66,6 +66,7 @@ Its runner pods claim agent tasks from imbi-api. See
 | Project scoring | [ADR 0011](adr/0011-graph-based-project-scoring.md) |
 | Agents and agent tasks | [Agents](../admin/agents.md), [Tickets](../admin/tickets.md) |
 | Workflows | [Workflows](../admin/workflows.md) |
+| Swarms | [Swarms](../admin/swarms.md) |
 | Secrets broker | [Secrets](../admin/secrets.md) |
 | AI model catalog | [AI Models](../admin/ai-models.md) |
 | Prompt management | [Prompts](../admin/prompts.md) |

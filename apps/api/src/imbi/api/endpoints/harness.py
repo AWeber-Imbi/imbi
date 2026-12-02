@@ -58,7 +58,6 @@ from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import custom_fields
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, models
-from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -849,11 +848,14 @@ async def _identity(
                 slug=model.slug, model_id=model.model_id, source=source
             ),
             'platform_config_version': version,
-            'config': platform.merge(
-                config, settings, bundle.snapshot.get('tools') or {}
+            'config': (
+                merged := platform.merge(
+                    config, settings, bundle.snapshot.get('tools') or {}
+                )
             ).model_copy(
                 update={
                     'model_upstream': upstream,
+                    'plugins': _with_swarm_plugins(task, merged.plugins),
                     # What the agent may request comes from its grants,
                     # not from a list in the agent (#445).
                     'secrets': await _secret_references(
@@ -890,7 +892,8 @@ async def _task_model(
     prompt: BundlePrompt | None,
 ) -> tuple[llm_resolve.Source, models.AIModel, platform.ModelUpstream]:
     """Resolve the model of a task and its upstream: the prompt version,
-    then the default of the agent's owner team, then the default of the
+    then the default of the agent's owner team (of the swarm's owner
+    team, the team of a swarm ticket), then the default of the
     organization. There is no environment level: it has no provider key.
 
     Raises:
@@ -902,34 +905,21 @@ async def _task_model(
             (``not_configured``).
 
     """
-    records = await db.execute(
-        _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
-    )
-    team_id = str(graph.parse_agtype(records[0]['id'])) if records else None
-    resolved = await llm_resolve.resolve_model(
+    team_id: str | None = None
+    if task['origin_kind'] == ticket_store.SWARM_RUN_ORIGIN:
+        team_id = task['team_id']
+    else:
+        records = await db.execute(
+            _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
+        )
+        if records:
+            team_id = str(graph.parse_agtype(records[0]['id']))
+    return await platform.resolve(
         db,
-        [task['organization_id']],
+        task['organization_id'],
         model=prompt.model if prompt is not None else None,
         team_id=team_id,
     )
-    model = resolved.model
-    if model is None:
-        raise llm_resolve.ModelUnusable(
-            'not_configured',
-            '',
-            'No AI model: set a model on the prompt version, or a default '
-            'model for the team or the organization',
-        )
-    upstream = platform.upstream(model)
-    try:
-        # The runner sends the model key there. The runner pod can be
-        # without a network policy, so imbi-api checks it (SSRF).
-        await drivers.check_endpoint(model.provider.base_url)
-    except drivers.UnsafeEndpoint as err:
-        raise llm_resolve.ModelUnusable(
-            'endpoint_refused', model.slug, str(err)
-        ) from None
-    return resolved.source, model, upstream
 
 
 class _EgressTokenTooLarge(ValueError):
@@ -1045,6 +1035,7 @@ async def _claim(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
     else:
         api_token_error = 'service_account_in_other_organizations'
@@ -1070,6 +1061,33 @@ async def _claim(
         egress=egress,
         proxy_token=_proxy_token(chain, pod, egress),
     )
+
+
+def _with_swarm_plugins(
+    task: dict[str, typing.Any], plugins: list[models.AgentPlugin]
+) -> list[models.AgentPlugin]:
+    """Add the pinned plugins of a swarm definition (the origin record
+    of a swarm ticket, ADR 0029) to the plugins of the agent and the
+    organization. A plugin that they have already stays as it is."""
+    if task['origin_kind'] != ticket_store.SWARM_RUN_ORIGIN:
+        return plugins
+    seen = {(p.marketplace, p.plugin) for p in plugins}
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    added = pydantic.TypeAdapter(list[models.AgentPlugin]).validate_python(
+        origin.get('plugins') or []
+    )
+    return plugins + [
+        p for p in added if (p.marketplace, p.plugin) not in seen
+    ]
+
+
+def _accountable(task: dict[str, typing.Any]) -> str | None:
+    """The person that the agent API token of a ticket acts for: the
+    ``accountable`` of its origin record (ADR 0029: the activator of a
+    swarm version, or the starter of the run). ``None``: the token has
+    the roles of the service account only."""
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    return str(origin.get('accountable') or '') or None
 
 
 def _proxy_token(
@@ -1728,6 +1746,7 @@ async def _renew_api_tokens(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
         renewed[task['short_id']] = ApiToken(token=token, expires_at=expires)
     return renewed
@@ -2354,6 +2373,11 @@ async def create_harness_child_task(
         'short_id': parent['short_id'],
         'agent_id': parent['agent_id'],
     }
+    # The agent API token of the child acts for the same person as the
+    # token of its parent (ADR 0029), so a child has no more access.
+    accountable = _accountable(parent)
+    if accountable is not None:
+        origin['accountable'] = accountable
     new_task = tickets.NewTask(
         organization_id=parent['organization_id'],
         agent_id=agent_id,

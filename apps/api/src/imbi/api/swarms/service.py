@@ -1,0 +1,530 @@
+"""Run a swarm: the planner ticket, the project run tickets, and the
+state of the run (ADR 0029, Runs).
+
+A run makes its tickets only while it has places (:func:`dispatch`), so
+the concurrency of the run and of the organization hold, a pause stops
+new claims, and ``exit_on_error`` can cancel what is not claimed. Each
+ticket that closes ends its project run (:func:`ticket_closed`, a change
+hook of the ticket store). :func:`reconcile` repeats what a lost hook
+did not do; the store lifespan calls it for each open run.
+"""
+
+import decimal
+import logging
+import typing
+import uuid
+
+import orjson
+
+from imbi.api import tickets
+from imbi.api.swarms import store as swarm_store
+from imbi.api.tickets import store as ticket_store
+from imbi.common import graph, iggy, models
+
+LOGGER = logging.getLogger(__name__)
+
+type Row = dict[str, typing.Any]
+
+#: The task kinds that the origin record of a ticket names: the planner
+#: and a project run. The runner selects its engine by them (P3).
+PLANNER_KIND = 'swarm_planner'
+PROJECT_RUN_KIND = 'swarm'
+
+#: The reasons of a ticket outcome that pause the run, not fail the
+#: project runs that remain (ADR 0029).
+PAUSE_REASONS = frozenset({'spend_cap', 'model_not_configured'})
+
+
+#: The structured output that a project run ticket returns.
+PROJECT_RUN_OUTPUT: Row = {
+    'type': 'object',
+    'properties': {
+        'result': {'enum': ['succeeded', 'skipped', 'failed', 'conflict']},
+        'pull_request_url': {'type': ['string', 'null']},
+        'pushed_commit': {'type': ['string', 'null']},
+        'no_change': {'type': 'boolean'},
+        'detail': {'type': ['string', 'null']},
+        # A dry run returns its change here: the harness has no upload
+        # path. The runner cuts the patch to 192 KiB.
+        'patch': {'type': ['string', 'null']},
+        'diff_stat': {'type': ['string', 'null']},
+    },
+    'required': ['result'],
+    'additionalProperties': False,
+}
+
+ACTOR = tickets.Actor('system', 'imbi', 'api')
+
+_ORG_QUERY: typing.LiteralString = """
+MATCH (o:Organization {{id: {id}}})
+RETURN o.slug AS slug, o.swarm AS swarm
+"""
+
+
+async def organization(
+    db: graph.Graph, org_id: str
+) -> tuple[str, models.SwarmSettings]:
+    """Return the slug and the swarm settings of an organization."""
+    records = await db.execute(_ORG_QUERY, {'id': org_id}, ['slug', 'swarm'])
+    if not records:
+        raise LookupError(org_id)
+    settings = models.SwarmSettings.model_validate(
+        graph.parse_agtype(records[0]['swarm']) or {}
+    )
+    return str(graph.parse_agtype(records[0]['slug'])), settings
+
+
+def _output(ticket: Row) -> Row | None:
+    """The structured output of a ticket, when it is an object."""
+    output: typing.Any = ticket.get('structured_output')
+    return typing.cast(Row, output) if isinstance(output, dict) else None
+
+
+def project_run_state(ticket: Row) -> str:
+    """Return the end state of a project run from its closed ticket."""
+    outcome, reason = ticket['outcome'], ticket['outcome_reason']
+    output = _output(ticket)
+    result = output.get('result') if output else None
+    if reason == ticket_store.EXTERNAL_WRITE_REPORTED:
+        return 'interrupted'
+    if outcome in (
+        'cancelled_by_human',
+        'superseded',
+        'interrupted_by_operator',
+    ):
+        return 'cancelled'
+    if result is not None:
+        return str(result)
+    if outcome in ticket_store.DONE_OUTCOMES:
+        return 'succeeded'
+    if outcome == 'no_reason_to_run':
+        return 'skipped'
+    return 'failed'
+
+
+async def make_ticket(
+    db: graph.Graph,
+    tasks: tickets.TicketStore,
+    org_slug: str,
+    swarm: Row,
+    run: Row,
+    *,
+    kind: str,
+    title: str,
+    key: str,
+    accountable: str,
+    projects: list[tuple[str, str]] | None = None,
+    extra: Row | None = None,
+) -> Row:
+    """Make a ticket of a run: the planner or one project run.
+
+    The ticket has no prompt version, so the claim selects the model of
+    the owner team of the swarm, then of the organization. The agent
+    API token of its claim acts for ``accountable``.
+
+    Raises:
+        fastapi.HTTPException: 409 or 422, see
+            :func:`tickets_api.agent_assignee`.
+
+    """
+    # Imported here: the endpoint modules import this package.
+    from imbi.api.endpoints import tickets as tickets_api
+
+    assignee = await tickets_api.agent_assignee(
+        db, org_slug, swarm['agent_id'], by_id=True
+    )
+    record = {
+        'kind': ticket_store.SWARM_RUN_ORIGIN,
+        'task_kind': kind,
+        'swarm_id': str(swarm['id']),
+        'swarm_slug': swarm['slug'],
+        'swarm_run_id': str(run['id']),
+        'version': run['version'],
+        'accountable': accountable,
+        'plugins': run['plugins'],
+        **(extra or {}),
+    }
+    description = (
+        f'Swarm {swarm["name"]!r} version {run["version"]}, run {run["id"]}.'
+    )
+    row, _ = await tasks.create(
+        tickets.NewTask(
+            organization_id=run['organization_id'],
+            agent_id=assignee.agent_id,
+            agent_version=assignee.agent_version,
+            prompt_version=None,
+            service_account_id=assignee.service_account_id,
+            title=title,
+            description=description,
+            origin_kind=ticket_store.SWARM_RUN_ORIGIN,
+            origin_id=str(run['id']),
+            origin=record,
+            idempotency_key=key,
+            owner=run['started_by'],
+            budget=assignee.budget,
+            projects=projects or (),
+            output_schema=PROJECT_RUN_OUTPUT
+            if kind == PROJECT_RUN_KIND
+            else None,
+            team_id=swarm['owner_team_id'],
+        ),
+        ACTOR,
+        {
+            'title': title,
+            'description': description,
+            'origin': record,
+            'budget': None
+            if assignee.budget is None
+            else str(assignee.budget),
+            'agent_version': assignee.agent_version,
+            'prompt_version': None,
+        },
+    )
+    return row
+
+
+async def dispatch(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+) -> None:
+    """Make the tickets of the project runs that get a place now.
+
+    A project run whose ticket cannot be made (the agent is disabled or
+    gone) ends as ``failed``.
+    """
+    org_slug, settings = await organization(db, run['organization_id'])
+    await store.dispatch(run, settings.max_concurrent_project_runs)
+    unticketed = await store.unticketed(run['id'])
+    swarm = await store.swarm(run['organization_id'], run['swarm_id'])
+    if swarm is None:
+        return
+    for project_run in unticketed:
+        try:
+            ticket = await make_ticket(
+                db,
+                tasks,
+                org_slug,
+                swarm,
+                run,
+                kind=PROJECT_RUN_KIND,
+                title=f'{swarm["name"]}: {project_run["project_slug"]}',
+                key=str(project_run['id']),
+                accountable=run['accountable'],
+                projects=[
+                    (project_run['project_id'], project_run['project_slug'])
+                ],
+                extra={
+                    'project_run_id': str(project_run['id']),
+                    'attempt': project_run['attempt'],
+                },
+            )
+        except Exception as err:  # noqa: BLE001 - the project run ends
+            LOGGER.warning(
+                'Swarm run %s: no ticket for project run %s: %s',
+                run['id'],
+                project_run['id'],
+                err,
+            )
+            ended = await store.end_project_run(
+                project_run['id'], 'failed', {'detail': str(err)}
+            )
+            if ended is not None:
+                await publish(run, [ended])
+            continue
+        state = await store.set_ticket(project_run, ticket['id'])
+        # A pause or a cancel that came after the reservation did not
+        # see this ticket: apply it here.
+        if state is None or state == 'cancelled':
+            await _control(tasks, run, ticket['short_id'], 'cancel')
+        elif state == 'paused':
+            await _control(tasks, run, ticket['short_id'], 'pause')
+
+
+async def ticket_closed(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    ticket: Row,
+) -> None:
+    """End the project run of a closed ticket, or the selection of a
+    closed planner ticket, then reconcile the run."""
+    found = await store.by_ticket(ticket['organization_id'], ticket['id'])
+    if found is None:
+        return
+    run, project_run = found
+    if project_run is None:
+        if (
+            run['selection_done_at'] is None
+            and ticket['outcome_reason'] in PAUSE_REASONS
+        ):
+            # A person fixes the cause; resume makes a new planner.
+            await pause(store, tasks, run, ticket['outcome_reason'])
+            return
+        if run['selection_done_at'] is None:
+            # The planner ended before its last row.
+            await store.cancel_pending(run['id'])
+            failed = await store.set_run_state(
+                run['id'],
+                'failed',
+                f'planner_{ticket["outcome"]}',
+                ('selecting', 'paused'),
+            )
+            if failed is not None:
+                await publish(failed)
+                return
+        await reconcile(db, store, tasks, run['id'], run['organization_id'])
+        return
+    state = project_run_state(ticket)
+    ended = await store.end_project_run(
+        project_run['id'], state, _output(ticket)
+    )
+    if ended is None:
+        return
+    await publish(run, [ended])
+    if ticket['outcome_reason'] in PAUSE_REASONS:
+        await pause(store, tasks, run, ticket['outcome_reason'])
+    elif state == 'failed' and run['options'].get('exit_on_error'):
+        await _cancel_unclaimed(store, tasks, run)
+    await reconcile(db, store, tasks, run['id'], run['organization_id'])
+
+
+async def reconcile(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run_id: uuid.UUID,
+    organization_id: str,
+) -> None:
+    """Bring a run up to date: end the project runs whose tickets
+    closed, pause it at its cost limit, start project runs in the free
+    places, and end it when all project runs ended."""
+    run = await store.run(organization_id, run_id)
+    if run is None or run['state'] in swarm_store.RUN_END_STATES:
+        return
+    for project_run in await store.project_runs(organization_id, run_id):
+        if (
+            project_run['state'] == 'active'
+            and project_run['ticket_status'] == 'closed'
+        ):
+            ticket = await tasks.get(organization_id, project_run['short_id'])
+            if ticket is not None:
+                await ticket_closed(db, store, tasks, ticket)
+                return  # ticket_closed reconciles again
+    limit = run['cost_limit']
+    if (
+        limit is not None
+        and run['state'] in swarm_store.DISPATCHING
+        and (await store.totals([run_id]))[run_id]['cost']
+        >= decimal.Decimal(limit)
+    ):
+        await pause(store, tasks, run, 'cost_limit')
+        return
+    await dispatch(db, store, tasks, run)
+    finished = await store.finish_if_done(run_id)
+    if finished is not None:
+        await publish(finished)
+
+
+async def pause(
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+    reason: str,
+) -> None:
+    """Stop new claims: pause the run and its queued tickets."""
+    paused = await store.set_run_state(
+        run['id'], 'paused', reason, swarm_store.DISPATCHING
+    )
+    if paused is None:
+        return
+    await publish(paused)
+    await _control_project_runs(store, tasks, paused, ('queued',), 'pause')
+
+
+async def resume(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+) -> Row | None:
+    """Let a paused run start project runs again. A run whose planner
+    closed before the selection ended (it paused the run) gets a new
+    planner."""
+    state = 'running' if run['selection_done_at'] else 'selecting'
+    resumed = await store.set_run_state(run['id'], state, None, ('paused',))
+    if resumed is None:
+        return None
+    if resumed['selection_done_at'] is None:
+        await _replan(db, store, tasks, resumed)
+    for ticket in await store.open_tickets(resumed):
+        if ticket['status'] == 'paused':
+            await _control(tasks, resumed, ticket['short_id'], 'run')
+    await publish(resumed)
+    await reconcile(db, store, tasks, run['id'], run['organization_id'])
+    return resumed
+
+
+async def cancel(
+    store: swarm_store.SwarmStore, tasks: tickets.TicketStore, run: Row
+) -> Row | None:
+    """Cancel the run: its pending project runs and its open tickets.
+
+    The state changes first, so dispatch starts nothing more. A call on
+    a run that is already ``cancelled`` repeats the rest, so a cancel
+    that stopped on an error can be sent again. Return ``None`` for a
+    run in another state.
+    """
+    cancelled = await store.set_run_state(
+        run['id'],
+        'cancelled',
+        None,
+        ('selecting', 'running', 'paused'),
+    )
+    if cancelled is None:
+        cancelled = await store.run(run['organization_id'], run['id'])
+        if cancelled is None or cancelled['state'] != 'cancelled':
+            return None
+    ended = await store.cancel_pending(run['id'])
+    for ticket in await store.open_tickets(cancelled):
+        await _control(tasks, cancelled, ticket['short_id'], 'cancel')
+    await publish(cancelled, ended)
+    return cancelled
+
+
+async def _replan(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+) -> None:
+    """Make a new planner ticket when the planner of ``run`` closed. The
+    key names the closed planner, so a repeat makes no second one."""
+    old = run['planner_ticket_id']
+    if any(t['id'] == old for t in await store.open_tickets(run)):
+        return
+    swarm = await store.swarm(run['organization_id'], run['swarm_id'])
+    if swarm is None:
+        return
+    org_slug, _ = await organization(db, run['organization_id'])
+    planner = await make_ticket(
+        db,
+        tasks,
+        org_slug,
+        swarm,
+        run,
+        kind=PLANNER_KIND,
+        title=f'{swarm["name"]}: select projects',
+        key=f'planner:{old}',
+        accountable=run['started_by'],
+    )
+    await store.set_planner(run['id'], planner['id'])
+
+
+async def _cancel_unclaimed(
+    store: swarm_store.SwarmStore, tasks: tickets.TicketStore, run: Row
+) -> None:
+    """``exit_on_error``: cancel the project runs that are not claimed.
+    A claimed project run finishes."""
+    ended = await store.cancel_pending(run['id'])
+    await _control_project_runs(
+        store, tasks, run, ('queued', 'paused'), 'cancel'
+    )
+    if ended:
+        await publish(run, ended)
+
+
+async def _control_project_runs(
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+    statuses: tuple[str, ...],
+    control: typing.Literal['pause', 'cancel'],
+) -> None:
+    """Set ``control`` on the project run tickets of ``run`` (not the
+    planner) that are in ``statuses``."""
+    for ticket in await store.open_tickets(run):
+        if (
+            ticket['status'] in statuses
+            and ticket['id'] != run['planner_ticket_id']
+        ):
+            await _control(tasks, run, ticket['short_id'], control)
+
+
+async def _control(
+    tasks: tickets.TicketStore,
+    run: Row,
+    short_id: str,
+    control: typing.Literal['run', 'pause', 'cancel'],
+) -> None:
+    try:
+        await tasks.set_control(
+            run['organization_id'], short_id, control, ACTOR
+        )
+    except (tickets.TaskClosed, tickets.CancelPending, tickets.TaskNotFound):
+        pass
+
+
+async def publish(run: Row, project_runs: list[Row] | None = None) -> None:
+    """Publish the history rows of a run and of project runs to
+    ClickHouse. Never raises."""
+    # ponytail: no sweep publishes a lost row again; add one as
+    # workflows.sweeper does if the history must be complete.
+    try:
+        await iggy.publish_rows(STREAM_RUNS, TOPIC, [_run_row(run)])
+        if project_runs:
+            await iggy.publish_rows(
+                STREAM_PROJECT_RUNS,
+                TOPIC,
+                [_project_run_row(run, p) for p in project_runs],
+            )
+    except Exception:  # noqa: BLE001 - history only
+        LOGGER.warning(
+            'Swarm run %s: history publish failed', run['id'], exc_info=True
+        )
+
+
+STREAM_RUNS = 'swarm_runs'
+STREAM_PROJECT_RUNS = 'swarm_project_runs'
+TOPIC = 'swarms'
+
+
+def _version(row: Row) -> int:
+    return int(row['updated_at'].timestamp() * 1_000_000)
+
+
+def _run_row(run: Row) -> Row:
+    return {
+        'organization_id': run['organization_id'],
+        'swarm_id': str(run['swarm_id']),
+        'run_id': str(run['id']),
+        'version': run['version'],
+        'state': run['state'],
+        'reason': run['reason'] or '',
+        'started_by': run['started_by'],
+        'dry_run': bool(run['options'].get('dry_run')),
+        'target': orjson.dumps(run['target']).decode(),
+        'run_created_at': run['created_at'],
+        'ended_at': run['ended_at'],
+        '_row_version': _version(run),
+    }
+
+
+def _project_run_row(run: Row, project_run: Row) -> Row:
+    return {
+        'organization_id': project_run['organization_id'],
+        'swarm_id': str(project_run['swarm_id']),
+        'run_id': str(project_run['run_id']),
+        'project_run_id': str(project_run['id']),
+        'project_id': project_run['project_id'],
+        'attempt': project_run['attempt'],
+        'state': project_run['state'],
+        'ticket_id': str(project_run['ticket_id'] or ''),
+        'result': orjson.dumps(project_run['result']).decode()
+        if project_run['result'] is not None
+        else '',
+        'run_created_at': run['created_at'],
+        'ended_at': project_run['ended_at'],
+        '_row_version': _version(project_run),
+    }

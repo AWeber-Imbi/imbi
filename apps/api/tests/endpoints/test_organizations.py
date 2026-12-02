@@ -18,6 +18,7 @@ from imbi.api import (
     model_calls,
     models,
     secret_broker,
+    swarms,
     tickets,
     workflows,
 )
@@ -505,6 +506,28 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.assert_not_called()
         self.mock_db.create.assert_not_called()
 
+    def test_swarm_settings_at_create_need_swarm_source_write(self) -> None:
+        """Create has the same gate as a PATCH of ``swarm``."""
+        self.admin_user.is_admin = False
+        response = self.client.post(
+            '/organizations/',
+            json={
+                'name': 'Other',
+                'slug': 'other',
+                'swarm': {'max_projects_per_run': 1},
+            },
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.mock_db.create.assert_not_called()
+
+    def test_name_patch_keeps_the_stored_swarm_settings(self) -> None:
+        self.mock_db.match.return_value = [self.test_org]
+        patch = [{'op': 'replace', 'path': '/name', 'value': 'Renamed'}]
+        self.client.patch('/organizations/engineering', json=patch)
+        query, params = self.mock_db.execute.call_args_list[0].args[:2]
+        self.assertIn('THEN n.swarm ELSE {swarm} END', query)
+        self.assertTrue(params['keep_swarm'])
+
     def test_patch_organization_not_found(self) -> None:
         """Test patching non-existent organization returns 404."""
         self.mock_db.match.return_value = []
@@ -745,6 +768,7 @@ class OrganizationDeleteRelationalTestCase(support.SharedAppAsyncTestCase):
         await graph.initialize()
         await tickets.initialize()
         await workflows.initialize()
+        await swarms.initialize()
         await secret_broker.initialize()
         await harness.initialize()
         await model_calls.initialize()

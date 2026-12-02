@@ -568,6 +568,44 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'Resolve workflow side effects with an unknown outcome, and retry'
         ' their steps',
     ),
+    # Swarms (ADR 0029). An active swarm version runs shell commands
+    # and Python callables as its agent in each selected repository.
+    (
+        'swarm:read',
+        'swarm',
+        'read',
+        'View swarms, their versions, runs, and project runs',
+    ),
+    (
+        'swarm:write',
+        'swarm',
+        'write',
+        'Edit, activate, and delete swarms. An activated version runs '
+        'shell commands and Python callables as the agent in each '
+        'selected repository',
+    ),
+    (
+        'swarm:run',
+        'swarm',
+        'run',
+        'Start, pause, resume, cancel, and retry swarm runs',
+    ),
+    # Granted to no non-admin default role.
+    (
+        'swarm:push_default_branch',
+        'swarm',
+        'push_default_branch',
+        'Activate a swarm version that clones and pushes to the default '
+        'branch with no pull request',
+    ),
+    # Granted to no non-admin default role.
+    (
+        'swarm_source:write',
+        'swarm_source',
+        'write',
+        'Add, sync, and remove swarm sources, and change the swarm '
+        'settings of the organization',
+    ),
     # Runner pools (ADR 0022). Only platform administrators
     # (`is_admin`) change pools. That is not a permission, because an
     # organization administrator could grant a permission to a role.
@@ -939,6 +977,9 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'workflow:read',
             'workflow:write',
             'workflow:run',
+            'swarm:read',
+            'swarm:write',
+            'swarm:run',
             'project:create',
             'project:read',
             'project:write',
@@ -1024,6 +1065,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'blueprint:read',
             'component:read',
             'workflow:read',
+            'swarm:read',
             'document:read',
             'document:analytics:read',
             'document_template:read',
@@ -1063,6 +1105,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'blueprint:read',
             'component:read',
             'workflow:read',
+            'swarm:read',
             'ai_model:read',
             'prompt:read',
             'environment:read',
