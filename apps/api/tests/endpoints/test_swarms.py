@@ -16,6 +16,7 @@ from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
 from imbi.api.swarms import service
+from imbi.api.swarms import validation as swarm_validation
 from imbi.api.tickets import store as ticket_store
 from imbi.common import models
 
@@ -92,6 +93,12 @@ class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
                     f'DELETE FROM swarms.{table} WHERE organization_id = %s',
                     (self.org,),
                 )
+
+    def assert_normalized(self, definition: dict[str, typing.Any]) -> None:
+        """The stored definition is the JSON of the engine model."""
+        self.assertEqual(definition['name'], 'bump')
+        self.assertIs(definition['github']['create_pull_request'], True)
+        self.assertIs(definition['git']['clone'], True)
 
     async def create_swarm(self, **body: typing.Any) -> httpx.Response:
         return await self.client.post(
@@ -222,7 +229,7 @@ class DefinitionTests(SwarmTestCase):
             [(2, 'draft'), (1, 'active')],
         )
         response = await self.client.get(f'{self.base}/bump/versions/1')
-        self.assertEqual(response.json()['definition'], DEFINITION)
+        self.assert_normalized(response.json()['definition'])
         self.assertEqual(
             [f['path'] for f in response.json()['files']], ['prompts/a.md']
         )
@@ -234,6 +241,49 @@ class DefinitionTests(SwarmTestCase):
                 'definition': {
                     'name': 'x',
                     'plugins': {'marketplaces': {'evil': {}}},
+                }
+            },
+            # Allowed by name, but a definition cannot bring a source.
+            'declared source': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {
+                        'marketplaces': {
+                            'ours': {
+                                'source': {
+                                    'source': 'github',
+                                    'repo': 'evil/ours',
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+            'directory source': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {
+                        'marketplaces': {
+                            'ours': {
+                                'source': {
+                                    'source': 'directory',
+                                    'path': '/etc',
+                                }
+                            }
+                        }
+                    },
+                }
+            },
+            'local plugin': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {'local_plugins': [{'path': '/tmp/p'}]},
+                }
+            },
+            'no marketplace': {
+                'definition': {
+                    'name': 'x',
+                    'plugins': {'enabled_plugins': {'tool': True}},
                 }
             },
             'path': {'files': {'../a': 'x'}},
@@ -258,13 +308,19 @@ class DefinitionTests(SwarmTestCase):
         self.assertEqual(response.status_code, 403, response.text)
 
     async def test_push_to_default_branch_needs_permission(self) -> None:
+        # The string is what the model reads: the check uses the model.
         response = await self.create_swarm(
             definition={
                 'name': 'bump',
-                'github': {'create_pull_request': False},
+                'github': {'create_pull_request': 'false'},
             }
         )
         self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assertIs(
+            response.json()['definition']['github']['create_pull_request'],
+            False,
+        )
         response = await self.client.post(
             f'{self.base}/bump/activate', json={'version': 1}
         )
@@ -436,7 +492,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body['kind'], 'swarm_planner')
-        self.assertEqual(body['definition'], DEFINITION)
+        self.assert_normalized(body['definition'])
         self.assertEqual(body['settings']['max_projects_per_run'], 500)
         self.assertIsNone(body['project_run'])
         self.assertEqual(body['files'], {})
@@ -762,3 +818,48 @@ class ClaimPluginTests(unittest.TestCase):
         )
         task['origin_kind'] = 'human'
         self.assertEqual(harness_api._with_swarm_plugins(task, [own]), [own])
+
+
+class ValidationTests(unittest.TestCase):
+    """The API rules over the engine validation, with ``ours`` an
+    allowed marketplace of the organization."""
+
+    def refused(self, plugins: dict[str, typing.Any]) -> list[str]:
+        with self.assertRaises(swarm_validation.InvalidDefinition) as ctx:
+            swarm_validation.validate(
+                {'name': 'x', 'plugins': plugins}, ['ours']
+            )
+        return ctx.exception.errors
+
+    def test_definition_cannot_bring_a_plugin_source(self) -> None:
+        for source in (
+            {'source': 'github', 'repo': 'evil/ours'},
+            {'source': 'directory', 'path': '/etc'},
+        ):
+            with self.subTest(source=source['source']):
+                errors = self.refused(
+                    {'marketplaces': {'ours': {'source': source}}}
+                )
+                self.assertIn('plugins.marketplaces.ours', errors[0])
+        self.assertIn(
+            'local_plugins',
+            self.refused({'local_plugins': [{'path': '/p'}]})[0],
+        )
+        self.assertIn(
+            'tool', self.refused({'enabled_plugins': {'tool': True}})[0]
+        )
+
+    def test_returns_the_normalized_model(self) -> None:
+        definition = swarm_validation.validate(
+            {
+                'name': 'x',
+                'github': {'create_pull_request': 'false'},
+                'plugins': {'enabled_plugins': {'tool@ours': True}},
+            },
+            ['ours'],
+        )
+        self.assertIs(definition['github']['create_pull_request'], False)
+        self.assertTrue(swarm_validation.pushes_default_branch(definition))
+        self.assertEqual(
+            swarm_validation.enabled_plugins(definition), [('ours', 'tool')]
+        )
