@@ -125,7 +125,10 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
                     else None
                 )
             if (ctx := contexts[org_id]) is not None:
-                await sources.sync(store, ctx, row, row['created_by'])
+                # A "Sync now" of the source runs: do not wait for it.
+                await sources.sync(
+                    store, ctx, row, row['created_by'], wait=False
+                )
         except Exception:  # noqa: BLE001 - the next pass retries
             LOGGER.warning('source %s failed', row['id'], exc_info=True)
 

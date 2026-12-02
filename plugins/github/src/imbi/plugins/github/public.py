@@ -34,6 +34,7 @@ def tree_entries(payload: dict[str, typing.Any]) -> list[base.TreeEntry]:
             type=entry['type'],
             sha=entry['sha'],
             size=entry.get('size'),
+            mode=entry.get('mode'),
         )
         for entry in entries
         if entry.get('type') in ('blob', 'tree')

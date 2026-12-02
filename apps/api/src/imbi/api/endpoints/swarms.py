@@ -976,14 +976,16 @@ async def duplicate_swarm(
     except ValueError as err:
         raise _unprocessable(str(err)) from err
     name = data.name or swarm['name']
-    # The name and description of the definition are the swarm's.
+    # A sync sets the swarm description from its newest draft: copy the
+    # description of the selected version.
+    description = row['definition'].get('description') or ''
     definition = await _validated(
         runners,
         org_id,
         {
             **row['definition'],
             'name': name,
-            'description': swarm['description'] or None,
+            'description': description or None,
         },
     )
     version = swarms.Version(definition, files, auth.principal_name)
@@ -991,7 +993,7 @@ async def duplicate_swarm(
         raise _unprocessable('The version is larger than 10 MiB')
     fields = swarms.Fields(
         name=name,
-        description=swarm['description'],
+        description=description,
         owner_team_id=swarm['owner_team_id'],
         agent_id=swarm['agent_id'],
     )
