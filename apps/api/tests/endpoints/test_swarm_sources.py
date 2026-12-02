@@ -340,6 +340,25 @@ class SyncTests(SourceTestCase):
         await asyncio.wait_for(waiter, 5)
         self.assertTrue(entered.is_set())
 
+    async def test_a_scheduled_sync_skips_a_held_lock(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        row = await self.swarms.source(self.org, 'acme-swarms')
+        assert row is not None
+        self.repo.commit(
+            {'swarms/bump/workflow.toml': DEFINITION + '\n# new\n'}
+        )
+        ctx = sources.Context(
+            await marketplaces.organization_readers(self.graph, self.org), []
+        )
+        async with self.swarms.source_lock(row['id']):
+            await asyncio.wait_for(
+                sources.sync(self.swarms, ctx, row, 'tester', wait=False), 5
+            )
+        after = await self.swarms.source(self.org, 'acme-swarms')
+        assert after is not None
+        self.assertEqual(after['head_sha'], row['head_sha'])
+
     async def test_more_syncs_than_connections_finish(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         names = [f'Acme {n}' for n in range(4)]
@@ -507,6 +526,21 @@ class SyncTests(SourceTestCase):
                 json={'repository_url': URL, 'path': path},
             )
             self.assertEqual(response.status_code, 422, response.text)
+        for body in (
+            {'ref': 'ma\x00in'},
+            {'name': 'Acme\x00', 'slug': 'acme'},
+        ):
+            response = await self.client.post(
+                self.sources + '/',
+                json={
+                    'name': 'Acme swarms',
+                    'repository_url': URL,
+                    'owner_team': self.team_id,
+                    'agent': 'triage',
+                }
+                | body,
+            )
+            self.assertEqual(response.status_code, 422, response.text)
         self.permissions -= {'swarm_source:write'}
         response = await self.client.post(
             self.sources + '/test', json={'repository_url': URL}
@@ -664,6 +698,28 @@ class VersionTests(SourceTestCase):
         )
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_duplicate_copies_the_description_of_the_version(
+        self,
+    ) -> None:
+        for text in ('Stable', 'Next'):
+            self.repo.commit(
+                {
+                    'swarms/bump/workflow.toml': f'description = "{text}"\n'
+                    + DEFINITION
+                }
+            )
+            await (self.sync() if text == 'Next' else self.add())
+        response = await self.client.post(
+            f'{self.base}/bump/duplicate',
+            json={'slug': 'bump-copy', 'version': 1},
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['description'], 'Stable')
+        response = await self.client.get(f'{self.base}/bump-copy/versions/1')
+        self.assertEqual(
+            response.json()['definition']['description'], 'Stable'
+        )
+
     async def test_duplicate_refuses_a_file_that_an_edit_refuses(
         self,
     ) -> None:
@@ -688,19 +744,44 @@ class VersionTests(SourceTestCase):
 class HelperTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_failed_read_cancels_the_others(self) -> None:
         started: list[int] = []
+        sibling_started = asyncio.Event()
+        sibling_done = asyncio.Event()
 
         async def read(n: int) -> int:
             started.append(n)
             if n == 0:
+                await sibling_started.wait()
                 raise sources.SyncError('no')
-            await asyncio.sleep(10)
+            try:
+                sibling_started.set()
+                await asyncio.sleep(10)
+            finally:
+                if n == 1:
+                    sibling_done.set()
             return n
 
         with self.assertRaises(sources.SyncError):
             await sources._gather(read(n) for n in range(20))
+        # The read that started was cancelled and finished first.
+        self.assertTrue(sibling_done.is_set())
         # The reads that waited for the semaphore did not start.
         self.assertLess(len(started), 20)
         self.assertEqual(await sources._gather(read(n) for n in ()), [])
+
+    def test_a_symbolic_link_is_an_error(self) -> None:
+        found = sources.SourceDirectory(
+            path='s/bump', slug='bump', tree_sha='t'
+        )
+        files = [
+            base.TreeEntry(path='s/bump/workflow.toml', type='blob', sha='a'),
+            base.TreeEntry(
+                path='s/bump/prompts', type='blob', sha='b', mode='120000'
+            ),
+        ]
+        self.assertEqual(
+            sources._check(found, files).errors,
+            ['s/bump/prompts: the file is a symbolic link'],
+        )
 
     def test_lines_split_at_lf_only(self) -> None:
         self.assertEqual(

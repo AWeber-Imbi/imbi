@@ -1144,14 +1144,15 @@ class SwarmStore:
 
     @contextlib.asynccontextmanager
     async def source_lock(
-        self, source_id: uuid.UUID
-    ) -> abc.AsyncIterator[Conn]:
+        self, source_id: uuid.UUID, wait: bool = True
+    ) -> abc.AsyncIterator[Conn | None]:
         """Hold the lock of a source while the block runs: wait while
         another sync of the source, in any imbi-api replica, holds it.
 
         Yield the connection that holds the lock, in its transaction.
         The sync reads and writes on it, so a sync holds one pool
-        connection, and a waiter holds none between its tries.
+        connection, and a waiter holds none between its tries. With
+        ``wait`` false, yield ``None`` when another sync holds the lock.
         """
         # ponytail: polls the lock; use LISTEN/NOTIFY if waits get long.
         while True:
@@ -1165,6 +1166,9 @@ class SwarmStore:
                 if locked and locked[0]:
                     yield conn
                     return
+            if not wait:
+                yield None
+                return
             await asyncio.sleep(_LOCK_POLL_SECONDS)
 
     async def claim_due_source(self, seconds: float) -> Row | None:

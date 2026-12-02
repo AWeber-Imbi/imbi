@@ -871,6 +871,8 @@ class TreeEntry(pydantic.BaseModel):
     sha: str
     #: The bytes of a blob; ``None`` for a tree.
     size: int | None = None
+    #: The git file mode, for example ``120000`` for a symbolic link.
+    mode: str | None = None
 
 
 CheckStatus = typing.Literal['pass', 'fail', 'warn', 'unknown']

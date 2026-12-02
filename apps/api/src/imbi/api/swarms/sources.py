@@ -30,6 +30,7 @@ import tomllib
 import typing
 from collections import abc
 
+import orjson
 import pydantic
 
 from imbi.api import harness
@@ -47,6 +48,8 @@ Row = swarm_store.Row
 WORKFLOW_FILE = 'workflow.toml'
 #: The name of the definition file before ``workflow.toml``.
 OLD_FILE = 'config.toml'
+#: The git mode of a symbolic link.
+SYMLINK_MODE = '120000'
 #: The repository reads that run at one time.
 _CONCURRENCY = 8
 
@@ -180,12 +183,20 @@ def _legacy_only(found: SourceDirectory) -> bool:
 def _check(
     found: SourceDirectory, files: list[base.TreeEntry]
 ) -> SourceDirectory:
-    """Add the errors that need no file read: the slug and the sizes."""
+    """Add the errors that need no file read: the slug, the symbolic
+    links, and the sizes."""
     if not validation.check_slug(found.slug):
         found.errors.append(
             f'{found.path}: the directory name does not make a valid '
             'slug (letters, digits, - and _)'
         )
+    # The tree SHA of a directory does not change when the target of a
+    # link changes, so a sync would not see that change.
+    found.errors.extend(
+        f'{e.path}: the file is a symbolic link'
+        for e in files
+        if e.mode == SYMLINK_MODE
+    )
     found.errors.extend(
         f'{e.path}: the file is larger than 1 MiB'
         for e in files
@@ -280,7 +291,8 @@ async def read(
         if isinstance(parsed, list):
             found.errors.extend(parsed)
             continue
-        size = len(json.dumps(parsed)) + sum(
+        # The size that Version.size measures for an editable version.
+        size = len(orjson.dumps(parsed)) + sum(
             e.size or 0 for e in files if e.path != definition_path
         )
         if size > validation.MAX_VERSION_BYTES:
@@ -300,16 +312,23 @@ async def read(
 
 
 async def sync(
-    store: swarm_store.SwarmStore, ctx: Context, source: Row, author: str
+    store: swarm_store.SwarmStore,
+    ctx: Context,
+    source: Row,
+    author: str,
+    wait: bool = True,
 ) -> None:
     """Sync a source and record the result on its row.
 
     A failed sync keeps ``head_sha`` and the directories of the last
     good sync, writes no draft, and sets ``sync_error``. The syncs of
     one source run one at a time, so that the last sync records both
-    the newest drafts and their commit.
+    the newest drafts and their commit. With ``wait`` false, do nothing
+    while another sync of the source runs.
     """
-    async with store.source_lock(source['id']) as conn:
+    async with store.source_lock(source['id'], wait) as conn:
+        if conn is None:
+            return
         # A sync that ran while this one waited changed the row.
         current = await store.locked_source(conn, source['id'])
         if current is None:

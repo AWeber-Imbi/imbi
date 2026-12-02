@@ -78,6 +78,8 @@ class SourceLocation(pydantic.BaseModel):
     @pydantic.field_validator('ref')
     @classmethod
     def _ref(cls, ref: str | None) -> str | None:
+        if ref and '\x00' in ref:
+            raise ValueError('The ref must not contain a NUL character')
         return ref.strip() or None if ref else None
 
     @pydantic.field_validator('path')
@@ -111,6 +113,13 @@ class SourceCreate(SourceLocation):
         min_length=1,
         description='The slug of the agent of the org that runs them.',
     )
+
+    @pydantic.field_validator('name')
+    @classmethod
+    def _name(cls, name: str) -> str:
+        if '\x00' in name:
+            raise ValueError('The name must not contain a NUL character')
+        return name
 
 
 class SwarmRef(pydantic.BaseModel):
@@ -157,9 +166,19 @@ async def _source(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
 
 
 async def _detail(
-    db: graph.Graph, store: swarms.SwarmStore, org_id: str, slug: str
+    db: graph.Graph,
+    store: swarms.SwarmStore,
+    org_id: str,
+    slug: str,
+    source_id: uuid.UUID | None = None,
 ) -> Row:
+    """With ``source_id``, a source that took the slug after a delete
+    is not found."""
     row = await _source(store, org_id, slug)
+    if source_id is not None and row['id'] != source_id:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Source {slug!r} not found'
+        )
     return {
         **(await swarms_api.with_owner_teams(db, org_id, [row]))[0],
         'swarms': await store.source_swarms(org_id, row['id']),
@@ -253,7 +272,7 @@ async def create_swarm_source(
             }
         )
     await sources.sync(store, ctx, row, auth.principal_name)
-    return await _detail(db, store, org_id, slug)
+    return await _detail(db, store, org_id, slug, row['id'])
 
 
 @swarm_sources_router.get('/{slug}', response_model=SwarmSourceDetail)
@@ -285,7 +304,7 @@ async def sync_swarm_source(
     row = await _source(store, org_id, slug)
     ctx = await sources.context(db, runners, org_slug, org_id)
     await sources.sync(store, ctx, row, auth.principal_name)
-    return await _detail(db, store, org_id, slug)
+    return await _detail(db, store, org_id, slug, row['id'])
 
 
 @swarm_sources_router.delete('/{slug}', status_code=204)
