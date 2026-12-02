@@ -20,6 +20,7 @@ organization, then a credential-free reader of a public repository.
 """
 
 import asyncio
+import collections
 import difflib
 import json
 import posixpath
@@ -241,6 +242,14 @@ async def read(
             )
         if not found.errors:
             definitions[found.path] = (parsed, size)
+    # Two directories with one slug would save as one swarm: save neither.
+    slugs = collections.Counter(d.slug for d in directories)
+    for found in directories:
+        if slugs[found.slug] > 1 and found.path in definitions:
+            del definitions[found.path]
+            found.errors.append(
+                f'{found.path}: another directory has the slug {found.slug!r}'
+            )
     return Snapshot(sha, directories, definitions)
 
 
@@ -391,12 +400,19 @@ def _status(before: str | None, after: str | None) -> str:
     return 'removed' if after is None else 'changed'
 
 
+async def _read_listed(found: _Files | None, path: str) -> str | None:
+    """Read ``path``: ``None`` when ``found`` does not list it."""
+    if found is None or path not in found.keys:
+        return None
+    if (text := await found.read(path)) is None:
+        raise SyncError(f'{path} not found')
+    return text
+
+
 async def _read_pair(
     old: _Files | None, new: _Files, path: str
 ) -> tuple[str | None, str | None]:
-    before = await old.read(path) if old and path in old.keys else None
-    after = await new.read(path) if path in new.keys else None
-    return before, after
+    return await _read_listed(old, path), await _read_listed(new, path)
 
 
 async def diff(

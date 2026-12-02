@@ -64,7 +64,14 @@ export function SwarmSourcesPage() {
     )
   }
   if (slug && action === 'swarms' && tab) {
-    return <SourcedSwarm orgSlug={orgSlug} slug={tab} sourceSlug={slug} />
+    return (
+      <SourcedSwarm
+        key={`${slug}/${tab}`}
+        orgSlug={orgSlug}
+        slug={tab}
+        sourceSlug={slug}
+      />
+    )
   }
   if (slug) return <SourceDetail key={slug} orgSlug={orgSlug} slug={slug} />
   return <SourceList orgSlug={orgSlug} />

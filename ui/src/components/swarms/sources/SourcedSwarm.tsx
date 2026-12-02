@@ -165,7 +165,7 @@ export function SourcedSwarm({
 export function treeUrl(url: string, sha: string, path: string) {
   const base = url.replace(/\.git$/, '').replace(/\/$/, '')
   return /^https:\/\/github\.com\//.test(base)
-    ? `${base}/tree/${sha}/${path}`
+    ? `${base}/tree/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`
     : base
 }
 
@@ -202,7 +202,11 @@ function DuplicateDialog({
   const [copy, setCopy] = useState(`${slug}-copy`)
   const duplicate = useMutation({
     mutationFn: () =>
-      duplicateSwarm(orgSlug, slug, { name: `${name} (copy)`, slug: copy }),
+      // The API limits a name to 200 characters.
+      duplicateSwarm(orgSlug, slug, {
+        name: `${name.slice(0, 193)} (copy)`,
+        slug: copy,
+      }),
     onError,
     onSuccess: (row) => {
       toast.success(`Made the editable swarm ${row.slug}`)

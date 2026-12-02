@@ -316,6 +316,19 @@ class SyncTests(SourceTestCase):
         self.assertEqual(found['result'], 'slug_in_use')
         self.assertIn('not of this source', found['errors'][0])
 
+    async def test_two_directories_with_one_slug_save_nothing(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/Bump/workflow.toml': DEFINITION,
+                'swarms/bump/workflow.toml': DEFINITION,
+            }
+        )
+        source = await self.add()
+        self.assertEqual(source['swarm_count'], 0)
+        for found in source['directories']:
+            self.assertIsNone(found['result'])
+            self.assertIn('another directory', found['errors'][0])
+
     async def test_test_saves_nothing(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         response = await self.client.post(

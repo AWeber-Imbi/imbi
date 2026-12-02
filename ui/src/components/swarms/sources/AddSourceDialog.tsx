@@ -58,20 +58,25 @@ export function AddSourceDialog({
   const teams = useTeams(orgSlug)
   const agents = useAgentList(orgSlug)
   const [form, setForm] = useState(EMPTY)
-  const [tested, setTested] = useState<null | SourceTest>(null)
-  const set = (patch: Partial<typeof EMPTY>) => {
+  // A test result, with the location that it is for.
+  const [result, setResult] = useState<null | {
+    key: string
+    test: SourceTest
+  }>(null)
+  const set = (patch: Partial<typeof EMPTY>) =>
     setForm((f) => ({ ...f, ...patch }))
-    setTested(null)
-  }
   const location = {
     path: form.path,
     ref: form.ref || null,
     repository_url: form.repository_url,
   }
+  const key = JSON.stringify(location)
+  const tested = result?.key === key ? result.test : null
   const test = useMutation({
-    mutationFn: () => testSwarmSource(orgSlug, location),
+    mutationFn: (loc: typeof location) => testSwarmSource(orgSlug, loc),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
-    onSuccess: setTested,
+    onSuccess: (found, loc) =>
+      setResult({ key: JSON.stringify(loc), test: found }),
   })
   const create = useMutation({
     mutationFn: () =>
@@ -218,7 +223,7 @@ export function AddSourceDialog({
         <DialogFooter>
           <Button
             disabled={!form.repository_url || test.isPending}
-            onClick={() => test.mutate()}
+            onClick={() => test.mutate(location)}
             variant="outline"
           >
             {test.isPending ? 'Testing…' : 'Test'}

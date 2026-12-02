@@ -113,9 +113,19 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     for org_id, rows in by_org.items():
         if (org_slug := slugs.get(org_id)) is None:
             continue
-        ctx = await sources.context(db, harness.get_store(), org_slug, org_id)
+        # One failure must not hold the other claimed sources for an hour.
+        try:
+            ctx = await sources.context(
+                db, harness.get_store(), org_slug, org_id
+            )
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning('sources of %s: no context', org_id, exc_info=True)
+            continue
         for row in rows:
-            await sources.sync(store, ctx, row, row['created_by'])
+            try:
+                await sources.sync(store, ctx, row, row['created_by'])
+            except Exception:  # noqa: BLE001 - the next pass retries
+                LOGGER.warning('source %s failed', row['id'], exc_info=True)
 
 
 @contextlib.asynccontextmanager
