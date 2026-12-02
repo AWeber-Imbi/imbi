@@ -8288,7 +8288,8 @@ export interface paths {
          *             swarm of a removed source can be deleted);
          *             ``open_runs``: a run of the swarm has not ended.
          *         503: ``archive_delete_failed``: an archive did not delete. The
-         *             swarm stays, so its manifests keep the keys; try again.
+         *             swarm stays, and the manifests of the archives that did not
+         *             delete keep their keys; try again.
          */
         delete: operations["delete_swarm_api_organizations__org_slug__swarms__slug__delete"];
         options?: never;
