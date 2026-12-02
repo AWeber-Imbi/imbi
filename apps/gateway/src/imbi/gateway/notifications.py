@@ -392,6 +392,13 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
     )
     _set_access_log_context(request, user_id=user_id, event=event_type)
     recorder = DeliveryRecorder(org_id)
+    delivery_id = (
+        await _webhook_delivery_id(
+            request, integration_plugin, webhook_id=webhook_id
+        )
+        if webhook_actions_enabled
+        else None
+    )
     context = await _record_and_build_filter_context(
         project_records,
         recorder=recorder,
@@ -403,6 +410,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         body=body,
         github_signature_verified=github_signature_verified,
         signature_header=None if signature is None else signature.header,
+        delivery_id=delivery_id,
     )
     if not webhook_actions_enabled:
         LOGGER.debug(
@@ -698,6 +706,25 @@ def _verify_webhook_signature(  # noqa: PLR0913
     return False
 
 
+def _webhook_actions_handler(
+    plugin_slug: str,
+) -> type[plugin_base.WebhookActionsCapability] | None:
+    """Return the plugin's webhook-actions capability, or ``None`` when
+    it has none.
+
+    Raises:
+        PluginNotFoundError: The plugin is not loaded.
+
+    """
+    entry = plugin_registry.get_plugin(plugin_slug)
+    capability = entry.manifest.get_capability(_WEBHOOK_ACTIONS)
+    if capability is None:
+        return None
+    return typing.cast(
+        'type[plugin_base.WebhookActionsCapability]', capability.handler
+    )
+
+
 def _webhook_signature(
     plugin_slug: str,
 ) -> plugin_base.WebhookSignature | None:
@@ -708,14 +735,34 @@ def _webhook_signature(
         PluginNotFoundError: The plugin is not loaded.
 
     """
-    entry = plugin_registry.get_plugin(plugin_slug)
-    capability = entry.manifest.get_capability(_WEBHOOK_ACTIONS)
-    if capability is None:
+    handler = _webhook_actions_handler(plugin_slug)
+    return None if handler is None else handler.signature()
+
+
+async def _webhook_delivery_id(
+    request: fastapi.Request, plugin_slug: str, *, webhook_id: str
+) -> str | None:
+    """Return the id of the delivery that the plugin reads from the
+    request, or ``None`` when it reads none.
+
+    A plugin that is not loaded or that fails gives no id: the actions
+    that need one then skip the delivery.
+    """
+    try:
+        handler = _webhook_actions_handler(plugin_slug)
+        if handler is None:
+            return None
+        return handler.delivery_id(request.headers, await request.body())
+    except PluginNotFoundError:
         return None
-    handler = typing.cast(
-        'type[plugin_base.WebhookActionsCapability]', capability.handler
-    )
-    return handler.signature()
+    except Exception:
+        LOGGER.exception(
+            'Failed to read the delivery id of plugin %r (webhook_id=%r)',
+            plugin_slug,
+            webhook_id,
+            extra={'webhook_id': webhook_id},
+        )
+        return None
 
 
 async def _check_webhook_secret(
@@ -1637,6 +1684,7 @@ async def _record_and_build_filter_context(  # noqa: PLR0913 - required event fi
     body: object,
     github_signature_verified: bool,
     signature_header: str | None = None,
+    delivery_id: str | None = None,
 ) -> dict[str, typing.Any]:
     """Record the activity-feed events and return the CEL filter context.
 
@@ -1652,6 +1700,8 @@ async def _record_and_build_filter_context(  # noqa: PLR0913 - required event fi
     - ``attributed_to`` — resolved Imbi user (``''`` when unattributed)
     - ``metadata.headers`` — request headers, keys lower-cased and
       sensitive values redacted
+    - ``metadata.delivery_id`` — the id of the delivery that the
+      plugin reads from the request, when it reads one
     - ``payload`` — the webhook body
     - ``github_signature_verified`` — ``True`` only when the gateway
       verified the delivery's signature against the ``Webhook.secret``
@@ -1667,6 +1717,8 @@ async def _record_and_build_filter_context(  # noqa: PLR0913 - required event fi
         'webhook_id': webhook_id,
         'headers': _safe_headers(headers, signature_header),
     }
+    if delivery_id is not None:
+        metadata['delivery_id'] = delivery_id
     payload = _payload_dict(body)
     await recorder.record_received(
         records,

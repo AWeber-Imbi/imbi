@@ -1,5 +1,6 @@
 """Tests for the Sentry plugin: manifest, lifecycle, doctor, action."""
 
+import hashlib
 import os
 import unittest
 from unittest import mock
@@ -98,6 +99,15 @@ class ManifestTests(unittest.TestCase):
         signature = plugin.SentryWebhookActions.signature()
         self.assertEqual('sentry-hook-signature', signature.header)
         self.assertEqual('', signature.prefix)
+
+    def test_delivery_id_is_the_body_hash(self) -> None:
+        delivery_id = plugin.SentryWebhookActions.delivery_id
+        body = b'{"action": "created"}'
+        # Request-ID changes on each attempt, so it is not used.
+        self.assertEqual(
+            hashlib.sha256(body).hexdigest(),
+            delivery_id({'request-id': 'abc'}, body),
+        )
 
 
 class LifecycleTests(_RespxCase):

@@ -16,6 +16,11 @@ class Params(pydantic.BaseModel):
         description='A CEL expression. A delivery starts a run only when '
         'it is true.',
     )
+    delivery_id_selector: str | None = pydantic.Field(
+        default=None,
+        description='A JSON pointer to the id of the delivery. Leave it '
+        'empty to use the id that the integration reads from the request.',
+    )
 
 
 class Output(pydantic.BaseModel):

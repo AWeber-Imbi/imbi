@@ -9,7 +9,9 @@ SonarQube component binding, and a ``lifecycle`` capability that deletes
 the SonarQube project when the Imbi project is archived or deleted.
 """
 
+import json
 import logging
+import typing
 
 from imbi.common import plugins
 from imbi.plugins.sonarqube.doctor import (
@@ -18,6 +20,9 @@ from imbi.plugins.sonarqube.doctor import (
     SonarQubeDoctor,
 )
 from imbi.plugins.sonarqube.lifecycle import SonarQubeLifecycle
+
+if typing.TYPE_CHECKING:
+    from collections import abc
 
 LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +59,23 @@ class SonarQubeWebhookActions(plugins.WebhookActionsCapability):
                 }
             ),
         ]
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        """Return the ``taskId`` of the body.
+
+        SonarQube sends no delivery id header. The ``taskId`` identifies
+        the analysis background task and is the same in each delivery
+        for that task. An issue-update delivery has no ``taskId``.
+        """
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            return None
+        value = payload.get('taskId') if isinstance(payload, dict) else None
+        return value if isinstance(value, str) else None
 
 
 class SonarQubePlugin(plugins.Plugin):

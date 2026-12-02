@@ -615,9 +615,10 @@ class CreateTicketConfig(pydantic.BaseModel):
     tickets in the organization.
 
     ``delivery_id_selector`` points at the id of the delivery in the
-    event context. The default is GitHub's ``X-GitHub-Delivery``
-    header; a GitHub redelivery keeps the id, so it makes no second
-    task.
+    event context. The default is ``metadata.delivery_id``, which the
+    gateway reads from the request with the integration's plugin (for
+    GitHub, the ``X-GitHub-Delivery`` header). A redelivery keeps the
+    id, so it makes no second task.
     """
 
     agent_slug: str
@@ -628,7 +629,7 @@ class CreateTicketConfig(pydantic.BaseModel):
     custom_fields: dict[str, str] = {}
     delivery_id_selector: json_pointer.JsonPointer = pydantic.Field(
         default_factory=lambda: jsonpointer.JsonPointer(
-            '/metadata/headers/x-github-delivery'
+            '/metadata/delivery_id'
         )
     )
 
@@ -647,7 +648,7 @@ class StartWorkflowConfig(pydantic.BaseModel):
     binding: str
     delivery_id_selector: json_pointer.JsonPointer = pydantic.Field(
         default_factory=lambda: jsonpointer.JsonPointer(
-            '/metadata/headers/x-github-delivery'
+            '/metadata/delivery_id'
         )
     )
 

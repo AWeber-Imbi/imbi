@@ -16,6 +16,8 @@ handler for each capability the platform hosts:
 
 from __future__ import annotations
 
+import typing
+
 from imbi.common.plugins.base import (
     ActionDescriptor,
     Capability,
@@ -43,6 +45,9 @@ from imbi.plugins.github.pull_requests import (
 )
 from imbi.plugins.github.secret_provider import GitHubApp
 
+if typing.TYPE_CHECKING:
+    from collections import abc
+
 
 class GitHubWebhookActions(WebhookActionsCapability):
     """Catalog of gateway-dispatched GitHub webhook actions.
@@ -68,6 +73,13 @@ class GitHubWebhookActions(WebhookActionsCapability):
         return WebhookSignature(
             header='x-hub-signature-256', prefix='sha256=', secret='webhook'
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        # GitHub keeps the X-GitHub-Delivery GUID on a redelivery.
+        return headers.get('x-github-delivery')
 
 
 # Integration-level options, asked once per Integration.

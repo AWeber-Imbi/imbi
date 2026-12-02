@@ -117,6 +117,12 @@ class StubWebhookActions(plugin_base.WebhookActionsCapability):
             header='x-pagerduty-signature', prefix='v1=', secret='edge'
         )
 
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        return headers.get('x-stub-delivery')
+
 
 class StubSignedWebhookActions(plugin_base.WebhookActionsCapability):
     """A remote that signs with the Webhook.secret, as GitHub does."""
@@ -130,6 +136,12 @@ class StubSignedWebhookActions(plugin_base.WebhookActionsCapability):
         return plugin_base.WebhookSignature(
             header='x-hub-signature-256', prefix='sha256=', secret='webhook'
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        return headers.get('x-github-delivery')
 
 
 class StubStandardWebhookActions(plugin_base.WebhookActionsCapability):
@@ -697,6 +709,20 @@ class ProcessNotificationTests(helpers.TestCase):
             for call in ACTION_CALLS
         ]
         self.assertEqual([self.proj_id], project_ids)
+
+    async def test_plugin_delivery_id_in_metadata(self) -> None:
+        await self._add_rule(filter_expression='true')
+        body = {'repo': {'id': self.ext_id}}
+        await self._post(
+            self.webhook_id, body, headers={'X-Stub-Delivery': 'd-42'}
+        )
+        await self._post(self.webhook_id, body)
+        metadata = [
+            typing.cast('dict[str, typing.Any]', call['event'])['metadata']
+            for call in ACTION_CALLS
+        ]
+        self.assertEqual('d-42', metadata[0]['delivery_id'])
+        self.assertNotIn('delivery_id', metadata[1])
 
     async def test_handler_called_when_condition_matches(self) -> None:
         await self._add_rule(filter_expression='true')

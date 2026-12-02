@@ -1,5 +1,8 @@
 """Sentry plugin (Plugin Architecture v3)."""
 
+import hashlib
+import typing
+
 from imbi.common import plugins
 from imbi.common.plugins.base import WebhookSignature
 from imbi.plugins.sentry import client
@@ -9,6 +12,9 @@ from imbi.plugins.sentry.releases import (
     DEFAULT_VERSION_FORMAT,
     SentryReleaseTracking,
 )
+
+if typing.TYPE_CHECKING:
+    from collections import abc
 
 
 class SentryWebhookActions(plugins.WebhookActionsCapability):
@@ -43,6 +49,17 @@ class SentryWebhookActions(plugins.WebhookActionsCapability):
         return WebhookSignature(
             header='sentry-hook-signature', prefix='', secret='webhook'
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        """Return the hex SHA-256 of the raw body.
+
+        Sentry makes a new ``Request-ID`` for each attempt, so a retry
+        after a timeout gets a new one. The body of a retry is the same.
+        """
+        return hashlib.sha256(body).hexdigest()
 
 
 class SentryPlugin(plugins.Plugin):
