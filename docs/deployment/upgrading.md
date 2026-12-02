@@ -146,7 +146,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    organization. Also, do not rename an organization in this period.
    The operation finds the organization of a job by the slug that the
    job keeps, and a rename does not change that slug, so the job keeps
-   no organization. The `org-purge` operation of step
+   no organization. For the same reason, do not make an organization
+   with the old slug of a renamed organization in this period: the
+   operation gives the jobs that keep that slug to the new
+   organization. Before you run the operation the first time, find
+   each job whose slug is the old slug of a renamed organization and
+   that a different organization now has. Such a job already runs in
+   that different organization, because imbi-scheduler sends the slug
+   of the job. Change the slug of the job to the current slug of its
+   organization, or delete the job. The `org-purge` operation of step
    1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before

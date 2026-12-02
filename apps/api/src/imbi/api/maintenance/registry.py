@@ -547,8 +547,10 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'logged. Then each run in ClickHouse gets the '
                 'organization ID of its job. Runs of a deleted job are '
                 'not changed. Run it right after imbi-scheduler is '
-                'deployed, before any organization is renamed. Safe to '
-                're-run.'
+                'deployed, before any organization is renamed or an '
+                'organization is made with the old slug of a renamed '
+                'organization (the jobs of that slug go to the new '
+                'organization). Safe to re-run.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_one_run,
