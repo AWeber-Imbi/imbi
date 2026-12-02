@@ -1247,6 +1247,26 @@ async def execute_conversation_org_backfill(
     return 'succeeded'
 
 
+async def execute_upload_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the uploads that have no organization."""
+    from imbi.api import upload_orgs
+
+    linked = await upload_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'upload-org-backfill',
+        f'Linked {linked} uploads to their organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
 async def execute_document_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,
@@ -1495,7 +1515,8 @@ async def execute_org_purge(
     *,
     ctx: log.MaintenanceContext,
 ) -> ExecuteOutcome:
-    """Delete the ClickHouse rows of one deleted organization.
+    """Delete the ClickHouse rows and the uploads of one deleted
+    organization.
 
     The organization stays due until a run finds no rows of it, so rows
     that the ClickHouse sink writes after a run go on the next run.
@@ -1503,6 +1524,7 @@ async def execute_org_purge(
     from imbi.api import org_purge
 
     deleted = await org_purge.purge(item_id)
+    deleted += await org_purge.purge_uploads(db, item_id)
     if not deleted:
         await org_purge.mark_purged(db, item_id)
     ctx.log.record(
@@ -1521,7 +1543,8 @@ async def execute_orphan_purge(
     *,
     ctx: log.MaintenanceContext,
 ) -> ExecuteOutcome:
-    """Delete the ClickHouse rows of deleted projects and documents."""
+    """Delete the ClickHouse rows of deleted projects and documents,
+    and the orphan uploads."""
     from imbi.api import orphan_purge, settings
 
     grace_days = settings.get_purge_settings().grace_days

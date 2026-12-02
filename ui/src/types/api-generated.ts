@@ -10968,6 +10968,138 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/uploads/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Uploads
+         * @description List uploads with optional filters.
+         *
+         *     Parameters:
+         *         content_type: Filter by MIME type.
+         *         uploaded_by: Filter by uploader email.
+         *
+         *     Returns:
+         *         List of upload metadata records.
+         */
+        get: operations["list_uploads_api_organizations__org_slug__uploads__get"];
+        put?: never;
+        /**
+         * Create Upload
+         * @description Upload a file.
+         *
+         *     Accepts a multipart file upload, validates the content type and
+         *     size, stores the file in S3, generates a thumbnail for raster
+         *     images, and creates an Upload node in the graph.
+         *
+         *     Returns:
+         *         Upload metadata including the generated ID.
+         *
+         *     Raises:
+         *         400: If the file fails validation.
+         *         401: Not authenticated.
+         *         403: Missing ``upload:create`` permission.
+         */
+        post: operations["create_upload_api_organizations__org_slug__uploads__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/uploads/{upload_id}/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Upload Meta
+         * @description Return upload metadata as JSON.
+         *
+         *     Raises:
+         *         404: If the upload does not exist.
+         */
+        get: operations["get_upload_meta_api_organizations__org_slug__uploads__upload_id__meta_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Upload
+         * @description Serve the uploaded file.
+         *
+         *     Pulls the file through from S3 and serves it directly.
+         *
+         *     Returns:
+         *         The file content with appropriate content type.
+         *
+         *     Raises:
+         *         404: If the upload does not exist.
+         */
+        get: operations["get_upload_api_organizations__org_slug__uploads__upload_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Upload
+         * @description Delete an upload and its S3 objects.
+         *
+         *     Deletes the original file and thumbnail (if present) from S3, then
+         *     the graph node.
+         *
+         *     Raises:
+         *         404: If the upload does not exist.
+         */
+        delete: operations["delete_upload_api_organizations__org_slug__uploads__upload_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/uploads/{upload_id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Upload Thumbnail
+         * @description Serve the upload thumbnail.
+         *
+         *     Pulls the thumbnail through from S3 and serves it directly.
+         *
+         *     Returns:
+         *         The thumbnail image as image/webp.
+         *
+         *     Raises:
+         *         404: If the upload does not exist or has no thumbnail.
+         */
+        get: operations["get_upload_thumbnail_api_organizations__org_slug__uploads__upload_id__thumbnail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/documents/{document_id}/editing": {
         parameters: {
             query?: never;
@@ -12502,138 +12634,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/uploads/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Uploads
-         * @description List uploads with optional filters.
-         *
-         *     Parameters:
-         *         content_type: Filter by MIME type.
-         *         uploaded_by: Filter by uploader email.
-         *
-         *     Returns:
-         *         List of upload metadata records.
-         */
-        get: operations["list_uploads_api_uploads__get"];
-        put?: never;
-        /**
-         * Create Upload
-         * @description Upload a file.
-         *
-         *     Accepts a multipart file upload, validates the content type and
-         *     size, stores the file in S3, generates a thumbnail for raster
-         *     images, and creates an Upload node in the graph.
-         *
-         *     Returns:
-         *         Upload metadata including the generated ID.
-         *
-         *     Raises:
-         *         400: If the file fails validation.
-         *         401: Not authenticated.
-         *         403: Missing ``upload:create`` permission.
-         */
-        post: operations["create_upload_api_uploads__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/uploads/{upload_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Upload
-         * @description Serve the uploaded file.
-         *
-         *     Pulls the file through from S3 and serves it directly.
-         *
-         *     Returns:
-         *         The file content with appropriate content type.
-         *
-         *     Raises:
-         *         404: If the upload does not exist.
-         */
-        get: operations["get_upload_api_uploads__upload_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Upload
-         * @description Delete an upload and its S3 objects.
-         *
-         *     Removes the graph node and deletes the original file and
-         *     thumbnail (if present) from S3.
-         *
-         *     Raises:
-         *         404: If the upload does not exist.
-         */
-        delete: operations["delete_upload_api_uploads__upload_id__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/uploads/{upload_id}/meta": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Upload Meta
-         * @description Return upload metadata as JSON.
-         *
-         *     Raises:
-         *         404: If the upload does not exist.
-         */
-        get: operations["get_upload_meta_api_uploads__upload_id__meta_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/uploads/{upload_id}/thumbnail": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Upload Thumbnail
-         * @description Serve the upload thumbnail.
-         *
-         *     Pulls the thumbnail through from S3 and serves it directly.
-         *
-         *     Returns:
-         *         The thumbnail image as image/webp.
-         *
-         *     Raises:
-         *         404: If the upload does not exist or has no thumbnail.
-         */
-        get: operations["get_upload_thumbnail_api_uploads__upload_id__thumbnail_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/users/": {
         parameters: {
             query?: never;
@@ -13009,8 +13009,8 @@ export interface paths {
          * @description Return per-day contribution counts for the user.
          *
          *     Aggregates ClickHouse opslog/events with graph-authored items (Document,
-         *     Release, Conversation) into one daily map keyed by the requested
-         *     ``tz``.
+         *     Release, Upload, Conversation) into one daily map keyed by the
+         *     requested ``tz``.
          */
         get: operations["get_user_contributions_api_users__email__contributions_get"];
         put?: never;
@@ -15627,8 +15627,8 @@ export interface components {
              */
             org_slug: string;
         };
-        /** Body_create_upload_api_uploads__post */
-        Body_create_upload_api_uploads__post: {
+        /** Body_create_upload_api_organizations__org_slug__uploads__post */
+        Body_create_upload_api_organizations__org_slug__uploads__post: {
             /** File */
             file: string;
         };
@@ -46089,6 +46089,201 @@ export interface operations {
             };
         };
     };
+    list_uploads_api_organizations__org_slug__uploads__get: {
+        parameters: {
+            query?: {
+                content_type?: string | null;
+                uploaded_by?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_upload_api_organizations__org_slug__uploads__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_upload_api_organizations__org_slug__uploads__post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_upload_meta_api_organizations__org_slug__uploads__upload_id__meta_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_upload_api_organizations__org_slug__uploads__upload_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_upload_api_organizations__org_slug__uploads__upload_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_upload_thumbnail_api_organizations__org_slug__uploads__upload_id__thumbnail_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                upload_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_document_editors_api_organizations__org_slug__documents__document_id__editing_get: {
         parameters: {
             query?: never;
@@ -48485,193 +48680,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatusResponse"];
-                };
-            };
-        };
-    };
-    list_uploads_api_uploads__get: {
-        parameters: {
-            query?: {
-                content_type?: string | null;
-                uploaded_by?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    create_upload_api_uploads__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "multipart/form-data": components["schemas"]["Body_create_upload_api_uploads__post"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_upload_api_uploads__upload_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                upload_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_upload_api_uploads__upload_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                upload_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_upload_meta_api_uploads__upload_id__meta_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                upload_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_upload_thumbnail_api_uploads__upload_id__thumbnail_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                upload_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

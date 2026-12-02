@@ -133,7 +133,7 @@ export function getIcon(
   if (!iconName) return fb
 
   // Uploaded files or absolute URLs → render as <img>
-  if (iconName.startsWith('/uploads/')) {
+  if (isUploadPath(iconName)) {
     return createImgComponent(apiUrl(iconName))
   }
   if (iconName.startsWith('http://') || iconName.startsWith('https://')) {
@@ -182,6 +182,28 @@ export function getIconUrl(
   return result
 }
 
+/** Whether `value` names an upload: `/organizations/<slug>/uploads/<id>`. */
+export function isUploadPath(value: string): boolean {
+  return parseUploadPath(value) !== null
+}
+
+/** The organization and id of an upload value, or `null` for another value. */
+export function parseUploadPath(
+  value: string,
+): null | { id: string; orgSlug: string } {
+  const match = /^\/organizations\/([^/]+)\/uploads\/([^/]+)$/.exec(value)
+  if (!match) return null
+  try {
+    return {
+      id: decodeURIComponent(match[2]),
+      orgSlug: decodeURIComponent(match[1]),
+    }
+  } catch {
+    // A malformed percent escape is not an upload value.
+    return null
+  }
+}
+
 export function useIcon(
   iconName: null | string | undefined,
   fallback: null,
@@ -213,7 +235,7 @@ export function useIconRegistryVersion(): number {
 }
 
 function computeIconUrl(iconName: string, color?: string): null | string {
-  if (iconName.startsWith('/uploads/')) {
+  if (isUploadPath(iconName)) {
     return apiUrl(iconName)
   }
   if (iconName.startsWith('http://') || iconName.startsWith('https://')) {

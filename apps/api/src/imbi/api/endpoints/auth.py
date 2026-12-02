@@ -143,7 +143,8 @@ def _access_cookie_path() -> str:
     """Browser-visible path the access cookie is scoped to.
 
     Unlike the refresh cookie (scoped to ``/auth``), the access cookie must
-    reach the upload-serving GET endpoints (``{prefix}/uploads/...``) so the
+    reach the upload-serving GET endpoints
+    (``{prefix}/organizations/{org_slug}/uploads/...``) so the
     browser includes it on ``<img>`` requests, which cannot carry an
     ``Authorization`` header. Scope it to the whole API prefix (``/`` in the
     dev-loopback case where the prefix is empty).

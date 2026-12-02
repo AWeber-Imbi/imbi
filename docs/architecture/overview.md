@@ -164,8 +164,9 @@ start without Iggy.
 ### S3-compatible storage
 
 Holds uploaded files. imbi-api creates the bucket at startup, and it does
-not start if it cannot reach the storage. Caddy sends `/uploads/*` to
-imbi-api.
+not start if it cannot reach the storage. Each upload belongs to one
+organization; imbi-api serves it under its API prefix at
+`/organizations/<slug>/uploads/<id>`.
 
 ### Valkey
 
