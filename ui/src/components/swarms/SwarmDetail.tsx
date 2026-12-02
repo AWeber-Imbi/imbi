@@ -1,19 +1,19 @@
 import { useState } from 'react'
 
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import { Sk } from '@/components/ui/skeleton'
+import { UserIdentity } from '@/components/ui/user-identity'
 import { JsonBlock } from '@/components/workflows/JsonBlock'
+import { ViewTab } from '@/components/workflows/WorkflowsManagement'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { cn } from '@/lib/utils'
 
-import { isRunOpen, targetLabel } from './runs'
+import { Crumbs, PageState, RunProgress, StateBadge } from './parts'
+import { isRunOpen, RUN_STATE, targetLabel } from './runs'
 import { StartSwarmRunDialog } from './StartSwarmRunDialog'
 import {
   useSwarm,
@@ -21,7 +21,6 @@ import {
   useSwarmVersion,
   useSwarmVersions,
 } from './swarmQueries'
-import { RunProgress, RunStateBadge } from './SwarmRunDetail'
 import type { Swarm } from './types'
 
 /** One swarm: its runs, or its versions with a read-only definition. */
@@ -32,29 +31,21 @@ export function SwarmDetail({
   orgSlug: string
   slug: string
 }) {
-  const [search, setSearch] = useSearchParams()
+  const [search] = useSearchParams()
   const tab = search.get('tab') === 'versions' ? 'versions' : 'runs'
   const swarm = useSwarm(orgSlug, slug)
   const runs = useSwarmRuns(orgSlug, slug)
   const canRun = useHasPermission('swarm:run', orgSlug)
   const [starting, setStarting] = useState(false)
 
-  if (swarm.error) {
-    return (
-      <div className="flex flex-col gap-4 p-8">
-        <ErrorBanner error={swarm.error} title="Failed to load the swarm" />
-        <Link className="text-action text-sm" to={agentsPath('swarms')}>
-          Back to swarms
-        </Link>
-      </div>
-    )
-  }
   if (!swarm.data) {
     return (
-      <div className="flex flex-col gap-4 p-8">
-        <Sk h={32} r={6} w={240} />
-        <Sk h={480} r={12} />
-      </div>
+      <PageState
+        back={agentsPath('swarms')}
+        backLabel="Back to swarms"
+        error={swarm.error}
+        title="Failed to load the swarm"
+      />
     )
   }
   const s = swarm.data
@@ -62,16 +53,7 @@ export function SwarmDetail({
 
   return (
     <div className="flex flex-col gap-5 p-8">
-      <nav
-        aria-label="Breadcrumb"
-        className="text-secondary flex gap-2 text-sm"
-      >
-        <Link className="hover:underline" to={agentsPath('swarms')}>
-          Swarms
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span className="text-primary">{s.name}</span>
-      </nav>
+      <Crumbs current={s.name} links={[[agentsPath('swarms'), 'Swarms']]} />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
           <div className="flex items-center gap-3">
@@ -95,22 +77,15 @@ export function SwarmDetail({
         aria-label="Swarm views"
         className="border-tertiary flex gap-6 border-b"
       >
-        {(['runs', 'versions'] as const).map((t) => (
-          <button
-            aria-current={tab === t ? 'page' : undefined}
-            className={cn(
-              '-mb-px border-b-2 px-0.5 pb-2.5 text-sm',
-              tab === t
-                ? 'border-amber-border font-medium text-primary'
-                : 'border-transparent text-secondary hover:text-primary',
-            )}
-            key={t}
-            onClick={() => setSearch(t === 'runs' ? {} : { tab: t })}
-            type="button"
-          >
-            {t === 'runs' ? 'Runs' : 'Versions'}
-          </button>
-        ))}
+        <ViewTab active={tab === 'runs'} to={agentsPath('swarms', slug)}>
+          Runs
+        </ViewTab>
+        <ViewTab
+          active={tab === 'versions'}
+          to={`${agentsPath('swarms', slug)}?tab=versions`}
+        >
+          Versions
+        </ViewTab>
       </nav>
 
       {tab === 'runs' ? (
@@ -125,8 +100,9 @@ export function SwarmDetail({
             },
             {
               header: 'Started by',
+              interactive: true,
               key: 'by',
-              render: (r) => <span className="text-sm">{r.started_by}</span>,
+              render: (r) => <UserIdentity email={r.started_by} size="small" />,
             },
             {
               header: 'Target',
@@ -145,7 +121,7 @@ export function SwarmDetail({
               key: 'state',
               render: (r) => (
                 <span className="flex gap-1.5">
-                  <RunStateBadge state={r.state} />
+                  <StateBadge state={r.state} states={RUN_STATE} />
                   {r.options.dry_run === true && (
                     <Badge variant="outline">Dry run</Badge>
                   )}
@@ -246,9 +222,12 @@ function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
           {
             header: 'Activated by',
             key: 'activated',
-            render: (v) => (
-              <span className="text-sm">{v.activated_by ?? '—'}</span>
-            ),
+            render: (v) =>
+              v.activated_by ? (
+                <UserIdentity email={v.activated_by} size="small" />
+              ) : (
+                <span className="text-sm">—</span>
+              ),
           },
         ]}
         emptyMessage="No versions."

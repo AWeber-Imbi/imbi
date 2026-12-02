@@ -2,17 +2,15 @@ import { useState } from 'react'
 
 import { useParams } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
 import { GitBranch } from 'lucide-react'
 
-import { listAgents } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
+import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
-import { queryKeys } from '@/lib/queryKeys'
 
 import { ProjectRunDetail } from './ProjectRunDetail'
 import { StartSwarmRunDialog } from './StartSwarmRunDialog'
@@ -63,10 +61,8 @@ export function SwarmsManagement() {
 function SwarmList({ orgSlug }: { orgSlug: string }) {
   const canRun = useHasPermission('swarm:run', orgSlug)
   const list = useSwarms(orgSlug)
-  const agents = useQuery({
-    queryFn: ({ signal }) => listAgents(orgSlug, signal),
-    queryKey: queryKeys.agents(orgSlug),
-  })
+  // Without agent:read the list is not loaded and the column shows —.
+  const agents = useAgentList(orgSlug)
   const agentName = (id: string) =>
     agents.data?.find((a) => a.id === id)?.name ?? null
   const [search, setSearch] = useState('')

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  capabilities,
-  lastAttempts,
-  resultText,
-  retryable,
-  targetLabel,
-} from '../runs'
+import { capabilities, lastAttempts, resultText, targetLabel } from '../runs'
 import type { ProjectRun } from '../types'
 
 describe('swarm run helpers', () => {
@@ -22,16 +16,18 @@ describe('swarm run helpers', () => {
 
   it('lists what a definition can do', () => {
     expect(
-      capabilities({
-        actions: [
-          { type: 'shell' },
-          { type: 'claude' },
-          { type: 'claude' },
-          { type: 'jira' },
-          {},
-        ],
-        github: { create_pull_request: false },
-      }),
+      capabilities(
+        {
+          actions: [
+            { type: 'shell' },
+            { type: 'claude' },
+            { type: 'claude' },
+            { type: 'jira' },
+            {},
+          ],
+        },
+        true,
+      ),
     ).toEqual([
       'Runs shell commands',
       'Runs Python callables',
@@ -41,7 +37,10 @@ describe('swarm run helpers', () => {
     ])
     // No clone: no push and no pull request.
     expect(
-      capabilities({ actions: [{ type: 'imbi' }], git: { clone: false } }),
+      capabilities(
+        { actions: [{ type: 'imbi' }], git: { clone: false } },
+        false,
+      ),
     ).toEqual(['Writes to the Imbi API'])
   })
 
@@ -65,9 +64,5 @@ describe('swarm run helpers', () => {
     )
     expect(resultText({ no_change: true }, false)).toBe('No change')
     expect(resultText(null, false)).toBeNull()
-  })
-
-  it('counts the project runs that a retry starts', () => {
-    expect(retryable({ failed: 9, interrupted: 1, succeeded: 3 })).toBe(10)
   })
 })

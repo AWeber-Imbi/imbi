@@ -5,14 +5,12 @@ import { Link } from 'react-router-dom'
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { formatCost } from '@/components/agents/taskEvents'
 import { Badge } from '@/components/ui/badge'
-import { ErrorBanner } from '@/components/ui/error-banner'
-import { Sk } from '@/components/ui/skeleton'
 import { JsonBlock } from '@/components/workflows/JsonBlock'
-import { formatDuration } from '@/components/workflows/runs'
+import { durationMs, formatDuration } from '@/components/workflows/runs'
 
-import { type ProjectRunResult, resultText } from './runs'
-import { useSwarm, useSwarmRun } from './swarmQueries'
-import { ProjectRunBadge } from './SwarmRunDetail'
+import { Crumbs, PageState, PullRequestLink, StateBadge } from './parts'
+import { PROJECT_STATE, type ProjectRunResult, resultText } from './runs'
+import { useProjectRuns, useSwarm, useSwarmRun } from './swarmQueries'
 
 /**
  * One project run (design 5). The events and the conversation are on
@@ -30,30 +28,22 @@ export function ProjectRunDetail({
   slug: string
 }) {
   const swarm = useSwarm(orgSlug, slug)
-  const { projectRuns, run } = useSwarmRun(orgSlug, slug, runId)
+  const run = useSwarmRun(orgSlug, slug, runId)
+  const projectRuns = useProjectRuns(orgSlug, slug, run.data)
   const runPath = agentsPath('swarms', slug, 'runs', runId)
   const row = projectRuns.data?.find((p) => p.id === projectRunId)
 
-  const error = run.error ?? projectRuns.error ?? swarm.error
-  if (error || (projectRuns.data && !row)) {
-    return (
-      <div className="flex flex-col gap-4 p-8">
-        <ErrorBanner
-          error={error ?? new Error('No such project run')}
-          title="Failed to load the project run"
-        />
-        <Link className="text-action text-sm" to={runPath}>
-          Back to the run
-        </Link>
-      </div>
-    )
-  }
   if (!row || !run.data || !swarm.data) {
+    const error = run.error ?? projectRuns.error ?? swarm.error
     return (
-      <div className="flex flex-col gap-4 p-8">
-        <Sk h={32} r={6} w={320} />
-        <Sk h={240} r={12} />
-      </div>
+      <PageState
+        back={runPath}
+        backLabel="Back to the run"
+        error={
+          error ?? (projectRuns.data ? new Error('No such project run') : null)
+        }
+        title="Failed to load the project run"
+      />
     )
   }
   const result = row.result as null | ProjectRunResult
@@ -64,25 +54,23 @@ export function ProjectRunDetail({
 
   return (
     <div className="flex flex-col gap-5 p-8">
-      <nav
-        aria-label="Breadcrumb"
-        className="text-secondary flex gap-2 text-sm"
-      >
-        <Link className="hover:underline" to={agentsPath('swarms', slug)}>
-          {swarm.data.name}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <Link className="font-mono hover:underline" to={runPath}>
-          {runId.slice(0, 8)}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span className="text-primary font-mono">{row.project_slug}</span>
-      </nav>
+      <Crumbs
+        current={<span className="font-mono">{row.project_slug}</span>}
+        links={[
+          [agentsPath('swarms', slug), swarm.data.name],
+          [
+            runPath,
+            <span className="font-mono" key="run">
+              {runId.slice(0, 8)}
+            </span>,
+          ],
+        ]}
+      />
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-h1 font-mono">{row.project_slug}</h1>
-          <ProjectRunBadge state={row.state} />
+          <StateBadge state={row.state} states={PROJECT_STATE} />
           <Badge variant="neutral">
             {swarm.data.name} v{run.data.version}
           </Badge>
@@ -92,9 +80,7 @@ export function ProjectRunDetail({
           <span>Attempt {row.attempt}</span>
           {row.ended_at && (
             <span>
-              {formatDuration(
-                Date.parse(row.ended_at) - Date.parse(row.created_at),
-              )}
+              {formatDuration(durationMs(row.created_at, row.ended_at))}
             </span>
           )}
           {row.cost_total !== null && (
@@ -115,14 +101,7 @@ export function ProjectRunDetail({
 
       <Field label="Result">
         {result?.pull_request_url ? (
-          <a
-            className="text-action hover:underline"
-            href={result.pull_request_url}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {result.pull_request_url}
-          </a>
+          <PullRequestLink url={result.pull_request_url} />
         ) : (
           (resultText(result, dryRun) ?? row.outcome_reason ?? '—')
         )}
@@ -162,7 +141,7 @@ export function ProjectRunDetail({
                 >
                   Attempt {a.attempt}
                 </Link>
-                <ProjectRunBadge state={a.state} />
+                <StateBadge state={a.state} states={PROJECT_STATE} />
               </li>
             ))}
           </ul>

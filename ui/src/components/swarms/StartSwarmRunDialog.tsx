@@ -30,7 +30,7 @@ import { useProjectTypes } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 
-import { capabilities, pushesDefaultBranch } from './runs'
+import { capabilities } from './runs'
 import { useSwarmVersion } from './swarmQueries'
 import type { RunStart, Swarm } from './types'
 
@@ -82,8 +82,8 @@ export function StartSwarmRunDialog({
   const set = (patch: Partial<Options>) =>
     setOptions((o) => ({ ...o, ...patch }))
 
-  const definition = detail.data?.definition ?? {}
-  const can = capabilities(definition)
+  const pushes = detail.data?.pushes_default_branch ?? false
+  const can = capabilities(detail.data?.definition ?? {}, pushes)
   const body: RunStart = {
     options: { ...options, cost_limit: costLimit || null },
     target:
@@ -121,7 +121,7 @@ export function StartSwarmRunDialog({
     },
   })
   const submit = () =>
-    target === 'all' && !options.dry_run && pushesDefaultBranch(definition)
+    target === 'all' && !options.dry_run && pushes
       ? setConfirming(true)
       : start.mutate()
 

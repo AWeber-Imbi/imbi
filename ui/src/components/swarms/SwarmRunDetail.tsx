@@ -1,27 +1,26 @@
 import { useState } from 'react'
 
-import { Link } from 'react-router-dom'
-
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { controlSwarmRun, getProjectsSlim } from '@/api/endpoints'
+import { controlSwarmRun } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { formatCost } from '@/components/agents/taskEvents'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
-import { Sk } from '@/components/ui/skeleton'
-import { formatDuration } from '@/components/workflows/runs'
+import { UserIdentity } from '@/components/ui/user-identity'
+import { durationMs, formatDuration } from '@/components/workflows/runs'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
+import { Crumbs, PageState, PullRequestLink, StateBadge } from './parts'
 import {
   countOf,
   isRunOpen,
@@ -30,75 +29,21 @@ import {
   type ProjectRunResult,
   reasonText,
   resultText,
-  retryable,
   RUN_STATE,
   targetLabel,
   TILES,
 } from './runs'
-import { useSwarm, useSwarmRun } from './swarmQueries'
-import type { ProjectRun, Selection, SwarmRunState } from './types'
+import {
+  useProjectRuns,
+  useRunSelections,
+  useSwarm,
+  useSwarmRun,
+} from './swarmQueries'
+import type { ProjectRun, Selection } from './types'
 
 /** The controls that ask first. */
 type Confirmed = 'cancel' | 'retry-failed'
 type Control = 'cancel' | 'pause' | 'resume' | 'retry-failed'
-
-/** The colour of each part of the progress bar, by project run state. */
-const BAR: Record<string, string> = {
-  active: 'bg-(--text-color-info)',
-  cancelled: 'bg-(--border-color-secondary)',
-  conflict: 'bg-(--text-color-warning)',
-  failed: 'bg-(--text-color-danger)',
-  interrupted: 'bg-(--text-color-warning)',
-  pending: 'bg-(--border-color-tertiary)',
-  skipped: 'bg-(--text-color-tertiary)',
-  succeeded: 'bg-(--text-color-success)',
-}
-
-export function ProjectRunBadge({ state }: { state: string }) {
-  const s = PROJECT_STATE[state] ?? {
-    label: state,
-    variant: 'neutral' as const,
-  }
-  return <Badge variant={s.variant}>{s.label}</Badge>
-}
-
-/** A bar with one part for each project run state. */
-export function RunProgress({ counts }: { counts: Record<string, number> }) {
-  const total = Object.values(counts).reduce((a, b) => a + b, 0)
-  if (!total) return <span className="text-tertiary text-sm">—</span>
-  return (
-    <div className="flex w-40 flex-col gap-1">
-      <div className="bg-secondary flex h-1.5 overflow-hidden rounded-full">
-        {Object.keys(BAR).map((state) =>
-          counts[state] ? (
-            <span
-              className={BAR[state]}
-              key={state}
-              style={{ width: `${(counts[state] / total) * 100}%` }}
-              title={`${PROJECT_STATE[state].label}: ${counts[state]}`}
-            />
-          ) : null,
-        )}
-      </div>
-      <span className="text-tertiary font-mono text-[11px]">
-        {countOf(counts, [
-          'succeeded',
-          'skipped',
-          'failed',
-          'cancelled',
-          'conflict',
-          'interrupted',
-        ])}{' '}
-        of {total} done
-      </span>
-    </div>
-  )
-}
-
-export function RunStateBadge({ state }: { state: SwarmRunState }) {
-  const s = RUN_STATE[state]
-  return <Badge variant={s.variant}>{s.label}</Badge>
-}
 
 /** One run of a swarm (design 4). */
 export function SwarmRunDetail({
@@ -111,7 +56,9 @@ export function SwarmRunDetail({
   slug: string
 }) {
   const swarm = useSwarm(orgSlug, slug)
-  const { projectRuns, run, selections } = useSwarmRun(orgSlug, slug, runId)
+  const run = useSwarmRun(orgSlug, slug, runId)
+  const projectRuns = useProjectRuns(orgSlug, slug, run.data)
+  const selections = useRunSelections(orgSlug, slug, run.data)
   const canRun = useHasPermission('swarm:run', orgSlug)
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<Confirmed | null>(null)
@@ -127,23 +74,14 @@ export function SwarmRunDetail({
       }),
   })
 
-  const error = run.error ?? swarm.error
-  if (error) {
-    return (
-      <div className="flex flex-col gap-4 p-8">
-        <ErrorBanner error={error} title="Failed to load the run" />
-        <Link className="text-action text-sm" to={agentsPath('swarms', slug)}>
-          Back to the swarm
-        </Link>
-      </div>
-    )
-  }
   if (!run.data || !swarm.data) {
     return (
-      <div className="flex flex-col gap-4 p-8">
-        <Sk h={32} r={6} w={320} />
-        <Sk h={480} r={12} />
-      </div>
+      <PageState
+        back={agentsPath('swarms', slug)}
+        backLabel="Back to the swarm"
+        error={run.error ?? swarm.error}
+        title="Failed to load the run"
+      />
     )
   }
   const r = run.data
@@ -156,13 +94,41 @@ export function SwarmRunDetail({
       (!states || states.includes(p.state)) &&
       (!q || p.project_slug.toLowerCase().includes(q)),
   )
-  const failed = retryable(r.counts)
+  const failed = countOf(r.counts, ['failed', 'interrupted'])
   const inProgress = countOf(r.counts, ['active'])
   const reason = reasonText(r.reason)
-  const elapsed =
-    (r.ended_at ? Date.parse(r.ended_at) : Date.now()) -
-    Date.parse(r.created_at)
-  const results = rows.map((p) => p.result as null | ProjectRunResult)
+  const elapsed = durationMs(
+    r.created_at,
+    r.ended_at ?? new Date().toISOString(),
+  )
+  const split = { no_change: 0, pull_request_url: 0, pushed_commit: 0 }
+  for (const p of rows) {
+    const result = p.result as null | ProjectRunResult
+    for (const key of Object.keys(split) as (keyof typeof split)[])
+      if (result?.[key]) split[key] += 1
+  }
+  const controls: { label: string; on: () => void; show: boolean }[] = [
+    {
+      label: 'Pause',
+      on: () => control.mutate('pause'),
+      show: r.state === 'selecting' || r.state === 'running',
+    },
+    {
+      label: 'Resume',
+      on: () => control.mutate('resume'),
+      show: r.state === 'paused',
+    },
+    {
+      label: 'Retry failed',
+      on: () => setAsking('retry-failed'),
+      show: failed > 0 && (r.state === 'running' || r.state === 'finished'),
+    },
+    {
+      label: 'Cancel',
+      on: () => setAsking('cancel'),
+      show: isRunOpen(r.state),
+    },
+  ]
   const ask: Record<
     Confirmed,
     { confirm: string; text: string; title: string }
@@ -181,32 +147,27 @@ export function SwarmRunDetail({
 
   return (
     <div className="flex flex-col gap-5 p-8">
-      <nav
-        aria-label="Breadcrumb"
-        className="text-secondary flex gap-2 text-sm"
-      >
-        <Link className="hover:underline" to={agentsPath('swarms')}>
-          Swarms
-        </Link>
-        <span aria-hidden="true">/</span>
-        <Link className="hover:underline" to={agentsPath('swarms', slug)}>
-          {swarm.data.name}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span className="text-primary font-mono">{r.id.slice(0, 8)}</span>
-      </nav>
+      <Crumbs
+        current={<span className="font-mono">{r.id.slice(0, 8)}</span>}
+        links={[
+          [agentsPath('swarms'), 'Swarms'],
+          [agentsPath('swarms', slug), swarm.data.name],
+        ]}
+      />
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-h1">{swarm.data.name}</h1>
             <Badge variant="neutral">v{r.version}</Badge>
-            <RunStateBadge state={r.state} />
+            <StateBadge state={r.state} states={RUN_STATE} />
             {dryRun && <Badge variant="outline">Dry run</Badge>}
           </div>
           {reason && <p className="text-warning text-sm">{reason}</p>}
           <div className="text-secondary flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            <span>Started by {r.started_by}</span>
+            <span className="flex items-center gap-1.5">
+              Started by <UserIdentity email={r.started_by} size="small" />
+            </span>
             <RelativeTime value={r.created_at} />
             <span>Target: {targetLabel(r.target)}</span>
             <span>Concurrency {String(r.options.concurrency ?? 1)}</span>
@@ -217,43 +178,18 @@ export function SwarmRunDetail({
         </div>
         {canRun && (
           <div className="flex gap-2">
-            {(r.state === 'selecting' || r.state === 'running') && (
-              <Button
-                disabled={control.isPending}
-                onClick={() => control.mutate('pause')}
-                variant="outline"
-              >
-                Pause
-              </Button>
-            )}
-            {r.state === 'paused' && (
-              <Button
-                disabled={control.isPending}
-                onClick={() => control.mutate('resume')}
-                variant="outline"
-              >
-                Resume
-              </Button>
-            )}
-            {failed > 0 &&
-              (r.state === 'running' || r.state === 'finished') && (
+            {controls
+              .filter((c) => c.show)
+              .map((c) => (
                 <Button
                   disabled={control.isPending}
-                  onClick={() => setAsking('retry-failed')}
+                  key={c.label}
+                  onClick={c.on}
                   variant="outline"
                 >
-                  Retry failed
+                  {c.label}
                 </Button>
-              )}
-            {isRunOpen(r.state) && (
-              <Button
-                disabled={control.isPending}
-                onClick={() => setAsking('cancel')}
-                variant="outline"
-              >
-                Cancel
-              </Button>
-            )}
+              ))}
           </div>
         )}
       </div>
@@ -282,9 +218,8 @@ export function SwarmRunDetail({
             </span>
             {t.label === 'Succeeded' && (
               <span className="text-tertiary text-[11px]">
-                {results.filter((x) => x?.pull_request_url).length} pull
-                request, {results.filter((x) => x?.pushed_commit).length}{' '}
-                pushed, {results.filter((x) => x?.no_change).length} no change
+                {split.pull_request_url} pull request, {split.pushed_commit}{' '}
+                pushed, {split.no_change} no change
               </span>
             )}
           </button>
@@ -326,7 +261,9 @@ export function SwarmRunDetail({
           {
             header: 'State',
             key: 'state',
-            render: (p) => <ProjectRunBadge state={p.state} />,
+            render: (p) => (
+              <StateBadge state={p.state} states={PROJECT_STATE} />
+            ),
           },
           {
             header: 'Result',
@@ -351,11 +288,7 @@ export function SwarmRunDetail({
             key: 'duration',
             render: (p) => (
               <span className="font-mono text-sm">
-                {p.ended_at
-                  ? formatDuration(
-                      Date.parse(p.ended_at) - Date.parse(p.created_at),
-                    )
-                  : '—'}
+                {formatDuration(durationMs(p.created_at, p.ended_at))}
               </span>
             ),
           },
@@ -401,18 +334,10 @@ export function SwarmRunDetail({
 function ResultCell({ dryRun, row }: { dryRun: boolean; row: ProjectRun }) {
   const result = row.result as null | ProjectRunResult
   const text = resultText(result, dryRun) ?? row.outcome_reason
-  if (result?.pull_request_url) {
+  if (result?.pull_request_url)
     return (
-      <a
-        className="text-action text-sm hover:underline"
-        href={result.pull_request_url}
-        rel="noreferrer"
-        target="_blank"
-      >
-        {text}
-      </a>
+      <PullRequestLink url={result.pull_request_url}>{text}</PullRequestLink>
     )
-  }
   return <span className="text-secondary text-sm">{text ?? '—'}</span>
 }
 
@@ -426,13 +351,8 @@ function SelectionSummary({
   rows: Selection[]
   selecting: boolean
 }) {
-  const projects = useQuery({
-    enabled: rows.some((s) => !s.selected),
-    queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
-    queryKey: queryKeys.projectsSlim(orgSlug),
-    select: (list) => new Map(list.map((p) => [p.id, p.slug])),
-  })
-  const slugOf = (id: string) => projects.data?.get(id) ?? id
+  const { projectsById } = useProjectsSlimMap(orgSlug)
+  const slugOf = (id: string) => projectsById.get(id)?.slug ?? id
   const notSelected = rows.filter((s) => !s.selected)
   const selected = rows.length - notSelected.length
   if (selecting) {

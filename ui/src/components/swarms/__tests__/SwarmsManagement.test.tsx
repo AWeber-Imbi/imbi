@@ -42,7 +42,7 @@ const auth = vi.hoisted(() => ({
     organizations: [
       {
         organization_slug: 'acme',
-        permissions: ['swarm:read', 'swarm:run'],
+        permissions: ['agent:read', 'swarm:read', 'swarm:run'],
       },
     ],
     permissions: [] as string[],
@@ -141,6 +141,7 @@ describe('SwarmsManagement', () => {
         github: { create_pull_request: false },
       },
       files: [],
+      pushes_default_branch: true,
       size: 0,
       source_commit_sha: null,
       source_path: null,
@@ -238,7 +239,22 @@ describe('SwarmsManagement', () => {
     expect(
       screen.queryByRole('button', { name: 'Cancel' }),
     ).not.toBeInTheDocument()
-    auth.user.organizations[0].permissions = ['swarm:read', 'swarm:run']
+    auth.user.organizations[0].permissions = [
+      'agent:read',
+      'swarm:read',
+      'swarm:run',
+    ]
+  })
+
+  it('shows a pull request URL that is not http(s) as text', async () => {
+    vi.mocked(endpoints.listSwarmProjectRuns).mockResolvedValue([
+      projectRun({ result: { pull_request_url: 'javascript:alert(1)' } }),
+    ])
+    renderAt('/agents/swarms/python-312/runs/run-1/pr-1')
+    expect(await screen.findByText('javascript:alert(1)')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'javascript:alert(1)' }),
+    ).not.toBeInTheDocument()
   })
 
   it('shows a project run with its ticket and pull request', async () => {

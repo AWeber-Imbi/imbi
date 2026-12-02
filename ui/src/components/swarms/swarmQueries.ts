@@ -18,8 +18,45 @@ import type { SwarmRun } from './types'
 /** How often an open run refreshes. */
 const LIVE_MS = 3000
 
-const live = (run: SwarmRun | undefined) =>
-  run && isRunOpen(run.state) ? LIVE_MS : false
+/** How often the project runs of an open run refresh. */
+const PROJECT_RUNS_MS = 10_000
+
+/** The project runs of a run. They refresh less often than the run. */
+export function useProjectRuns(
+  orgSlug: string,
+  slug: string,
+  run: SwarmRun | undefined,
+) {
+  return useQuery({
+    enabled: !!run,
+    queryFn: ({ signal }) =>
+      listSwarmProjectRuns(orgSlug, slug, run!.id, signal),
+    queryKey: [
+      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+      'project-runs',
+    ],
+    refetchInterval: run && isRunOpen(run.state) ? PROJECT_RUNS_MS : false,
+  })
+}
+
+/** The selection rows of a run. They change only while it selects. */
+export function useRunSelections(
+  orgSlug: string,
+  slug: string,
+  run: SwarmRun | undefined,
+) {
+  return useQuery({
+    enabled: !!run,
+    queryFn: ({ signal }) =>
+      listSwarmRunSelections(orgSlug, slug, run!.id, signal),
+    queryKey: [
+      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+      'selections',
+    ],
+    refetchInterval:
+      run?.state === 'selecting' && !run.selection_done_at ? LIVE_MS : false,
+  })
+}
 
 export function useSwarm(orgSlug: string, slug: string) {
   return useQuery({
@@ -28,29 +65,14 @@ export function useSwarm(orgSlug: string, slug: string) {
   })
 }
 
-/** One run, its selection rows, and its project runs, live while open. */
+/** One run, live while it is open. */
 export function useSwarmRun(orgSlug: string, slug: string, runId: string) {
-  const key = queryKeys.swarms(orgSlug, slug, 'runs', runId)
-  const run = useQuery({
+  return useQuery({
     queryFn: ({ signal }) => getSwarmRun(orgSlug, slug, runId, signal),
-    queryKey: key,
-    refetchInterval: (query) => live(query.state.data),
+    queryKey: queryKeys.swarms(orgSlug, slug, 'runs', runId),
+    refetchInterval: (query) =>
+      query.state.data && isRunOpen(query.state.data.state) ? LIVE_MS : false,
   })
-  const interval = live(run.data)
-  const selections = useQuery({
-    enabled: !!run.data,
-    queryFn: ({ signal }) =>
-      listSwarmRunSelections(orgSlug, slug, runId, signal),
-    queryKey: [...key, 'selections'],
-    refetchInterval: interval,
-  })
-  const projectRuns = useQuery({
-    enabled: !!run.data,
-    queryFn: ({ signal }) => listSwarmProjectRuns(orgSlug, slug, runId, signal),
-    queryKey: [...key, 'project-runs'],
-    refetchInterval: interval,
-  })
-  return { projectRuns, run, selections }
 }
 
 /** The runs of a swarm, newest first. Refreshes while one is open. */

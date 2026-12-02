@@ -2,7 +2,7 @@ import type { BadgeProps } from '@/components/ui/badge'
 
 import type { ProjectRun, SwarmRun, SwarmRunState } from './types'
 
-type Variant = NonNullable<BadgeProps['variant']>
+export type Variant = NonNullable<BadgeProps['variant']>
 
 export const RUN_STATE: Record<
   SwarmRunState,
@@ -66,26 +66,28 @@ export interface ProjectRunResult {
 
 /**
  * What a definition can do, for the start dialog (design 3): the same
- * list as the activation confirmation.
+ * list as the activation confirmation. `pushesDefaultBranch` comes from
+ * the API, which owns that rule (D6).
  */
-export function capabilities(definition: Record<string, unknown>): string[] {
+export function capabilities(
+  definition: Record<string, unknown>,
+  pushesDefaultBranch: boolean,
+): string[] {
   const actions = Array.isArray(definition.actions)
     ? (definition.actions as { type?: string }[])
     : []
   const count = (type: string) =>
     actions.filter((a) => (a.type ?? 'callable') === type).length
   const git = (definition.git ?? {}) as { clone?: boolean }
-  const github = (definition.github ?? {}) as { create_pull_request?: boolean }
-  const clones = git.clone !== false
   const lines: string[] = []
   if (count('shell')) lines.push('Runs shell commands')
   if (count('callable')) lines.push('Runs Python callables')
   const prompts = count('claude')
   if (prompts)
     lines.push(`Runs ${prompts} Claude ${prompts === 1 ? 'prompt' : 'prompts'}`)
-  if (clones && github.create_pull_request === false)
+  if (pushesDefaultBranch)
     lines.push('Pushes to the default branch with no review')
-  else if (clones) lines.push('Opens pull requests')
+  else if (git.clone !== false) lines.push('Opens pull requests')
   if (count('imbi')) lines.push('Writes to the Imbi API')
   if (count('jira')) lines.push('Creates Jira tickets')
   if (count('github')) lines.push('Changes repository settings')
@@ -114,15 +116,6 @@ export function lastAttempts(rows: ProjectRun[]): ProjectRun[] {
   return [...last.values()]
 }
 
-/** Whether the definition pushes to the default branch (D6). */
-export function pushesDefaultBranch(
-  definition: Record<string, unknown>,
-): boolean {
-  return capabilities(definition).includes(
-    'Pushes to the default branch with no review',
-  )
-}
-
 export function reasonText(reason: null | string): null | string {
   return reason ? (REASONS[reason] ?? reason) : null
 }
@@ -139,11 +132,6 @@ export function resultText(
   if (dryRun && result.diff_stat) return `Would change: ${result.diff_stat}`
   if (result.no_change) return 'No change'
   return result.detail ?? null
-}
-
-/** The project runs that "Retry failed" starts again. */
-export function retryable(counts: Record<string, number>): number {
-  return countOf(counts, ['failed', 'interrupted'])
 }
 
 /** "All projects", "Type: api", "3 projects", or the repository URL. */
