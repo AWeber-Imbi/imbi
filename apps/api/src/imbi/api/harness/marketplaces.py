@@ -642,13 +642,25 @@ async def _public_handlers(
 
 def safe_url(url: str) -> str:
     """Return ``url`` without the parts that can carry a credential: the
-    user information (to the last ``@`` of the authority), the query,
-    and the fragment."""
+    user information (to the last ``@`` of the netloc), the query, and
+    the fragment. An ``@`` in the path, query, or fragment is not user
+    information. When an unencoded ``?`` or ``#`` comes before an ``@``,
+    the URL is ambiguous, so all text to the last ``@`` is removed."""
     scheme, sep, rest = url.partition('://')
     if not sep:
         scheme, rest = '', url
-    authority, slash, path = rest.partition('/')
-    rest = authority.rpartition('@')[2] + slash + path
+    try:
+        netloc = urllib.parse.urlsplit('//' + rest).netloc
+        parsed = rest.startswith(netloc)
+    except ValueError:  # for example, an unclosed IPv6 bracket
+        netloc, parsed = '', False
+    after = rest[len(netloc) :]
+    if not parsed or (after[:1] in ('?', '#') and '@' in after):
+        # The ``@`` can end user information that holds a ``?`` or ``#``,
+        # or it can be in the query or fragment. Do not guess.
+        rest = rest.rpartition('@')[2]
+    else:
+        rest = netloc.rpartition('@')[2] + after
     return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
 
 

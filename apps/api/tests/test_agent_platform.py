@@ -1874,6 +1874,15 @@ class SafeTextTests(unittest.TestCase):
             'clone git+ssh://tok@host': 'clone git+ssh://host',
             'https://u:se?cret@host/x?token=t#f': 'https://host/x',
             'https://host?token=t': 'https://host',
+            # An @ in the path or query is not user information.
+            'https://host/x?token=a@secret': 'https://host/x',
+            'https://u:p@host/a@b?c=d@e': 'https://host/a@b',
+            # A ? or # before the last @ is ambiguous: remove to that @.
+            'https://u:se#cret@host/x#f': 'https://host/x',
+            'https://host?token=a@secret': 'https://secret',
+            # An encoded @ is not a delimiter.
+            'https://u%40x:p@host/x': 'https://host/x',
+            'https://host/x?u=a%40b': 'https://host/x',
             'no url here': 'no url here',
         }
         for text, expected in cases.items():

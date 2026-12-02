@@ -30,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
@@ -56,6 +57,8 @@ export function AddSourceDialog({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const teams = useTeams(orgSlug)
+  // useAgentList does not call the API without agent:read.
+  const canReadAgents = useHasPermission('agent:read', orgSlug)
   const agents = useAgentList(orgSlug)
   const [form, setForm] = useState(EMPTY)
   // A test result, with the location that it is for.
@@ -172,8 +175,16 @@ export function AddSourceDialog({
                 </SelectContent>
               </Select>
             </FormField>
-            <FormField label="Agent">
+            <FormField
+              description={
+                canReadAgents
+                  ? undefined
+                  : 'This needs the agent:read permission'
+              }
+              label="Agent"
+            >
               <Select
+                disabled={!canReadAgents}
                 onValueChange={(agent) => set({ agent })}
                 value={form.agent}
               >
