@@ -45,7 +45,9 @@ vi.mock('@/api/endpoints', () => ({
   retryWorkflowStep: vi.fn(),
   runPrompt: vi.fn(),
   startWorkflowRun: vi.fn(),
+  starWorkflow: vi.fn(),
   testRunWorkflow: vi.fn(),
+  unstarWorkflow: vi.fn(),
   updateWorkflow: vi.fn(),
   validateWorkflow: vi.fn(),
 }))
@@ -181,6 +183,35 @@ describe('WorkflowsManagement', () => {
     expect(screen.getByText('Dependency sweep')).toBeInTheDocument()
   })
 
+  it('stars a workflow and lists starred workflows first', async () => {
+    const { version: _version, ...summary } = workflow()
+    const list = (zuluStarred: boolean) => [
+      { ...summary, name: 'Alpha', slug: 'alpha' },
+      { ...summary, name: 'Zulu', slug: 'zulu', starred: zuluStarred },
+    ]
+    vi.mocked(endpoints.listWorkflows).mockResolvedValue(list(false))
+    // The list refetches after the star settles.
+    vi.mocked(endpoints.starWorkflow).mockImplementation(async () => {
+      vi.mocked(endpoints.listWorkflows).mockResolvedValue(list(true))
+    })
+    renderAt('/agents/workflows')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Star Zulu' }))
+    await waitFor(() =>
+      expect(endpoints.starWorkflow).toHaveBeenCalledWith('acme', 'zulu'),
+    )
+    const names = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((r) => r.textContent ?? '')
+    await waitFor(() => expect(names()[0]).toContain('Zulu'))
+    expect(screen.getByRole('button', { name: 'Unstar Zulu' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+  })
+
   it('starts a run from the trigger cell of an active manual workflow', async () => {
     const active = workflow({ active_version: 2, status: 'active' })
     const { version: _version, ...summary } = active
@@ -199,7 +230,9 @@ describe('WorkflowsManagement', () => {
 
     const draft = (await screen.findByText('Draft one')).closest('tr')!
     await waitFor(() => expect(draft).toHaveTextContent('Manual run'))
-    expect(within(draft).queryByRole('button')).not.toBeInTheDocument()
+    expect(
+      within(draft).queryByRole('button', { name: /Manual run/ }),
+    ).not.toBeInTheDocument()
 
     const row = screen.getByText('Deploy guard').closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: /Manual run/ }))
@@ -237,7 +270,9 @@ describe('WorkflowsManagement', () => {
 
     const latest = (await screen.findByText('Deploy guard')).closest('tr')!
     await waitFor(() => expect(latest).toHaveTextContent('No trigger'))
-    expect(within(latest).queryByRole('button')).not.toBeInTheDocument()
+    expect(
+      within(latest).queryByRole('button', { name: /Manual run/ }),
+    ).not.toBeInTheDocument()
 
     const old = screen.getByText('Old manual').closest('tr')!
     expect(

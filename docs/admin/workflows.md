@@ -1929,6 +1929,11 @@ The workflow list shows **Runs 30d** and **Last run** for each workflow.
 Neither counts `skipped` runs, so a skipped repeat does not hide the
 outcome of the run before it.
 
+Click the star next to a name to star it. Click it again to remove the
+star. Only you see your stars. Starred workflows are at the top of the list in
+each sort order. To show only them, open the filter on the **Name**
+column and select **Starred**.
+
 | Run status | Meaning |
 |---|---|
 | `queued` | Waiting for the engine, or for another run with the same concurrency key |

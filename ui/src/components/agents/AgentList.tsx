@@ -6,10 +6,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Bot } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { patchAgent } from '@/api/endpoints'
+import { patchAgent, starAgent, unstarAgent } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable } from '@/components/ui/admin-table'
+import { ListStar } from '@/components/ui/ListStar'
 import { Switch } from '@/components/ui/switch'
 import {
   headerWithFilter as header,
@@ -23,6 +24,7 @@ import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { useIcon } from '@/lib/icons'
 import { queryKeys } from '@/lib/queryKeys'
+import { starredFacet, starredFirst, starredLabel } from '@/lib/stars'
 import type { Agent } from '@/types'
 
 import { formatMoney } from './agentDraft'
@@ -37,7 +39,7 @@ interface AgentListProps {
   orgSlug: string
 }
 
-const FACET_KEYS = ['author', 'status', 'tag', 'team'] as const
+const FACET_KEYS = ['author', 'starred', 'status', 'tag', 'team'] as const
 type FacetKey = (typeof FACET_KEYS)[number]
 type SortKey = 'author' | 'name' | 'tags' | 'team' | UsageKey
 type Usage = { cost: number; runs: number }
@@ -133,9 +135,12 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
       <AdminTable
         columns={[
           {
-            header: sortButton('name', 'Name'),
+            header: header(
+              sortButton('name', 'Name'),
+              facet('starred', 'Starred', starredLabel),
+            ),
             key: 'name',
-            render: (a) => <AgentNameCell agent={a} />,
+            render: (a) => <AgentNameCell agent={a} orgSlug={orgSlug} />,
           },
           {
             header: header(
@@ -221,21 +226,30 @@ export function AgentList({ agents, error, loading, orgSlug }: AgentListProps) {
         getRowKey={(a) => a.slug}
         getRowLabel={(a) => a.name}
         loading={loading}
-        rows={sorted(rows)}
+        rows={starredFirst(sorted(rows))}
       />
     </AdminSection>
   )
 }
 
-function AgentNameCell({ agent }: { agent: Agent }) {
+function AgentNameCell({ agent, orgSlug }: { agent: Agent; orgSlug: string }) {
   const Icon = useIcon(agent.icon, Bot)
   return (
     <div className="flex items-center gap-3">
       <Icon className="text-secondary size-4 shrink-0" />
       <div className="flex min-w-0 flex-col">
-        <span className="text-sm font-medium whitespace-nowrap">
-          {agent.name}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-sm font-medium whitespace-nowrap">
+            {agent.name}
+          </span>
+          <ListStar
+            idKey="slug"
+            queryKey={queryKeys.agents(orgSlug)}
+            row={agent}
+            star={(slug) => starAgent(orgSlug, slug)}
+            unstar={(slug) => unstarAgent(orgSlug, slug)}
+          />
+        </div>
         {agent.description && (
           <span className="text-tertiary max-w-65 truncate text-xs">
             {agent.description}
@@ -247,6 +261,7 @@ function AgentNameCell({ agent }: { agent: Agent }) {
 }
 
 function facetValues(agent: Agent, key: FacetKey): string[] {
+  if (key === 'starred') return starredFacet(agent)
   if (key === 'author') return agent.created_by ? [agent.created_by] : []
   if (key === 'team') return agent.team ? [agent.team.slug] : []
   if (key === 'tag') return agent.tags.map((t) => t.slug)
