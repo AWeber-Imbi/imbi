@@ -213,8 +213,9 @@ export function moveCase(
 }
 
 /**
- * What removing `conditionCase` loses: its filled-in conditions and its
- * `connections` outgoing edges. Empty when nothing is lost.
+ * What removing `conditionCase` loses: its label, its filled-in
+ * conditions and its `connections` outgoing edges. Empty when nothing
+ * is lost.
  */
 export function removalLosses(
   conditionCase: ConditionCase,
@@ -223,7 +224,9 @@ export function removalLosses(
   const conditions = Array.isArray(conditionCase.conditions)
     ? conditionCase.conditions.filter(isFilled).length
     : 0
+  const label = trimmedLabel(conditionCase.label)
   return listed([
+    ...(label ? [`the label ${label}`] : []),
     ...(conditions > 0 ? [counted(conditions, 'condition')] : []),
     ...(connections > 0 ? [counted(connections, 'connection')] : []),
   ])

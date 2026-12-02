@@ -119,7 +119,19 @@ describe('CasesField', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Remove case 2' }))
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Removing Prod removes 1 condition and 1 connection.',
+      'Removing Prod removes the label Prod, 1 condition and 1 connection.',
+    )
+    expect(onPortsChange).not.toHaveBeenCalled()
+  })
+
+  it('asks before removing a labeled case with no conditions', () => {
+    const { onPortsChange } = renderCases([
+      conditionCase('a'),
+      { conditions: [], label: ' Prod ', match: 'all' },
+    ])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove case 2' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Removing Prod removes the label Prod.',
     )
     expect(onPortsChange).not.toHaveBeenCalled()
   })
