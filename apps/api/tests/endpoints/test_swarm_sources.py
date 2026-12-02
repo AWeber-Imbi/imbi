@@ -428,9 +428,7 @@ class VersionTests(SourceTestCase):
         self.assertEqual(source['directories'][0]['result'], 'new')
 
         load.return_value = (2, platform.AgentPlatformConfig())
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'invalid_definition'
@@ -444,9 +442,7 @@ class VersionTests(SourceTestCase):
             }
         )
         await self.add()
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         shell = (
             DEFINITION + '[[actions]]\nname = "x"\ntype = "shell"\n'

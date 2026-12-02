@@ -16,7 +16,9 @@ Every route needs the caller to be a member of the organization
 import contextlib
 import datetime
 import decimal
+import io
 import pathlib
+import tarfile
 import typing
 import uuid
 
@@ -100,7 +102,7 @@ def _check_files(files: dict[str, str]) -> dict[str, str]:
             or path.startswith('/')
             or str(pure) != path
             or any(part in ('.', '..') for part in pure.parts)
-            or path.lower() == 'workflow.toml'
+            or pure.parts[0].lower() == 'workflow.toml'
             or '\x00' in path
         ):
             raise ValueError(f'File path {path!r} is not valid')
@@ -175,6 +177,12 @@ class SwarmVersionDetail(SwarmVersion):
 
 class SwarmActivate(pydantic.BaseModel):
     version: int = pydantic.Field(ge=1, description='The draft version.')
+    updated_at: datetime.datetime = pydantic.Field(
+        description=(
+            'The ``updated_at`` of the draft that the caller reviewed. A '
+            'save after that read makes the activation fail with 409.'
+        )
+    )
 
 
 class SwarmDuplicate(pydantic.BaseModel):
@@ -500,10 +508,10 @@ async def _check_runnable(
             detail='Permission denied: swarm:push_default_branch required '
             'to run a version that pushes to the default branch',
         )
-    return await _pinned_plugins(runners, org_id, version['definition'])
+    return await pinned_plugins(runners, org_id, version['definition'])
 
 
-async def _pinned_plugins(
+async def pinned_plugins(
     runners: harness.HarnessStore, org_id: str, definition: Row
 ) -> list[models.AgentPlugin]:
     """Pin the ``enabled_plugins`` of a definition to the synced
@@ -536,8 +544,17 @@ async def _version(
     data: SwarmWrite,
     auth: permissions.AuthContext,
 ) -> swarms.Version:
-    """Validate the definition; return the draft to write, or raise 422."""
-    definition = await _validated(runners, org_id, data.definition)
+    """Validate the definition; return the draft to write, or raise 422.
+    The name and description of the definition are the swarm's."""
+    definition = await _validated(
+        runners,
+        org_id,
+        {
+            **data.definition,
+            'name': data.name,
+            'description': data.description or None,
+        },
+    )
     version = swarms.Version(definition, data.files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
         raise _unprocessable('The version is larger than 10 MiB')
@@ -612,6 +629,37 @@ async def create_swarm(
     with conflict_on_unique_violation(f'Swarm {slug!r} already exists'):
         await store.create(org_id, slug, fields, version)
     return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+class SwarmToml(pydantic.BaseModel):
+    definition: dict[str, typing.Any] = pydantic.Field(
+        description='The content of workflow.toml, as JSON.'
+    )
+
+
+class SwarmTomlText(pydantic.BaseModel):
+    toml: str
+
+
+@swarms_router.get('/schema')
+async def get_swarm_schema(_: ReadAuth) -> dict[str, typing.Any]:
+    """Return the JSON Schema of a definition, for the editor."""
+    return validation.json_schema()
+
+
+@swarms_router.post('/toml', response_model=SwarmTomlText)
+async def render_swarm_toml(data: SwarmToml, _: ReadAuth) -> Row:
+    """Return a definition as ``workflow.toml`` text. The definition is
+    not validated, so the editor can show a draft that is not valid.
+
+    Raises:
+        422: A value has no TOML form.
+
+    """
+    try:
+        return {'toml': validation.to_toml(data.definition)}
+    except (TypeError, ValueError) as err:
+        raise _unprocessable(str(err)) from err
 
 
 @swarms_router.get('/{slug}', response_model=Swarm)
@@ -735,6 +783,65 @@ async def get_swarm_version(
     }
 
 
+@swarms_router.get(
+    '/{slug}/versions/{version}/export',
+    response_class=fastapi.responses.Response,
+    # The OpenAPI document declares application/octet-stream because
+    # openapi-python-client (imbi-cli) does not support application/gzip.
+    responses={
+        200: {
+            'content': {
+                'application/octet-stream': {
+                    'schema': {'type': 'string', 'format': 'binary'}
+                }
+            }
+        }
+    },
+)
+async def export_swarm_version(
+    org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
+) -> fastapi.responses.Response:
+    """Return the directory of a version as a ``.tar.gz``: its
+    ``workflow.toml`` and its other files, under ``<slug>/``.
+
+    Raises:
+        404: The swarm or the version is not found.
+        422: A value of the definition has no TOML form.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    row = await store.version(org_id, swarm['id'], version)
+    if row is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {version} not found'
+        )
+    try:
+        toml = validation.to_toml(row['definition'])
+    except (TypeError, ValueError) as err:
+        raise _unprocessable(str(err)) from err
+    files = {
+        'workflow.toml': toml,
+        **{f['path']: f['content'] for f in row['files']},
+    }
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+        for path, content in sorted(files.items()):
+            data = content.encode()
+            info = tarfile.TarInfo(f'{slug}/{path}')
+            info.size = len(data)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return fastapi.responses.Response(
+        buffer.getvalue(),
+        media_type='application/gzip',
+        headers={
+            'Content-Disposition': (
+                f'attachment; filename="{slug}-v{version}.tar.gz"'
+            )
+        },
+    )
+
+
 @swarms_router.post('/{slug}/activate', response_model=Swarm)
 async def activate_swarm(
     org_id: OrgId,
@@ -758,7 +865,8 @@ async def activate_swarm(
             ``swarm:push_default_branch``.
         404: No such swarm or version.
         409: ``not_draft``: the version is not the draft, or a save
-            changed it while the gates ran.
+            changed it while the gates ran. ``draft_changed``: a save
+            changed the draft after the caller read ``updated_at``.
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
@@ -772,13 +880,20 @@ async def activate_swarm(
         )
     if row['state'] != 'draft':
         raise conflict('not_draft', f'Version {data.version} is not a draft')
+    if row['updated_at'] != data.updated_at:
+        raise conflict(
+            'draft_changed',
+            f'Version {data.version} changed since you read it; review it '
+            'again',
+        )
     await _check_runnable(db, runners, org_id, swarm, row, auth)
+    # The store compares ``updated_at`` again in its transaction.
     if not await store.activate(
         org_id,
         swarm['id'],
         data.version,
         auth.principal_name,
-        row['updated_at'],
+        data.updated_at,
     ):
         raise conflict(
             'not_draft',
@@ -983,10 +1098,53 @@ async def start_swarm_run(
                 status_code=403, detail=f'Permission denied: {needed} required'
             )
     plugins = (
-        await _pinned_plugins(runners, org_id, version['definition'])
+        await pinned_plugins(runners, org_id, version['definition'])
         if active
         else await _check_runnable(db, runners, org_id, swarm, version, auth)
     )
+    return await start_run(
+        db,
+        store,
+        tasks,
+        org_slug,
+        swarm,
+        version,
+        data,
+        plugins,
+        started_by=auth.principal_name,
+    )
+
+
+async def start_run(
+    db: graph.Graph,
+    store: swarms.SwarmStore,
+    tasks: tickets.TicketStore,
+    org_slug: str,
+    swarm: Row,
+    version: Row,
+    data: SwarmRunStart,
+    plugins: list[models.AgentPlugin],
+    *,
+    started_by: str,
+    run_id: uuid.UUID | None = None,
+    origin: Row | None = None,
+) -> Row:
+    """Start a run of ``version`` in ``selecting``, with its planner
+    ticket, after the caller checked who can start it.
+
+    The project runs act for the activator of an active version, else
+    for ``started_by``. ``origin`` records the workflow step that
+    started the run; its tickets copy its depth and lineage.
+
+    Raises:
+        409: The model cannot be used (see :func:`_check_model`).
+        422: ``too_many_projects``; ``cost_limit_too_high``; a project or
+            the project type is not in the org.
+
+    """
+    org_id: str = swarm['organization_id']
+    number: int = version['version']
+    active = version['state'] == 'active'
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit
@@ -1019,7 +1177,7 @@ async def start_swarm_run(
     await _check_model(db, org_id, swarm['owner_team_id'])
     run = await store.create_run(
         {
-            'id': uuid.uuid4(),
+            'id': run_id or uuid.uuid4(),
             'organization_id': org_id,
             'swarm_id': swarm['id'],
             'version': number,
@@ -1031,13 +1189,12 @@ async def start_swarm_run(
                 **data.options.model_dump(mode='json'),
                 'cost_limit': None if cost_limit is None else str(cost_limit),
             },
-            'started_by': auth.principal_name,
-            'accountable': version['activated_by']
-            if active
-            else auth.principal_name,
+            'started_by': started_by,
+            'accountable': version['activated_by'] if active else started_by,
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],
+            'origin': origin,
             # The content that passed the gates above: a save of the
             # draft after this does not reach the run.
             'snapshot': {
@@ -1056,7 +1213,7 @@ async def start_swarm_run(
             kind=service.PLANNER_KIND,
             title=f'{swarm["name"]}: select projects',
             key='planner',
-            accountable=auth.principal_name,
+            accountable=started_by,
         )
     except BaseException:
         failed = await store.set_run_state(

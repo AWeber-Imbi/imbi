@@ -25,6 +25,7 @@ export interface JsonSchema {
   'x-imbi-manual-inputs'?: string
   'x-imbi-manual-trigger'?: string
   'x-imbi-plugin'?: string
+  'x-imbi-shown-when'?: Record<string, string>
   'x-imbi-source'?: string
 }
 export type OrgRun = Schemas['OrgRun']

@@ -43,7 +43,8 @@ import itertools
 import logging
 import uuid
 
-from imbi.api import tickets
+from imbi.api import swarms, tickets
+from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import deployment_trigger
 from imbi.api.workflows import runs as run_store
@@ -213,6 +214,32 @@ async def cancel_orphan_child_runs(store: run_store.RunStore) -> int:
     return cancelled
 
 
+async def cancel_orphan_swarm_runs(
+    store: run_store.RunStore,
+    swarm_store: swarms.SwarmStore,
+    tasks: tickets.TicketStore,
+) -> int:
+    """Cancel the open swarm runs of ``run_swarm`` steps that ended,
+    when the cancel of the engine was lost. Return how many.
+
+    See :meth:`run_store.RunStore.orphan_swarm_runs`.
+    """
+    cancelled = 0
+    for run in await store.orphan_swarm_runs():
+        try:
+            if await swarm_service.cancel(swarm_store, tasks, run):
+                cancelled += 1
+        except Exception:  # noqa: BLE001
+            LOGGER.warning(
+                'Failed to cancel swarm run %s of an ended step',
+                run['id'],
+                exc_info=True,
+            )
+    if cancelled:
+        LOGGER.info('Cancelled %d swarm runs of ended steps', cancelled)
+    return cancelled
+
+
 async def retry_task_triggers(
     tasks: tickets.TicketStore, trigger: task_store.ChangeHook
 ) -> None:
@@ -234,6 +261,7 @@ async def sweep_once(
     tasks: tickets.TicketStore | None = None,
     trigger: task_store.ChangeHook | None = None,
     deployments: deployment_trigger.DeploymentTrigger | None = None,
+    swarm_store: swarms.SwarmStore | None = None,
 ) -> SweepResult:
     """Republish what ClickHouse does not have and archive complete runs.
 
@@ -241,6 +269,8 @@ async def sweep_once(
     With ``tasks``, also cancel the tasks of agent steps that ended, and
     with ``trigger`` too, start the missed runs of ticket changes. With
     ``deployments``, start the missed runs of finished deployments.
+    With ``tasks`` and ``swarm_store``, cancel the swarm runs of
+    ``run_swarm`` steps that ended.
     """
     result = SweepResult()
     if not await _try_sweep_lock():
@@ -254,6 +284,11 @@ async def sweep_once(
             await cancel_orphan_agent_tasks(store, tasks)
         except Exception:  # noqa: BLE001 -- the next round tries again
             LOGGER.warning('Agent task reconcile failed', exc_info=True)
+        if swarm_store is not None:
+            try:
+                await cancel_orphan_swarm_runs(store, swarm_store, tasks)
+            except Exception:  # noqa: BLE001 -- the next round tries again
+                LOGGER.warning('Swarm run reconcile failed', exc_info=True)
         if trigger is not None:
             try:
                 await retry_task_triggers(tasks, trigger)
@@ -285,6 +320,7 @@ async def run_sweeper(
     *,
     stop: asyncio.Event,
     deployments: deployment_trigger.DeploymentTrigger | None = None,
+    swarm_store: swarms.SwarmStore | None = None,
 ) -> None:
     """Sweep every :data:`SWEEP_INTERVAL_SECONDS` until ``stop`` is set.
 
@@ -299,6 +335,6 @@ async def run_sweeper(
         else:
             return
         try:
-            await sweep_once(store, tasks, trigger, deployments)
+            await sweep_once(store, tasks, trigger, deployments, swarm_store)
         except Exception:  # noqa: BLE001
             LOGGER.warning('Workflow run sweep failed', exc_info=True)

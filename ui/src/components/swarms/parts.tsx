@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 
 import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
+import { FieldError } from '@/components/ui/field'
 import { Sk } from '@/components/ui/skeleton'
 import { sanitizeHttpUrl } from '@/lib/utils'
 
@@ -20,6 +21,10 @@ const BAR: Record<string, string> = {
   skipped: 'bg-(--text-color-tertiary)',
   succeeded: 'bg-(--text-color-success)',
 }
+
+/** The class of a native select in the swarm pages. */
+export const SELECT =
+  'border-input bg-background h-9 w-full rounded-md border px-2 text-sm'
 
 /** A breadcrumb: links, then the current page as plain text. */
 export function Crumbs({
@@ -42,6 +47,11 @@ export function Crumbs({
       <span className="text-primary">{current}</span>
     </nav>
   )
+}
+
+/** Validation errors of the API, announced to screen readers. */
+export function ErrorList({ errors }: { errors: string[] }) {
+  return <FieldError errors={errors.map((message) => ({ message }))} />
 }
 
 /** The page while it loads, or why it did not load. */
@@ -72,6 +82,22 @@ export function PageState({
         </>
       )}
     </div>
+  )
+}
+
+/** A titled part of an editor section. */
+export function Part({
+  children,
+  title,
+}: {
+  children: ReactNode
+  title: string
+}) {
+  return (
+    <section className="flex flex-col gap-3">
+      <h3 className="text-sm font-medium">{title}</h3>
+      {children}
+    </section>
   )
 }
 

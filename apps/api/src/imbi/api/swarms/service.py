@@ -134,7 +134,8 @@ async def make_ticket(
     assignee = await tickets_api.agent_assignee(
         db, org_slug, swarm['agent_id'], by_id=True
     )
-    record = {
+    origin: Row = run.get('origin') or {}
+    record: Row = {
         'kind': ticket_store.SWARM_RUN_ORIGIN,
         'task_kind': kind,
         'swarm_id': str(swarm['id']),
@@ -143,6 +144,9 @@ async def make_ticket(
         'version': run['version'],
         'accountable': accountable,
         'plugins': run['plugins'],
+        # A run that a workflow step started: a ticket trigger reads
+        # the depth and the lineage of the chain from here.
+        **{k: origin[k] for k in ('depth', 'lineage') if k in origin},
         **(extra or {}),
     }
     description = (

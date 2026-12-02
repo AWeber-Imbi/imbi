@@ -111,7 +111,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        purposes `swarm_read`, `swarm_write`, and `swarm_admin`, and the
        delivery mode `file_descriptor`. See
        [Swarm tasks](agent-runners.md#swarm-tasks).
-3. Swarms (ADR 0029, phase P7): "Resume" and "Re-run followup" of a
+3. The `run_swarm` workflow step (Swarm phase P8). Deploy imbi-api
+   and imbi-workflows together, imbi-api first: the engine calls the new
+   `.../steps/{node_id}/swarm-run` route of imbi-api. imbi-api adds the
+   `swarms.runs.origin` column at startup.
+4. Swarms (ADR 0029, phase P7): "Resume" and "Re-run followup" of a
    project run. imbi-api adds the columns `mode`, `resume_from`, and
    `workspace` to `swarms.project_runs` at startup. With the run option
    `keep_workspace_on_failure`, a failed project run stores its
