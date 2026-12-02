@@ -115,8 +115,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `organizations.orphans` table is created at the start of imbi-api.
 3. Scheduled jobs are now per organization. A caller sees and changes
    only the jobs of the organizations that they are a member of, and
-   must give an organization (of the job or of its API target) when
-   they make a job. The `scheduled_task:*` permissions count only in
+   must give the organization of the job when they make a job. The
+   path of an API job of an organization is now always relative to
+   `/organizations/<slug>`: imbi-scheduler adds that prefix. Only a job
+   with no organization (a system job) calls the path from the root of
+   the API. An API target has no `organization` field now: a create
+   that sends one gets a `422`. Deploy imbi-workflows with
+   imbi-scheduler: an older imbi-workflows sends that field and cannot
+   make the job of a new schedule trigger. The `scheduled_task:*` permissions count only in
    the organization of the role that gives them. A token bound to one
    organization works only in that organization. Only a platform
    admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
@@ -124,17 +130,29 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    bound to an organization and the request is not on behalf of a
    different principal. **Before you deploy**,
    run `imbi-api setup-clickhouse`. It adds the `organization_id`
-   column to `scheduler_runs`. imbi-scheduler adds the
-   `organization_id` column to its `tasks` table at startup. Right
+   column to `scheduler_runs`. At startup, before it fires a job,
+   imbi-scheduler adds the `organization_id` column to its `tasks`
+   table, moves the organization of each API target to its job (the
+   organization of the target wins, as before), and removes
+   `/organizations/<slug>` of the job from the front of its path. Right
    after you deploy imbi-scheduler, run **Backfill Organization IDs to
    Scheduled Jobs** (`scheduler-org-backfill`). It fills in
    `organization_id` on each job from the organization slug of the
-   job, and then on its runs in `scheduler_runs`. Until it runs, only
-   the callers that see all jobs (a platform admin, `imbi-scheduler`
-   and `imbi-workflows`, as above) see the jobs from before the
-   upgrade. It logs each job that has no organization, or the slug of
-   a deleted organization: only these callers see such a job, so give
-   it an organization or make it again. A run that starts before this
+   job, and then on its runs in `scheduler_runs`. It logs each job of
+   an organization whose path does not match an imbi-api route under
+   `/organizations/<slug>` (for example a global route), and does not
+   change it: such a job fails when it runs, so change its path or make
+   it again. It checks only a path that has no template (no `{{` or
+   `{%`): examine each templated path of a job of an organization
+   yourself. Until the backfill runs, only the callers that see all
+   jobs (a platform admin, `imbi-scheduler` and `imbi-workflows`, as
+   above) see the jobs from before the upgrade. It logs each job that
+   has no organization, or the slug of a deleted organization: only
+   these callers see such a job. Do not change a system job that
+   intentionally has no organization: an organization changes its API
+   path, and a system job that calls a global route then fails. Give
+   an organization only to a job that must be in an organization, or
+   make that job again in its organization. A run that starts before this
    operation and ends after it, and a run row that Iggy queued before
    it, can arrive with no organization ID. Thus, when each run that
    started before the operation has ended and the ClickHouse sink
@@ -153,8 +171,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    each job whose slug is the old slug of a renamed organization and
    that a different organization now has. Such a job already runs in
    that different organization, because imbi-scheduler sends the slug
-   of the job. Change the slug of the job to the current slug of its
-   organization, or delete the job. The `org-purge` operation of step
+   of the job. Delete the job, then make it again in its organization.
+   Do not change the slug of the job: the operation then gives the runs
+   that the job made in the different organization to its organization.
+   The `org-purge` operation of step
    1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before
