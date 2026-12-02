@@ -1,6 +1,12 @@
 import { useMemo, useState } from 'react'
 
-import type { AdminEventsFilters, EventRecord } from '@/api/endpoints'
+import { useQuery } from '@tanstack/react-query'
+
+import {
+  type AdminEventsFilters,
+  type EventRecord,
+  listIntegrations,
+} from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
@@ -16,6 +22,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useInfiniteWebhookEvents } from '@/hooks/useInfiniteWebhookEvents'
 import { useProjectsSlimMap } from '@/hooks/useProjectsSlimMap'
 import { useWebhookEvent } from '@/hooks/useWebhookEvent'
+import { queryKeys } from '@/lib/queryKeys'
 
 import { WebhookHistoryRow } from './WebhookHistoryRow'
 
@@ -70,14 +77,18 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
 
   const pinnedQuery = useWebhookEvent(eventId)
 
-  // fallow-ignore-next-line complexity
-  const integrationOptions = useMemo(() => {
-    const set = new Set<string>()
-    for (const e of data?.entries ?? []) {
-      if (e.integration) set.add(e.integration)
-    }
-    return Array.from(set).sort()
-  }, [data?.entries])
+  // The options come from the organization's integrations, not from
+  // the loaded rows: a busy integration fills every loaded page, so a
+  // quiet one would never show in the list.
+  const { data: integrations = [] } = useQuery({
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => listIntegrations(orgSlug, signal),
+    queryKey: queryKeys.integrations(orgSlug),
+  })
+  const integrationOptions = useMemo(
+    () => [...integrations].sort((a, b) => a.name.localeCompare(b.name)),
+    [integrations],
+  )
 
   const projectLabel = (event: EventRecord) =>
     projectsById.get(event.project_id)?.slug ?? event.project_id
@@ -101,9 +112,9 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="__all">All integrations</SelectItem>
-              {integrationOptions.map((slug) => (
-                <SelectItem key={slug} value={slug}>
-                  {slug}
+              {integrationOptions.map((i) => (
+                <SelectItem key={i.slug} value={i.slug}>
+                  {i.name}
                 </SelectItem>
               ))}
             </SelectContent>
