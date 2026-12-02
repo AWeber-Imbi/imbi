@@ -132,6 +132,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `client_max_body_size`, needs a change: set it to 101 MiB or more, so
    that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
+5. Organization log search: new `/organizations/{org_slug}/logs` routes
+   and the new `logs:read` permission. After you deploy imbi-api, run
+   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
+   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
+   that must serve the search. Until you do, a search of that
+   integration returns `400`. See
+   [Organization log search](../plugins/index.md#organization-log-search).
 
 2. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

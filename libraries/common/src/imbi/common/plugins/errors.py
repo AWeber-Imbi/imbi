@@ -144,3 +144,12 @@ class IdentityAuthorizationExpired(Exception):
     expired before the user completed it.  The host should surface
     this to the UI so the user can restart the flow.
     """
+
+
+class PluginQueryInvalid(Exception):
+    """Raised when a plugin cannot use the query that the caller gave.
+
+    Examples: a native query that the plugin does not accept, or an
+    option that the query needs and that is not set. The host answers
+    ``400`` with the message, because a retry gives the same result.
+    """

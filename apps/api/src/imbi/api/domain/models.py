@@ -44,6 +44,7 @@ __all__ = [
     'LogEntryResponse',
     'LogHistogramBucketResponse',
     'LogResultResponse',
+    'LogSourceResponse',
     'LoginProviderUpdate',
     'MembershipProperties',
     'OAuth2TokenResponse',
@@ -631,6 +632,9 @@ class CapabilityToggle(pydantic.BaseModel):
 
     enabled: bool
     options: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
+    #: The Integration that gives the identity for a call with no project.
+    #: Only the ``logs`` capability accepts it.
+    identity_integration_id: str | None = None
 
 
 class IntegrationCreate(pydantic.BaseModel):
@@ -908,6 +912,16 @@ class LogResultResponse(pydantic.BaseModel):
     next_cursor: str | None = None
     total: int | None = None
     warnings: list[str] = []
+
+
+class LogSourceResponse(pydantic.BaseModel):
+    """An org Integration that can search logs with no project."""
+
+    slug: str
+    name: str
+    plugin: str
+    supports_histogram: bool
+    default_environments: list[str] = []
 
 
 class OAuth2TokenResponse(pydantic.BaseModel):

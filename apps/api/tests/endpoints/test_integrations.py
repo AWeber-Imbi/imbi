@@ -460,6 +460,118 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
             {'enabled': False, 'options': {'x': 1, 'y': 2}},
         )
 
+    # -- logs identity_integration_id -------------------------------------
+
+    def _patch_org_integrations(self) -> typing.Any:
+        return mock.patch(
+            'imbi.api.endpoints.integrations.org_integrations',
+            new=mock.AsyncMock(
+                return_value={
+                    'idp': {'capabilities': {'identity': {'enabled': True}}},
+                    'off': {'capabilities': {'identity': {'enabled': False}}},
+                }
+            ),
+        )
+
+    def test_create_integration_logs_identity_integration_id(self) -> None:
+        self.mock_db.execute.return_value = [{'integration': _node()}]
+        with (
+            mock.patch(
+                'imbi.api.endpoints.integrations.get_plugin',
+                return_value=_entry(_create_manifest()),
+            ),
+            self._patch_encryptor(),
+            self._patch_org_integrations(),
+        ):
+            response = self.client.post(
+                '/organizations/myorg/integrations/',
+                json={
+                    'plugin': 'logzio',
+                    'name': 'Logz.io Prod',
+                    'slug': 'logzio-prod',
+                    'capabilities': {
+                        'logs': {
+                            'enabled': True,
+                            'identity_integration_id': 'idp',
+                        }
+                    },
+                },
+            )
+        self.assertEqual(response.status_code, 201)
+        params = self.mock_db.execute.call_args.args[1]
+        self.assertEqual(
+            params['capabilities']['logs'],
+            {'enabled': True, 'options': {}, 'identity_integration_id': 'idp'},
+        )
+
+    def test_identity_integration_id_rejected(self) -> None:
+        # ``other-org`` is not in the org Integrations: another org.
+        for kind, identity_id in (
+            ('logs', 'other-org'),
+            ('logs', 'off'),
+            ('configuration', 'idp'),
+        ):
+            with self.subTest(kind=kind, identity_id=identity_id):
+                body = {
+                    'capabilities': {
+                        kind: {
+                            'enabled': True,
+                            'identity_integration_id': identity_id,
+                        }
+                    }
+                }
+                self.mock_db.execute.reset_mock()
+                self.mock_db.execute.return_value = [{'integration': _node()}]
+                with (
+                    mock.patch(
+                        'imbi.api.endpoints.integrations.get_plugin',
+                        return_value=_entry(_create_manifest()),
+                    ),
+                    self._patch_org_integrations(),
+                ):
+                    created = self.client.post(
+                        '/organizations/myorg/integrations/',
+                        json={
+                            'plugin': 'logzio',
+                            'name': 'Logz.io Prod',
+                            'slug': 'logzio-prod',
+                            **body,
+                        },
+                    )
+                    updated = self.client.patch(
+                        '/organizations/myorg/integrations/logzio-prod',
+                        json=body,
+                    )
+                self.assertEqual(created.status_code, 422)
+                self.assertEqual(updated.status_code, 422)
+                # The update read the Integration and wrote nothing.
+                self.assertEqual(self.mock_db.execute.await_count, 1)
+
+    def test_update_integration_keeps_identity_integration_id(self) -> None:
+        existing = _node(
+            capabilities={
+                'logs': {'enabled': True, 'identity_integration_id': 'idp'}
+            }
+        )
+        self.mock_db.execute.return_value = [{'integration': existing}]
+        for body, expected in (
+            ({'enabled': False}, 'idp'),
+            ({'enabled': True, 'identity_integration_id': None}, None),
+        ):
+            with self.subTest(body=body):
+                response = self.client.patch(
+                    '/organizations/myorg/integrations/logzio-prod',
+                    json={'capabilities': {'logs': body}},
+                )
+                self.assertEqual(response.status_code, 200)
+                params = self.mock_db.execute.call_args.args[1]
+                self.assertEqual(
+                    params['capabilities']['logs'].get(
+                        'identity_integration_id'
+                    ),
+                    expected,
+                )
+
     def test_update_integration_team_reassignment(self) -> None:
         existing = _node()
         updated = _node(team={'slug': 'team-b'})

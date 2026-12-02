@@ -4,7 +4,7 @@ import datetime
 import unittest
 
 from imbi.common.plugins.base import LogFilter
-from imbi.common.plugins.errors import CursorExpiredError
+from imbi.common.plugins.errors import CursorExpiredError, PluginQueryInvalid
 from imbi.plugins.aws import cloudwatch, query
 
 
@@ -117,7 +117,10 @@ class UserFilterClauseTestCase(unittest.TestCase):
             '@message like /a|b/',
             '`a` | fields @message',
         ):
-            with self.subTest(value=value), self.assertRaises(ValueError):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(PluginQueryInvalid),
+            ):
                 cloudwatch._user_filter_clause(value)
 
     def test_accepts_pipe_in_quotes(self) -> None:
@@ -133,11 +136,11 @@ class UserFilterClauseTestCase(unittest.TestCase):
                 )
 
     def test_rejects_unterminated_quote(self) -> None:
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PluginQueryInvalid):
             cloudwatch._user_filter_clause('@message like "abc')
 
     def test_escaped_quote_does_not_end_string(self) -> None:
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PluginQueryInvalid):
             cloudwatch._user_filter_clause(
                 '@message like "a\\" | stats count(*)'
             )

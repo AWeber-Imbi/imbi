@@ -9478,6 +9478,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/logs/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Log Sources
+         * @description List the Integrations that can search the org logs.
+         */
+        get: operations["list_log_sources_api_organizations__org_slug__logs_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Org Logs
+         * @description Search the org logs with no project.
+         *
+         *     The params are the same as the project log search. ``q`` is a native
+         *     query of the plugin, which the plugin applies as an extra AND clause.
+         */
+        get: operations["search_org_logs_api_organizations__org_slug__logs__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/histogram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Log Histogram
+         * @description Return time-bucketed event counts of the org logs.
+         *
+         *     Returns an empty list when the plugin does not support histograms.
+         */
+        get: operations["get_org_log_histogram_api_organizations__org_slug__logs_histogram_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Log Schema
+         * @description Get the log schema (available fields) of the org logs plugin.
+         */
+        get: operations["get_org_log_schema_api_organizations__org_slug__logs_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/logs/": {
         parameters: {
             query?: never;
@@ -16031,6 +16116,8 @@ export interface components {
             options?: {
                 [key: string]: unknown;
             };
+            /** Identity Integration Id */
+            identity_integration_id?: string | null;
         };
         /**
          * CatalogPlugin
@@ -19482,6 +19569,25 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /**
+         * LogSourceResponse
+         * @description An org Integration that can search logs with no project.
+         */
+        LogSourceResponse: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Plugin */
+            plugin: string;
+            /** Supports Histogram */
+            supports_histogram: boolean;
+            /**
+             * Default Environments
+             * @default []
+             */
+            default_environments: string[];
         };
         /**
          * LoginProviderUpdate
@@ -43972,6 +44078,153 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_log_sources_api_organizations__org_slug__logs_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogSourceResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_org_logs_api_organizations__org_slug__logs__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                filter?: string[];
+                level?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_log_histogram_api_organizations__org_slug__logs_histogram_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                bucket_count?: number;
+                filter?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogHistogramBucketResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_log_schema_api_organizations__org_slug__logs_schema_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
             };
             /** @description Validation Error */
             422: {

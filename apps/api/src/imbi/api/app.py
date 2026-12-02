@@ -43,6 +43,7 @@ from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins.errors import (
     PluginCredentialsMissing,
     PluginInstallationMissing,
+    PluginQueryInvalid,
     PluginRateLimited,
     PluginUnavailableError,
 )
@@ -240,6 +241,17 @@ def create_app() -> fastapi.FastAPI:
             status_code=503,
             content={'detail': str(exc)},
             headers={'Retry-After': '5'},
+        )
+
+    # The plugin does not accept the query (for example a bad native
+    # query or a missing ad-hoc option). A retry gives the same result.
+    @app.exception_handler(PluginQueryInvalid)
+    async def _plugin_query_invalid(  # pyright: ignore[reportUnusedFunction]
+        _request: fastapi.Request,
+        exc: PluginQueryInvalid,
+    ) -> responses.JSONResponse:
+        return responses.JSONResponse(
+            status_code=400, content={'detail': str(exc)}
         )
 
     @app.exception_handler(PluginRateLimited)

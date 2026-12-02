@@ -12,7 +12,11 @@ from imbi.api.domain import models
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import escape_prop, props_template, set_clause
 from imbi.api.plugins import parse_options
-from imbi.api.plugins.assignments import hydrate_integration
+from imbi.api.plugins.assignments import (
+    capability_enabled,
+    hydrate_integration,
+    org_integrations,
+)
 from imbi.api.plugins.credentials import patch_integration_credentials
 from imbi.common import graph
 from imbi.common.auth.encryption import TokenEncryption
@@ -176,6 +180,7 @@ async def create_integration(
 
     """
     _ = auth
+    await _validate_identity_integrations(db, org_slug, data.capabilities)
     try:
         entry = get_plugin(data.plugin)
     except PluginNotFoundError as exc:
@@ -192,6 +197,10 @@ async def create_integration(
                 'enabled': toggle.enabled,
                 'options': toggle.options,
             }
+            if toggle.identity_integration_id:
+                capabilities[capability.kind]['identity_integration_id'] = (
+                    toggle.identity_integration_id
+                )
         else:
             capabilities[capability.kind] = {
                 'enabled': capability.default_enabled,
@@ -308,6 +317,42 @@ async def get_integration(
     return build_response(graph.parse_agtype(records[0]['integration']))
 
 
+async def _validate_identity_integrations(
+    db: graph.Graph,
+    org_slug: str,
+    capabilities: dict[str, models.CapabilityToggle],
+) -> None:
+    """Check each capability ``identity_integration_id`` in the request.
+
+    Raises:
+        422: It is set on a capability other than ``logs``, or it does
+            not name an Integration of ``org_slug`` with an enabled
+            ``identity`` capability.
+
+    """
+    for kind, toggle in capabilities.items():
+        identity_id = toggle.identity_integration_id
+        if not identity_id:
+            continue
+        if kind != 'logs':
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=(
+                    'identity_integration_id is accepted only for the '
+                    'logs capability'
+                ),
+            )
+        identity = (await org_integrations(db, org_slug)).get(identity_id)
+        if identity is None or not capability_enabled(identity, 'identity'):
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=(
+                    f'Integration {identity_id!r} is not an Integration of '
+                    'this organization with an enabled identity capability'
+                ),
+            )
+
+
 def merged_update_props(
     data: models.IntegrationUpdate,
     existing: dict[str, typing.Any],
@@ -355,6 +400,13 @@ def merged_update_props(
                     **toggle.options,
                 },
             }
+            identity_id = (
+                toggle.identity_integration_id
+                if 'identity_integration_id' in toggle.model_fields_set
+                else current.get('identity_integration_id')
+            )
+            if identity_id:
+                merged_caps[kind]['identity_integration_id'] = identity_id
         props['capabilities'] = merged_caps
     return props
 
@@ -395,6 +447,9 @@ async def update_integration(
         )
     existing = hydrate_integration(
         graph.parse_agtype(records[0]['integration'])
+    )
+    await _validate_identity_integrations(
+        db, org_slug, data.capabilities or {}
     )
 
     sent = data.model_fields_set

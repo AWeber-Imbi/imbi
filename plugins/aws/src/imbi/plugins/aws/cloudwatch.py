@@ -21,6 +21,7 @@ from imbi.common.plugins.base import (
 )
 from imbi.common.plugins.errors import (
     PluginCredentialsMissing,
+    PluginQueryInvalid,
     PluginTimeoutError,
     PluginUnavailableError,
 )
@@ -194,7 +195,7 @@ def _quote_source_string(value: str) -> str:
 def _user_filter_clause(user_query: str | None) -> str | None:
     """Translate the native ``LogQuery.query`` into a ``filter`` command.
 
-    Return ``None`` for no query. Raise :class:`ValueError` when
+    Return ``None`` for no query. Raise :class:`PluginQueryInvalid` when
     the query has a ``|`` outside a quoted string or an unterminated
     quote: either lets the user add other commands (``stats``,
     ``fields``) to the query.
@@ -214,12 +215,14 @@ def _user_filter_clause(user_query: str | None) -> str | None:
         elif char in '"\'`':
             quote = char
         elif char == '|':
-            raise ValueError(
+            raise PluginQueryInvalid(
                 'The query must be one filter expression; a "|" is '
                 'permitted only in a quoted string'
             )
     if quote is not None:
-        raise ValueError(f'The query has an unterminated {quote} quote')
+        raise PluginQueryInvalid(
+            f'The query has an unterminated {quote} quote'
+        )
     return f'filter {user_query}'
 
 
@@ -706,7 +709,9 @@ class CloudWatchLogs(LogsCapability):
         option = 'adhoc_log_group_names' if ctx.is_adhoc else 'log_group_names'
         raw = ctx.capability_options.get(option)
         if not isinstance(raw, str) or not raw.strip():
-            raise ValueError(
+            # An ad-hoc search is a 400: the admin must set the option.
+            error = PluginQueryInvalid if ctx.is_adhoc else ValueError
+            raise error(
                 f'aws-cloudwatch-logs requires the "{option}" '
                 'option (comma-separated)'
             )

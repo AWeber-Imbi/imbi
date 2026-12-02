@@ -18,6 +18,7 @@ from imbi.common.plugins.base import (
 from imbi.common.plugins.errors import (
     CursorExpiredError,
     PluginCredentialsMissing,
+    PluginQueryInvalid,
     PluginTimeoutError,
     PluginUnavailableError,
 )
@@ -1213,9 +1214,9 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
         ctx = _ctx({'log_group_names': _GLOB_PATTERN})
         bad = _query().model_copy(update={'query': 'x = 1 | stats count(*)'})
         plugin = CloudWatchLogs()
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PluginQueryInvalid):
             await plugin.search(ctx, _creds(), bad)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PluginQueryInvalid):
             await plugin.histogram(ctx, _creds(), bad)
         self.assertEqual(route.call_count, 0)
 
@@ -1244,5 +1245,7 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertIn('filter @requestId = "a"', start['queryString'])
 
     async def test_adhoc_without_option_raises(self) -> None:
-        with self.assertRaisesRegex(ValueError, 'adhoc_log_group_names'):
+        with self.assertRaisesRegex(
+            PluginQueryInvalid, 'adhoc_log_group_names'
+        ):
             await CloudWatchLogs().search(_adhoc_ctx(), _creds(), _query())

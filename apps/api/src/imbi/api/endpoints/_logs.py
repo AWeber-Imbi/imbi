@@ -28,7 +28,7 @@ from imbi.common.plugins.base import (
     LogsCapability,
     PluginContext,
 )
-from imbi.common.plugins.errors import CursorExpiredError
+from imbi.common.plugins.errors import CursorExpiredError, PluginQueryInvalid
 
 LOGGER = logging.getLogger(__name__)
 
@@ -153,11 +153,14 @@ async def _fan_out[T](
         *(one_env(env) for env in envs), return_exceptions=True
     )
     for result_or_exc in raw_results:
-        if isinstance(result_or_exc, BaseException) and not isinstance(
-            result_or_exc, Exception
+        if isinstance(result_or_exc, PluginQueryInvalid) or (
+            isinstance(result_or_exc, BaseException)
+            and not isinstance(result_or_exc, Exception)
         ):
             # CancelledError / KeyboardInterrupt / SystemExit must
             # propagate — never downgrade them to a partial failure.
+            # A query that the plugin does not accept fails in each env
+            # the same way: answer 400, not warnings.
             raise result_or_exc
     return list(zip(envs, raw_results, strict=True))
 
