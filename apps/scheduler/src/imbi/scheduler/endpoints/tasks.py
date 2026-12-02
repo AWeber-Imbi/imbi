@@ -345,9 +345,11 @@ async def delete_task(
     task = await dependencies.load_for_management(
         tasks, slug, scope, dependencies.DELETE
     )
-    # A task that moved to a different organization since then is not
-    # deleted.
-    if not await tasks.delete(slug, organization_id=task.organization_id):
+    # A task that moved to a different organization since then, or that
+    # was deleted and made again, is not deleted.
+    if not await tasks.delete(
+        slug, organization_id=task.organization_id, task_id=task.id
+    ):
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such scheduled task: {slug}'
         )

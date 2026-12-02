@@ -299,13 +299,16 @@ class Tasks:
         slug: str,
         *,
         organization_id: str | None | types.EllipsisType = ...,
+        task_id: uuid.UUID | None = None,
     ) -> bool:
         """Delete the task with `slug`, reporting whether it existed.
 
         ``organization_id``, when given, must be the organization of the
         task (as in :meth:`set_enabled`), else nothing is deleted and the
         return is ``False``. The row lock holds a concurrent move until
-        the delete commits.
+        the delete commits. ``task_id``, when given, must be the ID of the
+        task, so a task that was deleted and made again with the same slug
+        is not deleted.
 
         The task's leases go with it. There is no foreign key to cascade —
         the tables are created `IF NOT EXISTS`, so adding one would not reach
@@ -331,9 +334,16 @@ class Tasks:
                 sql.SQL(
                     'SELECT id FROM {table} WHERE slug = %s'
                     ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+                    ' AND (%s OR id = %s)'
                     ' FOR UPDATE'
                 ).format(table=self._table),
-                (slug, any_org, None if any_org else organization_id),
+                (
+                    slug,
+                    any_org,
+                    None if any_org else organization_id,
+                    task_id is None,
+                    task_id,
+                ),
             )
             row = await cursor.fetchone()
             if row is None:

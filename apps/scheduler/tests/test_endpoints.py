@@ -1330,6 +1330,39 @@ class PerOrganizationPermissionTests(EndpointTestCase):
         self.assertEqual(403, response.status_code)
         self.assertIn(dependencies.CREATE, response.json()['detail'])
 
+    def test_an_unrestricted_caller_needs_the_permission(self) -> None:
+        # A caller that sees everything still needs CREATE to move a task.
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug='imbi-workflows', display_name='imbi-workflows'
+            ),
+            auth_method='client_credentials',
+            permissions={dependencies.READ, dependencies.WRITE},
+        )
+        scope = dependencies.Scope(auth, everything=True)
+        self.assertTrue(scope.has(dependencies.WRITE, 'org-x'))
+        self.assertFalse(scope.has(dependencies.CREATE, 'org-x'))
+
+    async def test_a_task_without_read_or_the_permission_is_404(self) -> None:
+        # A member with no permission in the organization of the task
+        # does not learn that the task exists.
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={'org-acme': set(), 'org-aweber': set(ALL_PERMISSIONS)},
+        )
+        task = await self.given_task()
+        response = await self.client.post(f'/api/tasks/{task.slug}/pause')
+        self.assertEqual(404, response.status_code)
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': {dependencies.READ},
+                'org-aweber': set(ALL_PERMISSIONS),
+            },
+        )
+        response = await self.client.post(f'/api/tasks/{task.slug}/pause')
+        self.assertEqual(403, response.status_code)
+
     async def test_a_run_of_a_deleted_task_without_read_is_404(self) -> None:
         # Admin without read in the organization of the run: 404, not 403,
         # so that the route does not show that the run exists.
@@ -1506,6 +1539,20 @@ class ScopeTests(helpers.TestCase):
     ) -> None:
         # imbi-workflows sees everything, but not on behalf of a user:
         # then only the organizations of the user (a) count.
+        existing = await self.db.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.slug AS slug',
+            {'slug': permissions.WORKFLOWS_ACCOUNT},
+            ['slug'],
+        )
+        if not existing:
+            # Remove the account only if this test makes it.
+            self.addAsyncCleanup(
+                self.db.execute,
+                'MATCH (s:ServiceAccount {{slug: {slug}}})'
+                ' DETACH DELETE s RETURN 1 AS ok',
+                {'slug': permissions.WORKFLOWS_ACCOUNT},
+                ['ok'],
+            )
         await self.db.execute(
             'MATCH (a:Organization {{id: {a}}})'
             ' MERGE (s:ServiceAccount {{slug: {slug}}})'
