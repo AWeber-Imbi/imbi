@@ -16,6 +16,7 @@ import os
 import pathlib
 import pwd
 import signal
+import subprocess
 import sys
 import typing
 
@@ -26,6 +27,20 @@ RUNNER = 'runner'
 EXECUTOR = 'executor'
 AGENT = 'agent'
 IPC_GROUP = 'harness-ipc'
+#: Runs as ``agent``: change to the directory, then check that the real
+#: path is in /work, then run the command. A change before the switch
+#: to ``agent`` would let ``agent`` swap the directory for a symlink
+#: while the child is still privileged.
+AGENT_SHIM = (
+    'cd -P -- "$1" || exit 126\n'
+    'case "$(pwd -P)" in\n'
+    '  /work/?*) ;;\n'
+    '  *) echo "The workspace is not in /work" >&2; exit 126 ;;\n'
+    'esac\n'
+    'unset OLDPWD\n'
+    'shift\n'
+    'exec "$@"\n'
+)
 
 
 def uid(user: str) -> int:
@@ -132,3 +147,19 @@ def kill_agent(target: int = -1) -> None:
     """
     with effective(AGENT), contextlib.suppress(ProcessLookupError):
         os.kill(target, signal.SIGKILL)
+
+
+def popen_agent(
+    cwd: str, argv: list[str], name: str, **kwargs: typing.Any
+) -> subprocess.Popen[typing.Any]:
+    """Start ``argv`` as ``agent`` in ``cwd`` (in /work), through
+    :data:`AGENT_SHIM`. ``name`` is the shim's ``$0``."""
+    with effective():
+        # No cwd=: the shim changes the directory as agent.
+        return subprocess.Popen(  # noqa: S603
+            ['/bin/sh', '-c', AGENT_SHIM, name, cwd, *argv],
+            user=uid(AGENT),
+            group=gid(AGENT),
+            extra_groups=[],
+            **kwargs,
+        )

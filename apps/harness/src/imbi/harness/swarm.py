@@ -40,6 +40,7 @@ from imbi.harness import (
 
 if typing.TYPE_CHECKING:
     import pathlib
+    from collections import abc
 
 LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +105,24 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
         case _:
             output['result'] = 'failed'
             return ('failed_external', 'swarm_failed'), output
+
+
+async def _all[T](
+    first: abc.Awaitable[None] | None,
+    second: abc.Awaitable[None],
+    last: abc.Awaitable[T],
+) -> T:
+    """Run the steps together; when all are done, raise the first
+    failure, else return the result of ``last``."""
+    results = await asyncio.gather(
+        *(step for step in (first, second) if step is not None),
+        last,
+        return_exceptions=True,
+    )
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return typing.cast('T', results[-1])
 
 
 def _github_actions(definition: Body) -> list[Body]:
@@ -182,11 +201,7 @@ class SwarmRun(task.TaskRun):
 
     async def _outcome(self) -> tuple[str, str | None]:
         self.ticket = await self.api.swarm()
-        try:
-            return await self._run_engine()
-        finally:
-            for refresher in self.tokens.values():
-                refresher.stop()
+        return await self._run_engine()
 
     async def _run_engine(self) -> tuple[str, str | None]:
         definition: Body = self.ticket.get('definition') or {}
@@ -202,10 +217,16 @@ class SwarmRun(task.TaskRun):
         mirror = None
         if repository is not None and clone:
             mirror = self._repo_dirs()[0]
-            await self._mirror(str(repository['url']), mirror)
-        await self.load_plugins()
+        # The executor runs one clone at a time; the token requests of
+        # the three overlap.
+        source_dir = await _all(
+            self._mirror(str(repository['url']), mirror)
+            if repository is not None and mirror is not None
+            else None,
+            self.load_plugins(),
+            self._source(),
+        )
         home = self.layout.make_task(str(self.task['id']))
-        source_dir = await self._source()
         proxy_url = await self.start_model_proxy()
         host = str(repository['host']) if repository else 'github.com'
         git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
@@ -256,8 +277,11 @@ class SwarmRun(task.TaskRun):
                 mirror,
             )
             socket = home / 'broker.sock'
-            async with swarm_broker.listen(socket, broker):
-                reply = await self._engine(home, socket, options)
+            try:
+                async with swarm_broker.listen(socket, broker):
+                    reply = await self._engine(home, socket, options)
+            finally:
+                git.close()
         return await self._finish(reply)
 
     async def _mirror(self, url: str, dest: pathlib.Path) -> None:
@@ -481,6 +505,8 @@ class SwarmRun(task.TaskRun):
                 )
                 await refresher.start()
                 self.tokens[purpose] = refresher
+                # TaskRun stops it with the other setup secrets.
+                self.header_secrets.append(refresher)
                 return refresher.credential.value
         if failed is not None:
             await refresher.renew(failed)

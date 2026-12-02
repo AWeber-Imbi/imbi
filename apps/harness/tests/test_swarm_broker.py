@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import typing
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -511,6 +512,25 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
         # The same head again: the lease is the head that it recorded.
         status, _ = await self.push()
         self.assertEqual(status, 200)
+
+    async def test_a_second_push_packs_only_the_new_commit(self) -> None:
+        status, _ = await self.push()
+        self.assertEqual(status, 200)
+        first = self.commit
+        (self.repository / 'MORE').write_text('more\n')
+        identity = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+        git(*identity, 'add', '.', cwd=self.repository)
+        git(*identity, 'commit', '-qm', 'more', cwd=self.repository)
+        self.commit = git('rev-parse', 'HEAD', cwd=self.repository)
+        with mock.patch.object(
+            self.git, '_pack', wraps=self.git._pack
+        ) as pack:
+            status, _ = await self.push()
+        self.assertEqual(status, 200)
+        self.assertEqual(pack.call_args.args[3], first)
+        self.assertEqual(self.remote_head(BRANCH), self.commit)
+        self.git.close()
+        self.assertIsNone(self.git.export_dir)
 
     async def test_a_change_by_a_person_is_a_conflict(self) -> None:
         main = self.remote_head('main')

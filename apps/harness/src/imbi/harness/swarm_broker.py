@@ -45,7 +45,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import os
 import pathlib
 import re
 import shutil
@@ -54,7 +53,7 @@ import tempfile
 import typing
 import urllib.parse
 
-from imbi.harness import privilege
+from imbi.harness import gitsafe, privilege
 from imbi.swarm.broker import READ_METHODS, WOULD_WRITE_HEADER
 
 if typing.TYPE_CHECKING:
@@ -95,20 +94,7 @@ _ENVIRONMENT = re.compile(r'/environments/[^/]+')
 _IMBI = re.compile(r'/api/organizations/(?P<org>[^/]+)(?P<rest>/.*)?')
 _PROJECT = re.compile(r'/projects/(?P<id>[^/]+)')
 _SHA = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
-#: The git credential helper that reads the token from a descriptor.
-CREDENTIAL_HELPER = '/usr/local/libexec/git-credential-fd'
 GIT_TIMEOUT = 600.0
-#: Runs as ``agent``: change to the repository, check that its real
-#: path is in /work, then run the command (as the executor shim).
-_AGENT_SHIM = (
-    'cd -P -- "$1" || exit 126\n'
-    'case "$(pwd -P)" in\n'
-    '  /work/?*) ;;\n'
-    '  *) echo "The repository is not in /work" >&2; exit 126 ;;\n'
-    'esac\n'
-    'shift\n'
-    'exec "$@"\n'
-)
 _AGENT_ENV = {
     'PATH': '/usr/local/bin:/usr/bin:/bin',
     'HOME': '/nonexistent',
@@ -127,7 +113,11 @@ class GitError(Exception):
 
 def github_api(host: str) -> str:
     """The REST API of a GitHub host: ``api.github.com``, ``api.<tenant>
-    .ghe.com``, or ``/api/v3`` of a GitHub Enterprise Server."""
+    .ghe.com``, or ``/api/v3`` of a GitHub Enterprise Server.
+
+    The same rule as ``host_to_api_base`` of the GitHub plugin
+    (``plugins/github/src/imbi/plugins/github/_hosts.py``); the harness
+    does not depend on the plugin. Change both together."""
     if host == 'github.com' or host.endswith('.ghe.com'):
         return f'https://api.{host}'
     return f'https://{host}/api/v3'
@@ -285,7 +275,7 @@ class Git:
         env: abc.Mapping[str, str],
         scratch: pathlib.Path,
         *,
-        protocols: tuple[str, ...] = ('https',),
+        protocols: tuple[str, ...] = (),
         as_agent: bool = True,
     ) -> None:
         self.env = {
@@ -295,53 +285,40 @@ class Git:
             **env,
         }
         self.scratch = scratch
+        #: More transports for the unit tests (a ``file://`` remote).
         self.protocols = protocols
         #: Off in the unit tests: the export runs as the current user.
         self.as_agent = as_agent
+        #: The export repository of the task: a push packs only the
+        #: commits after the last export.
+        self.export_dir: pathlib.Path | None = None
+        self.exported: str | None = None
 
-    def _git(self, token: str | None) -> list[str]:
+    def _git(self, *, credential: bool) -> list[str]:
         args = [
             'git',
-            '-c',
-            'protocol.allow=never',
+            *gitsafe.config(credential=credential),
             '-c',
             'core.hooksPath=/dev/null',
         ]
         for protocol in self.protocols:
             args += ['-c', f'protocol.{protocol}.allow=always']
-        if token is not None:
-            args += [
-                '-c',
-                'credential.helper=',
-                '-c',
-                f'credential.helper={CREDENTIAL_HELPER}',
-            ]
         return args
 
     async def _run(
         self, args: list[str], token: str | None = None
     ) -> tuple[int, str, str]:
         env = dict(self.env)
-        read = -1
-        if token is not None:
-            read, write = os.pipe()
-            # A pipe holds 64 KiB, so the write does not block.
-            with os.fdopen(write, 'w') as pipe:
-                pipe.write(token)
-            env['IMBI_GIT_TOKEN_FD'] = str(read)
-        try:
+        with gitsafe.token_pipe(token, env) as pass_fds:
             process = await asyncio.create_subprocess_exec(
-                *self._git(token),
+                *self._git(credential=token is not None),
                 *args,
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                pass_fds=(read,) if read >= 0 else (),
+                pass_fds=pass_fds,
             )
-        finally:
-            if read >= 0:
-                os.close(read)
         try:
             async with asyncio.timeout(GIT_TIMEOUT):
                 out, err = await process.communicate()
@@ -353,6 +330,28 @@ class Git:
             out.decode(errors='replace'),
             err.decode(errors='replace'),
         )
+
+    async def _repository(self) -> pathlib.Path:
+        """The export repository; made at the first push."""
+        if self.export_dir is None:
+            dest = pathlib.Path(
+                tempfile.mkdtemp(prefix='swarm-push-', dir=self.scratch)
+            )
+            code, _, err = await self._run(
+                ['init', '--bare', '-q', '--', str(dest)]
+            )
+            if code != 0:
+                shutil.rmtree(dest, ignore_errors=True)
+                raise GitError(f'init failed: {err.strip()}')
+            self.export_dir = dest
+        return self.export_dir
+
+    def close(self) -> None:
+        """Remove the export repository."""
+        if self.export_dir is not None:
+            shutil.rmtree(self.export_dir, ignore_errors=True)
+            self.export_dir = None
+            self.exported = None
 
     async def remote_heads(
         self, url: str, branches: abc.Iterable[str], token: str | None
@@ -397,35 +396,16 @@ class Git:
             return subprocess.Popen(  # noqa: S603
                 argv, cwd=repository, env=_AGENT_ENV, **kwargs
             )
-        with privilege.effective():
-            # No cwd=: the shim changes the directory as agent.
-            return subprocess.Popen(  # noqa: S603
-                [
-                    '/bin/sh',
-                    '-c',
-                    _AGENT_SHIM,
-                    'swarm-git',
-                    str(repository),
-                    *argv,
-                ],
-                env=_AGENT_ENV,
-                user=privilege.uid(privilege.AGENT),
-                group=privilege.gid(privilege.AGENT),
-                extra_groups=[],
-                **kwargs,
-            )
-
-    async def export(
-        self, repository: pathlib.Path, commit: str, dest: pathlib.Path
-    ) -> None:
-        """Copy ``commit`` and its history from the workspace into the
-        new bare repository ``dest``, with the shallow boundary of the
-        workspace clone."""
-        code, _, err = await self._run(
-            ['init', '--bare', '-q', '--', str(dest)]
+        return privilege.popen_agent(
+            str(repository), argv, 'swarm-git', env=_AGENT_ENV, **kwargs
         )
-        if code != 0:
-            raise GitError(f'init failed: {err.strip()}')
+
+    async def export(self, repository: pathlib.Path, commit: str) -> None:
+        """Copy ``commit`` and its history from the workspace into the
+        export repository, with the shallow boundary of the workspace
+        clone. Only the commits after the last export are packed; when
+        the workspace does not have that commit, all of them."""
+        dest = await self._repository()
         shallow = self._agent(
             repository,
             [
@@ -445,6 +425,27 @@ class Git:
         ]
         if lines:
             (dest / 'shallow').write_text(''.join(f'{x}\n' for x in lines))
+        try:
+            await self._pack(repository, dest, commit, self.exported)
+        except GitError:
+            if self.exported is None:
+                raise
+            await self._pack(repository, dest, commit, None)
+        code, _, _ = await self._run(
+            ['-C', str(dest), 'cat-file', '-e', f'{commit}^{{commit}}']
+        )
+        if code != 0:
+            raise GitError('the commit is not in the export')
+        self.exported = commit
+
+    async def _pack(
+        self,
+        repository: pathlib.Path,
+        dest: pathlib.Path,
+        commit: str,
+        exclude: str | None,
+    ) -> None:
+        """Pack ``commit`` (not ``exclude``) as ``agent``; index it."""
         pack = self._agent(
             repository,
             ['git', 'pack-objects', '--revs', '--stdout', '-q'],
@@ -455,14 +456,21 @@ class Git:
         assert pack.stdin is not None and pack.stdout is not None  # noqa: S101
         # Blocking starts: Popen returns at once, the wait is in a thread.
         index = subprocess.Popen(  # noqa: S603, ASYNC220
-            [*self._git(None), '-C', str(dest), 'index-pack', '--stdin'],
+            [
+                *self._git(credential=False),
+                '-C',
+                str(dest),
+                'index-pack',
+                '--stdin',
+            ],
             stdin=pack.stdout,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             env=self.env,
         )
         pack.stdout.close()
-        pack.stdin.write(f'{commit}\n'.encode())
+        revisions = f'{commit}\n' + (f'^{exclude}\n' if exclude else '')
+        pack.stdin.write(revisions.encode())
         pack.stdin.close()
 
         def wait() -> tuple[int, int, bytes]:
@@ -478,11 +486,6 @@ class Git:
         if packed != 0 or indexed != 0:
             detail = index_err.decode(errors='replace')[-500:]
             raise GitError(f'the export failed: {detail}')
-        code, _, _ = await self._run(
-            ['-C', str(dest), 'cat-file', '-e', f'{commit}^{{commit}}']
-        )
-        if code != 0:
-            raise GitError('the commit is not in the export')
 
     async def _is_ancestor(
         self, dest: pathlib.Path, ancestor: str | None, commit: str
@@ -515,36 +518,29 @@ class Git:
             GitError: The push failed for another reason.
 
         """
-        dest = pathlib.Path(
-            tempfile.mkdtemp(prefix='swarm-push-', dir=self.scratch)
+        if commit is not None:
+            assert repository is not None  # noqa: S101
+            await self.export(repository, commit)
+        dest = await self._repository()
+        if (
+            commit is not None
+            and fast_forward
+            and not await self._is_ancestor(dest, expected, commit)
+        ):
+            raise Conflict(f'{commit} is not a fast-forward of {expected}')
+        code, out, err = await self._run(
+            [
+                '-C',
+                str(dest),
+                'push',
+                '--porcelain',
+                f'--force-with-lease=refs/heads/{branch}:{expected or ""}',
+                '--',
+                url,
+                f'{commit or ""}:refs/heads/{branch}',
+            ],
+            token,
         )
-        try:
-            if commit is not None:
-                assert repository is not None  # noqa: S101
-                await self.export(repository, commit, dest)
-                if fast_forward and not await self._is_ancestor(
-                    dest, expected, commit
-                ):
-                    raise Conflict(
-                        f'{commit} is not a fast-forward of {expected}'
-                    )
-            else:
-                await self._run(['init', '--bare', '-q', '--', str(dest)])
-            code, out, err = await self._run(
-                [
-                    '-C',
-                    str(dest),
-                    'push',
-                    '--porcelain',
-                    f'--force-with-lease=refs/heads/{branch}:{expected or ""}',
-                    '--',
-                    url,
-                    f'{commit or ""}:refs/heads/{branch}',
-                ],
-                token,
-            )
-        finally:
-            shutil.rmtree(dest, ignore_errors=True)
         if code == 0:
             return
         if any(line.startswith('!') for line in out.splitlines()):

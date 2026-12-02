@@ -58,7 +58,7 @@ import urllib.parse
 
 import httpx
 
-from imbi.harness import api, ipc, outbound, privilege, redact
+from imbi.harness import api, gitsafe, ipc, outbound, privilege, redact
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -77,31 +77,11 @@ DRAIN_SECONDS = 5.0
 #: The most output that is kept. The redaction overlap lets a value
 #: that the cut splits be removed (:func:`redact.redact`).
 OUTPUT_LIMIT = redact.MAX_OUTPUT + redact.OVERLAP
-#: Runs as ``agent``: change to the workspace, then check that the real
-#: path is in /work. A change before the switch to ``agent`` would let
-#: ``agent`` swap the directory for a symlink while the child is still
-#: privileged.
-_SHIM = (
-    'cd -P -- "$1" || exit 126\n'
-    'case "$(pwd -P)" in\n'
-    '  /work/?*) ;;\n'
-    '  *) echo "The workspace is not in /work" >&2; exit 126 ;;\n'
-    'esac\n'
-    'unset OLDPWD\n'
-    'exec /bin/sh -c "$2"\n'
-)
 _ENV_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,127}$')
 _NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$')
 _SHA = re.compile(r'^[0-9a-f]{7,64}$')
-#: Reads the token from ``IMBI_GIT_TOKEN_FD`` (``apps/harness/
-#: git-credential-fd``). The empty value first removes other helpers.
-#: Only http and https transports: no ``ext::``, ``file://``, or ssh.
-_GIT = (
-    'git -c credential.helper= '
-    '-c credential.helper=/usr/local/libexec/git-credential-fd '
-    '-c protocol.allow=never -c protocol.http.allow=always '
-    '-c protocol.https.allow=always'
-)
+#: git with the token on a descriptor; http and https only.
+_GIT = shlex.join(['git', *gitsafe.config(http=True)])
 #: Gives git the ``GH_TOKEN`` of a ``run_with_secret`` command
 #: (``apps/harness/git-credential-env``), so ``git push`` works.
 _PUSH_HELPER = '/usr/local/libexec/git-credential-env'
@@ -133,7 +113,8 @@ class Invalid(ValueError):
 def _workspace(cwd: typing.Any) -> str:
     """A path under /work, checked as text only.
 
-    The real check is the ``cd -P`` of :data:`_SHIM`, as ``agent``.
+    The real check is the ``cd -P`` of :data:`privilege.AGENT_SHIM`, as
+    ``agent``.
     """
     path = str(cwd or '')
     parts = pathlib.PurePosixPath(path).parts
@@ -488,34 +469,28 @@ class Executor:
             'GIT_TERMINAL_PROMPT': '0',
             **proxy,
         }
-        read = -1
         try:
+            token = None
             if secret is not None:
                 token = await self._materialize(
                     secret, request.get('context') or {}
                 )
                 values.append(token)
-                read, write = os.pipe()
-                # A pipe holds 64 KiB, so the write does not block.
-                with os.fdopen(write, 'w') as out:
-                    out.write(token)
-                env['IMBI_GIT_TOKEN_FD'] = str(read)
-            exit_code, output, dropped = await self._spawn(
-                _clone_command(
-                    url, name, sha, config, bare=bool(request.get('bare'))
-                ),
-                parent,
-                env,
-                COMMAND_TIMEOUT,
-                pass_fds=(read,) if read >= 0 else (),
-            )
+            with gitsafe.token_pipe(token, env) as pass_fds:
+                exit_code, output, dropped = await self._spawn(
+                    _clone_command(
+                        url, name, sha, config, bare=bool(request.get('bare'))
+                    ),
+                    parent,
+                    env,
+                    COMMAND_TIMEOUT,
+                    pass_fds=pass_fds,
+                )
         except api.Refused as err:
             return {'error': err.detail}
         except httpx.HTTPError:
             return {'error': 'imbi_unavailable'}
         finally:
-            if read >= 0:
-                os.close(read)
             await self._release([] if secret is None else [secret])
         return _reply(exit_code, output, dropped, values)
 
@@ -583,20 +558,17 @@ class Executor:
         hold the pipe open), then read what is left for at most
         :data:`DRAIN_SECONDS`.
         """
-        with privilege.effective():
-            # No cwd=: the shim changes the directory as agent.
-            process = subprocess.Popen(  # noqa: S603, ASYNC220
-                ['/bin/sh', '-c', _SHIM, 'run_with_secret', cwd, command],
-                env=env,
-                user=privilege.uid(privilege.AGENT),
-                group=privilege.gid(privilege.AGENT),
-                extra_groups=[],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                pass_fds=pass_fds,
-            )
+        process = privilege.popen_agent(
+            cwd,
+            ['/bin/sh', '-c', command],
+            'run_with_secret',
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+            pass_fds=pass_fds,
+        )
         assert process.stdout is not None  # noqa: S101 - stdout=PIPE
         fd = process.stdout.fileno()
         try:
