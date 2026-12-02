@@ -331,16 +331,20 @@ class SwarmStore:
                 conn,
                 'INSERT INTO swarms.runs (id, organization_id, swarm_id,'
                 ' version, target, options, started_by, accountable,'
-                ' cost_limit, candidates, plugins, snapshot) VALUES (%(id)s,'
-                ' %(organization_id)s, %(swarm_id)s, %(version)s,'
+                ' cost_limit, candidates, plugins, origin, snapshot) VALUES'
+                ' (%(id)s, %(organization_id)s, %(swarm_id)s, %(version)s,'
                 ' %(target)s, %(options)s, %(started_by)s, %(accountable)s,'
-                ' %(cost_limit)s, %(candidates)s, %(plugins)s, %(snapshot)s)'
+                ' %(cost_limit)s, %(candidates)s, %(plugins)s, %(origin)s,'
+                ' %(snapshot)s)'
                 ' RETURNING *',
                 {
                     **values,
                     'target': pg_json.Jsonb(values['target']),
                     'options': pg_json.Jsonb(values['options']),
                     'plugins': pg_json.Jsonb(values['plugins']),
+                    'origin': pg_json.Jsonb(values.get('origin'))
+                    if values.get('origin')
+                    else None,
                     'snapshot': pg_json.Jsonb(values['snapshot']),
                 },
             )
@@ -566,6 +570,26 @@ class SwarmStore:
             ' AND p.run_id = %s ORDER BY p.project_slug, p.attempt',
             (organization_id, run_id),
         )
+
+    async def progress(self, run_id: uuid.UUID) -> tuple[str, dict[str, int]]:
+        """Return the state of one run and the ``counts`` of
+        :meth:`totals`, with no cost: a workflow step polls them.
+
+        One statement reads both, so they come from the same snapshot.
+        """
+        rows = await self._all(
+            'SELECT r.state AS run_state, p.state, count(p.state) AS n'
+            ' FROM swarms.runs AS r LEFT JOIN (SELECT DISTINCT ON'
+            ' (project_id) state FROM swarms.project_runs WHERE'
+            ' run_id = %s ORDER BY project_id, attempt DESC) AS p'
+            ' ON TRUE WHERE r.id = %s GROUP BY r.state, p.state',
+            (run_id, run_id),
+        )
+        if not rows:
+            raise LookupError(f'No swarm run {run_id}')
+        return str(rows[0]['run_state']), {
+            row['state']: int(row['n']) for row in rows if row['state']
+        }
 
     async def totals(self, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, Row]:
         """Return the ``counts`` and the ``cost`` of each run.

@@ -8,6 +8,8 @@ import {
   listAgents,
   listEnvironments,
   listIntegrations,
+  listProjectTypes,
+  listSwarms,
   listTeams,
   listWebhooks,
   listWorkflowOrgRuns,
@@ -128,12 +130,29 @@ export function useSourceOptions(
         )
         .map((workflow) => ({ label: workflow.name, value: workflow.slug })),
   })
+  const projectTypes = useQuery({
+    enabled: source === 'project_type',
+    queryFn: ({ signal }) => listProjectTypes(orgSlug, signal),
+    queryKey: queryKeys.projectTypes(orgSlug),
+    select: (rows) => rows.map((t) => ({ label: t.name, value: t.slug })),
+  })
+  const swarms = useQuery({
+    enabled: source === 'swarm',
+    queryFn: ({ signal }) => listSwarms(orgSlug, signal),
+    queryKey: queryKeys.swarms(orgSlug),
+    select: (rows) =>
+      rows
+        .filter((swarm) => swarm.active_version !== null)
+        .map((swarm) => ({ label: swarm.name, value: swarm.slug })),
+  })
   const query = {
     agent: agents,
     environment: environments,
     integration: integrations,
     model: models,
     project: projects,
+    project_type: projectTypes,
+    swarm: swarms,
     team: teams,
     webhook: webhooks,
     workflow: workflows,

@@ -11,6 +11,7 @@ import {
   parentRunPath,
   runResults,
   stepNodeId,
+  swarmRun,
   testResults,
   windowDays,
   windowSeconds,
@@ -252,5 +253,27 @@ describe('runs', () => {
       childRunPath({ child_run: { run_id: 'r-child', workflow: 'fix' } }),
     ).toBe('/agents/workflows/fix/runs/r-child')
     expect(childRunPath({ child_run: null })).toBeNull()
+  })
+})
+
+describe('swarmRun', () => {
+  it('links the swarm run of a run_swarm step and lists its counts', () => {
+    const output = {
+      cancelled: 0,
+      conflict: 0,
+      failed: 9,
+      interrupted: 0,
+      run_id: 'r-1',
+      skipped: 0,
+      state: 'finished',
+      succeeded: 180,
+      swarm: 'py 3.12',
+    }
+    expect(swarmRun({ node_type: 'run_swarm', output })).toEqual({
+      counts: '180 succeeded · 9 failed',
+      path: '/agents/swarms/py%203.12/runs/r-1',
+    })
+    expect(swarmRun({ node_type: 'run_swarm', output: null })).toBeNull()
+    expect(swarmRun({ node_type: 'agent', output })).toBeNull()
   })
 })

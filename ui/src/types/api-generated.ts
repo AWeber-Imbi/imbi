@@ -7313,8 +7313,9 @@ export interface paths {
          *             permission that the steps of the version need.
          *         404: No such workflow or version.
          *         422: ``validation_failed``: the version has issues other than
-         *             advisory warnings, or a ``run_workflow`` step has a target
-         *             that the caller cannot start.
+         *             advisory warnings, a ``run_workflow`` step has a target
+         *             that the caller cannot start, or a ``run_swarm`` step has a
+         *             swarm that is missing or not active.
          */
         post: operations["activate_workflow_api_organizations__org_slug__workflows__slug__activate_post"];
         delete?: never;
@@ -7888,6 +7889,74 @@ export interface paths {
          *         409: The step is not a ``run_workflow`` step.
          */
         post: operations["cancel_step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/swarm-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Step Swarm Run
+         * @description Start the swarm run of a running ``run_swarm`` step, or return
+         *     it with its counts. Engine only.
+         *
+         *     The swarm, the target, and the options come from the rendered input
+         *     of the step. The swarm run id is a hash of the key of the step,
+         *     ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after
+         *     operator retry ``n``: a repeat returns that run with no other check.
+         *
+         *     The activator of the workflow run must hold ``swarm:run`` and
+         *     ``project:read``, as at activation. The swarm run counts as one
+         *     level of the depth of the run's lineage, and its tickets carry it.
+         *
+         *     A refused run has ``detail.error``, and ``detail.retry`` (``False``)
+         *     for the errors of the step.
+         *
+         *     Raises:
+         *         403: ``forbidden``: the activator cannot run swarms.
+         *         404: No such workflow, run, or step; ``swarm_not_found``.
+         *         409: The step is not a ``run_swarm`` step; ``step_not_running``,
+         *             ``swarm_not_active``, ``lineage_limit_reached``, or an error
+         *             of the start of a swarm run.
+         *         422: ``invalid_inputs``, ``trigger_project_missing``, or an
+         *             error of the start of a swarm run.
+         */
+        post: operations["step_swarm_run_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__swarm_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/swarm-run/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Step Swarm Run
+         * @description Cancel the swarm run of a ``run_swarm`` step. Engine only.
+         *
+         *     A step with no swarm run, or with an ended one, is not an error.
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The step is not a ``run_swarm`` step.
+         */
+        post: operations["cancel_step_swarm_run_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__swarm_run_cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -25277,6 +25346,25 @@ export interface components {
             /** Time Limit Seconds */
             time_limit_seconds?: number | null;
         };
+        /**
+         * StepSwarmRun
+         * @description The swarm run of a ``run_swarm`` step.
+         */
+        StepSwarmRun: {
+            /** Swarm */
+            swarm: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+            /** State */
+            state: string;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+        };
         /** StepType */
         StepType: {
             /** Type */
@@ -40650,6 +40738,72 @@ export interface operations {
         };
     };
     cancel_step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                node_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_swarm_run_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__swarm_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSwarmRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_step_swarm_run_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__swarm_run_cancel_post: {
         parameters: {
             query?: never;
             header?: never;

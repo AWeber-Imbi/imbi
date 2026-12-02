@@ -111,6 +111,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        purposes `swarm_read`, `swarm_write`, and `swarm_admin`, and the
        delivery mode `file_descriptor`. See
        [Swarm tasks](agent-runners.md#swarm-tasks).
+3. The `run_swarm` workflow step (Swarm phase P8). Deploy imbi-api
+   and imbi-workflows together, imbi-api first: the engine calls the new
+   `.../steps/{node_id}/swarm-run` route of imbi-api. imbi-api adds the
+   `swarms.runs.origin` column at startup.
 
 2. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.
