@@ -244,7 +244,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             'image/png',
         )
         self.assertIn(
-            'max-age=3600',
+            'private, max-age=3600',
             response.headers['cache-control'],
         )
         self.assertEqual(response.headers['x-content-type-options'], 'nosniff')
@@ -353,7 +353,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             'image/webp',
         )
         self.assertIn(
-            'max-age=3600',
+            'private, max-age=3600',
             response.headers['cache-control'],
         )
         self.assertEqual(response.headers['x-content-type-options'], 'nosniff')

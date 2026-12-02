@@ -659,11 +659,22 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         ) as forget:
             response = self.client.patch(
                 '/organizations/engineering',
-                json=[{'op': 'replace', 'path': '/slug', 'value': 'eng'}],
+                json=[
+                    {'op': 'replace', 'path': '/slug', 'value': 'eng'},
+                    {
+                        'op': 'replace',
+                        'path': '/icon',
+                        'value': '/organizations/engineering/uploads/U1',
+                    },
+                ],
             )
 
         self.assertEqual(response.status_code, 200)
         forget.assert_awaited_once_with('engineering')
+        # The response has the icon that the upload move stored.
+        self.assertEqual(
+            response.json()['icon'], '/organizations/eng/uploads/U1'
+        )
         # The SET call gets the history read under the lock, with the
         # original slug added.
         set_call = self.mock_db.execute.call_args_list[2]

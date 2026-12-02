@@ -135,7 +135,7 @@ class _Ref(typing.NamedTuple):
 async def _old_refs(db: graph.Graph) -> dict[str, list[_Ref]]:
     """The object values in the old form, by upload id."""
     refs: dict[str, list[_Ref]] = collections.defaultdict(list)
-    seen: set[tuple[int, str]] = set()
+    seen: set[tuple[int, str, str]] = set()
     for head, field in _heads(''):
         tail: typing.LiteralString = (
             f'RETURN id(n) AS node, n.{field} AS value,'
@@ -150,16 +150,19 @@ async def _old_refs(db: graph.Graph) -> dict[str, list[_Ref]]:
             if match is None or match['org']:
                 continue
             node = int(graph.parse_agtype(row['node']))
-            if (node, field) in seen:
+            org = str(graph.parse_agtype(row['org']))
+            # The org is in the key: a service account of two
+            # organizations must make the upload ambiguous.
+            if (node, field, org) in seen:
                 continue
-            seen.add((node, field))
+            seen.add((node, field, org))
             slug = str(graph.parse_agtype(row['slug']))
             refs[match['id']].append(
                 _Ref(
                     node,
                     field,
                     value,
-                    str(graph.parse_agtype(row['org'])),
+                    org,
                     match['prefix'] + path(slug, match['id']),
                 )
             )

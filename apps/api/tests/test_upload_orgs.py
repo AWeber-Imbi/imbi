@@ -218,3 +218,43 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({u['multi'], u['stolen']}, set(await self.orgs()))
         (keys,) = self.storage.delete_many.await_args.args
         self.assertEqual(6, len(keys))
+
+    async def test_backfill_service_account_of_two_orgs(self) -> None:
+        # The avatar of a service account of a and b does not tell the
+        # organization of the upload.
+        sa, upload = f'sa2-{self.a}', f'sa2up-{self.a}'
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (n) WHERE n.id IN {ids} DETACH DELETE n RETURN 1 AS ok',
+            {'ids': [sa, upload]},
+            ['ok'],
+        )
+        await self.db.execute(
+            """
+            MATCH (a:Organization {{id: {a}}}), (b:Organization {{id: {b}}})
+            CREATE (s:ServiceAccount {{id: {sa}, slug: {sa},
+                                       display_name: 'SA2',
+                                       avatar_url: {avatar}}})
+            CREATE (s)-[:MEMBER_OF]->(a)
+            CREATE (s)-[:MEMBER_OF]->(b)
+            CREATE (:Upload {{id: {up}, filename: 'i.png',
+                              content_type: 'image/png', size: 1,
+                              s3_key: 'k', has_thumbnail: false,
+                              uploaded_by: {sa}}})
+            RETURN 1 AS ok
+            """,
+            {
+                'a': self.a,
+                'b': self.b,
+                'sa': sa,
+                'up': upload,
+                'avatar': f'/uploads/{upload}',
+            },
+            ['ok'],
+        )
+        with self.assertLogs('imbi.api.upload_orgs', 'WARNING') as logs:
+            await upload_orgs.backfill(self.db)
+        self.assertIn(
+            f'{upload} is shown by objects of 2', '\n'.join(logs.output)
+        )
+        self.assertEqual(await self.value(sa, 'avatar'), f'/uploads/{upload}')

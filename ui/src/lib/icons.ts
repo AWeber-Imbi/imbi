@@ -192,12 +192,16 @@ export function parseUploadPath(
   value: string,
 ): null | { id: string; orgSlug: string } {
   const match = /^\/organizations\/([^/]+)\/uploads\/([^/]+)$/.exec(value)
-  return match
-    ? {
-        id: decodeURIComponent(match[2]),
-        orgSlug: decodeURIComponent(match[1]),
-      }
-    : null
+  if (!match) return null
+  try {
+    return {
+      id: decodeURIComponent(match[2]),
+      orgSlug: decodeURIComponent(match[1]),
+    }
+  } catch {
+    // A malformed percent escape is not an upload value.
+    return null
+  }
 }
 
 export function useIcon(

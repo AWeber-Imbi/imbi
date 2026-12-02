@@ -865,6 +865,12 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
+    if previous_slugs is not None and props.get('icon'):
+        # upload_orgs.move changed the stored icon to the new slug.
+        org_dict['icon'] = props['icon'].replace(
+            f'/organizations/{original_slug}/uploads/',
+            f'/organizations/{org.slug}/uploads/',
+        )
     if keep_team_id or keep_timezone or keep_swarm:
         # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])

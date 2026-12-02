@@ -36,7 +36,8 @@ export function ImageUpload({
   // An upload belongs to the selected organization.
   const orgSlug = useOptionalOrganization()?.selectedOrganization?.slug
   const upload = useMutation({
-    mutationFn: (file: File) => uploadFile(orgSlug!, file),
+    mutationFn: ({ file, slug }: { file: File; slug: string }) =>
+      uploadFile(slug, file),
     onMutate: () => onPendingChange?.(true),
     onSettled: () => onPendingChange?.(false),
   })
@@ -57,8 +58,11 @@ export function ImageUpload({
       )
       return
     }
+    // One slug for the upload and the value: the selection can change
+    // while the upload runs.
+    const slug = orgSlug!
     try {
-      onUpload(orgSlug!, (await upload.mutateAsync(picked)).id)
+      onUpload(slug, (await upload.mutateAsync({ file: picked, slug })).id)
     } catch {
       onError?.('The upload failed. Try again.')
     }
