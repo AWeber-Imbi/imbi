@@ -108,4 +108,30 @@ describe('LogsTab', () => {
     ).toBeInTheDocument()
     expect(endpoints.searchProjectLogs).not.toHaveBeenCalled()
   })
+
+  it('resets the environment selection on a project change', async () => {
+    const { rerender } = render(
+      <LogsTab environments={environments} orgSlug="acme" projectId="proj-1" />,
+    )
+    expect(await screen.findByText('boom')).toBeInTheDocument()
+    rerender(
+      <LogsTab
+        environments={
+          [
+            { name: 'Development', slug: 'development', sort_order: 1 },
+          ] as Environment[]
+        }
+        orgSlug="acme"
+        projectId="proj-2"
+      />,
+    )
+    await waitFor(() =>
+      expect(endpoints.searchProjectLogs).toHaveBeenLastCalledWith(
+        'acme',
+        'proj-2',
+        expect.objectContaining({ environment: ['development'] }),
+        expect.any(AbortSignal),
+      ),
+    )
+  })
 })

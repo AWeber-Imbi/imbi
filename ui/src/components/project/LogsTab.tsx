@@ -58,6 +58,8 @@ export function LogsTab({
     )
   }
 
+  // A new key on a project change resets the explorer state, so the
+  // environment selection of the previous project does not stay.
   return (
     <LogsExplorer
       environments={environments}
@@ -67,6 +69,7 @@ export function LogsTab({
       fetchLogs={(params, signal) =>
         searchProjectLogs(orgSlug, projectId, params, signal)
       }
+      key={projectId}
       queryKey={['project-logs', orgSlug, projectId]}
       sources={sources}
       storageKey={`imbi.logs.config.${projectId}`}
