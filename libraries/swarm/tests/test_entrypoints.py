@@ -58,7 +58,7 @@ class RunProjectBase(base.AsyncTestCase):
         self.addCleanup(patcher.stop)
         # The origin is a local file:// repository, which the production
         # clone command refuses.
-        patcher = mock.patch('imbi.swarm.git._CLONE_COMMAND', ('git', 'clone'))
+        patcher = mock.patch('imbi.swarm.git._CLONE_COMMAND', ('git',))
         patcher.start()
         self.addCleanup(patcher.stop)
         tmp = tempfile.TemporaryDirectory()

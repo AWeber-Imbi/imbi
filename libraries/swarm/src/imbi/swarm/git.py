@@ -31,7 +31,6 @@ _CLONE_COMMAND = (
     'protocol.allow=never',
     '-c',
     'protocol.https.allow=always',
-    'clone',
 )
 
 
@@ -66,10 +65,10 @@ async def clone_repository(
 
     LOGGER.debug('Cloning repository %s to %s', clone_url, repo_dir)
 
-    command = [*_CLONE_COMMAND[:-1]]
+    command = [*_CLONE_COMMAND]
     if local_mirror:
         command += ['-c', 'protocol.file.allow=always']
-    command.append(_CLONE_COMMAND[-1])
+    command.append('clone')
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:
@@ -141,7 +140,7 @@ async def clone_to_directory(
 
     LOGGER.debug('Cloning repository %s to %s', clone_url, dest_dir)
 
-    command = list(_CLONE_COMMAND)
+    command = [*_CLONE_COMMAND, 'clone']
     if branch:
         command.extend(['--branch', branch])
     if depth is not None:
