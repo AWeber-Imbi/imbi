@@ -134,6 +134,24 @@ describe('LogsPage', () => {
       ),
     )
     expect(window.location.search).toContain('q=trace_id%3Aabc')
+
+    // A draft that is not sent does not go in the link.
+    fireEvent.change(box, { target: { value: 'draft' } })
+    expect(window.location.search).toContain('q=trace_id%3Aabc')
+    expect(window.location.search).not.toContain('draft')
+  })
+
+  it('shows a retry when the environments do not load', async () => {
+    vi.mocked(endpoints.listEnvironments).mockRejectedValue(new Error('down'))
+    render(<LogsPage />)
+    expect(
+      await screen.findByText('Could not load the environments', undefined, {
+        timeout: 10_000,
+      }),
+    ).toBeInTheDocument()
+    vi.mocked(endpoints.listEnvironments).mockResolvedValue(environments)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('hello')).toBeInTheDocument()
   })
 
   it('shows the message of a 400 inline', async () => {

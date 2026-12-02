@@ -386,7 +386,10 @@ export function LogsExplorer({
     Object.entries(levels).forEach(([lv, on]) => {
       if (on) next.append('level', lv)
     })
-    if (query.trim()) next.set('q', query.trim())
+    // A native query goes in the link only when it is sent, so that a
+    // copied link runs the search that the table shows.
+    const urlQuery = showQuery ? nativeQuery : query.trim()
+    if (urlQuery) next.set('q', urlQuery)
     fieldFilters.forEach((f) => next.append('filter', f))
     setSearchParams(next, { replace: true })
   }, [
@@ -394,6 +397,8 @@ export function LogsExplorer({
     envs,
     levels,
     query,
+    nativeQuery,
+    showQuery,
     fieldFilters,
     customStart,
     customEnd,

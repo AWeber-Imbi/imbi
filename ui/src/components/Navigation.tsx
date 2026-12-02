@@ -87,8 +87,8 @@ export function Navigation({ currentView }: NavigationProps) {
   const { data: logSources } = useLogSources(selectedOrganization?.slug ?? '', {
     enabled: canReadLogs,
   })
-  // The query is disabled without logs:read, so it has no data then.
-  const showLogs = !!logSources?.length
+  // A disabled query keeps its cached data, so check the permission too.
+  const showLogs = canReadLogs && !!logSources?.length
   const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
   // The dialog lists agents, so it needs agent:read too.
   const canCreateTask =

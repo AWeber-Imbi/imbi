@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { getOrgLogsHistogram, searchOrgLogs } from '@/api/endpoints'
 import { LogsExplorer, LogsUnavailable } from '@/components/LogsExplorer'
 import { Navigation } from '@/components/Navigation'
+import { Button } from '@/components/ui/button'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useEnvironments, useLogSources } from '@/hooks/useOrgResources'
@@ -19,7 +20,11 @@ export function LogsPage() {
   })
   // Wait for the environments: the explorer picks the default
   // environments from them, and a search before that searches all.
-  const { data: environments } = useEnvironments(orgSlug, {
+  const {
+    data: environments,
+    isError: envsError,
+    refetch: refetchEnvs,
+  } = useEnvironments(orgSlug, {
     enabled: canRead,
   })
   const sources = useMemo(
@@ -44,6 +49,19 @@ export function LogsPage() {
             body="It needs the logs:read permission and a logs Integration that supports search with no project."
             title="Log search is not available"
           />
+        ) : envsError && !environments ? (
+          <div className="bg-primary rounded-lg border px-6 py-12 text-center">
+            <div className="text-primary mb-2 text-sm font-medium">
+              Could not load the environments
+            </div>
+            <Button
+              onClick={() => void refetchEnvs()}
+              size="sm"
+              variant="outline"
+            >
+              Try again
+            </Button>
+          </div>
         ) : (
           logSources &&
           environments && (
