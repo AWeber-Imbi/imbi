@@ -1,0 +1,237 @@
+import { useState } from 'react'
+
+import { useNavigate } from 'react-router-dom'
+
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+import {
+  createSwarmSource,
+  type SourceTest,
+  swarmSourceKeys,
+  testSwarmSource,
+} from '@/api/swarmSources'
+import { useAgentList } from '@/components/agents/agentQueries'
+import { agentsPath } from '@/components/agents/agentsNav'
+import { Field } from '@/components/agents/OverviewTab'
+import { Alert } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { useTeams } from '@/hooks/useOrgResources'
+import { extractApiErrorDetail } from '@/lib/apiError'
+
+import { shortSha } from './shortSha'
+
+const EMPTY = {
+  agent: '',
+  name: '',
+  owner_team: '',
+  path: '',
+  ref: '',
+  repository_url: '',
+}
+
+/** The "Add source" dialog of design 6, with "Test". */
+export function AddSourceDialog({
+  onClose,
+  orgSlug,
+}: {
+  onClose: () => void
+  orgSlug: string
+}) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const teams = useTeams(orgSlug)
+  const agents = useAgentList(orgSlug)
+  const [form, setForm] = useState(EMPTY)
+  const [tested, setTested] = useState<null | SourceTest>(null)
+  const set = (patch: Partial<typeof EMPTY>) => {
+    setForm((f) => ({ ...f, ...patch }))
+    setTested(null)
+  }
+  const location = {
+    path: form.path,
+    ref: form.ref || null,
+    repository_url: form.repository_url,
+  }
+  const test = useMutation({
+    mutationFn: () => testSwarmSource(orgSlug, location),
+    onError: (err) => toast.error(extractApiErrorDetail(err)),
+    onSuccess: setTested,
+  })
+  const create = useMutation({
+    mutationFn: () =>
+      createSwarmSource(orgSlug, {
+        ...location,
+        agent: form.agent,
+        name: form.name,
+        owner_team: form.owner_team,
+      }),
+    onError: (err) => toast.error(extractApiErrorDetail(err)),
+    onSuccess: (row) => {
+      void queryClient.invalidateQueries({
+        queryKey: swarmSourceKeys.sources(orgSlug),
+      })
+      if (row.sync_error) toast.error(`The sync failed: ${row.sync_error}`)
+      navigate(agentsPath('swarm-sources', row.slug))
+    },
+  })
+  const ready =
+    form.name && form.repository_url && form.owner_team && form.agent
+
+  return (
+    <Dialog onOpenChange={(open) => !open && onClose()} open>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Add source</DialogTitle>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-3"
+          id="add-swarm-source"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create.mutate()
+          }}
+        >
+          <Field htmlFor="source-name" label="Name">
+            <Input
+              id="source-name"
+              onChange={(e) => set({ name: e.target.value })}
+              placeholder="Imbi workflows"
+              value={form.name}
+            />
+          </Field>
+          <Field htmlFor="source-url" label="Repository URL">
+            <Input
+              id="source-url"
+              onChange={(e) => set({ repository_url: e.target.value })}
+              placeholder="https://github.com/aweber/imbi-workflows"
+              value={form.repository_url}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field
+              help="Empty: the default branch"
+              htmlFor="source-ref"
+              label="Ref"
+            >
+              <Input
+                id="source-ref"
+                onChange={(e) => set({ ref: e.target.value })}
+                placeholder="main"
+                value={form.ref}
+              />
+            </Field>
+            <Field
+              help="The directory of the swarm directories"
+              htmlFor="source-path"
+              label="Path"
+            >
+              <Input
+                id="source-path"
+                onChange={(e) => set({ path: e.target.value })}
+                placeholder="workflows"
+                value={form.path}
+              />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Owner team">
+              <Select
+                onValueChange={(owner_team) => set({ owner_team })}
+                value={form.owner_team}
+              >
+                <SelectTrigger aria-label="Owner team">
+                  <SelectValue placeholder="Select a team" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(teams.data ?? []).map((t) => (
+                    <SelectItem key={t.slug} value={t.slug}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Agent">
+              <Select
+                onValueChange={(agent) => set({ agent })}
+                value={form.agent}
+              >
+                <SelectTrigger aria-label="Agent">
+                  <SelectValue placeholder="Select an agent" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(agents.data ?? []).map((a) => (
+                    <SelectItem key={a.slug} value={a.slug}>
+                      {a.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+          <Alert variant="warning">
+            A source is trusted. A person who can merge to the repository can
+            change what runs in each selected repository, after a person
+            activates the new version.
+          </Alert>
+          {tested && (
+            <div className="border-tertiary rounded border text-xs">
+              <div className="border-tertiary text-secondary border-b px-3 py-1.5">
+                {tested.directories.length} directories at{' '}
+                {shortSha(tested.head_sha)}
+              </div>
+              <ul className="divide-tertiary max-h-48 divide-y overflow-auto">
+                {tested.directories.map((d) => (
+                  <li className="px-3 py-1.5" key={d.path}>
+                    <span className="font-mono">{d.path}</span>{' '}
+                    {d.errors.length ? (
+                      d.errors.map((error) => (
+                        <div className="text-danger font-mono" key={error}>
+                          {error}
+                        </div>
+                      ))
+                    ) : (
+                      <span className="text-success">valid</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </form>
+        <DialogFooter>
+          <Button
+            disabled={!form.repository_url || test.isPending}
+            onClick={() => test.mutate()}
+            variant="outline"
+          >
+            {test.isPending ? 'Testing…' : 'Test'}
+          </Button>
+          <Button
+            disabled={!ready || create.isPending}
+            form="add-swarm-source"
+            type="submit"
+          >
+            {create.isPending ? 'Adding…' : 'Add source'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

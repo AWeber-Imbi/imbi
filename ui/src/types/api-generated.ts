@@ -8168,7 +8168,8 @@ export interface paths {
          *     Raises:
          *         403: ``owner_team_forbidden``.
          *         404: No such swarm.
-         *         409: ``sourced``: remove a sourced swarm from its source;
+         *         409: ``sourced``: remove a sourced swarm from its source (a
+         *             swarm of a removed source can be deleted);
          *             ``open_runs``: a run of the swarm has not ended.
          */
         delete: operations["delete_swarm_api_organizations__org_slug__swarms__slug__delete"];
@@ -8246,6 +8247,61 @@ export interface paths {
          *             cannot be pinned.
          */
         post: operations["activate_swarm_api_organizations__org_slug__swarms__slug__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarms/{slug}/versions/{version}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Diff Swarm Version
+         * @description Compare a version with ``base`` (default: the active version), for
+         *     the review before an activation. The files of a sourced version are
+         *     read from git at its commit.
+         *
+         *     Raises:
+         *         404: No such swarm or version.
+         *         502: ``source_unreadable``: git cannot be read.
+         */
+        get: operations["diff_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarms/{slug}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Duplicate Swarm
+         * @description Copy a version into a new swarm that Imbi owns, with a draft
+         *     version 1 ("Duplicate as editable"). The files of a sourced version
+         *     are read from git at its commit.
+         *
+         *     Raises:
+         *         403: ``owner_team_forbidden``.
+         *         404: No such swarm or version.
+         *         409: The slug is in use in the org.
+         *         422: The slug is not valid, or ``invalid_definition``.
+         *         502: ``source_unreadable``: git cannot be read.
+         */
+        post: operations["duplicate_swarm_api_organizations__org_slug__swarms__slug__duplicate_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8444,6 +8500,115 @@ export interface paths {
          *             paused.
          */
         post: operations["retry_failed_swarm_project_runs_api_organizations__org_slug__swarms__slug__runs__run_id__retry_failed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarm-sources/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Swarm Sources
+         * @description Return the sources of the organization, by name.
+         */
+        get: operations["list_swarm_sources_api_organizations__org_slug__swarm_sources__get"];
+        put?: never;
+        /**
+         * Create Swarm Source
+         * @description Add a source and sync it. A failed sync does not stop the add;
+         *     the response has ``sync_error``.
+         *
+         *     Raises:
+         *         403: ``owner_team_forbidden``.
+         *         409: The slug is in use in the org.
+         *         422: The slug is not valid, or the team or the agent is not in
+         *             the org.
+         */
+        post: operations["create_swarm_source_api_organizations__org_slug__swarm_sources__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarm-sources/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Swarm Source
+         * @description Read and validate the swarm directories of a repository, and save
+         *     nothing.
+         *
+         *     Raises:
+         *         502: ``source_unreadable``: the repository, the ref, or the path
+         *             cannot be read.
+         */
+        post: operations["test_swarm_source_api_organizations__org_slug__swarm_sources_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarm-sources/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Swarm Source
+         * @description Return a source with the directories of its last good sync and
+         *     its swarms.
+         */
+        get: operations["get_swarm_source_api_organizations__org_slug__swarm_sources__slug__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Swarm Source
+         * @description Remove a source. Its swarms stay, read-only, and their versions
+         *     still run from git; a swarm of a removed source can be deleted.
+         *
+         *     Raises:
+         *         404: No such source.
+         */
+        delete: operations["delete_swarm_source_api_organizations__org_slug__swarm_sources__slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarm-sources/{slug}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Swarm Source
+         * @description Sync a source now ("Sync now"). A failed sync keeps the last good
+         *     commit and sets ``sync_error``.
+         *
+         *     Raises:
+         *         404: No such source.
+         */
+        post: operations["sync_swarm_source_api_organizations__org_slug__swarm_sources__slug__sync_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12880,7 +13045,7 @@ export interface components {
              */
             access_scope: "organization" | "restricted";
             /** Allowed Teams */
-            allowed_teams?: components["schemas"]["imbi__api__endpoints__ai_models__TeamRef"][];
+            allowed_teams?: components["schemas"]["TeamRef"][];
             /** Context Window */
             context_window?: number | null;
             /** Max Output Tokens */
@@ -23465,6 +23630,63 @@ export interface components {
             permissions: components["schemas"]["Permission"][];
             parent_role?: components["schemas"]["Role-Output"] | null;
         };
+        /** Run */
+        Run: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /** Trigger Node Id */
+            trigger_node_id: string;
+            /** Origin Kind */
+            origin_kind: string;
+            /** Origin Id */
+            origin_id: string;
+            /**
+             * Origin
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
+             */
+            origin: {
+                [key: string]: unknown;
+            };
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
+            /** Error */
+            error: string | null;
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Log Archived At */
+            log_archived_at: string | null;
+            /**
+             * Dedupe Key
+             * @description The workflow's dedupe key filled with the payload.
+             */
+            dedupe_key: string | null;
+            /**
+             * Duplicate Of
+             * @description For a ``skipped`` run: the earlier run with the same dedupe key.
+             */
+            duplicate_of: string | null;
+        };
         /** RunCreate */
         RunCreate: {
             /**
@@ -25017,6 +25239,89 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /** SourceCreate */
+        SourceCreate: {
+            /**
+             * Repository Url
+             * Format: uri
+             */
+            repository_url: string;
+            /**
+             * Ref
+             * @description A branch, a tag, or a commit. Empty: the default branch.
+             */
+            ref?: string | null;
+            /**
+             * Path
+             * @description The directory that holds the swarm directories. Empty: the root.
+             * @default
+             */
+            path: string;
+            /** Name */
+            name: string;
+            /**
+             * Slug
+             * @description Defaults to the name as a slug.
+             */
+            slug?: string | null;
+            /**
+             * Owner Team
+             * @description The slug of the team of the org that owns the swarms of the source.
+             */
+            owner_team: string;
+            /**
+             * Agent
+             * @description The slug of the agent of the org that runs them.
+             */
+            agent: string;
+        };
+        /**
+         * SourceDirectory
+         * @description One swarm directory that a sync found.
+         */
+        SourceDirectory: {
+            /** Path */
+            path: string;
+            /** Slug */
+            slug: string;
+            /** Tree Sha */
+            tree_sha: string;
+            /**
+             * Errors
+             * @default []
+             */
+            errors: string[];
+            /** Result */
+            result?: ("new" | "unchanged" | "slug_in_use") | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** SourceLocation */
+        SourceLocation: {
+            /**
+             * Repository Url
+             * Format: uri
+             */
+            repository_url: string;
+            /**
+             * Ref
+             * @description A branch, a tag, or a commit. Empty: the default branch.
+             */
+            ref?: string | null;
+            /**
+             * Path
+             * @description The directory that holds the swarm directories. Empty: the root.
+             * @default
+             */
+            path: string;
+        };
+        /** SourceTest */
+        SourceTest: {
+            /** Head Sha */
+            head_sha: string;
+            /** Directories */
+            directories: components["schemas"]["SourceDirectory"][];
+        };
         /**
          * StaleSideEffect
          * @description A side effect of a run that started and did not finish.
@@ -25348,7 +25653,7 @@ export interface components {
             name: string;
             /** Description */
             description: string;
-            owner_team: components["schemas"]["imbi__api__endpoints__swarms__TeamRef"] | null;
+            owner_team: components["schemas"]["SwarmTeamRef"] | null;
             /** Agent Id */
             agent_id: string;
             /** Origin */
@@ -25377,6 +25682,13 @@ export interface components {
              * @description The draft version.
              */
             version: number;
+        };
+        /** SwarmCapability */
+        SwarmCapability: {
+            /** Label */
+            label: string;
+            /** New */
+            new: boolean;
         };
         /** SwarmCreate */
         SwarmCreate: {
@@ -25417,6 +25729,21 @@ export interface components {
              */
             slug?: string | null;
         };
+        /** SwarmDuplicate */
+        SwarmDuplicate: {
+            /** Slug */
+            slug: string;
+            /**
+             * Name
+             * @description Defaults to the name of the swarm.
+             */
+            name?: string | null;
+            /**
+             * Version
+             * @description Defaults to the active version, then the newest.
+             */
+            version?: number | null;
+        };
         /** SwarmFile */
         SwarmFile: {
             /** Path */
@@ -25425,6 +25752,78 @@ export interface components {
             content: string;
             /** Hash */
             hash: string;
+        };
+        /** SwarmFileDiff */
+        SwarmFileDiff: {
+            /** Path */
+            path: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "added" | "removed" | "changed";
+            /** Diff */
+            diff: string;
+        };
+        /** SwarmRef */
+        SwarmRef: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+        };
+        /** SwarmRun */
+        SwarmRun: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /** Target */
+            target: {
+                [key: string]: unknown;
+            };
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "selecting" | "running" | "paused" | "finished" | "cancelled" | "failed";
+            /** Reason */
+            reason: string | null;
+            /** Started By */
+            started_by: string;
+            /** Accountable */
+            accountable: string;
+            /** Cost Limit */
+            cost_limit: string | null;
+            /** Planner Ticket Id */
+            planner_ticket_id: string | null;
+            /** Selection Done At */
+            selection_done_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Ended At */
+            ended_at: string | null;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Cost */
+            cost: string;
         };
         /**
          * SwarmSettings
@@ -25519,11 +25918,112 @@ export interface components {
          */
         SwarmSource: {
             /** Url */
-            url: string | null;
+            url: string;
             /** Sha */
             sha: string;
             /** Path */
             path: string;
+        };
+        /** SwarmSourceDetail */
+        SwarmSourceDetail: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Repository Url */
+            repository_url: string;
+            /** Ref */
+            ref: string | null;
+            /** Path */
+            path: string;
+            owner_team: components["schemas"]["SwarmTeamRef"] | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Head Sha */
+            head_sha: string | null;
+            /** Synced At */
+            synced_at: string | null;
+            /** Attempted At */
+            attempted_at: string | null;
+            /** Sync Error */
+            sync_error: string | null;
+            /** Directories */
+            directories: components["schemas"]["SourceDirectory"][];
+            /** Swarm Count */
+            swarm_count: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Swarms */
+            swarms: components["schemas"]["SwarmRef"][];
+        };
+        /** SwarmSourceResponse */
+        SwarmSourceResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Repository Url */
+            repository_url: string;
+            /** Ref */
+            ref: string | null;
+            /** Path */
+            path: string;
+            owner_team: components["schemas"]["SwarmTeamRef"] | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Head Sha */
+            head_sha: string | null;
+            /** Synced At */
+            synced_at: string | null;
+            /** Attempted At */
+            attempted_at: string | null;
+            /** Sync Error */
+            sync_error: string | null;
+            /** Directories */
+            directories: components["schemas"]["SourceDirectory"][];
+            /** Swarm Count */
+            swarm_count: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** SwarmTeamRef */
+        SwarmTeamRef: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
         };
         /**
          * SwarmTicket
@@ -25646,6 +26146,15 @@ export interface components {
             };
             /** Files */
             files: components["schemas"]["SwarmFile"][];
+        };
+        /** SwarmVersionDiff */
+        SwarmVersionDiff: {
+            /** Base Version */
+            base_version: number | null;
+            /** Files */
+            files: components["schemas"]["SwarmFileDiff"][];
+            /** Capabilities */
+            capabilities: components["schemas"]["SwarmCapability"][];
         };
         /** SwarmWrite */
         SwarmWrite: {
@@ -25845,6 +26354,18 @@ export interface components {
             team_slug: string;
             /** Organization Slug */
             organization_slug: string;
+        };
+        /**
+         * TeamRef
+         * @description A team an access-restricted model is available to.
+         */
+        TeamRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
         };
         /** TeamScoreHistoryPoint */
         TeamScoreHistoryPoint: {
@@ -27098,137 +27619,6 @@ export interface components {
             config: {
                 [key: string]: unknown;
             };
-        };
-        /**
-         * TeamRef
-         * @description A team an access-restricted model is available to.
-         */
-        imbi__api__endpoints__ai_models__TeamRef: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Slug */
-            slug: string;
-        };
-        /** Run */
-        imbi__api__endpoints__swarms__Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version */
-            version: number;
-            /** Target */
-            target: {
-                [key: string]: unknown;
-            };
-            /** Options */
-            options: {
-                [key: string]: unknown;
-            };
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "selecting" | "running" | "paused" | "finished" | "cancelled" | "failed";
-            /** Reason */
-            reason: string | null;
-            /** Started By */
-            started_by: string;
-            /** Accountable */
-            accountable: string;
-            /** Cost Limit */
-            cost_limit: string | null;
-            /** Planner Ticket Id */
-            planner_ticket_id: string | null;
-            /** Selection Done At */
-            selection_done_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Ended At */
-            ended_at: string | null;
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /** Cost */
-            cost: string;
-        };
-        /** TeamRef */
-        imbi__api__endpoints__swarms__TeamRef: {
-            /** Id */
-            id: string;
-            /** Slug */
-            slug: string;
-            /** Name */
-            name: string;
-        };
-        /** Run */
-        imbi__api__endpoints__workflow_runs__Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version */
-            version: number;
-            /** Trigger Node Id */
-            trigger_node_id: string;
-            /** Origin Kind */
-            origin_kind: string;
-            /** Origin Id */
-            origin_id: string;
-            /**
-             * Origin
-             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
-             */
-            origin: {
-                [key: string]: unknown;
-            };
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
-            /** Error */
-            error: string | null;
-            /** Cancel Requested */
-            cancel_requested: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Started At */
-            started_at: string | null;
-            /** Closed At */
-            closed_at: string | null;
-            /** Log Archived At */
-            log_archived_at: string | null;
-            /**
-             * Dedupe Key
-             * @description The workflow's dedupe key filled with the payload.
-             */
-            dedupe_key: string | null;
-            /**
-             * Duplicate Of
-             * @description For a ``skipped`` run: the earlier run with the same dedupe key.
-             */
-            duplicate_of: string | null;
         };
         /** Output */
         imbi__common__workflows__registry__assign_ticket__Output: {
@@ -40022,7 +40412,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"][];
+                    "application/json": components["schemas"]["Run"][];
                 };
             };
             /** @description Validation Error */
@@ -40065,7 +40455,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"];
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             /** @description Validation Error */
@@ -40131,7 +40521,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"];
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             /** @description Validation Error */
@@ -41054,6 +41444,77 @@ export interface operations {
             };
         };
     };
+    diff_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__diff_get: {
+        parameters: {
+            query?: {
+                base?: number | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmVersionDiff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    duplicate_swarm_api_organizations__org_slug__swarms__slug__duplicate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwarmDuplicate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Swarm"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_swarm_runs_api_organizations__org_slug__swarms__slug__runs_get: {
         parameters: {
             query?: {
@@ -41074,7 +41535,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"][];
+                    "application/json": components["schemas"]["SwarmRun"][];
                 };
             };
             /** @description Validation Error */
@@ -41110,7 +41571,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41143,7 +41604,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41242,7 +41703,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41275,7 +41736,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41308,7 +41769,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41341,7 +41802,202 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_swarm_sources_api_organizations__org_slug__swarm_sources__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmSourceResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_swarm_source_api_organizations__org_slug__swarm_sources__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmSourceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_swarm_source_api_organizations__org_slug__swarm_sources_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceLocation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceTest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_swarm_source_api_organizations__org_slug__swarm_sources__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmSourceDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_swarm_source_api_organizations__org_slug__swarm_sources__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_swarm_source_api_organizations__org_slug__swarm_sources__slug__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmSourceDetail"];
                 };
             };
             /** @description Validation Error */

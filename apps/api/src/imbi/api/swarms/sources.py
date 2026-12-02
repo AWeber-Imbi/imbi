@@ -41,7 +41,7 @@ OLD_FILE = 'config.toml'
 SyncError = marketplaces.SyncError
 
 
-class Directory(pydantic.BaseModel):
+class SourceDirectory(pydantic.BaseModel):
     """One swarm directory that a sync found."""
 
     path: str
@@ -58,7 +58,7 @@ class Directory(pydantic.BaseModel):
 
 class Snapshot(typing.NamedTuple):
     sha: str
-    directories: list[Directory]
+    directories: list[SourceDirectory]
     #: The definition and the size of each valid directory, by path.
     definitions: dict[str, tuple[Row, int]]
 
@@ -113,8 +113,7 @@ async def _tree(
 def _parse(text: str, allowed_marketplaces: list[str]) -> Row | list[str]:
     """Return the validated definition, or the errors."""
     try:
-        # As JSON: a TOML date becomes its text, as in a saved version.
-        definition = json.loads(json.dumps(tomllib.loads(text), default=str))
+        definition = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         return [f'{WORKFLOW_FILE}: {error}']
     try:
@@ -146,12 +145,12 @@ async def read(
     if root and root not in trees:
         raise SyncError(f'{root} is not a directory at {sha[:7]}')
     read_file = marketplaces.file_reader(readers, url, sha)
-    directories: list[Directory] = []
+    directories: list[SourceDirectory] = []
     definitions: dict[str, tuple[Row, int]] = {}
     for dir_path, entry in sorted(trees.items()):
         if posixpath.dirname(dir_path) != root:
             continue
-        found = Directory(
+        found = SourceDirectory(
             path=dir_path, slug=slug_for(dir_path), tree_sha=entry.sha
         )
         definition_path = f'{dir_path}/{WORKFLOW_FILE}'
@@ -352,8 +351,6 @@ def capabilities(definition: Row) -> list[str]:
             found.add(f'Changes repository settings ({action.command})')
     for marketplace, plugin in validation.enabled_plugins(definition):
         found.add(f'Loads the plugin {plugin}@{marketplace}')
-    for name in config.plugins.marketplaces:
-        found.add(f'Adds the plugin marketplace {name}')
     if validation.pushes_default_branch(definition):
         found.add('Pushes to the default branch with no pull request')
     return sorted(found)

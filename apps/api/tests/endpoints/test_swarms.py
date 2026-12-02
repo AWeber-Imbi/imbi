@@ -365,11 +365,25 @@ class DefinitionTests(SwarmTestCase):
         )
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 403, response.text)
+        source = await self.swarms.create_source(
+            {
+                'id': uuid.uuid4(),
+                'organization_id': self.org,
+                'slug': 'src',
+                'name': 'src',
+                'repository_url': 'https://github.com/a/b',
+                'ref': None,
+                'path': '',
+                'owner_team_id': self.team_id,
+                'agent_id': self.agent_id,
+                'created_by': self.email,
+            }
+        )
         async with self.pool.connection() as conn:
             await conn.execute(
-                "UPDATE swarms.swarms SET origin = 'source'"
+                'UPDATE swarms.swarms SET origin = %s'
                 ' WHERE organization_id = %s',
-                (self.org,),
+                (str(source['id']), self.org),
             )
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.json()['detail']['error'], 'sourced')
@@ -378,6 +392,10 @@ class DefinitionTests(SwarmTestCase):
                 "UPDATE swarms.swarms SET origin = 'imbi'"
                 ' WHERE organization_id = %s',
                 (self.org,),
+            )
+            await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE id = %s',
+                (source['id'],),
             )
         self.user = self.user.model_copy(update={'is_admin': True})
         response = await self.client.delete(f'{self.base}/bump')

@@ -108,7 +108,7 @@ class SwarmCreate(SwarmWrite):
     )
 
 
-class TeamRef(pydantic.BaseModel):
+class SwarmTeamRef(pydantic.BaseModel):
     id: str
     slug: str
     name: str
@@ -119,7 +119,7 @@ class Swarm(pydantic.BaseModel):
     slug: str
     name: str
     description: str
-    owner_team: TeamRef | None
+    owner_team: SwarmTeamRef | None
     agent_id: str
     origin: str
     active_version: int | None
@@ -173,27 +173,27 @@ class SwarmDuplicate(pydantic.BaseModel):
     )
 
 
-class FileDiff(pydantic.BaseModel):
+class SwarmFileDiff(pydantic.BaseModel):
     path: str
     status: typing.Literal['added', 'removed', 'changed']
     #: A unified diff.
     diff: str
 
 
-class Capability(pydantic.BaseModel):
+class SwarmCapability(pydantic.BaseModel):
     label: str
     #: The base version does not have it.
     new: bool
 
 
-class VersionDiff(pydantic.BaseModel):
+class SwarmVersionDiff(pydantic.BaseModel):
     #: ``None``: compared with no version.
     base_version: int | None
     #: Each file that changed, ``workflow.toml`` first. For a version
     #: that Imbi owns, ``workflow.toml`` is the definition as JSON.
-    files: list[FileDiff]
+    files: list[SwarmFileDiff]
     #: What the version can do that a reviewer must see.
-    capabilities: list[Capability]
+    capabilities: list[SwarmCapability]
 
 
 class RunTarget(pydantic.BaseModel):
@@ -256,7 +256,7 @@ class RunStart(pydantic.BaseModel):
     )
 
 
-class Run(pydantic.BaseModel):
+class SwarmRun(pydantic.BaseModel):
     id: uuid.UUID
     version: int
     target: dict[str, typing.Any]
@@ -722,7 +722,7 @@ async def _version_row(
 
 
 @swarms_router.get(
-    '/{slug}/versions/{version}/diff', response_model=VersionDiff
+    '/{slug}/versions/{version}/diff', response_model=SwarmVersionDiff
 )
 async def diff_swarm_version(
     org_id: OrgId,
@@ -831,7 +831,7 @@ async def _check_model(db: graph.Graph, org_id: str, team_id: str) -> None:
         raise conflict(err.reason, err.message) from err
 
 
-@swarms_router.post('/{slug}/runs', status_code=201, response_model=Run)
+@swarms_router.post('/{slug}/runs', status_code=201, response_model=SwarmRun)
 async def start_swarm_run(
     org_id: OrgId,
     org_slug: str,
@@ -967,7 +967,7 @@ async def start_swarm_run(
     return response
 
 
-@swarms_router.get('/{slug}/runs', response_model=list[Run])
+@swarms_router.get('/{slug}/runs', response_model=list[SwarmRun])
 async def list_swarm_runs(
     org_id: OrgId,
     slug: str,
@@ -982,7 +982,7 @@ async def list_swarm_runs(
     )
 
 
-@swarms_router.get('/{slug}/runs/{run_id}', response_model=Run)
+@swarms_router.get('/{slug}/runs/{run_id}', response_model=SwarmRun)
 async def get_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -1024,7 +1024,7 @@ async def list_swarm_project_runs(
     return await store.project_runs(org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=SwarmRun)
 async def pause_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -1048,7 +1048,7 @@ async def pause_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/resume', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/resume', response_model=SwarmRun)
 async def resume_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -1071,7 +1071,7 @@ async def resume_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/cancel', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/cancel', response_model=SwarmRun)
 async def cancel_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -1093,7 +1093,9 @@ async def cancel_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/retry-failed', response_model=Run)
+@swarms_router.post(
+    '/{slug}/runs/{run_id}/retry-failed', response_model=SwarmRun
+)
 async def retry_failed_swarm_project_runs(
     org_id: OrgId,
     slug: str,

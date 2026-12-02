@@ -140,6 +140,7 @@ describe('AgentsArea', () => {
       'Platform',
       'Runners',
       'Secrets',
+      'Swarm Sources',
       'Workflows',
     ])
   })

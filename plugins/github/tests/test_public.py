@@ -88,3 +88,30 @@ class WebhookSignatureTests(unittest.TestCase):
             (signature.header, signature.prefix, signature.secret),
             ('x-hub-signature-256', 'sha256=', 'webhook'),
         )
+
+    @respx.mock
+    async def test_list_tree(self) -> None:
+        route = respx.get(f'{API}/git/trees/{SHA}').respond(
+            json={
+                'tree': [
+                    {'path': 'a', 'type': 'tree', 'sha': 't'},
+                    {
+                        'path': 'a/b.toml',
+                        'type': 'blob',
+                        'sha': 'b',
+                        'size': 3,
+                    },
+                    {'path': 'sub', 'type': 'commit', 'sha': 'c'},
+                ]
+            }
+        )
+        reader = public.PublicRepository('anthropics', 'plugins')
+        entries = await reader.list_tree(None, {}, SHA)
+        self.assertEqual(
+            [(e.path, e.type, e.size) for e in entries],
+            [('a', 'tree', None), ('a/b.toml', 'blob', 3)],
+        )
+        self.assertEqual(route.calls.last.request.url.params['recursive'], '1')
+        route.respond(json={'tree': [], 'truncated': True})
+        with self.assertRaisesRegex(ValueError, 'too large'):
+            await reader.list_tree(None, {}, SHA)

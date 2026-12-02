@@ -99,14 +99,14 @@ class SwarmRef(pydantic.BaseModel):
     name: str
 
 
-class SwarmSource(pydantic.BaseModel):
+class SwarmSourceResponse(pydantic.BaseModel):
     id: uuid.UUID
     slug: str
     name: str
     repository_url: str
     ref: str | None
     path: str
-    owner_team: swarms_api.TeamRef | None
+    owner_team: swarms_api.SwarmTeamRef | None
     agent_id: str
     #: The commit of the last good sync. A failed sync keeps it.
     head_sha: str | None
@@ -115,20 +115,20 @@ class SwarmSource(pydantic.BaseModel):
     #: Why the last sync failed; ``None`` when it read the repository.
     #: An invalid definition is in ``directories``, not here.
     sync_error: str | None
-    directories: list[sources.Directory]
+    directories: list[sources.SourceDirectory]
     swarm_count: int
     created_by: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
 
-class SwarmSourceDetail(SwarmSource):
+class SwarmSourceDetail(SwarmSourceResponse):
     swarms: list[SwarmRef]
 
 
 class SourceTest(pydantic.BaseModel):
     head_sha: str
-    directories: list[sources.Directory]
+    directories: list[sources.SourceDirectory]
 
 
 async def _responses(
@@ -159,7 +159,7 @@ async def _detail(
     }
 
 
-@swarm_sources_router.get('/', response_model=list[SwarmSource])
+@swarm_sources_router.get('/', response_model=list[SwarmSourceResponse])
 async def list_swarm_sources(
     org_id: OrgId, db: graph.Pool, store: swarms.Store, _: ReadAuth
 ) -> list[Row]:
