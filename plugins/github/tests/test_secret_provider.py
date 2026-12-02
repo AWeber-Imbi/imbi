@@ -567,6 +567,18 @@ class GitHubAppTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.reason, 'no_repositories')
 
     @respx.mock
+    async def test_swarm_planner_reads_only_the_binding_repositories(
+        self,
+    ) -> None:
+        """A binding that lists repositories limits the planner token."""
+        route = _mock_github()
+        planner = dataclasses.replace(_context('swarm_read'), project_ids=())
+        await APP.resolve(CONFIG, LOCATOR, None, planner)
+        body = json.loads(route.calls.last.request.content)
+        self.assertEqual(body['repositories'], ['plugins'])
+        self.assertNotIn('repository_ids', body)
+
+    @respx.mock
     async def test_disallowed_host_gets_no_jwt(self) -> None:
         """A host that left the allowlist after the provider was saved."""
         route = respx.route().mock(return_value=httpx.Response(200))
