@@ -10753,8 +10753,8 @@ export interface paths {
          * Delete Upload
          * @description Delete an upload and its S3 objects.
          *
-         *     Removes the graph node and deletes the original file and
-         *     thumbnail (if present) from S3.
+         *     Deletes the original file and thumbnail (if present) from S3, then
+         *     the graph node.
          *
          *     Raises:
          *         404: If the upload does not exist.

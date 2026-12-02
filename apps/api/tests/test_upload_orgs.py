@@ -82,7 +82,7 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         async def storage_hook() -> abc.AsyncGenerator[mock.AsyncMock]:
             yield self.storage
 
-        patcher = mock.patch('imbi.api.lifespans.storage_hook', storage_hook)
+        patcher = mock.patch('imbi.api.storage.storage_hook', storage_hook)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -153,15 +153,25 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.value(ta), f'{new}/{u["one"]}')
 
         # A rename moves the values to the new slug.
-        await upload_orgs.move(self.db.execute, self.a, 'renamed')
+        await upload_orgs.move(self.db.execute, self.a, self.a, 'renamed')
         renamed = f'/organizations/renamed/uploads/{u["one"]}'
         self.assertEqual(await self.value(ta), renamed)
         self.assertEqual(await self.value(sa, 'avatar'), f'/api{renamed}')
+        self.assertEqual(
+            await self.value(self.a),
+            f'/organizations/renamed/uploads/{u["org"]}',
+        )
+        self.assertEqual(
+            await self.value(p), f'/organizations/renamed/uploads/{u["proj"]}'
+        )
+        # Another organization is not read.
+        await upload_orgs.move(self.db.execute, self.b, self.a, 'other')
+        self.assertEqual(await self.value(ta), renamed)
 
         # The orphan purge records the unused upload, then deletes it
         # after the grace period. An upload that an object shows stays.
         await orphan_purge._purge_uploads(self.db, 1)
-        self.storage.delete.assert_not_called()
+        self.storage.delete_many.assert_not_called()
         async with self.db.pool.connection() as conn:
             await conn.execute(
                 'UPDATE organizations.orphans'
@@ -172,16 +182,16 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         await orphan_purge._purge_uploads(self.db, 1)
         self.assertNotIn(u['unused'], await self.orgs())
         self.assertIn(u['multi'], await self.orgs())
-        self.assertEqual(
-            {c.args[0] for c in self.storage.delete.await_args_list},
-            {
+        self.storage.delete_many.assert_awaited_once_with(
+            [
                 f'uploads/{u["unused"]}/i.png',
                 f'uploads/{u["unused"]}/thumbnail.webp',
-            },
+            ]
         )
 
         # The org purge deletes the uploads of the organization.
-        self.storage.delete.reset_mock()
+        self.storage.delete_many.reset_mock()
         self.assertEqual(3, await org_purge.purge_uploads(self.db, self.a))
         self.assertEqual({u['multi']}, set(await self.orgs()))
-        self.assertEqual(6, self.storage.delete.await_count)
+        (keys,) = self.storage.delete_many.await_args.args
+        self.assertEqual(6, len(keys))

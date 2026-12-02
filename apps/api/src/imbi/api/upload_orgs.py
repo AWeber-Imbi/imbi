@@ -20,49 +20,56 @@ import collections
 import logging
 import re
 import typing
+from collections import abc
 
+from imbi.api import models, storage
 from imbi.common import graph
 
 LOGGER = logging.getLogger(__name__)
 
-#: A value in the old form: ``<prefix>/uploads/<id>``.
-_OLD_FORM = re.compile(r'(?P<prefix>.*?)/uploads/(?P<id>[^/?#]+)')
-#: Any upload value, old or new form.
-_ANY_FORM = re.compile(r'/uploads/(?P<id>[^/?#]+)$')
+#: An upload value: ``<prefix>/uploads/<id>`` in the old form,
+#: ``<prefix>/organizations/<slug>/uploads/<id>`` in the new one.
+_VALUE = re.compile(
+    r'(?P<prefix>.*?)(?P<org>/organizations/[^/]+)?/uploads/(?P<id>[^/?#]+)'
+)
 
 _MARKER = '/uploads/'
 
-#: Each object that has an upload value, with its organization. An
-#: organization shows its own icon; most objects belong to one; a
-#: project is owned by a team; a service account is a member of one or
-#: more.
-_REFS: tuple[typing.LiteralString, ...] = (
-    """
-MATCH (o:Organization)
-WHERE o.icon CONTAINS {marker}
-RETURN id(o) AS node, 'icon' AS field, o.icon AS value,
-       o.id AS org, o.slug AS slug
-""",
-    """
-MATCH (n)-[:BELONGS_TO]->(o:Organization)
-WHERE n.icon CONTAINS {marker}
-RETURN id(n) AS node, 'icon' AS field, n.icon AS value,
-       o.id AS org, o.slug AS slug
-""",
-    """
-MATCH (n:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
-WHERE n.icon CONTAINS {marker}
-RETURN id(n) AS node, 'icon' AS field, n.icon AS value,
-       o.id AS org, o.slug AS slug
-""",
-    """
-MATCH (n:ServiceAccount)-[:MEMBER_OF]->(o:Organization)
-WHERE n.avatar_url CONTAINS {marker}
-RETURN id(n) AS node, 'avatar_url' AS field, n.avatar_url AS value,
-       o.id AS org, o.slug AS slug
-""",
-)
-_COLUMNS = ['node', 'field', 'value', 'org', 'slug']
+_Field = typing.Literal['icon', 'avatar_url']
+
+
+def _heads(
+    org: typing.LiteralString,
+) -> tuple[tuple[typing.LiteralString, _Field], ...]:
+    """Each kind of object that has an upload value, bound as ``n``,
+    with its organization ``o`` (``org`` is a property map for ``o``)
+    and the field. An organization shows its own icon; most objects
+    belong to one; a project is owned by a team; a service account is a
+    member of one or more."""
+    return (
+        (f'MATCH (n:Organization{org}) WITH n, n AS o', 'icon'),
+        (f'MATCH (n)-[:BELONGS_TO]->(o:Organization{org})', 'icon'),
+        (
+            'MATCH (n:Project)-[:OWNED_BY]->(:Team)'
+            f'-[:BELONGS_TO]->(o:Organization{org})',
+            'icon',
+        ),
+        (
+            f'MATCH (n:ServiceAccount)-[:MEMBER_OF]->(o:Organization{org})',
+            'avatar_url',
+        ),
+    )
+
+
+def _query(
+    head: typing.LiteralString,
+    field: _Field,
+    tail: typing.LiteralString,
+) -> typing.LiteralString:
+    return f'{head}\nWHERE n.{field} CONTAINS {{marker}}\n{tail}'
+
+
+_COLUMNS = ['node', 'value', 'org', 'slug']
 
 _UPLOADS: typing.LiteralString = """
 MATCH (u:Upload)
@@ -74,20 +81,6 @@ WHERE u.org_id IS NULL
 SET u.org_id = {org}
 RETURN u.id AS id
 """
-_SET_VALUE: dict[str, typing.LiteralString] = {
-    'icon': """
-MATCH (n)
-WHERE id(n) = {node} AND n.icon = {old}
-SET n.icon = {new}
-RETURN id(n) AS node
-""",
-    'avatar_url': """
-MATCH (n)
-WHERE id(n) = {node} AND n.avatar_url = {old}
-SET n.avatar_url = {new}
-RETURN id(n) AS node
-""",
-}
 
 #: Every object value that names an upload, in any form.
 _USED: typing.LiteralString = """
@@ -95,19 +88,19 @@ MATCH (n)
 WHERE n.icon CONTAINS {marker} OR n.avatar_url CONTAINS {marker}
 RETURN n.icon AS icon, n.avatar_url AS avatar
 """
+_DELETE: typing.LiteralString = """
+MATCH (u:Upload)
+WHERE u.id IN {ids}
+DELETE u
+RETURN count(u) AS n
+"""
 
-_MOVE: typing.LiteralString = """
-MATCH (n)
-WHERE n.icon CONTAINS {old}
-SET n.icon = replace(n.icon, {old}, {new})
-RETURN count(n) AS n
-"""
-_MOVE_AVATARS: typing.LiteralString = """
-MATCH (n)
-WHERE n.avatar_url CONTAINS {old}
-SET n.avatar_url = replace(n.avatar_url, {old}, {new})
-RETURN count(n) AS n
-"""
+
+def _set_value(field: _Field) -> typing.LiteralString:
+    return (
+        f'MATCH (n) WHERE id(n) = {{node}} AND n.{field} = {{old}}'
+        f' SET n.{field} = {{new}} RETURN id(n) AS node'
+    )
 
 
 def path(slug: str, upload_id: str) -> str:
@@ -118,7 +111,7 @@ def path(slug: str, upload_id: str) -> str:
 
 class _Ref(typing.NamedTuple):
     node: int
-    field: str
+    field: _Field
     value: str
     org: str
     new: str
@@ -128,18 +121,24 @@ async def _old_refs(db: graph.Graph) -> dict[str, list[_Ref]]:
     """The object values in the old form, by upload id."""
     refs: dict[str, list[_Ref]] = collections.defaultdict(list)
     seen: set[tuple[int, str]] = set()
-    for query in _REFS:
-        for row in await db.execute(query, {'marker': _MARKER}, _COLUMNS):
+    for head, field in _heads(''):
+        tail: typing.LiteralString = (
+            f'RETURN id(n) AS node, n.{field} AS value,'
+            ' o.id AS org, o.slug AS slug'
+        )
+        rows = await db.execute(
+            _query(head, field, tail), {'marker': _MARKER}, _COLUMNS
+        )
+        for row in rows:
             value = str(graph.parse_agtype(row['value']))
-            match = _OLD_FORM.fullmatch(value)
-            if match is None or '/organizations/' in match['prefix']:
+            match = _VALUE.fullmatch(value)
+            if match is None or match['org']:
                 continue
             node = int(graph.parse_agtype(row['node']))
-            field = str(graph.parse_agtype(row['field']))
-            slug = str(graph.parse_agtype(row['slug']))
             if (node, field) in seen:
                 continue
             seen.add((node, field))
+            slug = str(graph.parse_agtype(row['slug']))
             refs[match['id']].append(
                 _Ref(
                     node,
@@ -197,7 +196,7 @@ async def backfill(db: graph.Graph) -> int:
         # an orphan, and a run after a failure here changes the rest.
         for ref in uses:
             await db.execute(
-                _SET_VALUE[ref.field],
+                _set_value(ref.field),
                 {'node': ref.node, 'old': ref.value, 'new': ref.new},
                 ['node'],
             )
@@ -216,20 +215,50 @@ async def used_ids(db: graph.Graph) -> set[str]:
     ):
         for column in ('icon', 'avatar'):
             value = graph.parse_agtype(row[column])
-            match = _ANY_FORM.search(str(value)) if value else None
+            match = _VALUE.fullmatch(str(value)) if value else None
             if match is not None:
                 ids.add(match['id'])
     return ids
 
 
 async def move(
-    execute: graph.CypherExecute, old_slug: str, new_slug: str
+    execute: graph.CypherExecute, org_id: str, old_slug: str, new_slug: str
 ) -> None:
     """Change the upload values of a renamed organization to the new
-    slug. Call this in the transaction that renames the organization."""
+    slug. Call this in the transaction that renames the organization.
+    It reads only the objects of the organization."""
     params = {
-        'old': f'/organizations/{old_slug}/uploads/',
+        'org_id': org_id,
+        'marker': f'/organizations/{old_slug}/uploads/',
         'new': f'/organizations/{new_slug}/uploads/',
     }
-    await execute(_MOVE, params, ['n'])
-    await execute(_MOVE_AVATARS, params, ['n'])
+    for head, field in _heads(' {{id: {org_id}}}'):
+        tail: typing.LiteralString = (
+            f'SET n.{field} = replace(n.{field}, {{marker}}, {{new}})'
+            ' RETURN count(n) AS changed'
+        )
+        await execute(_query(head, field, tail), params, ['changed'])
+
+
+async def delete_uploads(
+    db: graph.Graph,
+    client: storage.StorageClient,
+    uploads: abc.Sequence[models.Upload],
+) -> int:
+    """Delete the S3 objects of ``uploads``, then their nodes; return
+    the count of nodes deleted. When an S3 delete fails, the nodes stay,
+    so a later delete tries again."""
+    if not uploads:
+        return 0
+    await client.delete_many(
+        [
+            key
+            for upload in uploads
+            for key in (upload.s3_key, upload.thumbnail_s3_key)
+            if key
+        ]
+    )
+    rows = await db.execute(
+        _DELETE, {'ids': [upload.id for upload in uploads]}, ['n']
+    )
+    return int(graph.parse_agtype(rows[0]['n'])) if rows else 0

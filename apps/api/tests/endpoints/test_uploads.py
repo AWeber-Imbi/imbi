@@ -414,15 +414,24 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
     def test_delete_upload(self) -> None:
         """Test deleting an upload."""
         self.mock_db.match.return_value = [self.test_upload]
-        self.mock_db.execute.return_value = [{'n': 'true'}]
+        self.mock_db.execute.return_value = [{'n': 1}]
 
         response = self.client.delete(
             '/organizations/org-1/uploads/test-uuid-1234',
         )
 
         self.assertEqual(response.status_code, 204)
-        # Should delete original + thumbnail
-        self.assertEqual(self.mock_storage.delete.call_count, 2)
+        # One S3 request for the original + thumbnail, then the node.
+        self.mock_storage.delete_many.assert_awaited_once_with(
+            [
+                'uploads/test-uuid-1234/test.png',
+                'uploads/test-uuid-1234/thumbnail.webp',
+            ]
+        )
+        self.assertEqual(
+            self.mock_db.execute.call_args.args[1],
+            {'ids': ['test-uuid-1234']},
+        )
 
     def test_delete_upload_not_found(self) -> None:
         """Test deleting non-existent upload returns 404."""

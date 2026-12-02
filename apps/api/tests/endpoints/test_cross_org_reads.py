@@ -578,7 +578,7 @@ class UploadTests(CrossOrgTestCase):
         self.assertNotIn(upload, {u['id'] for u in listed.json()})
         deleted = await self.client.delete(f'{other}/{upload}')
         self.assertEqual(deleted.status_code, 404, deleted.text)
-        self.storage.delete.assert_not_called()
+        self.storage.delete_many.assert_not_called()
         deleted = await self.client.delete(f'{own}/{upload}')
         self.assertEqual(deleted.status_code, 204, deleted.text)
 

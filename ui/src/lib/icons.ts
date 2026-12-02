@@ -184,7 +184,20 @@ export function getIconUrl(
 
 /** Whether `value` names an upload: `/organizations/<slug>/uploads/<id>`. */
 export function isUploadPath(value: string): boolean {
-  return /^\/organizations\/[^/]+\/uploads\//.test(value)
+  return parseUploadPath(value) !== null
+}
+
+/** The organization and id of an upload value, or `null` for another value. */
+export function parseUploadPath(
+  value: string,
+): null | { id: string; orgSlug: string } {
+  const match = /^\/organizations\/([^/]+)\/uploads\/([^/]+)$/.exec(value)
+  return match
+    ? {
+        id: decodeURIComponent(match[2]),
+        orgSlug: decodeURIComponent(match[1]),
+      }
+    : null
 }
 
 export function useIcon(

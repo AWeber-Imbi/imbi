@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 import typing
+from collections import abc
 
 import aioboto3  # pyright: ignore[reportMissingTypeStubs]
 from botocore import (  # pyright: ignore[reportMissingTypeStubs]
@@ -21,7 +22,7 @@ class StorageClient:
     Uses aioboto3 for native async S3 operations. Supports both
     real AWS S3 and S3-compatible services like LocalStack.
 
-    Lifecycle is managed by :func:`imbi.api.lifespans.storage_hook`.
+    Lifecycle is managed by :func:`storage_hook`.
 
     """
 
@@ -140,6 +141,29 @@ class StorageClient:
         )
         LOGGER.debug('Deleted %s', key)
 
+    async def delete_many(self, keys: abc.Sequence[str]) -> None:
+        """Delete objects from S3, up to 1000 keys per request.
+
+        Raises:
+            RuntimeError: S3 did not delete some of the keys.
+
+        """
+        if self._s3 is None:
+            raise RuntimeError('StorageClient not initialized')
+        for start in range(0, len(keys), 1000):
+            response = await self._s3.delete_objects(
+                Bucket=self._settings.bucket,
+                Delete={
+                    'Objects': [
+                        {'Key': key} for key in keys[start : start + 1000]
+                    ],
+                    'Quiet': True,
+                },
+            )
+            if errors := response.get('Errors'):
+                raise RuntimeError(f'S3 did not delete {len(errors)} keys')
+        LOGGER.debug('Deleted %d objects', len(keys))
+
     async def _ensure_bucket(self) -> None:
         """Create the S3 bucket if it does not exist."""
         try:
@@ -158,3 +182,12 @@ class StorageClient:
                 }
             await self._s3.create_bucket(**params)
             LOGGER.info('Created bucket %s', self._settings.bucket)
+
+
+@contextlib.asynccontextmanager
+async def storage_hook() -> abc.AsyncGenerator[StorageClient]:
+    """Initialize and manage S3 storage."""
+    storage_client = StorageClient()
+    await storage_client.initialize()
+    async with contextlib.aclosing(storage_client):
+        yield storage_client

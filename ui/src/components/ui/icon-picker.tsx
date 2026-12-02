@@ -41,7 +41,6 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
-import { useOptionalOrganization } from '@/contexts/OrganizationContext'
 import type { IconEntry, IconSetMeta } from '@/lib/icon-registry'
 import {
   getIcon,
@@ -326,13 +325,12 @@ export function IconPickerUpload({
   toValue?: (orgSlug: string, id: string) => string
 }) {
   const { actions, meta } = useIconPicker()
-  const orgSlug = useOptionalOrganization()?.selectedOrganization?.slug ?? ''
   return (
     <ImageUpload
       maxSizeKB={meta.maxSizeKB}
       onError={actions.setError}
       onPendingChange={actions.setUploading}
-      onUpload={(id) => actions.choose(toValue(orgSlug, id))}
+      onUpload={(orgSlug, id) => actions.choose(toValue(orgSlug, id))}
       {...props}
     />
   )

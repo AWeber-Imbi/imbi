@@ -19,7 +19,7 @@ from botocore import (  # pyright: ignore[reportMissingTypeStubs]
     exceptions as botocore_exceptions,
 )
 
-from imbi.api import models, settings, storage
+from imbi.api import models, settings, storage, upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.storage import thumbnails, validation
@@ -184,9 +184,9 @@ async def create_upload(
             'Failed to save upload metadata for %s, rolling back S3 objects',
             upload_id,
         )
-        await storage_client.delete(s3_key)
-        if thumbnail_s3_key:
-            await storage_client.delete(thumbnail_s3_key)
+        await storage_client.delete_many(
+            [key for key in (s3_key, thumbnail_s3_key) if key]
+        )
         raise
 
     LOGGER.info(
@@ -394,8 +394,8 @@ async def delete_upload(
 ) -> None:
     """Delete an upload and its S3 objects.
 
-    Removes the graph node and deletes the original file and
-    thumbnail (if present) from S3.
+    Deletes the original file and thumbnail (if present) from S3, then
+    the graph node.
 
     Raises:
         404: If the upload does not exist.
@@ -412,15 +412,9 @@ async def delete_upload(
             detail=f'Upload {upload_id!r} not found',
         )
 
-    # Delete graph node first to avoid broken metadata on
-    # S3 failure
-    await db.delete(upload)
-
-    # Delete S3 objects (orphans can be cleaned up later
-    # if this fails)
-    await storage_client.delete(upload.s3_key)
-    if upload.thumbnail_s3_key:
-        await storage_client.delete(upload.thumbnail_s3_key)
+    # The S3 objects first: when that fails, the node stays and a
+    # second delete tries again.
+    await upload_orgs.delete_uploads(db, storage_client, [upload])
 
     LOGGER.info(
         'Upload %s deleted by %s',

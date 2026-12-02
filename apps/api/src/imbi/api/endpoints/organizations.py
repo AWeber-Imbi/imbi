@@ -822,7 +822,7 @@ async def _persist_organization(
             await move_org_prompts(
                 execute, conn, org_id, original_slug, org.slug
             )
-            await upload_orgs.move(execute, original_slug, org.slug)
+            await upload_orgs.move(execute, org_id, original_slug, org.slug)
         return renamed
 
     with conflict_on_unique_violation(

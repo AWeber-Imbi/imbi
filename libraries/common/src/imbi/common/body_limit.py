@@ -44,7 +44,10 @@ class BodyLimitMiddleware:
     ) -> None:
         self.app = app
         self.limit = limit
-        self.path_limits = path_limits or {}
+        self.path_limits = [
+            (re.compile(pattern), value)
+            for pattern, value in (path_limits or {}).items()
+        ]
 
     async def __call__(
         self, scope: types.Scope, receive: types.Receive, send: types.Send
@@ -56,8 +59,8 @@ class BodyLimitMiddleware:
         limit = next(
             (
                 value
-                for pattern, value in self.path_limits.items()
-                if re.fullmatch(pattern, path)
+                for pattern, value in self.path_limits
+                if pattern.fullmatch(path)
             ),
             self.limit,
         )

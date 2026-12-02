@@ -134,7 +134,7 @@ async def cookie_member_org_id(
         fastapi.Depends(permissions.get_current_user_cookie_fallback),
     ],
 ) -> str:
-    """:func:`member_org_id` that also accepts the access cookie.
+    """:func:`cached_member_org_id` that also accepts the access cookie.
 
     Only for the routes that serve upload files, which the browser
     loads as ``<img>`` subresources without an ``Authorization``
@@ -147,7 +147,7 @@ async def cookie_member_org_id(
         404: No such organization.
 
     """
-    return await check_member(org_slug, db, auth)
+    return await _cached_check_member(org_slug, db, auth)
 
 
 async def cached_member_org_id(
@@ -161,15 +161,22 @@ async def cached_member_org_id(
     Valkey for :data:`MEMBER_CACHE_TTL_SECONDS`. A refusal is not kept.
 
     Only for the document heartbeat routes, which a client calls every
-    few seconds (issue #1112). A removed or changed member keeps the old
-    access for the TTL, so use it only on routes that read data or
-    record the caller's own activity.
+    few seconds (issue #1112), and the upload file routes
+    (:func:`cookie_member_org_id`). A removed or changed member keeps
+    the old access for the TTL, so use it only on routes that read data
+    or record the caller's own activity.
 
     Raises:
         403: The caller is not a member of the organization.
         404: No such organization.
 
     """
+    return await _cached_check_member(org_slug, db, auth)
+
+
+async def _cached_check_member(
+    org_slug: str, db: graph.Graph, auth: permissions.AuthContext
+) -> str:
     key = _member_cache_key(org_slug, auth)
     client = None
     if key is not None:

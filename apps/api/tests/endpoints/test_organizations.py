@@ -616,7 +616,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         # 1st execute = fetch previous_slugs (none yet); 2nd = fetch
         # them again under the lock (a rename to `middle` and back
         # committed since); 3rd = SET; 4th to 6th = the prompt moves
-        # (no workflows); 7th and 8th = the upload moves; 9th = the
+        # (no workflows); 7th to 10th = the upload moves; 11th = the
         # count query.
         self.cursor.fetchall.return_value = []
         renamed_org = {
@@ -638,6 +638,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
             [],
             [],
             [],
+            [],
+            [],
             [
                 {
                     'team_count': 0,
@@ -652,7 +654,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         with mock.patch(
             'imbi.api.auth.organizations.forget_member_cache',
             side_effect=lambda _: self.assertEqual(
-                self.mock_db.execute.await_count, 8
+                self.mock_db.execute.await_count, 10
             ),
         ) as forget:
             response = self.client.patch(

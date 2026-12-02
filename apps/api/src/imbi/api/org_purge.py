@@ -24,7 +24,7 @@ The operation also deletes the uploads of the organization
 
 import typing
 
-from imbi.api import clickhouse_orgs
+from imbi.api import clickhouse_orgs, models, storage, upload_orgs
 from imbi.common import clickhouse, graph
 
 #: Each table with rows of one organization, and its organization column.
@@ -118,39 +118,10 @@ async def _purge_score_latest(org_id: str) -> int:
     return len(ids)
 
 
-_ORG_UPLOADS: typing.LiteralString = """
-MATCH (u:Upload {{org_id: {org_id}}})
-RETURN u.id AS id, u.s3_key AS s3_key, u.thumbnail_s3_key AS thumb
-"""
-_DELETE_UPLOAD: typing.LiteralString = """
-MATCH (u:Upload {{id: {id}, org_id: {org_id}}})
-DELETE u
-RETURN 1 AS ok
-"""
-
-
 async def purge_uploads(db: graph.Graph, org_id: str) -> int:
-    """Delete the uploads of the organization; return the count.
-
-    The S3 objects of an upload go first: when a delete fails, the node
-    stays, and the next run tries again.
-    """
-    rows = await db.execute(
-        _ORG_UPLOADS, {'org_id': org_id}, ['id', 's3_key', 'thumb']
-    )
-    if not rows:
+    """Delete the uploads of the organization; return the count."""
+    uploads = await db.match(models.Upload, {'org_id': org_id})
+    if not uploads:
         return 0
-    from imbi.api import lifespans
-
-    async with lifespans.storage_hook() as storage:
-        for row in rows:
-            for column in ('s3_key', 'thumb'):
-                key = graph.parse_agtype(row[column])
-                if key:
-                    await storage.delete(str(key))
-            await db.execute(
-                _DELETE_UPLOAD,
-                {'id': str(graph.parse_agtype(row['id'])), 'org_id': org_id},
-                ['ok'],
-            )
-    return len(rows)
+    async with storage.storage_hook() as client:
+        return await upload_orgs.delete_uploads(db, client, uploads)

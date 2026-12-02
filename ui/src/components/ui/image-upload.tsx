@@ -14,7 +14,7 @@ export interface ImageUploadProps extends Omit<ButtonProps, 'onError'> {
   maxSizeKB?: number
   onError?: (message: string) => void
   onPendingChange?: (pending: boolean) => void
-  onUpload: (id: string) => void
+  onUpload: (orgSlug: string, id: string) => void
 }
 
 /**
@@ -58,7 +58,7 @@ export function ImageUpload({
       return
     }
     try {
-      onUpload((await upload.mutateAsync(picked)).id)
+      onUpload(orgSlug!, (await upload.mutateAsync(picked)).id)
     } catch {
       onError?.('The upload failed. Try again.')
     }
