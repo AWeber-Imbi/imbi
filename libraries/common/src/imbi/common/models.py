@@ -91,6 +91,7 @@ __all__ = [
     'Schema',
     'ScoreQuestion',
     'ServiceAccount',
+    'SwarmSettings',
     'Tag',
     'TagFormat',
     'TagRecord',
@@ -574,6 +575,54 @@ DocumentAnalyticsIdentities = typing.Literal[
 ]
 
 
+class SwarmSettings(pydantic.BaseModel):
+    """The swarm settings of an organization (ADR 0029, D11). They
+    replace the ``config.toml`` of the ``imbi-automations`` CLI."""
+
+    #: The most projects that one run can select.
+    max_projects_per_run: int = pydantic.Field(default=500, ge=1)
+    #: The most project runs that run at one time, in all runs.
+    max_concurrent_project_runs: int = pydantic.Field(default=5, ge=1)
+    #: The most that one run can cost, in USD. A starter can set a lower
+    #: limit, not a higher one. ``None``: no organization limit.
+    max_cost_per_run: decimal.Decimal | None = pydantic.Field(
+        default=None, ge=0, max_digits=14, decimal_places=6
+    )
+    #: Commit messages written by the AI model.
+    ai_commits: bool = False
+    git_user_name: str = pydantic.Field(
+        default='Imbi Automations', min_length=1
+    )
+    git_user_email: pydantic.EmailStr = 'automations@imbi.ai'
+    #: The project identifier slugs that the engine reads, by service.
+    identifiers: dict[str, str] = pydantic.Field(
+        default_factory=lambda: {
+            'github': 'github',
+            'pagerduty': 'pagerduty',
+            'sentry': 'sentry',
+            'sonarqube': 'sonarqube',
+        }
+    )
+    #: The project link slugs that the engine reads, by service.
+    links: dict[str, str] = pydantic.Field(
+        default_factory=lambda: {
+            'github': 'github-repository',
+            'grafana': 'grafana-dashboard',
+            'pagerduty': 'pagerduty',
+            'sentry': 'sentry',
+            'sonarqube': 'sonarqube',
+        }
+    )
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _parse_json(cls, value: object) -> object:
+        # The graph stores a dict property as a JSON string.
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+
 class Organization(Node):
     # The slug goes into URLs, claims, and agent prompts.
     slug: str = pydantic.Field(
@@ -591,6 +640,8 @@ class Organization(Node):
     #: The IANA time zone that gives the dates of the organization
     #: (for example the days of a release period) one meaning.
     timezone: str = 'UTC'
+    #: The swarm settings (ADR 0029).
+    swarm: SwarmSettings = pydantic.Field(default_factory=SwarmSettings)
 
     @pydantic.field_validator('timezone')
     @classmethod

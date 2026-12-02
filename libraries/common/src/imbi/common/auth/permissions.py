@@ -834,6 +834,10 @@ async def narrow_to_accountable(
     accountable principal, and for an admin. Otherwise returns a copy,
     so a cached context is never changed.
 
+    Returns ``ctx`` unchanged when it already acts for a principal: the
+    ``accountable`` claim of an agent API token is signed, and a request
+    header must not replace it or its membership check.
+
     Raises:
         fastapi.HTTPException: 403 when the accountable principal does
             not exist or is not active.
@@ -841,6 +845,7 @@ async def narrow_to_accountable(
     """
     if (
         ctx.service_account is None
+        or ctx.on_behalf_of is not None
         or not accountable
         or accountable in INTERNAL_ACCOUNTABLE
     ):
@@ -937,6 +942,8 @@ async def authenticate_agent_api(
 ) -> AuthContext:
     """Authenticate an agent API token as its service account, with the
     roles of that service account, in the token's organization only.
+    A token with an ``accountable`` claim also has only the permissions
+    of that principal (:func:`narrow_to_accountable`).
 
     Raises:
         fastapi.HTTPException: 401 when the token is not valid, has
@@ -958,7 +965,7 @@ async def authenticate_agent_api(
         raise fastapi.HTTPException(
             status_code=401, detail='Service account is inactive'
         )
-    return AuthContext(
+    ctx = AuthContext(
         service_account=accounts[0],
         session_id=str(claims['jti']),
         auth_method='agent_api',
@@ -968,6 +975,7 @@ async def authenticate_agent_api(
             db, 'ServiceAccount', 'slug', str(claims['sub'])
         ),
     )
+    return await narrow_to_accountable(db, ctx, claims.get('accountable'))
 
 
 async def _authenticate_token(

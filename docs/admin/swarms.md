@@ -1,0 +1,130 @@
+# Swarms
+
+A swarm runs one `imbi-automations` definition (a `workflow.toml`
+directory) across many projects. A run selects the projects, and each
+selected project gets one agent ticket. See
+[ADR 0029](../api/adr/0029-automations.md) for the design.
+
+The API is ready. The runner support (phase P3) and the UI come later.
+Until P3, no runner works a swarm ticket.
+
+## How the parts connect
+
+| Part | What it is |
+|---|---|
+| Swarm | A slug, a name, an owner team, an agent, and its versions. It is in one organization |
+| Version | A definition and its other files (`prompts/`, `templates/`). It is a `draft`, `active`, or `retired` |
+| Run | One execution of one version. It has a target, options, and a planner ticket |
+| Selection row | The result of the planner for one project: selected, or the reason it is not |
+| Project run | One attempt for one selected project. It has one ticket |
+
+The agent and the owner team must be in the organization of the swarm.
+Only an admin or a member of the owner team can change, activate, or
+delete a swarm. A sourced swarm is read-only: it cannot be changed or
+deleted in Imbi.
+
+## Versions
+
+Each save writes the draft. The first save after an activation starts a
+new draft. Activation makes the draft the active version, and the old
+active version becomes `retired`. A version does not change after its
+activation.
+
+An activated version runs shell commands and Python callables as the
+agent in each selected repository. Give `swarm:write` with care.
+
+A version that clones and has `create_pull_request = false` pushes to
+the default branch. To activate it, a person needs
+`swarm:push_default_branch` too.
+
+Limits: 1 MiB for each file, 10 MiB for each version. A file path must
+be relative and normal: no `.` or `..` part, no `//`, no backslash, and
+not `workflow.toml` (in any case).
+
+## Runs
+
+`POST /organizations/{org}/swarms/{slug}/runs` starts a run. The body has
+one target (`project_ids`, `project_type`, `all_projects`, or
+`repository_url`) and the options (`concurrency`, `exit_on_error`,
+`cost_limit`, `dry_run`, `include_archived`, `keep_workspace_on_failure`,
+`log_level`). A dry run can use the draft. Because the draft then runs
+shell commands as the agent, the starter needs the gates of an
+activation too: `swarm:write`, the owner team (or admin), a valid
+definition, and `swarm:push_default_branch` for a version that pushes
+to the default branch. No run can use a retired version.
+
+1. The run starts in `selecting`, with a planner ticket.
+2. The planner sends the candidate projects, then a selection row for
+   each project.
+3. Each selected project gets a project run. A swarm has at most one open
+   project run for each project. A project that has one in another run
+   gets the reason `active_project_run`.
+4. Imbi makes the ticket of a project run when the run and the
+   organization have a free place.
+5. The run is `finished` when the selection is done and each project run
+   has ended.
+
+The starter must be able to read projects, and the planner acts for the
+starter, so it selects only projects that the starter can read. The
+project runs act for the person who activated the version (the starter,
+for a dry run of the draft).
+
+The start pins the enabled plugins of the definition to the synced
+marketplaces of the organization. The claim gives them to the runner
+with the plugins of the agent and the organization.
+
+| Action | Route | Effect |
+|---|---|---|
+| Pause | `POST .../runs/{id}/pause` | No new project run starts. Queued tickets wait |
+| Resume | `POST .../runs/{id}/resume` | Project runs start again |
+| Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run |
+| Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
+
+A run pauses by itself when its cost reaches `cost_limit` (reason
+`cost_limit`), and when a ticket ends with `spend_cap` or
+`model_not_configured`. With `exit_on_error`, a failed project run
+cancels the project runs that are not claimed.
+
+The start refuses a model that the runner cannot call
+(`unsupported_driver`).
+
+## Lost runner pods
+
+The runner records each external write (a push, a pull request) before
+it sends it. It also records the start of each `shell` and `callable`
+action, because such an action can write. It records the head of each
+branch too: at the clone, after a push, and after a delete. The heads
+stay across attempts, and a clone head does not replace a head that a
+push or a delete recorded. When a pod is lost:
+
+- With no recorded write, the ticket goes back to the queue and starts
+  again from a clean clone.
+- With a recorded write or action start, the project run ends as
+  `interrupted`. A person
+  decides. A retry of it can repeat the write.
+
+## Organization settings
+
+The `swarm` field of the organization holds the limits and the commit
+identity. To change it, a person needs `swarm_source:write`.
+
+| Setting | Default |
+|---|---|
+| `max_projects_per_run` | 500 |
+| `max_concurrent_project_runs` | 5 |
+| `max_cost_per_run` | none |
+| `ai_commits` | false |
+| `git_user_name`, `git_user_email` | the CLI defaults |
+| `identifiers`, `links` | the CLI defaults |
+
+## Tickets
+
+The tickets of swarm runs have the origin kind `swarm_run`. The ticket
+list, counts, and position routes leave them out. Send `swarm_runs=true`
+to include them.
+
+## History
+
+The run and project run history goes to the ClickHouse tables
+`swarm_runs` and `swarm_project_runs`. The rows of a deleted
+organization are purged with the other analytics rows.

@@ -25,7 +25,14 @@ from psycopg import sql
 from psycopg.types import json as pg_json
 
 from apps.api.tests import support
-from imbi.api import harness, models, secret_broker, tickets, workflows
+from imbi.api import (
+    harness,
+    models,
+    secret_broker,
+    swarms,
+    tickets,
+    workflows,
+)
 from imbi.api.auth import permissions
 from imbi.api.endpoints import agents
 from imbi.api.endpoints import tickets as tickets_api
@@ -71,6 +78,8 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
         await secret_broker.initialize()
         # The run grouping of the task list reads workflow_runtime.runs.
         await workflows.initialize()
+        # A lost runner reads swarms.project_runs (ADR 0029).
+        await swarms.initialize()
         self.graph = graph.Graph()
         await self.graph.open()
         self.pool = tickets.create_pool()

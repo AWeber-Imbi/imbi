@@ -63,6 +63,14 @@ SCHEMA = 'tickets'
 #: one key.
 CHILD_ORIGIN_KINDS = ('task', 'ticket')
 
+#: The origin kind of the tickets of a swarm run: its planner and its
+#: project runs (ADR 0029). The ticket lists hide them unless asked.
+SWARM_RUN_ORIGIN = 'swarm_run'
+
+#: The outcome reason of a ticket that a lost runner stopped after the
+#: runner reported an external write (``external_write_at``, ADR 0029).
+EXTERNAL_WRITE_REPORTED = 'external_write_reported'
+
 #: The names of the unique index of idempotency keys. It keeps its ADR
 #: 0020 name until a later release renames it (ADR 0028).
 ORIGIN_IDEMPOTENCY_KEYS = frozenset(
@@ -999,12 +1007,17 @@ def _search_filters(
     labels: list[str] | None = None,
     team_ids: list[str] | None = None,
     custom_fields: list[blueprint_attributes.Predicate] | None = None,
+    swarm_runs: bool = False,
 ) -> tuple[list[sql.Composable], list[typing.Any]]:
     """The ``WHERE`` conditions of :meth:`Store.search` and their
-    parameters.
+    parameters. The tickets of swarm runs are left out unless
+    ``swarm_runs``.
     """
     conditions: list[sql.Composable] = [sql.SQL('organization_id = %s')]
     params: list[typing.Any] = [organization_id]
+    if not swarm_runs:
+        conditions.append(sql.SQL('origin_kind <> %s'))
+        params.append(SWARM_RUN_ORIGIN)
     if statuses:
         if 'blocked' in statuses:
             conditions.append(
@@ -1457,6 +1470,7 @@ class TicketStore:
         labels: list[str] | None = None,
         team_ids: list[str] | None = None,
         custom_fields: list[blueprint_attributes.Predicate] | None = None,
+        swarm_runs: bool = False,
         group: Group | None = None,
         before: tuple[datetime.datetime, uuid.UUID] | None = None,
         offset: int = 0,
@@ -1493,6 +1507,7 @@ class TicketStore:
             labels,
             team_ids,
             custom_fields,
+            swarm_runs,
         )
         if group_by == 'run':
             return await self._search_units(
@@ -1543,6 +1558,7 @@ class TicketStore:
         labels: list[str] | None = None,
         team_ids: list[str] | None = None,
         custom_fields: list[blueprint_attributes.Predicate] | None = None,
+        swarm_runs: bool = False,
         group_by: GroupBy | None = None,
     ) -> tuple[str, int] | None:
         """Return the inbox group of the task ``short_id`` and its index
@@ -1561,6 +1577,7 @@ class TicketStore:
             labels,
             team_ids,
             custom_fields,
+            swarm_runs,
         )
         if group_by == 'run':
             return await self._unit_position(conditions, params, short_id)
@@ -1604,6 +1621,7 @@ class TicketStore:
         labels: list[str] | None = None,
         team_ids: list[str] | None = None,
         custom_fields: list[blueprint_attributes.Predicate] | None = None,
+        swarm_runs: bool = False,
         group_by: GroupBy | None = None,
     ) -> dict[str, int]:
         """Return the number of tasks in each inbox group that
@@ -1623,6 +1641,7 @@ class TicketStore:
             labels,
             team_ids,
             custom_fields,
+            swarm_runs,
         )
         if group_by == 'run':
             return await self._count_units(conditions, params)
@@ -4227,6 +4246,11 @@ async def requeue_chain(
         if task['control'] == 'cancel':
             await _close(
                 write, 'cancelled_by_human', CANCELLED_WITHOUT_SESSION, actor
+            )
+        elif task['external_write_at'] is not None:
+            # A new attempt could repeat the write: a person decides.
+            await _close(
+                write, 'failed_external', EXTERNAL_WRITE_REPORTED, actor
             )
         elif task['status'] != status:
             await _set_status(write, status, 'runner_lost', actor)

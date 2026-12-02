@@ -43,7 +43,8 @@ Use 2.41.0 or later for a new install.
 
 imbi-api applies the PostgreSQL graph schema and the relational schemas
 (`tickets`, `workflows`, `workflow_runtime`, `secrets`, `harness`,
-`ai_runtime`, `preferences`) at startup. You do not run a command for them.
+`ai_runtime`, `preferences`, `swarms`) at startup. You do not run a
+command for them.
 
 ### Where to run the commands
 
@@ -73,6 +74,30 @@ To restart iggy-connect:
 
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
+
+## Unreleased
+
+1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and
+   runs in the new `swarms` relational schema. imbi-api creates the
+   schema, and the new `tickets.tickets.external_write_at` column, at
+   startup. After you deploy imbi-api:
+    1. Run `imbi-api setup-permissions`. It adds `swarm:read`,
+       `swarm:write`, `swarm:run`, `swarm:push_default_branch`, and
+       `swarm_source:write`. The `developer` role gets `swarm:read`,
+       `swarm:write`, and `swarm:run`; the `default` and `readonly`
+       roles get `swarm:read`; `admin` gets all five. `swarm:write`
+       lets a person activate a version that runs shell commands as the
+       agent in each selected repository, so give it with care.
+    2. Run `imbi-api setup-clickhouse`. It adds the `swarm_runs` and
+       `swarm_project_runs` tables.
+    3. Restart iggy-connect (step 6 of the upgrade procedure). The new
+       Iggy streams are `swarm_runs` and `swarm_project_runs`.
+
+   A change to the swarm settings of an organization (`swarm` on the
+   organization) needs `swarm_source:write`. The ticket list, counts,
+   and position routes leave out the tickets of swarm runs unless the
+   request has `swarm_runs=true`. No runner runs a swarm ticket before
+   phase P3.
 
 ## 2.70.0
 

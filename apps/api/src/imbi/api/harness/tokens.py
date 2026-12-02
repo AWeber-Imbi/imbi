@@ -123,8 +123,12 @@ def mint_agent_api_token(
     agent_id: str,
     task_id: str,
     lease_seconds: int,
+    accountable: str | None = None,
 ) -> tuple[str, datetime.datetime]:
     """Return an agent API token and its expiry (harness plan P7).
+
+    With ``accountable`` (the email of a person), the token has only the
+    permissions that the person has too (a swarm ticket, ADR 0029).
 
     The runner relays the agent's Imbi tool calls with it. Its audience
     is :data:`imbi.common.auth.core.AGENT_API_AUDIENCE`, so the harness
@@ -151,6 +155,7 @@ def mint_agent_api_token(
             'task': task_id,
             'attempt': grant.attempt,
             'runner': str(grant.runner_id),
+            **({'accountable': accountable} if accountable else {}),
         },
         settings.jwt_secret,
         algorithm=settings.jwt_algorithm,
