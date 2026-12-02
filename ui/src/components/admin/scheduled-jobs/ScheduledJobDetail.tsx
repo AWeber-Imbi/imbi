@@ -77,17 +77,14 @@ export function ScheduledJobDetail({
   })
 
   // Run now and pause change the runs and the task; the definition, and so
-  // the dry run, stay the same.
+  // the dry run, stay the same. Invalidate every org's copy: a legacy
+  // slug-only link caches the job under the selected org.
   const refresh = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] }),
-      queryClient.invalidateQueries({
-        queryKey: ['scheduler', 'task', orgSlug, slug],
-      }),
-      queryClient.invalidateQueries({
-        queryKey: ['scheduler', 'runs', orgSlug, slug],
-      }),
-    ])
+    Promise.all(
+      ['tasks', 'task', 'runs'].map((key) =>
+        queryClient.invalidateQueries({ queryKey: ['scheduler', key] }),
+      ),
+    )
   const onError = (error: unknown) =>
     toast.error(extractApiErrorDetail(error, 'The request failed'))
 
