@@ -80,7 +80,7 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
   // The options come from the organization's integrations, not from
   // the loaded rows: a busy integration fills every loaded page, so a
   // quiet one would never show in the list.
-  const { data: integrations = [] } = useQuery({
+  const { data: integrations = [], isError: integrationsFailed } = useQuery({
     enabled: !!orgSlug,
     queryFn: ({ signal }) => listIntegrations(orgSlug, signal),
     queryKey: queryKeys.integrations(orgSlug),
@@ -119,6 +119,11 @@ export function WebhookHistory({ eventId }: WebhookHistoryProps) {
               ))}
             </SelectContent>
           </Select>
+          {integrationsFailed ? (
+            <p className="text-danger mt-1 text-xs" role="alert">
+              Could not load integrations
+            </p>
+          ) : null}
         </div>
         <div className="min-w-40">
           <label

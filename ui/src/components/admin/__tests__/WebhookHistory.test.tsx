@@ -58,4 +58,12 @@ describe('WebhookHistory', () => {
       await screen.findByRole('option', { name: 'Grafana' }),
     ).toBeInTheDocument()
   })
+
+  it('reports an integration list failure next to the selector', async () => {
+    vi.mocked(endpoints.listIntegrations).mockRejectedValue(new Error('boom'))
+    render(<WebhookHistory />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load integrations',
+    )
+  })
 })
