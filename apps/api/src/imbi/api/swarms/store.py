@@ -823,13 +823,24 @@ class SwarmStore:
 
     async def set_workspace(
         self, project_run_id: uuid.UUID, manifest: Row
-    ) -> None:
-        async with self._pool.connection() as conn:
+    ) -> str | None:
+        """Write the archive manifest of a project run. Return the
+        storage key of the manifest that this write replaced. The row
+        lock makes sure that two concurrent uploads each get a
+        different replaced key."""
+        async with self._pool.connection() as conn, conn.transaction():
+            found = await _one(
+                conn,
+                "SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
+                ' WHERE id = %s FOR UPDATE',
+                (project_run_id,),
+            )
             await conn.execute(
                 'UPDATE swarms.project_runs SET workspace = %s,'
                 ' updated_at = NOW() WHERE id = %s',
                 (pg_json.Jsonb(manifest), project_run_id),
             )
+        return found['key'] if found else None
 
     async def expired_workspaces(self, limit: int = 100) -> list[Row]:
         """Return the id and the storage key of expired archives."""

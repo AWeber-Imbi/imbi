@@ -811,7 +811,10 @@ class WorkspaceTests(SwarmTestCase):
     """Workspace archives, "Resume", and "Re-run followup"."""
 
     async def upload(
-        self, short_id: str, data: bytes = b'archive'
+        self,
+        short_id: str,
+        data: bytes = b'archive',
+        resume: dict[str, typing.Any] = RESUME,
     ) -> httpx.Response:
         self.act_as(self.account)
         try:
@@ -819,7 +822,7 @@ class WorkspaceTests(SwarmTestCase):
                 self.url(f'{short_id}/swarm/workspace'),
                 files={'archive': ('w.tar.gz', data, 'application/gzip')},
                 data={
-                    'resume': orjson.dumps(RESUME).decode(),
+                    'resume': orjson.dumps(resume).decode(),
                     'engine_version': '2.70.0',
                     'format': str(workspaces.FORMAT),
                 },
@@ -859,8 +862,23 @@ class WorkspaceTests(SwarmTestCase):
             {'branch': 'imbi/bump', 'head': sha, 'by': 'push'},
         )
         self.assertEqual(response.status_code, 204, response.text)
-        response = await self.upload(first['short_id'], b'old')
+        # An older engine sent the variables in the resume point: the
+        # API does not keep them, nor return them.
+        response = await self.upload(
+            first['short_id'],
+            b'old',
+            RESUME | {'variables': {'token': 'sensitive-value'}},
+        )
         self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.get(
+            f'{self.base}/bump/runs/{run_id}/project-runs'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(any(p['workspace'] for p in response.json()))
+        self.assertNotIn('variables', response.text)
+        self.assertNotIn('sensitive-value', response.text)
+        manifest = (await self.project_runs(run_id))[0]['workspace']
+        self.assertNotIn('variables', manifest['resume'])
         [old] = self.storage.objects
         # A failed manifest write keeps the previous archive.
         with (
@@ -884,6 +902,48 @@ class WorkspaceTests(SwarmTestCase):
             manifest['branch_heads'],
             {'imbi/bump': {'head': sha, 'by': 'push'}},
         )
+
+        # Concurrent uploads delete only the keys that they replaced:
+        # one archive stays, and it is the one in the manifest.
+        self.act_as(self.account)
+        try:
+            uploads = await asyncio.gather(
+                *(
+                    self.client.put(
+                        self.url(f'{first["short_id"]}/swarm/workspace'),
+                        files={
+                            'archive': ('w.tar.gz', data, 'application/gzip')
+                        },
+                        data={
+                            'resume': orjson.dumps(RESUME).decode(),
+                            'engine_version': '2.70.0',
+                            'format': str(workspaces.FORMAT),
+                        },
+                    )
+                    for data in (b'one', b'two', b'three')
+                )
+            )
+        finally:
+            self.act_as_user()
+        self.assertEqual([r.status_code for r in uploads], [204] * 3)
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT workspace FROM swarms.project_runs WHERE id = %s',
+                (first['id'],),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        stored = row[0]
+        self.assertEqual(list(self.storage.objects), [stored['key']])
+        # The store returns the key that a write replaced.
+        replaced = await self.swarms.set_workspace(first['id'], stored)
+        self.assertEqual(replaced, stored['key'])
+        # An upload that writes the same key deletes nothing.
+        with mock.patch.object(workspaces, 'key', return_value=stored['key']):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(list(self.storage.objects), [stored['key']])
+        manifest = (await self.project_runs(run_id))[0]['workspace']
 
         # An open attempt does not resume.
         response = await self.client.post(self.action(run_id, first, 'resume'))
@@ -1064,7 +1124,6 @@ class WorkspaceTests(SwarmTestCase):
                 'has_repository_changes': False,
                 'pull_request_number': 5,
                 'push_pending': False,
-                'variables': {},
             },
         )
 
