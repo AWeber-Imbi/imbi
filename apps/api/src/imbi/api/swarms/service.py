@@ -53,7 +53,7 @@ PROJECT_RUN_OUTPUT: Row = {
     'additionalProperties': False,
 }
 
-_ACTOR = tickets.Actor('system', 'imbi', 'api')
+ACTOR = tickets.Actor('system', 'imbi', 'api')
 
 _ORG_QUERY: typing.LiteralString = """
 MATCH (o:Organization {{id: {id}}})
@@ -168,7 +168,7 @@ async def make_ticket(
             else None,
             team_id=swarm['owner_team_id'],
         ),
-        _ACTOR,
+        ACTOR,
         {
             'title': title,
             'description': description,
@@ -233,7 +233,13 @@ async def dispatch(
             if ended is not None:
                 await publish(run, [ended])
             continue
-        await store.set_ticket(project_run['id'], ticket['id'])
+        state = await store.set_ticket(project_run, ticket['id'])
+        # A pause or a cancel that came after the reservation did not
+        # see this ticket: apply it here.
+        if state is None or state == 'cancelled':
+            await _control(tasks, run, ticket['short_id'], 'cancel')
+        elif state == 'paused':
+            await _control(tasks, run, ticket['short_id'], 'pause')
 
 
 async def ticket_closed(
@@ -249,6 +255,13 @@ async def ticket_closed(
         return
     run, project_run = found
     if project_run is None:
+        if (
+            run['selection_done_at'] is None
+            and ticket['outcome_reason'] in PAUSE_REASONS
+        ):
+            # A person fixes the cause; resume makes a new planner.
+            await pause(store, tasks, run, ticket['outcome_reason'])
+            return
         if run['selection_done_at'] is None:
             # The planner ended before its last row.
             await store.cancel_pending(run['id'])
@@ -336,11 +349,15 @@ async def resume(
     tasks: tickets.TicketStore,
     run: Row,
 ) -> Row | None:
-    """Let a paused run start project runs again."""
+    """Let a paused run start project runs again. A run whose planner
+    closed before the selection ended (it paused the run) gets a new
+    planner."""
     state = 'running' if run['selection_done_at'] else 'selecting'
     resumed = await store.set_run_state(run['id'], state, None, ('paused',))
     if resumed is None:
         return None
+    if resumed['selection_done_at'] is None:
+        await _replan(db, store, tasks, resumed)
     for ticket in await store.open_tickets(resumed):
         if ticket['status'] == 'paused':
             await _control(tasks, resumed, ticket['short_id'], 'run')
@@ -352,7 +369,13 @@ async def resume(
 async def cancel(
     store: swarm_store.SwarmStore, tasks: tickets.TicketStore, run: Row
 ) -> Row | None:
-    """Cancel the run: its pending project runs and its open tickets."""
+    """Cancel the run: its pending project runs and its open tickets.
+
+    The state changes first, so dispatch starts nothing more. A call on
+    a run that is already ``cancelled`` repeats the rest, so a cancel
+    that stopped on an error can be sent again. Return ``None`` for a
+    run in another state.
+    """
     cancelled = await store.set_run_state(
         run['id'],
         'cancelled',
@@ -360,12 +383,43 @@ async def cancel(
         ('selecting', 'running', 'paused'),
     )
     if cancelled is None:
-        return None
+        cancelled = await store.run(run['organization_id'], run['id'])
+        if cancelled is None or cancelled['state'] != 'cancelled':
+            return None
     ended = await store.cancel_pending(run['id'])
     for ticket in await store.open_tickets(cancelled):
         await _control(tasks, cancelled, ticket['short_id'], 'cancel')
     await publish(cancelled, ended)
     return cancelled
+
+
+async def _replan(
+    db: graph.Graph,
+    store: swarm_store.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+) -> None:
+    """Make a new planner ticket when the planner of ``run`` closed. The
+    key names the closed planner, so a repeat makes no second one."""
+    old = run['planner_ticket_id']
+    if any(t['id'] == old for t in await store.open_tickets(run)):
+        return
+    swarm = await store.swarm(run['organization_id'], run['swarm_id'])
+    if swarm is None:
+        return
+    org_slug, _ = await organization(db, run['organization_id'])
+    planner = await make_ticket(
+        db,
+        tasks,
+        org_slug,
+        swarm,
+        run,
+        kind=PLANNER_KIND,
+        title=f'{swarm["name"]}: select projects',
+        key=f'planner:{old}',
+        accountable=run['started_by'],
+    )
+    await store.set_planner(run['id'], planner['id'])
 
 
 async def _cancel_unclaimed(
@@ -406,7 +460,7 @@ async def _control(
 ) -> None:
     try:
         await tasks.set_control(
-            run['organization_id'], short_id, control, _ACTOR
+            run['organization_id'], short_id, control, ACTOR
         )
     except (tickets.TaskClosed, tickets.CancelPending, tickets.TaskNotFound):
         pass

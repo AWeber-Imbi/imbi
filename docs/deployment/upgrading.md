@@ -138,6 +138,56 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    rows that have the ID of an organization deleted more than that
    many days ago can go sooner, on the first `org-purge` run. The
    `organizations.orphans` table is created at the start of imbi-api.
+3. Scheduled jobs are now per organization. A caller sees and changes
+   only the jobs of the organizations that they are a member of, and
+   must give an organization (of the job or of its API target) when
+   they make a job. The `scheduled_task:*` permissions count only in
+   the organization of the role that gives them. A token bound to one
+   organization works only in that organization. Only a platform
+   admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
+   jobs with no organization (the system tasks), when the token is not
+   bound to an organization and the request is not on behalf of a
+   different principal. **Before you deploy**,
+   run `imbi-api setup-clickhouse`. It adds the `organization_id`
+   column to `scheduler_runs`. imbi-scheduler adds the
+   `organization_id` column to its `tasks` table at startup. Right
+   after you deploy imbi-scheduler, run **Backfill Organization IDs to
+   Scheduled Jobs** (`scheduler-org-backfill`). It fills in
+   `organization_id` on each job from the organization slug of the
+   job, and then on its runs in `scheduler_runs`. Until it runs, only
+   the callers that see all jobs (a platform admin, `imbi-scheduler`
+   and `imbi-workflows`, as above) see the jobs from before the
+   upgrade. It logs each job that has no organization, or the slug of
+   a deleted organization: only these callers see such a job, so give
+   it an organization or make it again. A run that starts before this
+   operation and ends after it, and a run row that Iggy queued before
+   it, can arrive with no organization ID. Thus, when each run that
+   started before the operation has ended and the ClickHouse sink
+   consumer of `scheduler_runs` has no lag, run the operation again.
+   The second run gives each of these runs the organization that its
+   job has at that time. Thus, from the deployment until the second
+   run of the operation is complete, do not move a job to a different
+   organization, or its runs from before the move go to the new
+   organization. Also, do not rename an organization in this period.
+   The operation finds the organization of a job by the slug that the
+   job keeps, and a rename does not change that slug, so the job keeps
+   no organization. For the same reason, do not make an organization
+   with the old slug of a renamed organization in this period: the
+   operation gives the jobs that keep that slug to the new
+   organization. Before you run the operation the first time, find
+   each job whose slug is the old slug of a renamed organization and
+   that a different organization now has. Such a job already runs in
+   that different organization, because imbi-scheduler sends the slug
+   of the job. Change the slug of the job to the current slug of its
+   organization, or delete the job. The `org-purge` operation of step
+   1 now also deletes the `scheduler_runs` rows of a deleted
+   organization. It finds the rows only by organization ID. The
+   operation does not change the runs of a job that was deleted before
+   it ran, or of a job that it logged with no organization, so these
+   runs keep no organization ID and `org-purge` does not delete them.
+   Only the callers that see all jobs see these runs, and ClickHouse
+   deletes them 90 days after they fired. To delete them before then,
+   delete their rows from `scheduler_runs` in ClickHouse by `task_id`.
 
 ## 2.69.0
 

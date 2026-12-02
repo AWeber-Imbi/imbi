@@ -86,7 +86,9 @@ class Filter(mixins.WorkflowLoggerMixin):
             or (
                 workflow_filter.project_types
                 and not any(
+                    # Validation accepts a project type name or slug
                     pt.slug in workflow_filter.project_types
+                    or pt.name in workflow_filter.project_types
                     for pt in project.project_types
                 )
             )
@@ -177,9 +179,13 @@ class Filter(mixins.WorkflowLoggerMixin):
         branch_name = f'imbi-automations/{workflow_slug}'
 
         try:
-            # List PRs with matching branch
+            # List PRs with matching branch; GitHub ignores a head filter
+            # without the owner prefix
             pull_requests = await client.list_pull_requests(
-                org=org, repo=repo_name, state='all', head=branch_name
+                org=org,
+                repo=repo_name,
+                state='all',
+                head=f'{org}:{branch_name}',
             )
 
             # Check for blocking PR states
@@ -201,8 +207,9 @@ class Filter(mixins.WorkflowLoggerMixin):
                     )
                     return True
 
-                # Exclude if closed but not merged
-                if pr.state == 'closed' and not pr.merged:
+                # Exclude if closed but not merged. The list endpoint does
+                # not return 'merged', only 'merged_at'
+                if pr.state == 'closed' and pr.merged_at is None:
                     LOGGER.debug(
                         'Project %s has closed unmerged PR #%d, excluding',
                         project.slug,

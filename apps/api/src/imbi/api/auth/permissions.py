@@ -43,6 +43,7 @@ AuthContext = _shared.AuthContext
 get_current_user = _shared.get_current_user
 get_current_user_cookie_fallback = _shared.get_current_user_cookie_fallback
 holds = _shared.holds
+member_organizations = _shared.member_organizations
 require_permission = _shared.require_permission
 validate_scopes = _shared.validate_scopes
 

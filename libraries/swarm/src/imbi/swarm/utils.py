@@ -1,7 +1,7 @@
 # Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
 # basedpyright.
 # pyright: reportInvalidTypeForm=false, reportMissingTypeArgument=false, reportUnknownParameterType=false
-# ruff: noqa: ERA001, PLC0415, PLW2901, PTH123, PTH201, RET505, RET506, TC002, TRY300
+# ruff: noqa: ERA001, PLC0415, PTH123, PTH201, RET505, RET506, TC002, TRY300
 """Utility functions for configuration, directory, and URL management.
 
 Provides helper functions for loading TOML configuration files, creating
@@ -154,13 +154,16 @@ def extract_image_from_dockerfile(
         return f'ERROR: {exc}'
 
     for line_num, line in enumerate(content.splitlines(), 1):
-        line = line.strip()
-        if line.upper().startswith('FROM '):
-            image_spec = line[5:].strip()
-            if ' AS ' in image_spec.upper():
-                image_spec = image_spec.split(' AS ')[0].strip()
-            if '#' in image_spec:  # Remove any trailing comments
-                image_spec = image_spec.split('#')[0].strip()
+        match = re.match(r'\s*FROM\s+(.*)', line, re.IGNORECASE)
+        if match:
+            # The image is the first token that is not a flag such as
+            # --platform; drop a trailing comment and the AS name.
+            tokens = [
+                token
+                for token in match.group(1).split('#')[0].split()
+                if not token.startswith('--')
+            ]
+            image_spec = tokens[0] if tokens else ''
             if image_spec:
                 LOGGER.debug(
                     'Found Docker image "%s" at line %d in %s',
@@ -175,12 +178,18 @@ def extract_image_from_dockerfile(
 
 
 def extract_json(response: str) -> dict[str, typing.Any]:
-    """Extract JSON from Claude Code response text."""
+    """Extract a JSON object from Claude Code response text."""
+
+    def loads(text: str) -> dict[str, typing.Any] | None:
+        try:
+            value = json.loads(text)
+        except json.JSONDecodeError:
+            return None
+        return value if isinstance(value, dict) else None
+
     # Try parsing as-is first
-    try:
-        return json.loads(response)
-    except json.JSONDecodeError:
-        pass
+    if (value := loads(response)) is not None:
+        return value
 
     # Find JSON in code blocks
     patterns = [
@@ -192,19 +201,14 @@ def extract_json(response: str) -> dict[str, typing.Any]:
     for pattern in patterns:
         matches = re.findall(pattern, response, re.DOTALL)
         for match in matches:
-            try:
-                return json.loads(match)
-            except json.JSONDecodeError:
-                continue
+            if (value := loads(match)) is not None:
+                return value
 
     # Last resort: find last JSON-like structure
-    try:
-        start = response.rfind('{"')
-        end = response.rfind('"}') + 1
-        if 0 <= start < end:
-            return json.loads(response[start:end])
-    except json.JSONDecodeError:
-        pass
+    start = response.rfind('{"')
+    end = response.rfind('"}') + 1
+    if 0 <= start < end and (value := loads(response[start:end])) is not None:
+        return value
 
     raise ValueError(f'No valid JSON found in response: {response[:200]}...')
 
@@ -257,7 +261,7 @@ def path_to_resource_url(
     except ValueError:
         return models.ResourceUrl(f'external://{path}')
     for resource_type in ['extracted', 'repository', 'workflow']:
-        if relative_path.parts[0] == resource_type:
+        if relative_path.parts[:1] == (resource_type,):
             # Join remaining path parts (everything after the resource type)
             remaining_parts = relative_path.parts[1:]
             if remaining_parts:
@@ -433,6 +437,12 @@ async def run_command(
         stdout, stderr = await asyncio.wait_for(
             process.communicate(), timeout=timeout_seconds
         )
+    except asyncio.CancelledError:
+        # Do not leave the process running when the task is cancelled.
+        if process.returncode is None:
+            process.kill()
+            await asyncio.shield(process.wait())
+        raise
     except TimeoutError:
         LOGGER.warning(
             'Command timed out after %d seconds: %s',

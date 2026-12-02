@@ -185,14 +185,19 @@ describe('SwarmsManagement', () => {
     ).toBeDisabled()
 
     fireEvent.click(screen.getByRole('radio', { name: 'All projects' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Select projects' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start for all projects' }),
+    )
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }))
 
     await waitFor(() =>
       expect(endpoints.startSwarmRun).toHaveBeenCalledWith(
         'acme',
         'python-312',
-        expect.objectContaining({ target: { all_projects: true } }),
+        expect.objectContaining({
+          target: { all_projects: true },
+          version: 2,
+        }),
       ),
     )
     await waitFor(() =>

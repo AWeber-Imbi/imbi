@@ -5,6 +5,7 @@ import asyncio
 import http
 import os
 import pathlib
+import shlex
 import subprocess
 import tempfile
 import typing
@@ -21,6 +22,10 @@ GIT_ENV = {
     'GIT_AUTHOR_EMAIL': 'test@example.com',
     'GIT_COMMITTER_NAME': 'Test',
     'GIT_COMMITTER_EMAIL': 'test@example.com',
+    # Do not read the user and system configuration (commit signing,
+    # the default object format, the default branch).
+    'GIT_CONFIG_GLOBAL': os.devnull,
+    'GIT_CONFIG_NOSYSTEM': '1',
 }
 
 
@@ -43,7 +48,9 @@ def _would_write(request: httpx.Request) -> httpx.Response:
     )
 
 
-class RunProjectTestCase(base.AsyncTestCase):
+class RunProjectBase(base.AsyncTestCase):
+    """The fixture for a run: a local origin and a stub broker."""
+
     def setUp(self) -> None:
         super().setUp()
         patcher = mock.patch.dict(os.environ, GIT_ENV)
@@ -59,7 +66,7 @@ class RunProjectTestCase(base.AsyncTestCase):
         self.tmp = pathlib.Path(tmp.name)
         origin = self.tmp / 'origin'
         origin.mkdir()
-        _git(origin, 'init', '-q', '-b', 'develop')
+        _git(origin, 'init', '-q', '--object-format=sha1', '-b', 'develop')
         (origin / 'README.md').write_text('hello\n')
         _git(origin, 'add', '.')
         _git(origin, 'commit', '-q', '-m', 'initial')
@@ -113,15 +120,17 @@ class RunProjectTestCase(base.AsyncTestCase):
     async def _run(
         self, workflow: models.Workflow, dry_run: bool, **kwargs: typing.Any
     ) -> models.ProjectRunResult:
+        kwargs.setdefault('reporter', self._reporter)
         return await entrypoints.run_project(
             workflow,
             self._configuration(dry_run),
             'proj_1',
             clone_url=self.clone_url,
-            reporter=self._reporter,
             **kwargs,
         )
 
+
+class RunProjectTestCase(RunProjectBase):
     async def test_dry_run(self) -> None:
         workflow = self._workflow(
             {
@@ -417,6 +426,59 @@ class SelectTestCase(base.AsyncTestCase):
             ):
                 await entrypoints.select(workflow, self.config, **kwargs)
 
+    async def test_max_concurrency_must_be_positive(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'max_concurrency'):
+            await entrypoints.select(
+                self._workflow(),
+                self.config,
+                all_projects=True,
+                max_concurrency=0,
+            )
+
+    async def test_local_conditions_do_not_need_a_repository(self) -> None:
+        workflow = self._workflow(
+            git={'clone': False},
+            conditions=[{'file_exists': 'pyproject.toml'}],
+        )
+        with (
+            mock.patch(
+                'imbi.swarm.clients.Imbi.get_projects',
+                return_value=self.projects[:1],
+            ),
+            mock.patch(
+                'imbi.swarm.clients.GitHub.get_repository', return_value=None
+            ),
+        ):
+            selection = await entrypoints.select(
+                workflow, self.config, all_projects=True
+            )
+        self.assertEqual(selection.selected, self.projects[:1])
+
+    async def test_refused_while_a_run_is_active(self) -> None:
+        with (
+            mock.patch.object(entrypoints, '_active_runs', {'proj_1'}),
+            self.assertRaisesRegex(RuntimeError, 'run is active'),
+        ):
+            await entrypoints.select(
+                self._workflow(), self.config, all_projects=True
+            )
+
+    async def test_guard_released_when_close_fails(self) -> None:
+        with (
+            mock.patch(
+                'imbi.swarm.clients.Imbi.get_projects', return_value=[]
+            ),
+            mock.patch(
+                'imbi.swarm.clients.HTTPClient.aclose',
+                side_effect=RuntimeError('close failed'),
+            ),
+            self.assertRaisesRegex(RuntimeError, 'close failed'),
+        ):
+            await entrypoints.select(
+                self._workflow(), self.config, all_projects=True
+            )
+        self.assertEqual(entrypoints._active_runs, set())
+
     def test_github_repository_url(self) -> None:
         for value in (
             'https://github.com/Org/Repo.GIT',
@@ -444,15 +506,15 @@ WRITE = {
 }
 
 
-class RecoveryTestCase(RunProjectTestCase):
+class RecoveryTestCase(RunProjectBase):
     """Error handlers, ignore_errors, pull requests, and followup cycles."""
 
     def _flaky(self, **extra: typing.Any) -> dict[str, typing.Any]:
-        marker = self.tmp / 'marker'
+        quoted = shlex.quote(str(self.tmp / 'marker'))
         return {
             'name': 'flaky',
             'type': 'shell',
-            'command': f'sh -c "test -f {marker} || {{ touch {marker}; '
+            'command': f'sh -c "test -f {quoted} || {{ touch {quoted}; '
             'exit 1; }"',
             'committable': False,
             **extra,
@@ -602,12 +664,24 @@ class RecoveryTestCase(RunProjectTestCase):
         self.assertEqual(cycles, [1, 2])
 
 
-class PossibleExternalWriteTestCase(RunProjectTestCase):
+class PossibleExternalWriteTestCase(RunProjectBase):
     """The start of a shell or callable action is a possible write."""
 
     async def test_reported_before_shell_and_callable(self) -> None:
+        ran = self.tmp / 'ran'
+        ran_when_reported: list[bool] = []
+
+        async def reporter(event: models.ProjectEvent) -> None:
+            if event.kind == models.ProjectEventKind.possible_external_write:
+                ran_when_reported.append(ran.exists())
+            await self._reporter(event)
+
         workflow = self._workflow(
-            {'name': 'sh', 'type': 'shell', 'command': 'true'},
+            {
+                'name': 'sh',
+                'type': 'shell',
+                'command': f'touch {shlex.quote(str(ran))}',
+            },
             {
                 'name': 'call',
                 'type': 'callable',
@@ -629,8 +703,11 @@ class PossibleExternalWriteTestCase(RunProjectTestCase):
                 'committable': False,
             },
         )
-        result = await self._run(workflow, dry_run=True)
+        result = await self._run(workflow, dry_run=True, reporter=reporter)
         self.assertEqual(result.state, models.ProjectRunState.succeeded)
+        # The write is reported before the action runs.
+        self.assertEqual(ran_when_reported[0], False)
+        self.assertTrue(ran.exists())
         sequence = [
             (event.kind, event.action)
             for event in self.events
@@ -658,7 +735,7 @@ class PossibleExternalWriteTestCase(RunProjectTestCase):
         self.assertEqual(self._results()[0], ('sh', 'executed'))
 
 
-class ErrorFilterConditionTestCase(RunProjectTestCase):
+class ErrorFilterConditionTestCase(RunProjectBase):
     """A global handler with a condition matches only when it is true."""
 
     async def test_condition(self) -> None:
@@ -682,7 +759,7 @@ class ErrorFilterConditionTestCase(RunProjectTestCase):
                 self.assertEqual(result.state, state)
 
 
-class OneRunPerProcessTestCase(RunProjectTestCase):
+class OneRunPerProcessTestCase(RunProjectBase):
     async def test_second_concurrent_run_is_refused(self) -> None:
         started = asyncio.Event()
         release = asyncio.Event()
@@ -698,11 +775,13 @@ class OneRunPerProcessTestCase(RunProjectTestCase):
         first = asyncio.create_task(
             self._run(workflow, dry_run=False, cancel_check=cancel_check)
         )
-        await started.wait()
+        self.addCleanup(first.cancel)
+        await asyncio.wait_for(started.wait(), timeout=30)
         with self.assertRaisesRegex(RuntimeError, 'run is active'):
             await self._run(workflow, dry_run=False)
         release.set()
-        self.assertEqual((await first).state, models.ProjectRunState.succeeded)
+        result = await asyncio.wait_for(first, timeout=30)
+        self.assertEqual(result.state, models.ProjectRunState.succeeded)
         # The guard is released when the run ends.
         result = await self._run(workflow, dry_run=False)
         self.assertEqual(result.state, models.ProjectRunState.succeeded)

@@ -360,6 +360,62 @@ async def load_principal_permissions(
     return set()
 
 
+async def member_organizations(
+    db: graph.Graph, auth: AuthContext, *, org_slug: str | None = None
+) -> dict[str, str]:
+    """Return the slug and ID of each organization of the caller.
+
+    The organizations that the user or the service account is a member
+    of. For a scheduler request (``on_behalf_of``), only those that the
+    principal accountable for the task is a member of too. With
+    ``org_slug``, only that organization. An organization with no ID is
+    not included.
+    """
+    if auth.user is not None:
+        orgs = await _organizations_of(
+            db, 'User', 'email', auth.user.email, org_slug
+        )
+    elif auth.service_account is not None:
+        orgs = await _organizations_of(
+            db, 'ServiceAccount', 'slug', auth.service_account.slug, org_slug
+        )
+    else:
+        return {}
+    if auth.on_behalf_of is not None:
+        shared = await _organizations_of(db, *auth.on_behalf_of, org_slug)
+        orgs = {
+            slug: org_id for slug, org_id in orgs.items() if slug in shared
+        }
+    return orgs
+
+
+async def _organizations_of(
+    db: graph.Graph,
+    label: PrincipalLabel,
+    match_prop: PrincipalMatchProp,
+    value: str,
+    org_slug: str | None,
+) -> dict[str, str]:
+    if (label, match_prop) not in _ALLOWED_PRINCIPAL_SELECTORS:
+        raise ValueError(
+            f'Unsupported principal selector: ({label!r}, {match_prop!r})'
+        )
+    query = (
+        f'MATCH (:{label} {{{{{match_prop}: {{value}}}}}})'
+        '-[:MEMBER_OF]->(o:Organization) WHERE o.id IS NOT NULL '
+        + ('AND o.slug = {org_slug} ' if org_slug is not None else '')
+        + 'RETURN DISTINCT o.slug AS slug, o.id AS id'
+    )
+    params = {'value': value}
+    if org_slug is not None:
+        params['org_slug'] = org_slug
+    records = await db.execute(query, params, ['slug', 'id'])
+    return {
+        str(graph.parse_agtype(r['slug'])): str(graph.parse_agtype(r['id']))
+        for r in records
+    }
+
+
 async def _load_user_identities(
     db: graph.Graph,
     user_id: str,
@@ -778,6 +834,10 @@ async def narrow_to_accountable(
     accountable principal, and for an admin. Otherwise returns a copy,
     so a cached context is never changed.
 
+    Returns ``ctx`` unchanged when it already acts for a principal: the
+    ``accountable`` claim of an agent API token is signed, and a request
+    header must not replace it or its membership check.
+
     Raises:
         fastapi.HTTPException: 403 when the accountable principal does
             not exist or is not active.
@@ -785,6 +845,7 @@ async def narrow_to_accountable(
     """
     if (
         ctx.service_account is None
+        or ctx.on_behalf_of is not None
         or not accountable
         or accountable in INTERNAL_ACCOUNTABLE
     ):

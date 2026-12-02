@@ -145,6 +145,22 @@ class WorkflowFilterTestCase(base.AsyncTestCase):
         with self.assertRaises(pydantic.ValidationError):
             models.WorkflowFilter(github_identifier_required=True)
 
+    async def test_project_types_match_name_or_slug(self) -> None:
+        project = make_project(project_type_slugs=('http-api',))
+        for value, expected in (
+            ('http-api', 'match'),
+            ('Http-Api', 'match'),
+            ('consumer', None),
+        ):
+            with self.subTest(value=value):
+                result = await self.filter.reason(
+                    project, models.WorkflowFilter(project_types={value})
+                )
+                self.assertEqual(
+                    result,
+                    None if expected else models.NotSelectedReason.filter,
+                )
+
     async def test_github_integration_required_custom_slug(self) -> None:
         self.configuration.imbi.github_integration = 'github'
         project = make_project(services=[factories.make_service()])
@@ -174,8 +190,13 @@ class OpenWorkflowPullRequestTestCase(base.AsyncTestCase):
         )
 
     def _pr(self, ref: str, state: str, merged: bool = False) -> mock.Mock:
+        # The list endpoint gives merged_at, never merged
         return mock.Mock(
-            head={'ref': ref}, state=state, merged=merged, number=1
+            head={'ref': ref},
+            state=state,
+            merged=None,
+            merged_at='2026-01-01T00:00:00Z' if merged else None,
+            number=1,
         )
 
     async def _reason(
@@ -216,6 +237,25 @@ class OpenWorkflowPullRequestTestCase(base.AsyncTestCase):
         for pulls, value, expected in cases:
             with self.subTest(pulls=pulls, value=value):
                 self.assertEqual(await self._reason(pulls, value), expected)
+
+    async def test_head_filter_has_owner(self) -> None:
+        with (
+            mock.patch(
+                'imbi.swarm.clients.GitHub.get_repository',
+                return_value=self.repository,
+            ),
+            mock.patch(
+                'imbi.swarm.clients.GitHub.list_pull_requests',
+                return_value=[],
+            ) as list_pulls,
+        ):
+            await self.filter.reason(
+                make_project(),
+                models.WorkflowFilter(exclude_open_workflow_prs=True),
+            )
+        self.assertEqual(
+            list_pulls.call_args.kwargs['head'], 'org:imbi-automations/test'
+        )
 
     async def test_no_repository(self) -> None:
         with mock.patch(

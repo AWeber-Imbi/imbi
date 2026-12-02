@@ -202,6 +202,40 @@ class JiraActionsTestCase(base.AsyncTestCase):
                 await self.executor.execute(action)
             self.assertIn('timed out', str(ctx.exception))
 
+    async def test_create_ticket_timeout_after_create_keeps_key(self) -> None:
+        action = self._make_action(variable_name='ticket')
+
+        async def fake_session(prompt: str, **kwargs: object) -> None:
+            self.executor._created_issue = self._issue('SEC-9')
+            raise TimeoutError('timed out')
+
+        with mock.patch(
+            'imbi.swarm.claude.Claude.custom_tool_session',
+            side_effect=fake_session,
+        ):
+            await self.executor.execute(action)
+
+        self.assertEqual(self.context.variables['ticket']['key'], 'SEC-9')
+
+    async def test_tool_closure_refuses_second_create(self) -> None:
+        mock_client = mock.AsyncMock()
+        mock_client.create_issue.return_value = self._issue('SEC-7')
+        tool = self.executor._build_create_handler(
+            self._make_action(),
+            mock_client,
+            project_key='SEC',
+            issue_type='Task',
+            labels=[],
+            components=[],
+            priority=None,
+        )
+
+        await tool({'summary': 's', 'description': 'd'})
+        result = await tool({'summary': 's', 'description': 'd'})
+
+        self.assertTrue(result['is_error'])
+        mock_client.create_issue.assert_awaited_once()
+
     async def test_missing_jira_config_raises(self) -> None:
         self.configuration.jira = None
         action = self._make_action()

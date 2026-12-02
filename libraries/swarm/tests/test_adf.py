@@ -100,3 +100,28 @@ class TestMarkdownToADF(base.AsyncTestCase):
         self.assertEqual(
             body_row['content'][0]['content'][0]['content'][0]['text'], '1'
         )
+
+    async def test_br_in_list_item_is_in_a_paragraph(self) -> None:
+        parser = adf._HTMLToADFParser()
+        parser.feed('<ul><li>one<br>two</li><li><br></li></ul>')
+        first, second = parser.result()[0]['content']
+        self.assertEqual(
+            [node['type'] for node in first['content']], ['paragraph']
+        )
+        self.assertEqual(
+            [node['type'] for node in first['content'][0]['content']],
+            ['text', 'hardBreak', 'text'],
+        )
+        self.assertEqual(
+            second['content'],
+            [{'type': 'paragraph', 'content': [{'type': 'hardBreak'}]}],
+        )
+
+    async def test_empty_table_cell_has_a_paragraph(self) -> None:
+        parser = adf._HTMLToADFParser()
+        parser.feed('<table><tr><th></th><td></td></tr></table>')
+        row = parser.result()[0]['content'][0]
+        for cell in row['content']:
+            self.assertEqual(
+                cell['content'], [{'type': 'paragraph', 'content': []}]
+            )

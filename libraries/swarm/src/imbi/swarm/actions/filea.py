@@ -1,8 +1,6 @@
-# Moved from imbi-automations (ADR 0029): not yet clean under the
-# repository lint rules.
-# ruff: noqa: TC003
 """File action operations for workflow execution."""
 
+import asyncio
 import pathlib
 import re
 import shutil
@@ -75,10 +73,11 @@ class FileActions(mixins.WorkflowLoggerMixin):
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Append content to file
-        with file_path.open('a', encoding=action.encoding) as f:
-            if isinstance(action.content, bytes):
-                f.write(action.content.decode(action.encoding))
-            else:
+        if isinstance(action.content, bytes):
+            with file_path.open('ab') as f:
+                f.write(action.content)
+        else:
+            with file_path.open('a', encoding=action.encoding) as f:
                 f.write(action.content)
 
         self.logger.info(
@@ -135,9 +134,11 @@ class FileActions(mixins.WorkflowLoggerMixin):
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
         if source_path.is_file():
-            shutil.copy2(source_path, dest_path)
+            await asyncio.to_thread(shutil.copy2, source_path, dest_path)
         elif source_path.is_dir():
-            shutil.copytree(source_path, dest_path, dirs_exist_ok=True)
+            await asyncio.to_thread(
+                shutil.copytree, source_path, dest_path, dirs_exist_ok=True
+            )
         else:
             raise RuntimeError(
                 f'Source path is neither file nor directory: {source_path}'
@@ -148,36 +149,48 @@ class FileActions(mixins.WorkflowLoggerMixin):
     ) -> None:
         """Copy multiple files matching a glob pattern."""
         # Resolve source relative to working directory if not absolute
-        if source.is_absolute():
-            base_path = source.parent
-            pattern = source.name
-        else:
-            base_path = self.context.working_directory
-            pattern = str(source)
+        if not source.is_absolute():
+            source = self.context.working_directory / source
+        # The base is the part before the first glob component, so that
+        # a wildcard directory (``a/*/b.txt``) also matches.
+        parts = source.parts
+        first = next(
+            i
+            for i, part in enumerate(parts)
+            if any(char in part for char in '*?[')
+        )
+        base_path = pathlib.Path(*parts[:first])
+        pattern = str(pathlib.PurePath(*parts[first:]))
 
-        # Find matching files
-        if pattern.startswith('**/'):
-            matches = list(base_path.rglob(pattern[3:]))
-        else:
-            matches = list(base_path.glob(pattern))
-
+        matches = [m for m in base_path.glob(pattern) if m.is_file()]
         if not matches:
             raise RuntimeError(f'No files match the source pattern: {source}')
+
+        # The copy flattens the matches into one directory: refuse two
+        # matches with the same name, so that one does not overwrite the
+        # other.
+        names: dict[str, pathlib.Path] = {}
+        for match in matches:
+            if match.name in names:
+                raise RuntimeError(
+                    f'Source pattern {source} matches two files named '
+                    f'{match.name}: {names[match.name]} and {match}'
+                )
+            names[match.name] = match
 
         # Ensure destination directory exists
         dest_path.mkdir(parents=True, exist_ok=True)
 
         # Copy each matching file
         for match in matches:
-            if match.is_file():
-                dest_file = dest_path / match.name
-                shutil.copy2(match, dest_file)
-                self.logger.debug(
-                    '%s copied %s to %s',
-                    self.context.imbi_project.slug,
-                    utils.path_to_resource_url(self.context, match),
-                    utils.path_to_resource_url(self.context, dest_file),
-                )
+            dest_file = dest_path / match.name
+            await asyncio.to_thread(shutil.copy2, match, dest_file)
+            self.logger.debug(
+                '%s copied %s to %s',
+                self.context.imbi_project.slug,
+                utils.path_to_resource_url(self.context, match),
+                utils.path_to_resource_url(self.context, dest_file),
+            )
 
     async def _execute_delete(self, action: models.WorkflowFileAction) -> None:
         """Execute delete file action."""
@@ -202,7 +215,7 @@ class FileActions(mixins.WorkflowLoggerMixin):
             if file_path.is_file():
                 file_path.unlink()
             elif file_path.is_dir():
-                shutil.rmtree(file_path)
+                await asyncio.to_thread(shutil.rmtree, file_path)
             self.logger.info(
                 '%s %s deleted %s',
                 self.context.imbi_project.slug,
@@ -283,7 +296,7 @@ class FileActions(mixins.WorkflowLoggerMixin):
         # Ensure destination directory exists
         dest_path.parent.mkdir(parents=True, exist_ok=True)
 
-        shutil.move(str(source_path), str(dest_path))
+        await asyncio.to_thread(shutil.move, str(source_path), str(dest_path))
 
         self.logger.info(
             '%s [%s/%s] %s moved %s to %s',

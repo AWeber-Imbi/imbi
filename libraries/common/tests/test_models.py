@@ -6,7 +6,7 @@ import unittest
 
 import pydantic
 
-from imbi.common import models
+from imbi.common import models, versioning
 
 
 class BlueprintModelTestCase(unittest.TestCase):
@@ -401,6 +401,19 @@ class TagFormatModelTestCase(unittest.TestCase):
     def test_invalid_pattern_rejected(self) -> None:
         with self.assertRaises(pydantic.ValidationError):
             models.TagFormat(label='Bad', pattern='(')
+
+    def test_pattern_re2_cannot_run_rejected(self) -> None:
+        for pattern in (r'(?=v)v\d+', r'(a)\1'):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(pydantic.ValidationError):
+                    models.TagFormat(label='Bad', pattern=pattern)
+
+    def test_legacy_calver_pattern_rewritten(self) -> None:
+        fmt = models.TagFormat(
+            label='CalVer',
+            pattern=r'^\d{4}([.-])\d{1,2}\1\d{1,2}(?:[.-]\w+)?$',
+        )
+        self.assertEqual(fmt.pattern, versioning.CALVER_TAG_PATTERN)
 
     def test_frozen(self) -> None:
         fmt = models.TagFormat(label='Semver', pattern=r'\d+')

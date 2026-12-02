@@ -25,6 +25,7 @@ from imbi.api import swarms, tickets
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints.swarms import conflict
 from imbi.api.endpoints.ticket_harness import HarnessTask
+from imbi.api.harness import auth as harness_auth
 from imbi.api.swarms import service
 from imbi.api.swarms import store as swarm_store
 from imbi.api.tickets import store as ticket_store
@@ -104,6 +105,15 @@ class BranchHead(pydantic.BaseModel):
         description='What gave the head. A clone head does not replace '
         'a head that a push or a delete recorded, in any attempt.'
     )
+
+    @pydantic.model_validator(mode='after')
+    def _head(self) -> typing.Self:
+        # A clone of a branch that does not exist reports null.
+        if self.by == 'delete' and self.head is not None:
+            raise ValueError('a delete has a null head')
+        if self.by == 'push' and self.head is None:
+            raise ValueError('a push needs the head')
+        return self
 
 
 class BranchHeadState(pydantic.BaseModel):
@@ -215,6 +225,14 @@ async def get_swarm_ticket(
     version = await store.version(
         run['organization_id'], run['swarm_id'], run['version']
     )
+    # The content that passed the gates at the start of the run, not
+    # the draft as it is now.
+    snapshot: Row = run['snapshot'] or {
+        'definition': (version or {}).get('definition') or {},
+        'files': {
+            f['path']: f['content'] for f in (version or {}).get('files', [])
+        },
+    }
     _, settings = await service.organization(db, run['organization_id'])
     return {
         'kind': task['origin'].get('task_kind'),
@@ -222,10 +240,8 @@ async def get_swarm_ticket(
         'run_state': run['state'],
         'swarm_slug': task['origin']['swarm_slug'],
         'version': run['version'],
-        'definition': (version or {}).get('definition') or {},
-        'files': {
-            f['path']: f['content'] for f in (version or {}).get('files', [])
-        },
+        'definition': snapshot['definition'],
+        'files': snapshot['files'],
         # ponytail: url is None until swarm sources (P5) store it.
         'source': {
             'url': None,
@@ -346,7 +362,10 @@ async def record_swarm_selections(
     '/{short_id}/swarm/external-writes', status_code=204
 )
 async def record_swarm_external_write(
-    found: SwarmTicketRow, data: ExternalWrite, store: swarms.Store
+    found: SwarmTicketRow,
+    data: ExternalWrite,
+    store: swarms.Store,
+    caller: harness_auth.Caller,
 ) -> None:
     """Record an external write before the runner sends it. When the pod
     is lost after this, the project run ends as ``interrupted`` and a
@@ -355,17 +374,33 @@ async def record_swarm_external_write(
     Raises:
         403: The caller is not the service account of the ticket's agent.
         404: No such ticket, or it is not of a swarm run.
-        409: ``task_closed`` or ``not_project_run``.
+        409: ``task_closed``, ``not_project_run``, or
+            ``attempt_not_current``: the chain was requeued after the
+            claim of the token (the write is not recorded; do not send
+            it).
 
     """
     project_run = _project_run(found)
-    await store.record_write(
+    grant = caller.grant
+    if not await store.record_write(
         project_run,
         {
             **data.model_dump(),
             'at': datetime.datetime.now(datetime.UTC).isoformat(),
         },
-    )
+        None
+        if grant is None
+        else {
+            'chain_id': grant.chain_id,
+            'attempt': grant.attempt,
+            'runner_id': grant.runner_id,
+        },
+    ):
+        raise conflict(
+            'attempt_not_current',
+            'The ticket is closed or the chain was requeued; do not send '
+            'the write',
+        )
 
 
 @swarm_harness_router.put('/{short_id}/swarm/branch-heads', status_code=204)

@@ -466,6 +466,16 @@ TTL toDateTime(fired_at) + INTERVAL 90 DAY;
 """
 enabled = true
 
+# Adds the ID of the organization of the task to a `scheduler_runs` made
+# before the column. A task with no organization writes ''. Old rows get
+# the ID from `scheduler-org-backfill`.
+[scheduler_runs_organization_id]
+query = """
+ALTER TABLE imbi.scheduler_runs {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
+"""
+enabled = true
+
 [document_read_events]
 query = """
 CREATE TABLE IF NOT EXISTS imbi.document_read_events {on_cluster}(
