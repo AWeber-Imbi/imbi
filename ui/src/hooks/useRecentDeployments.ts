@@ -11,7 +11,9 @@ export function useRecentDeployments(orgSlug: string, limit = 50) {
         { filters: { entry_type: 'Deployed' }, limit },
         signal,
       )
-      return page.entries
+      // Legacy release-action rows of services stay ``Deployed`` with no
+      // environment. They are not deployments, so the widget skips them.
+      return page.entries.filter((entry) => Boolean(entry.environment_slug))
     },
     queryKey: ['recentDeployments', orgSlug, limit],
   })
