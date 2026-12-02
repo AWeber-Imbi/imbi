@@ -1,6 +1,8 @@
 # Indexes that the initializer drops, because a later schema replaced
 # them. ``mcpserver_slug_unique_idx``, ``aimodel_slug_unique_idx``,
-# ``aiprovider_slug_unique_idx``: these slugs are now unique per
+# ``aiprovider_slug_unique_idx``, ``integration_slug_unique_idx``,
+# ``linkdefinition_slug_unique_idx``, ``team_slug_unique_idx``,
+# ``webhook_slug_unique_idx``: these slugs are now unique per
 # organization. ``component_status_idx``,
 # ``componentrelease_status_idx``: a package mark is an organization's
 # ``MARKS`` edge now, not a node property (#1044).
@@ -9,8 +11,12 @@ retired_indexes = [
   "aiprovider_slug_unique_idx",
   "component_status_idx",
   "componentrelease_status_idx",
+  "integration_slug_unique_idx",
+  "linkdefinition_slug_unique_idx",
   "mcpserver_slug_unique_idx",
   "prompt_namespace_slug_unique_idx",
+  "team_slug_unique_idx",
+  "webhook_slug_unique_idx",
 ]
 
 [[extensions]]
@@ -363,9 +369,16 @@ attributes = ["status"]
 vlabel = "IdentityConnection"
 attributes = ["expires_at"]
 
+# ``LinkDefinition``, ``Team`` and ``Webhook`` slugs are unique per
+# organization, like ``Tag`` slugs. The initializer copies ``org_id``
+# onto older nodes first.
 [[vlabel_indexes]]
 vlabel = "LinkDefinition"
 attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "LinkDefinition"
+attributes = ["org_id", "slug"]
 unique = true
 
 # One organization per Slack workspace.
@@ -498,10 +511,17 @@ attributes = ["category", "enabled"]
 vlabel = "ScoringPolicy"
 attributes = ["attribute_name"]
 
+# ``Integration`` slugs are unique in each organization, and unique
+# among the login providers, which have no ``org_id``.
 [[vlabel_indexes]]
 vlabel = "Integration"
 attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "Integration"
+attributes = ["org_id", "slug"]
 unique = true
+nulls_not_distinct = true
 
 [[vlabel_indexes]]
 vlabel = "Integration"
@@ -533,11 +553,19 @@ attributes = ["expires_at"]
 [[vlabel_indexes]]
 vlabel = "Team"
 attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "Team"
+attributes = ["org_id", "slug"]
 unique = true
 
 [[vlabel_indexes]]
 vlabel = "Webhook"
 attributes = ["slug"]
+
+[[vlabel_indexes]]
+vlabel = "Webhook"
+attributes = ["org_id", "slug"]
 unique = true
 
 [[vlabel_indexes]]

@@ -128,6 +128,7 @@ async def create_link_definition(
     query = (
         f'MATCH (o:Organization {{{{slug: {{org_slug}}}}}})'
         f' CREATE (ld:LinkDefinition {create_tpl})'
+        f' SET ld.org_id = o.id'
         f' CREATE (ld)-[:BELONGS_TO]->(o)'
         f' RETURN ld, o'
     )

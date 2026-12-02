@@ -52,6 +52,9 @@ const FILTERS: [Filter, string][] = [
 
 const RECENT_RUNS = 8
 
+// The organization slug that selects exactly `t`: '' for a system job.
+const ownOrg = (t: ScheduledTask) => t.organization ?? ''
+
 // The admin "Scheduled jobs" section. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
@@ -84,30 +87,37 @@ function ScheduledJobsList() {
 
   // Run history needs ownership (or scheduled_task:admin), so only the jobs
   // the caller may read are asked for. The others show no last state.
-  const can = new Map(tasks.map((t) => [t.slug, taskPermissions(user, t)]))
-  const readable = tasks.filter((t) => can.get(t.slug)!.readRuns)
+  // A system job and a job of the organization can have the same slug, so a
+  // row is keyed by ID and names the organization of its own job. The
+  // scheduler takes '' as "the job of no organization".
+  const can = new Map(tasks.map((t) => [t.id, taskPermissions(user, t)]))
+  const readable = tasks.filter((t) => can.get(t.id)!.readRuns)
   const runResults = useQueries({
     queries: readable.map((t) => ({
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        listScheduledTaskRuns(t.slug, RECENT_RUNS, signal),
-      queryKey: ['scheduler', 'runs', t.slug, RECENT_RUNS],
+        listScheduledTaskRuns(t.slug, ownOrg(t), RECENT_RUNS, signal),
+      queryKey: ['scheduler', 'runs', ownOrg(t), t.slug, RECENT_RUNS],
       staleTime: 30_000,
     })),
   })
-  const runsBySlug = new Map<string, ScheduledRun[] | undefined>(
-    readable.map((t, i) => [t.slug, runResults[i].data]),
+  const runsById = new Map<string, ScheduledRun[] | undefined>(
+    readable.map((t, i) => [t.id, runResults[i].data]),
   )
-  const stateOf = (t: ScheduledTask) =>
-    jobDisplayState(t, runsBySlug.get(t.slug))
+  const stateOf = (t: ScheduledTask) => jobDisplayState(t, runsById.get(t.id))
 
   const toggle = useMutation({
     mutationFn: (t: ScheduledTask) =>
-      t.enabled ? pauseScheduledTask(t.slug) : resumeScheduledTask(t.slug),
+      t.enabled
+        ? pauseScheduledTask(t.slug, ownOrg(t))
+        : resumeScheduledTask(t.slug, ownOrg(t)),
     onError: (error) =>
       toast.error(extractApiErrorDetail(error, 'Could not change the job')),
     onSuccess: (t) => {
       toast.success(t.enabled ? `Resumed ${t.slug}` : `Paused ${t.slug}`)
-      queryClient.setQueryData(['scheduler', 'task', t.slug], t)
+      // Refetch, not setQueryData: the detail cache is keyed by the
+      // organization selected when it was read, which can differ from the
+      // job's own organization.
+      void queryClient.invalidateQueries({ queryKey: ['scheduler', 'task'] })
       return queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] })
     },
   })
@@ -205,7 +215,7 @@ function ScheduledJobsList() {
           {
             header: 'Recent',
             key: 'recent',
-            render: (t) => <RecentRuns runs={runsBySlug.get(t.slug) ?? []} />,
+            render: (t) => <RecentRuns runs={runsById.get(t.id) ?? []} />,
           },
           {
             header: 'On',
@@ -215,7 +225,7 @@ function ScheduledJobsList() {
               <Switch
                 aria-label={`Enable ${t.name}`}
                 checked={t.enabled}
-                disabled={!can.get(t.slug)?.edit || toggle.isPending}
+                disabled={!can.get(t.id)?.edit || toggle.isPending}
                 onCheckedChange={() => toggle.mutate(t)}
               />
             ),
@@ -223,7 +233,7 @@ function ScheduledJobsList() {
         ]}
         emptyMessage="No jobs match this filter."
         getRowHref={(t) => detailPath(t.slug)}
-        getRowKey={(t) => t.slug}
+        getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
         loading={tasksQuery.isLoading}
         rows={rows}

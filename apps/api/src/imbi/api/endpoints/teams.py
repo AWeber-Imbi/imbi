@@ -105,6 +105,7 @@ async def create_team(
     query = (
         f'MATCH (o:Organization {{{{slug: {{org_slug}}}}}})'
         f' CREATE (t:Team {create_tpl})'
+        f' SET t.org_id = o.id'
         f' CREATE (t)-[:BELONGS_TO]->(o)'
         f' RETURN t, o'
     )

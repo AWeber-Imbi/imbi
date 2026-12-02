@@ -8,8 +8,8 @@ column changes are additive and applied here.
 The TOML holds a ``tables`` list. Each table has ``name``, a ``columns``
 map of name to SQL type, a ``primary_key`` with ``columns``, optional
 ``constraints`` (table constraints as SQL, for example a foreign key on two
-columns), and optional ``indexes`` with ``name``, ``columns``, and
-``unique``.
+columns), and optional ``indexes`` with ``name``, ``columns``, ``unique``, and
+``nulls_not_distinct``.
 
 An existing table gets new columns and new indexes, so a unique key that a
 later table refers to is a unique index. A new constraint applies only to a
@@ -298,11 +298,18 @@ async def _create_indexes(
 ) -> None:
     for index in table.get('indexes', []):
         unique = sql.SQL('UNIQUE ') if index.get('unique') else sql.SQL('')
+        nulls = (
+            sql.SQL(' NULLS NOT DISTINCT')
+            if index.get('nulls_not_distinct')
+            else sql.SQL('')
+        )
         await cursor.execute(
             sql.SQL(
-                'CREATE {unique}INDEX IF NOT EXISTS {name} ON {table} ({cols})'
+                'CREATE {unique}INDEX IF NOT EXISTS {name} ON {table}'
+                ' ({cols}){nulls}'
             ).format(
                 unique=unique,
+                nulls=nulls,
                 name=sql.Identifier(index['name']),
                 table=sql.Identifier(schema, table['name']),
                 cols=sql.SQL(', ').join(

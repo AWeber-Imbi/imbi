@@ -455,9 +455,17 @@ async def find_user_by_integration_slug(
     db: graph.Graph,
     integration_slug: str,
     subject: str,
+    org_id: str,
 ) -> str | None:
     """Return the Imbi user_id whose active connection has this subject
     on the Integration identified by ``integration_slug``.
+
+    Integration slugs are unique only in each organization, so only the
+    Integration of ``org_id`` and the org-less Integrations (login
+    providers and other Integrations with no ``org_id``) match. When
+    the Integration of ``org_id`` has the slug, it owns the webhook, and
+    only its connections match. An org-less Integration with the same
+    slug then does not change the attribution.
 
     The slug-keyed sibling of :func:`find_user_by_subject`, for callers
     that only know the Integration by its slug -- notably the inbound
@@ -475,17 +483,26 @@ async def find_user_by_integration_slug(
     """
     query: typing.LiteralString = """
     MATCH (i:Integration {{slug: {integration_slug}}})
-    MATCH (c:IdentityConnection {{subject: {subject}}})
+    WHERE i.org_id IS NULL OR i.org_id = {org_id}
+    OPTIONAL MATCH (c:IdentityConnection {{subject: {subject}}})
     WHERE c.integration_id = i.id AND c.status = 'active'
     OPTIONAL MATCH (u:User)-[:HAS_IDENTITY]->(c)
-    WITH collect(DISTINCT u.id) AS user_ids
-    RETURN user_ids
+    RETURN i.org_id IS NOT NULL AS owned, collect(DISTINCT u.id) AS user_ids
     """
     records = await db.execute(
         query,
-        {'integration_slug': integration_slug, 'subject': subject},
-        ['user_ids'],
+        {
+            'integration_slug': integration_slug,
+            'subject': subject,
+            'org_id': org_id,
+        },
+        ['owned', 'user_ids'],
     )
+    # One row for the Integration of ``org_id`` and one for the org-less
+    # Integrations. The row of the organization's Integration wins.
+    records = [
+        r for r in records if graph.parse_agtype(r.get('owned')) is True
+    ] or records
     if not records:
         return None
     parsed = graph.parse_agtype(records[0]['user_ids'])

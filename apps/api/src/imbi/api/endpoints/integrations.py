@@ -234,6 +234,7 @@ async def create_integration(
             ' MATCH (t:Team {{slug: {team_slug}}})'
             ' -[:BELONGS_TO]->(o)'
             f' CREATE (i:Integration {create_tpl})'
+            ' SET i.org_id = o.id'
             ' CREATE (i)-[:BELONGS_TO]->(o)'
             ' CREATE (i)-[:MANAGED_BY]->(t)'
             ' RETURN i{{.*, organization: o{{.*}},'
@@ -248,6 +249,7 @@ async def create_integration(
         query = (
             'MATCH (o:Organization {{slug: {org_slug}}})'
             f' CREATE (i:Integration {create_tpl})'
+            ' SET i.org_id = o.id'
             ' CREATE (i)-[:BELONGS_TO]->(o)'
             ' RETURN i{{.*, organization: o{{.*}},'
             ' team: null}} AS integration'
@@ -585,33 +587,47 @@ async def set_login_provider(
 
     if data.used_as_login:
         require_login_capable(str(integration.get('plugin') or ''))
-        # At most one login provider per org: clear the flag on siblings.
-        await db.execute(
+    org: dict[str, typing.Any] = integration.get('organization') or {}
+
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        if data.used_as_login:
+            await login_providers.ensure_login_slug_free(
+                execute, slug, str(org.get('id', ''))
+            )
+            # At most one login provider per org: clear the flag on
+            # siblings.
+            await execute(
+                """
+                MATCH (other:Integration)-[:BELONGS_TO]->
+                      (:Organization {{slug: {org_slug}}})
+                WHERE other.slug <> {slug} AND other.used_as_login = true
+                SET other.used_as_login = false
+                """,
+                {'org_slug': org_slug, 'slug': slug},
+                [],
+            )
+        return await execute(
             """
-            MATCH (other:Integration)-[:BELONGS_TO]->
-                  (:Organization {{slug: {org_slug}}})
-            WHERE other.slug <> {slug} AND other.used_as_login = true
-            SET other.used_as_login = false
+            MATCH (i:Integration {{slug: {slug}}})
+                  -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
+            OPTIONAL MATCH (i)-[:MANAGED_BY]->(t:Team)
+            SET i.used_as_login = {used_as_login}
+            RETURN i{{.*, organization: o{{.*}}, team: t{{.*}}}}
+                AS integration
             """,
-            {'org_slug': org_slug, 'slug': slug},
-            [],
+            {
+                'slug': slug,
+                'org_slug': org_slug,
+                'used_as_login': data.used_as_login,
+            },
+            ['integration'],
         )
 
-    updated = await db.execute(
-        """
-        MATCH (i:Integration {{slug: {slug}}})
-              -[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
-        OPTIONAL MATCH (i)-[:MANAGED_BY]->(t:Team)
-        SET i.used_as_login = {used_as_login}
-        RETURN i{{.*, organization: o{{.*}}, team: t{{.*}}}} AS integration
-        """,
-        {
-            'slug': slug,
-            'org_slug': org_slug,
-            'used_as_login': data.used_as_login,
-        },
-        ['integration'],
-    )
+    # The lock makes the slug check and the write one step, so two
+    # concurrent promotions of one slug cannot both pass the check.
+    updated = await db.locked(login_providers.login_slug_lock(slug), work)
     login_providers.invalidate_cache()
     if not updated:
         raise fastapi.HTTPException(

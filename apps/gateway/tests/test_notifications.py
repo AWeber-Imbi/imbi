@@ -658,6 +658,46 @@ class ProcessNotificationTests(helpers.TestCase):
         self.assertEqual([], ACTION_CALLS)
         self.assertTrue(any('no filter matches' in line for line in cm.output))
 
+    async def test_integration_slug_of_other_org_does_not_match(self) -> None:
+        # Integration slugs are unique per organization. A project of a
+        # different organization, linked with the same identifier to an
+        # Integration with the same slug, must not get the delivery.
+        other_org = nanoid.generate()
+        other_project = await self._create_extra_project()
+        await self.g.execute(
+            'CREATE (o:Organization {{id: {oid}, slug: {oid}}})'
+            ' CREATE (i:Integration {{slug: {slug}, plugin: {plugin},'
+            ' org_id: {oid}}})'
+            '        -[:BELONGS_TO]->(o)'
+            ' WITH i MATCH (p:Project {{id: {pid}}})-[e:EXISTS_IN]->()'
+            ' DELETE e CREATE (p)-[:EXISTS_IN {{identifier: {ext}}}]->(i)'
+            ' RETURN 1 AS r',
+            {
+                'oid': other_org,
+                'slug': self.integration_slug,
+                'plugin': 'stub-nocreds',
+                'pid': other_project,
+                'ext': self.ext_id,
+            },
+            ['r'],
+        )
+        await self._add_rule(filter_expression='true')
+        response = await self._post(
+            self.webhook_id, {'repo': {'id': self.ext_id}}
+        )
+        await self.g.execute(
+            'MATCH (o:Organization {{id: {oid}}}) DETACH DELETE o'
+            ' RETURN 1 AS r',
+            {'oid': other_org},
+            ['r'],
+        )
+        self.assertEqual(202, response.status_code)
+        project_ids = [
+            typing.cast('plugin_base.PluginContext', call['ctx']).project_id
+            for call in ACTION_CALLS
+        ]
+        self.assertEqual([self.proj_id], project_ids)
+
     async def test_handler_called_when_condition_matches(self) -> None:
         await self._add_rule(filter_expression='true')
         body = {'repo': {'id': self.ext_id}}
@@ -1793,7 +1833,9 @@ class ProcessNotificationTests(helpers.TestCase):
         ):
             response = await self._post(self.webhook_id, body)
         self.assertEqual(202, response.status_code)
-        mock_lookup.assert_awaited_once_with(self.integration_slug, '12345')
+        mock_lookup.assert_awaited_once_with(
+            self.integration_slug, '12345', org_id=self.org_id
+        )
         self.assertEqual(1, len(ACTION_CALLS))
         ctx = typing.cast('plugin_base.PluginContext', ACTION_CALLS[0]['ctx'])
         self.assertEqual('alice@example.com', ctx.actor_user_id)
@@ -1817,7 +1859,9 @@ class ProcessNotificationTests(helpers.TestCase):
         ):
             response = await self._post(self.webhook_id, body)
         self.assertEqual(202, response.status_code)
-        mock_lookup.assert_awaited_once_with('pinned-identity', '12345')
+        mock_lookup.assert_awaited_once_with(
+            'pinned-identity', '12345', org_id=self.org_id
+        )
 
     async def test_user_subject_selector_misses_returns_none(self) -> None:
         await self._add_rule(filter_expression='true')
@@ -1928,7 +1972,9 @@ class ProcessNotificationTests(helpers.TestCase):
         ):
             response = await self._post(self.webhook_id, body)
         self.assertEqual(202, response.status_code)
-        mock_lookup.assert_awaited_once_with(self.integration_slug, '12345')
+        mock_lookup.assert_awaited_once_with(
+            self.integration_slug, '12345', org_id=self.org_id
+        )
         ctx = typing.cast('plugin_base.PluginContext', ACTION_CALLS[0]['ctx'])
         self.assertEqual('alice@example.com', ctx.actor_user_id)
 
@@ -1952,7 +1998,9 @@ class ProcessNotificationTests(helpers.TestCase):
         ):
             response = await self._post(self.webhook_id, body)
         self.assertEqual(202, response.status_code)
-        mock_lookup.assert_awaited_once_with(self.integration_slug, '12345')
+        mock_lookup.assert_awaited_once_with(
+            self.integration_slug, '12345', org_id=self.org_id
+        )
 
     async def test_no_identity_candidate_when_capability_disabled(
         self,
@@ -2687,7 +2735,7 @@ class MakeUserResolverUnitTests(helpers.TestCase):
     """
 
     def test_no_identity_slugs_returns_none(self) -> None:
-        self.assertIsNone(_make_user_resolver([]))
+        self.assertIsNone(_make_user_resolver([], 'o1'))
 
     async def test_resolves_subject_to_email(self) -> None:
         with (
@@ -2698,11 +2746,11 @@ class MakeUserResolverUnitTests(helpers.TestCase):
             ) as mock_lookup,
             self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
         ):
-            resolver = _make_user_resolver(['github-com'])
+            resolver = _make_user_resolver(['github-com'], 'o1')
             if resolver is None:
                 self.fail('expected a resolver, got None')
             self.assertEqual('alice@example.com', await resolver('42'))
-        mock_lookup.assert_awaited_once_with('github-com', '42')
+        mock_lookup.assert_awaited_once_with('github-com', '42', org_id='o1')
 
     async def test_unmatched_subject_returns_none(self) -> None:
         with (
@@ -2713,7 +2761,7 @@ class MakeUserResolverUnitTests(helpers.TestCase):
             ),
             self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
         ):
-            resolver = _make_user_resolver(['github-com'])
+            resolver = _make_user_resolver(['github-com'], 'o1')
             if resolver is None:
                 self.fail('expected a resolver, got None')
             self.assertIsNone(await resolver('99'))
@@ -2731,7 +2779,7 @@ class MakeUserResolverUnitTests(helpers.TestCase):
             ),
             self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN),
         ):
-            resolver = _make_user_resolver(['github-com', 'ghec'])
+            resolver = _make_user_resolver(['github-com', 'ghec'], 'o1')
             if resolver is None:
                 self.fail('expected a resolver, got None')
             with self.assertLogs(notifications.LOGGER, level='ERROR'):
