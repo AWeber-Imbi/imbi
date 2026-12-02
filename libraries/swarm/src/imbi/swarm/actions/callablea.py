@@ -54,7 +54,11 @@ class CallableAction(mixins.WorkflowLoggerMixin):
             if inspect.iscoroutinefunction(function):
                 await function(*args, **kwargs)
             else:
-                await asyncio.to_thread(function, *args, **kwargs)
+                result = await asyncio.to_thread(function, *args, **kwargs)
+                # A sync wrapper (a partial, a decorator) can return a
+                # coroutine; run it.
+                if inspect.isawaitable(result):
+                    await result
         except Exception as exc:
             self.logger.exception('Error invoking callable: %s', exc)
             raise RuntimeError(str(exc)) from exc

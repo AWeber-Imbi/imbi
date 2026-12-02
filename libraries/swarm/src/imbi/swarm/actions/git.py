@@ -40,21 +40,28 @@ class GitActions(mixins.WorkflowLoggerMixin):
                     action.name,
                     action.source,
                 )
-                if (
-                    not await git.extract_file_from_commit(
-                        working_directory=self.context.working_directory
-                        / 'repository',
-                        source_file=action.source,
-                        destination_file=destination_file,
-                        commit_keyword=action.commit_keyword,
-                        search_strategy=action.search_strategy
-                        or 'before_last_match',
-                    )
-                    and not action.ignore_errors
+                if not await git.extract_file_from_commit(
+                    working_directory=self.context.working_directory
+                    / 'repository',
+                    source_file=action.source,
+                    destination_file=destination_file,
+                    commit_keyword=action.commit_keyword,
+                    search_strategy=action.search_strategy
+                    or 'before_last_match',
                 ):
-                    raise RuntimeError(
-                        f'Git extraction failed for {action.source}'
+                    if not action.ignore_errors:
+                        raise RuntimeError(
+                            f'Git extraction failed for {action.source}'
+                        )
+                    self.logger.warning(
+                        '%s [%s/%s] %s did not extract %s, ignoring',
+                        self.context.imbi_project.slug,
+                        self.context.current_action_index,
+                        self.context.total_actions,
+                        action.name,
+                        action.source,
                     )
+                    return
                 self.logger.info(
                     '%s [%s/%s] %s extracted %s to %s',
                     self.context.imbi_project.slug,

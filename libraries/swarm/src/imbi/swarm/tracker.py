@@ -25,29 +25,28 @@ class Tracker:
         return cls._instance
 
     def add_claude_run(self, result: types.ResultMessage) -> None:
+        # The SDK can leave the cost and usage unset (for example after
+        # an error), so count what is present.
         if hasattr(result, 'subtype'):
             self.claude[f'subtype_{result.subtype}'] += 1
         self.claude['duration_ms'] += result.duration_ms
         self.claude['duration_api_ms'] += result.duration_api_ms
         self.claude['num_turns'] += result.num_turns
-        self.claude['total_cost_usd'] += result.total_cost_usd
-        for key in result.usage['cache_creation']:
-            self.claude[f'cache_creation_{key}'] += result.usage[
-                'cache_creation'
-            ][key]
-        self.claude['cache_creation_input_tokens'] += result.usage[
-            'cache_creation_input_tokens'
-        ]
-        self.claude['cache_read_input_tokens'] += result.usage[
-            'cache_read_input_tokens'
-        ]
-        self.claude['input_tokens'] += result.usage['input_tokens']
-        self.claude['output_tokens'] += result.usage['output_tokens']
-        self.claude[f'service_tier_{result.usage["service_tier"]}'] += 1
-        for key in result.usage['server_tool_use']:
-            self.claude[f'cserver_tool_use_{key}'] += result.usage[
-                'server_tool_use'
-            ][key]
+        self.claude['total_cost_usd'] += result.total_cost_usd or 0
+        usage = result.usage or {}
+        for key, value in (usage.get('cache_creation') or {}).items():
+            self.claude[f'cache_creation_{key}'] += value
+        for key in (
+            'cache_creation_input_tokens',
+            'cache_read_input_tokens',
+            'input_tokens',
+            'output_tokens',
+        ):
+            self.claude[key] += usage.get(key) or 0
+        if usage.get('service_tier'):
+            self.claude[f'service_tier_{usage["service_tier"]}'] += 1
+        for key, value in (usage.get('server_tool_use') or {}).items():
+            self.claude[f'cserver_tool_use_{key}'] += value
 
     def incr(self, key: str, value: int = 1) -> None:
         self.counter[key] += value
