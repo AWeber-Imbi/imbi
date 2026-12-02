@@ -228,7 +228,7 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
           <Definition task={task} />
         </TabsContent>
         <TabsContent value="dry-run">
-          <DryRunPanel slug={slug} />
+          <DryRunPanel orgSlug={orgSlug} slug={slug} />
         </TabsContent>
       </Tabs>
 
@@ -335,8 +335,7 @@ function Definition({ task }: { task: ScheduledTask }) {
   )
 }
 
-function DryRunPanel({ slug }: { slug: string }) {
-  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
+function DryRunPanel({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   const { data, error, isLoading } = useQuery({
     queryFn: ({ signal }) => dryRunScheduledTask(slug, orgSlug, signal),
     queryKey: ['scheduler', 'dry-run', orgSlug, slug],

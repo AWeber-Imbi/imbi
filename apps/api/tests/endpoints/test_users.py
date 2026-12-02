@@ -528,7 +528,11 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         ):
             response = self.client.get(
                 '/users/by-identity',
-                params={'integration_slug': 'github', 'subject': '12345'},
+                params={
+                    'integration_slug': 'github',
+                    'subject': '12345',
+                    'org_id': 'org-1',
+                },
             )
 
         self.assertEqual(response.status_code, 200)
@@ -542,7 +546,11 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
 
         response = self.client.get(
             '/users/by-identity',
-            params={'integration_slug': 'github', 'subject': '99999'},
+            params={
+                'integration_slug': 'github',
+                'subject': '99999',
+                'org_id': 'org-1',
+            },
         )
 
         self.assertEqual(response.status_code, 404)
@@ -557,7 +565,11 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         ):
             response = self.client.get(
                 '/users/by-identity',
-                params={'integration_slug': 'github', 'subject': '12345'},
+                params={
+                    'integration_slug': 'github',
+                    'subject': '12345',
+                    'org_id': 'org-1',
+                },
             )
 
         self.assertEqual(response.status_code, 404)

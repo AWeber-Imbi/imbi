@@ -43,7 +43,7 @@ sql = [
 ]
 
 # Task slugs are unique in each organization, not in the install. Drop
-# the old unique index on the slug alone; `tasks_organization_id_slug_key`
+# the old unique index on the slug alone; `tasks_slug_organization_id_key`
 # replaces it.
 [[steps]]
 name = "tasks-drop-slug-key"
@@ -88,8 +88,8 @@ columns = ["id"]
 # A task of no organization has a NULL organization_id. Its slug is
 # unique among those tasks.
 [[tables.indexes]]
-name = "tasks_organization_id_slug_key"
-columns = ["organization_id", "slug"]
+name = "tasks_slug_organization_id_key"
+columns = ["slug", "organization_id"]
 unique = true
 nulls_not_distinct = true
 

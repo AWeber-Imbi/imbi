@@ -23,6 +23,14 @@ from imbi.scheduler import (
 )
 
 
+async def _duplicate_slug(
+    _request: fastapi.Request, err: Exception
+) -> fastapi.responses.JSONResponse:
+    return fastapi.responses.JSONResponse(
+        status_code=409, content={'detail': str(err)}
+    )
+
+
 def create_app() -> fastapi.FastAPI:
     """Create and configure the FastAPI application instance."""
     app = fastapi.FastAPI(
@@ -61,6 +69,9 @@ def create_app() -> fastapi.FastAPI:
     app.include_router(
         endpoints.router, prefix=settings.Scheduler().api_prefix
     )
+    # 409: the slug is taken in the organization, or names more than one
+    # task the caller can see. The document is valid; the slug conflicts.
+    app.add_exception_handler(store.DuplicateSlug, _duplicate_slug)
     app.add_middleware(
         access_log.AccessLogMiddleware,
         quiet_paths={'/status', metrics.PATH},

@@ -455,14 +455,14 @@ async def find_user_by_integration_slug(
     db: graph.Graph,
     integration_slug: str,
     subject: str,
-    org_id: str | None = None,
+    org_id: str,
 ) -> str | None:
     """Return the Imbi user_id whose active connection has this subject
     on the Integration identified by ``integration_slug``.
 
-    Integration slugs are unique only in each organization. With
-    ``org_id``, only the Integrations of that organization and the
-    login providers (no ``org_id``) match.
+    Integration slugs are unique only in each organization, so only the
+    Integrations of ``org_id`` and the login providers (no ``org_id``)
+    match.
 
     The slug-keyed sibling of :func:`find_user_by_subject`, for callers
     that only know the Integration by its slug -- notably the inbound
@@ -478,22 +478,15 @@ async def find_user_by_integration_slug(
     one distinct Imbi user is reachable -- callers treat ``None`` as "do
     not attribute" rather than "no such user".
     """
-    org_filter: typing.LiteralString = (
-        'WHERE i.org_id IS NULL OR i.org_id = {org_id}' if org_id else ''
-    )
-    query: typing.LiteralString = (
-        """
+    query: typing.LiteralString = """
     MATCH (i:Integration {{slug: {integration_slug}}})
-    """
-        + org_filter
-        + """
+    WHERE i.org_id IS NULL OR i.org_id = {org_id}
     MATCH (c:IdentityConnection {{subject: {subject}}})
     WHERE c.integration_id = i.id AND c.status = 'active'
     OPTIONAL MATCH (u:User)-[:HAS_IDENTITY]->(c)
     WITH collect(DISTINCT u.id) AS user_ids
     RETURN user_ids
     """
-    )
     records = await db.execute(
         query,
         {

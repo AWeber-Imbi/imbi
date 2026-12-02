@@ -352,11 +352,12 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         )
         return
 
+    org_id = str(org.get('id') or '')
     project_records = await _resolve_project_and_verify(
         db,
         request,
         external_id=str(resolved),
-        org_id=str(org.get('id') or ''),
+        org_id=org_id,
         integration_slug=integration_slug,
         webhook_id=webhook_id,
         signature=(
@@ -369,7 +370,6 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
     if project_records is None:
         return
 
-    org_id = str(org.get('id') or '')
     identity_candidates = _identity_candidate_slugs(
         integration_slug=integration_slug,
         integration_plugin=integration_plugin,

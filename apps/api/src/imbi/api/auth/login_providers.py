@@ -17,6 +17,7 @@ import logging
 import time
 import typing
 
+import fastapi
 import pydantic
 
 from imbi.api import settings
@@ -191,18 +192,23 @@ async def list_login_apps(
     return apps
 
 
-async def login_slug_taken(db: graph.Graph, slug: str, org_id: str) -> bool:
-    """Whether a login provider outside ``org_id`` has ``slug``.
+async def ensure_login_slug_free(
+    db: graph.Graph, slug: str, org_id: str
+) -> None:
+    """Raise 409 when a login provider outside ``org_id`` has ``slug``.
 
     Integration slugs are unique only in each organization. The OAuth
     callback URL and ``OAuthIdentity`` use the slug of the login
     provider, so the slugs of login providers must be unique in the
     install. ``org_id`` is ``''`` for an org-less login provider.
     """
-    records = await db.execute(
+    if await db.execute(
         _LOGIN_SLUG_TAKEN_QUERY, {'slug': slug, 'org_id': org_id}, ['id']
-    )
-    return bool(records)
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Another login provider has the slug {slug!r}',
+        )
 
 
 async def get_login_app(db: graph.Graph, slug: str) -> LoginApp | None:

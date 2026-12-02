@@ -310,8 +310,6 @@ ReadableTasks = typing.Annotated[store.Tasks, fastapi.Depends(_readable_tasks)]
 
 
 #: The organization slug of a task, for the routes that take a task slug.
-#: A slug is unique only in each organization, so a caller gives it when
-#: it can see more than one task with the slug.
 Organization = typing.Annotated[
     str | None,
     fastapi.Query(
@@ -328,13 +326,10 @@ async def load(
 ) -> models.Task:
     """Return the task with `slug`, or raise 404.
 
-    Raises 409 when `organization` is ``None`` and more than one task
-    has the slug.
+    :class:`store.DuplicateSlug` (409) when `organization` is ``None``
+    and more than one task has the slug.
     """
-    try:
-        task = await tasks.get(slug, organization)
-    except store.DuplicateSlug as err:
-        raise fastapi.HTTPException(status_code=409, detail=str(err)) from err
+    task = await tasks.get(slug, organization)
     if task is None:
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such scheduled task: {slug}'

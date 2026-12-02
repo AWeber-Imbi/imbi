@@ -588,13 +588,9 @@ async def set_login_provider(
     if data.used_as_login:
         require_login_capable(str(integration.get('plugin') or ''))
         org: dict[str, typing.Any] = integration.get('organization') or {}
-        if await login_providers.login_slug_taken(
+        await login_providers.ensure_login_slug_free(
             db, slug, str(org.get('id', ''))
-        ):
-            raise fastapi.HTTPException(
-                status_code=409,
-                detail=f'Another login provider has the slug {slug!r}',
-            )
+        )
         # At most one login provider per org: clear the flag on siblings.
         await db.execute(
             """

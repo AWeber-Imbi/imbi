@@ -193,7 +193,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       login provider has no organization. Its slug is unique among the
       global login providers.
     - At startup, imbi-scheduler drops `tasks_slug_key` and makes the
-      unique index `tasks_organization_id_slug_key`.
+      unique index `tasks_slug_organization_id_key`.
 
    Behavior changes:
 
@@ -202,8 +202,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       the task of that organization, else the task of no organization
       (a system task) with the slug. The UI sends the selected
       organization. When the caller can see more than one task with the
-      slug and does not give it, the route returns `409`. A patch that moves a task to an
-      organization that has a task with the same slug returns `409`.
+      slug and does not give it, the route returns `409`. A patch that
+      moves a task to an organization that has a task with the same
+      slug returns `409`.
     - The slug of a login provider must be unique in the install,
       because the OAuth callback URL and the stored identities use it.
       To make an integration a login provider when a different login
@@ -212,7 +213,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       integrations of the organization of the webhook. It sends the
       organization to `GET /users/by-identity` (new `org_id` query
       parameter), so an identity of a different organization does not
-      attribute a delivery.
+      attribute a delivery. `org_id` is required: deploy imbi-gateway
+      before or with imbi-api. An older imbi-gateway gets `422` from
+      the new imbi-api and does not attribute deliveries to users.
 
 ## 2.70.0
 

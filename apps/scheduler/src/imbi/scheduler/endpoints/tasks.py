@@ -176,11 +176,6 @@ async def create_task(
         # principal this scheduler could never run as, so every firing would
         # skip. Refusing at creation beats storing a task that never works.
         raise fastapi.HTTPException(status_code=422, detail=str(err)) from err
-    except store.DuplicateSlug as err:
-        # 409, not 422 and formerly not a 500: the document is valid, the slug
-        # is simply taken. `slug` identifies a task -- `patch_task` refuses to
-        # change one for the same reason -- so a conflict is the honest answer.
-        raise fastapi.HTTPException(status_code=409, detail=str(err)) from err
 
 
 @router.get(
@@ -280,12 +275,7 @@ async def patch_task(  # noqa: PLR0913
         updated = _scheduled(updated)
     # Only while the task is still in the organization where the caller
     # was authorized: a task that moved since then is not found.
-    try:
-        stored = await tasks.update(
-            updated, organization_id=task.organization_id
-        )
-    except store.DuplicateSlug as err:
-        raise fastapi.HTTPException(status_code=409, detail=str(err)) from err
+    stored = await tasks.update(updated, organization_id=task.organization_id)
     if stored is None:
         raise fastapi.HTTPException(status_code=404, detail=slug)
     return stored
@@ -421,7 +411,7 @@ async def _set_enabled(
     """Change `task` only while it is in the organization where the
     caller was authorized; a task that moved since then is not found."""
     changed = await tasks.set_enabled(
-        task.slug,
+        task.id,
         enabled=enabled,
         updated_by=updated_by,
         organization_id=task.organization_id,

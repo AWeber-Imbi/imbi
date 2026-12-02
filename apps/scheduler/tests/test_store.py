@@ -486,10 +486,10 @@ class CrudTests(StoreTestCase):
 
     async def test_set_enabled(self) -> None:
         task = await self.tasks.create(helpers.build_task())
-        paused = await self.tasks.set_enabled(task.slug, enabled=False)
+        paused = await self.tasks.set_enabled(task.id, enabled=False)
         assert paused is not None
         self.assertFalse(paused.enabled)
-        resumed = await self.tasks.set_enabled(task.slug, enabled=True)
+        resumed = await self.tasks.set_enabled(task.id, enabled=True)
         assert resumed is not None
         self.assertTrue(resumed.enabled)
 
@@ -497,8 +497,8 @@ class CrudTests(StoreTestCase):
         task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2020, 1, 1))
         )
-        await self.tasks.set_enabled(task.slug, enabled=False)
-        resumed = await self.tasks.set_enabled(task.slug, enabled=True)
+        await self.tasks.set_enabled(task.id, enabled=False)
+        resumed = await self.tasks.set_enabled(task.id, enabled=True)
         assert resumed is not None
         assert resumed.next_run_at is not None
         self.assertGreater(
@@ -513,12 +513,14 @@ class CrudTests(StoreTestCase):
         task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
         )
-        paused = await self.tasks.set_enabled(task.slug, enabled=False)
+        paused = await self.tasks.set_enabled(task.id, enabled=False)
         assert paused is not None
         self.assertEqual(utc(2026, 7, 28, 6), paused.next_run_at)
 
     async def test_set_enabled_unknown_task(self) -> None:
-        self.assertIsNone(await self.tasks.set_enabled('nope', enabled=False))
+        self.assertIsNone(
+            await self.tasks.set_enabled(uuid.uuid4(), enabled=False)
+        )
 
     async def test_set_enabled_in_a_different_organization(self) -> None:
         for n, org_id in enumerate(ORGANIZATION_IDS):
@@ -530,12 +532,12 @@ class CrudTests(StoreTestCase):
                 )
                 self.assertIsNone(
                     await self.tasks.set_enabled(
-                        task.slug, enabled=False, organization_id='other-org'
+                        task.id, enabled=False, organization_id='other-org'
                     )
                 )
                 self.assertTrue(await self._column_value(task.id, 'enabled'))
                 paused = await self.tasks.set_enabled(
-                    task.slug, enabled=False, organization_id=org_id
+                    task.id, enabled=False, organization_id=org_id
                 )
                 assert paused is not None
                 self.assertFalse(paused.enabled)

@@ -36,7 +36,7 @@ class DuplicateSlug(ValueError):
 
     Typed here rather than left as `psycopg.errors.UniqueViolation` for the
     endpoint to catch, so the store keeps owning its own constraints:
-    `tasks_organization_id_slug_key` is declared in `schemata.toml`, and a
+    `tasks_slug_organization_id_key` is declared in `schemata.toml`, and a
     caller should not have to know psycopg to handle it. Same shape as
     :class:`UnresolvableIdentity`.
     """
@@ -153,7 +153,7 @@ class Tasks:
                 row = await self._fetch_one(conn, statement, _as_params(task))
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
-            # `tasks_organization_id_slug_key`. Re-POSTing an existing slug is
+            # `tasks_slug_organization_id_key`. Re-POSTing an existing slug is
             # a conflict the caller can act on, not a server fault --
             # unhandled it reached the endpoint as a 500.
             raise DuplicateSlug(
@@ -479,7 +479,7 @@ class Tasks:
 
     async def set_enabled(
         self,
-        slug: str,
+        task_id: uuid.UUID,
         *,
         enabled: bool,
         updated_by: str | None = None,
@@ -504,7 +504,7 @@ class Tasks:
         statement = sql.SQL(
             'UPDATE {table} SET enabled = %s, updated_at = %s,'
             ' updated_by = COALESCE(%s, updated_by)'
-            ' WHERE slug = %s'
+            ' WHERE id = %s'
             ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
             ' RETURNING {columns}'
         ).format(table=self._table, columns=self._columns())
@@ -518,7 +518,7 @@ class Tasks:
                     enabled,
                     now,
                     updated_by,
-                    slug,
+                    task_id,
                     any_org,
                     None if any_org else organization_id,
                 ),
