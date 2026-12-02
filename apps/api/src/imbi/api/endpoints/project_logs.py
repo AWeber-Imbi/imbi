@@ -12,12 +12,14 @@ from imbi.api.endpoints._helpers import (
     require_org_environments,
 )
 from imbi.api.endpoints._logs import parse_filters as _parse_filters
-from imbi.api.identity.host_integration import attach_identity
-from imbi.api.plugins import call_with_timeout
-from imbi.api.plugins.resolution import ResolvedCapability, resolve_capability
+from imbi.api.plugins.resolution import (
+    ResolvedCapability,
+    build_plugin_context,
+    resolve_capability,
+)
 from imbi.common import graph
 from imbi.common.plugins import decrypt_integration_credentials
-from imbi.common.plugins.base import LogQuery, LogsCapability, PluginContext
+from imbi.common.plugins.base import LogQuery, PluginContext
 
 project_logs_router = fastapi.APIRouter(tags=['Project: Logs'])
 
@@ -30,15 +32,13 @@ async def _plugin_context(
     environment: str | None = None,
 ) -> PluginContext:
     project_slug, team_slug = await lookup_project_slugs(db, project_id)
-    return PluginContext(
+    return build_plugin_context(
+        resolved,
         project_id=project_id,
         project_slug=project_slug,
         org_slug=org_slug,
         team_slug=team_slug,
         environment=environment,
-        assignment_options=resolved.capability_options,
-        integration_options=resolved.integration_options,
-        capability_options=resolved.capability_options,
     )
 
 
@@ -92,7 +92,6 @@ async def search_logs(
     resolved = await resolve_capability(db, project_id, 'logs', source)
     start_dt, end_dt = _logs.parse_time_range(start_time, end_time)
     filters = _parse_filters(raw_filters)
-    _logs.require_single_env_cursor(cursor, environment)
     query = LogQuery(
         start_time=start_dt,
         end_time=end_dt,
@@ -149,11 +148,7 @@ async def get_log_histogram(
     """
     await require_org_environments(db, org_slug, environment)
     resolved = await resolve_capability(db, project_id, 'logs', source)
-    capability = resolved.entry.manifest.get_capability('logs')
-    supports_histogram = bool(
-        capability and capability.hints.get('supports_histogram')
-    )
-    if not supports_histogram:
+    if not _logs.supports_histogram(resolved):
         return []
 
     start_dt, end_dt = _logs.parse_time_range(start_time, end_time)
@@ -194,12 +189,14 @@ async def get_log_schema(
     """Get the log schema (available fields) for the assigned logs plugin."""
     await require_org_environments(db, org_slug, [environment])
     resolved = await resolve_capability(db, project_id, 'logs', source)
-    ctx = await _plugin_context(
-        db, org_slug, project_id, resolved, environment
+    return await _logs.schema(
+        db=db,
+        auth=auth,
+        resolved=resolved,
+        ctx=await _plugin_context(
+            db, org_slug, project_id, resolved, environment
+        ),
+        credentials=decrypt_integration_credentials(
+            resolved.encrypted_credentials
+        ),
     )
-    ctx = await attach_identity(db, ctx, resolved, auth)
-    credentials = _logs.require_credentials(
-        decrypt_integration_credentials(resolved.encrypted_credentials)
-    )
-    handler = typing.cast(LogsCapability, resolved.capability_cls())
-    return await call_with_timeout(handler.schema(ctx, credentials))

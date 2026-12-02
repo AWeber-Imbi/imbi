@@ -88,30 +88,19 @@ def parse_filters(raw: list[str]) -> list[LogFilter]:
     return filters
 
 
-def require_single_env_cursor(
-    cursor: str | None, environments: list[str]
-) -> None:
-    """Raise 400 for a cursor with two or more environments."""
-    if cursor and len(environments) > 1:
-        raise fastapi.HTTPException(
-            status_code=400,
-            detail=(
-                'Pagination is only supported for single-environment '
-                'searches; received multiple environments with a cursor'
-            ),
-        )
+def supports_histogram(resolved: ResolvedCapability) -> bool:
+    """Return True when the logs capability sets ``supports_histogram``."""
+    capability = resolved.entry.manifest.get_capability('logs')
+    return bool(capability and capability.hints.get('supports_histogram'))
 
 
-def require_credentials(
-    credentials: dict[str, typing.Any],
-) -> dict[str, typing.Any]:
-    """Return the decrypted credentials, or raise 503 when they are empty."""
+def _require_credentials(credentials: dict[str, typing.Any]) -> None:
+    """Raise 503 when the decrypted credentials are empty."""
     if not credentials:
         raise fastapi.HTTPException(
             status_code=503,
             detail='No credentials configured for this integration',
         )
-    return credentials
 
 
 async def _fan_out[T](
@@ -125,7 +114,7 @@ async def _fan_out[T](
     call: collections.abc.Callable[
         [LogsCapability, PluginContext], collections.abc.Awaitable[T]
     ],
-) -> list[tuple[str | None, T | Exception]]:
+) -> list[tuple[str | None, T | BaseException]]:
     """Run ``call`` once for each environment.
 
     Plugin credentials are env-independent, so the caller resolves them
@@ -146,7 +135,7 @@ async def _fan_out[T](
         if resolved.identity_integration_id
         else None
     )
-    require_credentials(credentials)
+    _require_credentials(credentials)
 
     async def one_env(environment: str | None) -> T:
         ctx = ctx_template.model_copy(update={'environment': environment})
@@ -170,13 +159,7 @@ async def _fan_out[T](
             # CancelledError / KeyboardInterrupt / SystemExit must
             # propagate — never downgrade them to a partial failure.
             raise result_or_exc
-    return list(
-        zip(
-            envs,
-            typing.cast(list[T | Exception], raw_results),
-            strict=True,
-        )
-    )
+    return list(zip(envs, raw_results, strict=True))
 
 
 def _to_response_entries(
@@ -209,6 +192,14 @@ async def search(
     timestamp (desc) and cut to ``query.limit``. Pagination is not
     available, and per-env failures become ``warnings``.
     """
+    if query.cursor and len(environments) > 1:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=(
+                'Pagination is only supported for single-environment '
+                'searches; received multiple environments with a cursor'
+            ),
+        )
 
     async def call(handler: LogsCapability, ctx: PluginContext) -> LogResult:
         result = await handler.search(ctx, credentials, query)
@@ -254,7 +245,7 @@ async def search(
     warnings: list[str] = []
     total: int = 0
     for env, result_or_exc in results:
-        if isinstance(result_or_exc, Exception):
+        if isinstance(result_or_exc, BaseException):
             LOGGER.warning(
                 'Log search failed for env=%s: %s', env, result_or_exc
             )
@@ -320,19 +311,33 @@ async def histogram(
 
     summed: dict[datetime.datetime, models.LogHistogramBucketResponse] = {}
     for env, result_or_exc in results:
-        if isinstance(result_or_exc, Exception):
+        if isinstance(result_or_exc, BaseException):
             LOGGER.warning(
                 'Histogram failed for env=%s: %s', env, result_or_exc
             )
             continue
         for b in result_or_exc:
-            slot = summed.setdefault(
-                b.timestamp,
-                models.LogHistogramBucketResponse(
+            slot = summed.get(b.timestamp)
+            if slot is None:
+                slot = summed[b.timestamp] = models.LogHistogramBucketResponse(
                     timestamp=b.timestamp, count=0, levels={}
-                ),
-            )
+                )
             slot.count += b.count
             for lvl, n in (b.levels or {}).items():
                 slot.levels[lvl] = slot.levels.get(lvl, 0) + n
     return [summed[ts] for ts in sorted(summed)]
+
+
+async def schema(
+    *,
+    db: graph.Graph,
+    auth: permissions.AuthContext,
+    resolved: ResolvedCapability,
+    ctx: PluginContext,
+    credentials: dict[str, typing.Any],
+) -> list[dict[str, typing.Any]]:
+    """Return the log field schema of the logs plugin."""
+    ctx = await attach_identity(db, ctx, resolved, auth)
+    _require_credentials(credentials)
+    handler = typing.cast(LogsCapability, resolved.capability_cls())
+    return await call_with_timeout(handler.schema(ctx, credentials))

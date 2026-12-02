@@ -294,7 +294,7 @@ class ProjectLogsEndpointTestCase(support.SharedAppTestCase):
                 )
         self.assertEqual(response.status_code, 200)
 
-    def _get_recorded_queries(self, path: str) -> list[LogQuery]:
+    def test_q_is_passed_to_plugin(self) -> None:
         queries: list[LogQuery] = []
 
         class _Recording(_FakeLogsHandler):
@@ -312,45 +312,30 @@ class ProjectLogsEndpointTestCase(support.SharedAppTestCase):
         resolved.entry.manifest.capabilities[0].hints = {
             'supports_histogram': True
         }
-        with (
-            mock.patch(
-                'imbi.api.endpoints.project_logs.resolve_capability',
-                return_value=resolved,
-            ),
-            mock.patch(
-                'imbi.api.endpoints.project_logs'
-                '.decrypt_integration_credentials',
-                return_value={'token': 'x'},
-            ),
+        base = '/organizations/myorg/projects/proj1/logs/'
+        for path, expected in (
+            (base + '?q=status:500', 'status:500'),
+            (base, None),
+            (base + 'histogram?q=status:500', 'status:500'),
+            (base + 'histogram', None),
         ):
-            with testclient.TestClient(self.test_app) as client:
-                response = client.get(path)
-        self.assertEqual(response.status_code, 200)
-        return queries
-
-    def test_search_logs_passes_q_to_plugin(self) -> None:
-        queries = self._get_recorded_queries(
-            '/organizations/myorg/projects/proj1/logs/?q=status:500'
-        )
-        self.assertEqual([q.query for q in queries], ['status:500'])
-
-    def test_search_logs_without_q_sends_no_query(self) -> None:
-        queries = self._get_recorded_queries(
-            '/organizations/myorg/projects/proj1/logs/'
-        )
-        self.assertEqual([q.query for q in queries], [None])
-
-    def test_histogram_passes_q_to_plugin(self) -> None:
-        queries = self._get_recorded_queries(
-            '/organizations/myorg/projects/proj1/logs/histogram?q=status:500'
-        )
-        self.assertEqual([q.query for q in queries], ['status:500'])
-
-    def test_histogram_without_q_sends_no_query(self) -> None:
-        queries = self._get_recorded_queries(
-            '/organizations/myorg/projects/proj1/logs/histogram'
-        )
-        self.assertEqual([q.query for q in queries], [None])
+            with self.subTest(path=path):
+                queries.clear()
+                with (
+                    mock.patch(
+                        'imbi.api.endpoints.project_logs.resolve_capability',
+                        return_value=resolved,
+                    ),
+                    mock.patch(
+                        'imbi.api.endpoints.project_logs'
+                        '.decrypt_integration_credentials',
+                        return_value={'token': 'x'},
+                    ),
+                    testclient.TestClient(self.test_app) as client,
+                ):
+                    response = client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual([q.query for q in queries], [expected])
 
 
 class ParseFiltersTestCase(unittest.TestCase):
