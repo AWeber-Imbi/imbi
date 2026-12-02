@@ -20,4 +20,11 @@ describe('extractApiErrorDetail', () => {
     })
     expect(extractApiErrorDetail(err)).toBe('identity_required')
   })
+
+  it('joins detail.errors when they are strings', () => {
+    const err = new ApiError(422, 'Unprocessable Entity', {
+      detail: { error: 'invalid_definition', errors: ['a: x', 'b: y'] },
+    })
+    expect(extractApiErrorDetail(err)).toBe('a: x; b: y')
+  })
 })

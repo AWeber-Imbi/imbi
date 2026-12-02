@@ -30,15 +30,13 @@ import { useProjectTypes } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 
+import { SELECT } from './parts'
 import { capabilities } from './runs'
 import { useSwarmVersion } from './swarmQueries'
 import type { RunStart, Swarm } from './types'
 
 type Options = NonNullable<RunStart['options']>
 type Target = 'all' | 'projects' | 'repository' | 'type'
-
-const SELECT =
-  'border-input bg-background h-9 w-full rounded-md border px-2 text-sm'
 
 /** Start a run of a swarm (design 3). */
 export function StartSwarmRunDialog({

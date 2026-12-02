@@ -41,6 +41,13 @@ export function extractApiErrorDetail(
       // message explains the problem, the error is only a code.
       if (typeof detail.message === 'string' && detail.message)
         return detail.message
+      // ``{error, errors}`` details (e.g. invalid_definition) list why.
+      if (
+        Array.isArray(detail.errors) &&
+        detail.errors.length &&
+        detail.errors.every((e) => typeof e === 'string')
+      )
+        return detail.errors.join('; ')
       if (typeof detail.error === 'string' && detail.error) return detail.error
       try {
         return JSON.stringify(detail)
