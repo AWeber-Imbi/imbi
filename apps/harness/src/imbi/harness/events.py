@@ -234,6 +234,10 @@ class Recorder:
             )
         )
 
+    def event(self, kind: str, payload: dict[str, typing.Any]) -> None:
+        """An event of the agent (redacted, split when large)."""
+        self._add(kind, payload, None)
+
     def notice(self, text: str) -> None:
         """A warning for the people who read the task."""
         self._add('turn', {'kind': 'warning', 'body': text}, None)

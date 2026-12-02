@@ -59,6 +59,47 @@ it fences and exits.
 
 `helm/imbi-harness` deploys a pool.
 
+## Swarm tasks
+
+A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
+`SwarmRun` (`swarm.py`), not `TaskRun`. The task kind is `swarm_planner`
+(select the projects) or `swarm` (run one project).
+
+1. The runner gets the ticket from `GET .../tickets/{short_id}/swarm`.
+2. For a project run, the runner reads the remote heads, then makes a
+   bare clone of the repository in the executor. It records each head
+   with `PUT .../swarm/branch-heads` (`by: clone`).
+3. The runner starts a broker (`swarm_broker.py`) on
+   `<task dir>/broker.sock`, owned by `agent`.
+4. The executor runs the engine (`python -m imbi.harness.swarm_engine`)
+   as `agent`, as one command with a limit of 24 hours, not 600 s. A
+   stop of the task stops it. The engine clones
+   the mirror, and runs `select` or `run_project` of `imbi-swarm`.
+5. The engine sends each GitHub, Imbi, and git call to the broker. Model
+   calls do not go to the broker: they go to the model proxy of the task
+   (`configuration.model.base_url`). The broker adds the credential, and
+   applies the scope:
+    - The planner only reads.
+    - A project run writes only to its repository and to
+      `imbi-automations/<slug>`. A definition with
+      `create_pull_request = false` also pushes to the default branch,
+      only as a fast-forward. No delete of the default branch.
+    - A `PATCH` of the repository sets only the attributes that the
+      `update_repository` actions of the definition declare, each to a
+      declared value. A templated value (`{{ ... }}`) is checked by its
+      key only, because the value is known only at run time.
+    - Each write goes to `POST .../swarm/external-writes` before the
+      broker sends it.
+    - A push uses `--force-with-lease` on the head of the clone. A head
+      that moved is a conflict (409).
+    - A dry run gets 202 and the header `X-Swarm-Would-Write: true`.
+6. The planner sends the candidates (`PUT .../swarm/candidates`) and the
+   selection (`POST .../swarm/selections`, 500 rows for each call). A
+   project run sets the structured output of the ticket.
+
+`swarm-packages.txt` lists the extra Python packages for `callable`
+actions. Each line needs a pinned version and a hash.
+
 ## Isolation suite
 
 `isolation/` holds the adversarial tests. They run in a kind cluster against

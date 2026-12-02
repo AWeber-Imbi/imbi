@@ -4,6 +4,7 @@ import asyncio
 import json
 import pathlib
 import tempfile
+import typing
 import unittest
 from unittest import mock
 
@@ -11,7 +12,7 @@ import anthropic
 import claude_agent_sdk
 import httpx
 
-from imbi.swarm import claude, models
+from imbi.swarm import claude, hooks, models
 from libraries.swarm.tests import base, factories
 
 
@@ -536,6 +537,28 @@ class ClaudeTestCase(base.AsyncTestCase):
 
         self.assertIsNone(result)
         mock_log.assert_called_once_with('Claude Assistant', message.content)
+
+    def test_parse_message_goes_to_the_session(self) -> None:
+        with (
+            mock.patch('claude_agent_sdk.ClaudeSDKClient'),
+            mock.patch(
+                'builtins.open',
+                new_callable=mock.mock_open,
+                read_data='Mock system prompt',
+            ),
+        ):
+            claude_instance = claude.Claude(
+                config=self.config, context=self.context
+            )
+        seen: list[typing.Any] = []
+        message = mock.MagicMock(spec=claude_agent_sdk.AssistantMessage)
+        message.content = []
+        token = hooks.session.set(hooks.Session(on_message=seen.append))
+        try:
+            claude_instance._parse_message(message)
+        finally:
+            hooks.session.reset(token)
+        self.assertEqual(seen, [message])
 
     def test_parse_message_system_message(self) -> None:
         """Test _parse_message with SystemMessage."""

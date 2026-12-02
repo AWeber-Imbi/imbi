@@ -96,8 +96,21 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    A change to the swarm settings of an organization (`swarm` on the
    organization) needs `swarm_source:write`. The ticket list, counts,
    and position routes leave out the tickets of swarm runs unless the
-   request has `swarm_runs=true`. No runner runs a swarm ticket before
-   phase P3.
+   request has `swarm_runs=true`.
+2. Swarms (ADR 0029, phase P3): runners now run swarm tickets. Deploy
+   imbi-harness and imbi-api together: an older runner does not know a
+   swarm ticket, and the new runner needs the swarm routes of imbi-api.
+   Before the first swarm run:
+    1. Give the GitHub App of the agent of each swarm these repository
+       permissions, and accept them on each installation: **Contents**
+       write, **Pull requests** write, **Workflows** write,
+       **Administration** write, **Actions** read, **Checks** read.
+       A swarm that has no `github` action does not need
+       **Administration**.
+    2. Add a grant to the agent's `github_app` binding with the
+       purposes `swarm_read`, `swarm_write`, and `swarm_admin`, and the
+       delivery mode `file_descriptor`. See
+       [Swarm tasks](agent-runners.md#swarm-tasks).
 
 2. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

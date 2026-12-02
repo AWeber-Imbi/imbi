@@ -16,6 +16,23 @@ COPY apps/ apps/
 COPY plugins/ plugins/
 ENV UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app UV_PYTHON_DOWNLOADS=never
 RUN uv sync --frozen --no-dev --no-editable --package imbi-harness
+# Extra packages for the callable actions of swarm definitions (ADR
+# 0029). Each line has a pinned version and a hash; see the file.
+RUN if grep -qv '^\s*\(#\|$\)' apps/harness/swarm-packages.txt; then \
+      uv pip install --python /app/bin/python --require-hashes --no-deps \
+        -r apps/harness/swarm-packages.txt; \
+    fi
+
+# crane: the docker extract action of swarm definitions reads image
+# files without a docker daemon.
+FROM python:${PYTHON_VERSION}-slim AS crane
+ARG TARGETARCH
+ARG CRANE_VERSION=v0.20.6
+ADD https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_x86_64.tar.gz /tmp/crane-amd64.tar.gz
+ADD https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_Linux_arm64.tar.gz /tmp/crane-arm64.tar.gz
+RUN echo 'c1d593d01551f2c9a3df5ca0a0be4385a839bd9b86d4a76e18d7b17d16559127  /tmp/crane-amd64.tar.gz' | sha256sum -c - \
+ && echo 'fc0515857bc38e4ddd2d37a5ab03fb5959449c7b2d4ad759bcc1174ac0cad91b  /tmp/crane-arm64.tar.gz' | sha256sum -c - \
+ && tar -xzf /tmp/crane-${TARGETARCH}.tar.gz -C /usr/local/bin crane
 
 FROM python:${PYTHON_VERSION}-slim AS runtime
 
@@ -49,6 +66,7 @@ RUN groupadd -g 10010 harness-ipc \
  && useradd -u 10003 -g agent -M -d /work -s /bin/sh agent
 
 COPY --from=builder /app /app
+COPY --from=crane /usr/local/bin/crane /usr/local/bin/crane
 COPY --chmod=0755 apps/harness/agent-cli /usr/local/bin/agent-cli
 COPY --chmod=0755 apps/harness/git-credential-fd /usr/local/libexec/git-credential-fd
 COPY --chmod=0755 apps/harness/git-credential-env /usr/local/libexec/git-credential-env

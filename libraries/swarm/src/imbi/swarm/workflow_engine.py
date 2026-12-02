@@ -154,6 +154,9 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 clone_url or self._git_clone_url(context.github_repository),
                 self.workflow.configuration.git.starting_branch,
                 self.workflow.configuration.git.depth,
+                local_mirror=bool(
+                    clone_url and clone_url.startswith('file://')
+                ),
             )
             self.tracker.incr('repositories_cloned')
 

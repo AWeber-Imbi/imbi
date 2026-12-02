@@ -1,6 +1,7 @@
 """Comprehensive tests for the git module."""
 
 import datetime
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -98,6 +99,38 @@ class GitModuleTestCase(base.AsyncTestCase):
                     )
                 self.assertIn('not allowed', str(ctx.exception))
         self.assertFalse(marker.exists())
+
+    async def test_clone_repository_from_the_runner_mirror(self) -> None:
+        """A file:// mirror clones only when the runner gives it."""
+        # No inherited repository location (a git hook sets GIT_DIR), and
+        # no user or system configuration (commit signing).
+        inherited = {
+            k: v for k, v in os.environ.items() if not k.startswith('GIT_')
+        }
+        env = {
+            **inherited,
+            'GIT_CONFIG_GLOBAL': os.devnull,
+            'GIT_CONFIG_NOSYSTEM': '1',
+        }
+        self.enterContext(mock.patch.dict(os.environ, env, clear=True))
+        source = self.working_directory / 'source'
+        source.mkdir()
+        identity = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+        for command in (
+            ['init', '-q', '-b', 'main'],
+            ['commit', '-q', '--allow-empty', '-m', 'one'],
+        ):
+            subprocess.run(  # noqa: ASYNC221
+                ['git', *identity, *command],
+                cwd=source,
+                check=True,
+            )
+        with self.assertRaises(RuntimeError):
+            await git.clone_repository(self.working_directory, source.as_uri())
+        head = await git.clone_repository(
+            self.working_directory, source.as_uri(), local_mirror=True
+        )
+        self.assertRegex(head, '^[0-9a-f]{40}$')
 
     @mock.patch('imbi.swarm.git._run_git_command')
     async def test_clone_repository_failure(
