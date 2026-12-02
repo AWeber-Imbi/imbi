@@ -371,27 +371,50 @@ async def load_principal_permissions(
         raise ValueError(
             f'Unsupported principal selector: ({label!r}, {match_prop!r})'
         )
-    # Apache AGE does not honor the zero-hop case in variable-length
-    # paths (``*0..``), so the start role itself would be excluded
-    # from the traversal. Collect ancestors with ``*1..`` then union
-    # the start role back in.
     query = (
         f'MATCH (p:{label} {{{{{match_prop}: {{value}}}}}})'
         '-[m:MEMBER_OF]->(o:Organization) '
         + ('WHERE o.slug = {org_slug} ' if org_slug is not None else '')
         + 'MATCH (r:Role {{slug: m.role}}) '
-        'OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role) '
-        'WITH r, collect(DISTINCT ancestor) AS ancestors '
-        'UNWIND ancestors + [r] AS role '
-        'WITH DISTINCT role '
-        'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
-        'RETURN collect(DISTINCT perm.name), '
-        'collect(DISTINCT CASE WHEN role.platform = true '
-        'THEN perm.name END)'
+        + _ROLE_GRANTS
     )
     params = {'value': value}
     if org_slug is not None:
         params['org_slug'] = org_slug
+    return await _granted(db, query, params)
+
+
+async def load_role_permissions(db: graph.Graph, role: str) -> set[str]:
+    """Get the permission names that the role ``role`` grants, with the
+    roles that it inherits from. As :func:`load_principal_permissions`,
+    a platform permission counts only from a role with ``platform``."""
+    return await _granted(
+        db, 'MATCH (r:Role {{slug: {role}}}) ' + _ROLE_GRANTS, {'role': role}
+    )
+
+
+# The grants of the roles ``r`` and their ancestors: all names, and the
+# names that a role with ``platform = true`` grants. Apache AGE does not
+# honor the zero-hop case in variable-length paths (``*0..``), so the
+# start role itself would be excluded from the traversal. Collect
+# ancestors with ``*1..`` then union the start role back in.
+_ROLE_GRANTS = (
+    'OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role) '
+    'WITH r, collect(DISTINCT ancestor) AS ancestors '
+    'UNWIND ancestors + [r] AS role '
+    'WITH DISTINCT role '
+    'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
+    'RETURN collect(DISTINCT perm.name), '
+    'collect(DISTINCT CASE WHEN role.platform = true '
+    'THEN perm.name END)'
+)
+
+
+async def _granted(
+    db: graph.Graph, query: str, params: dict[str, str]
+) -> set[str]:
+    """Run a :data:`_ROLE_GRANTS` query and drop the platform
+    permissions that no platform role grants."""
     records = await db.execute(
         query, params, columns=['permissions', 'platform']
     )

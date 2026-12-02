@@ -101,7 +101,7 @@ async def require_platform_operator(
             'Platform operator required: principal=%s', auth.principal_name
         )
         raise fastapi.HTTPException(
-            status_code=403, detail='Platform operator required'
+            status_code=403, detail='Admin privileges required'
         )
     return auth
 

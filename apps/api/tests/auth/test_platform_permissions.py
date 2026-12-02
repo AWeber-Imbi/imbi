@@ -142,6 +142,15 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(_SCHEDULER_MAINTENANCE)
         self.assertLessEqual(_SCHEDULER_MAINTENANCE, perms)
 
+    async def test_role_permissions_ignore_platform_grant(self) -> None:
+        # The check of a workflow activator (imbi-workflows).
+        load = common_permissions.load_role_permissions
+        self.assertEqual(await load(self.db, self.role), {'project:read'})
+        self.assertLessEqual(
+            _SCHEDULER_MAINTENANCE,
+            await load(self.db, common_permissions.SCHEDULER_ACCOUNT),
+        )
+
     async def test_setup_removes_platform_grants(self) -> None:
         await seed.revoke_platform_grants(self.db)
         records = await self.db.execute(
