@@ -25,6 +25,13 @@ run's status from ``workflow_runtime`` until it is closed.
 A run swarm step asks imbi-api for the swarm run of the step, the same
 way, on each poll, until the run ends.
 
+An HTTP request step asks imbi-api to send its request, with the key
+``<run_id>:<node_key>:<attempt>``. imbi-api holds the secret of the
+step and records each call with the key, so a repeat of an attempt
+gets the first response and sends nothing, as for an LLM Call step.
+A step whose method is not GET or HEAD retries an error only when its
+node sets ``retries``: a new attempt can send the request again.
+
 A script step runs its code in the sandbox of
 :mod:`imbi.common.workflows.script_runner` (ADR 0027).
 
@@ -65,6 +72,7 @@ from imbi.common.workflows.registry import (
     deploy,
     email,
     get_ticket,
+    http,
     llm_call,
     model_decision,
     release,
@@ -128,6 +136,10 @@ LLM_CALL_POLL_SECONDS = 15
 #: Seconds before the engine asks again for the answer of a plugin step
 #: call that imbi-api still runs (ADR 0032).
 PLUGIN_CALL_POLL_SECONDS = 15
+#: The same for the request of an HTTP request step.
+HTTP_CALL_POLL_SECONDS = 15
+#: The 2xx statuses: an HTTP request step takes ``Succeeded``.
+_HTTP_SUCCESS = range(200, 300)
 
 
 class StepError(Exception):
@@ -406,6 +418,8 @@ class Executors:
                 return await self._llm_call(call)
             case 'search_logs':
                 return await self._search_logs(call)
+            case 'http':
+                return await self._http(call)
             case other:
                 step = registry.get(other)
                 if step is not None and step.plugin:
@@ -1008,6 +1022,60 @@ class Executors:
         if result.port not in ports:
             raise StepError('plugin_result_invalid', retry=False)
         return Outcome(output=result.output, port=ports.index(result.port))
+
+    async def _http(self, call: Call) -> Outcome:
+        """Ask imbi-api to send the request of an HTTP request step.
+
+        After an error whose outcome is unknown, the key of that attempt
+        goes again (``key_attempt``), so imbi-api gives its response.
+        """
+        params = _params(http.Params, call)
+        attempt = call.state.get('key_attempt', call.attempt)
+        limit = call.time_limit * 0.9 if call.time_limit else None
+        try:
+            found = await self.api.request(
+                'POST',
+                await self._step_path(
+                    call.organization_id,
+                    call.workflow_slug,
+                    call.run_id,
+                    call.node.id,
+                    'http',
+                ),
+                json={
+                    'attempt': call.attempt,
+                    'method': params.method,
+                    'url': params.url,
+                    'headers': params.headers,
+                    'query': params.query,
+                    'body': params.body,
+                    'project_id': params.project_id,
+                    'time_limit_seconds': limit,
+                },
+                headers={
+                    'Idempotency-Key': f'{call.idempotency_key}:{attempt}'
+                },
+                wait_seconds=call.time_limit,
+            )
+        except StepError as e:
+            if e.code == 'call_in_progress':
+                return Outcome(
+                    resume_at=_now()
+                    + datetime.timedelta(seconds=HTTP_CALL_POLL_SECONDS),
+                    state=call.state,
+                )
+            if params.method in http.SAFE_METHODS or call.node.retries:
+                raise
+            raise StepError(e.code, retry=False, detail=e.detail) from e
+        output = http.Output.model_validate(found)
+        port = 0 if output.status in _HTTP_SUCCESS else 1
+        if port == 0 and params.output_fields:
+            output.result = _http_result(params, output.body_json)
+        return Outcome(
+            output=output.model_dump(mode='json', by_alias=True),
+            port=port,
+            failed=port == 1,
+        )
 
     async def _search_logs(self, call: Call) -> Outcome:
         params = _params(search_logs.Params, call)
@@ -1621,6 +1689,59 @@ def _result(
     if result is None:
         return None
     return agent.complete_result(params.output_fields, result)
+
+
+def _http_result(
+    params: http.Params, body: pydantic.JsonValue
+) -> dict[str, typing.Any]:
+    """Return the ``output_fields`` of the JSON response as the
+    structured output of the step. Other properties are left out.
+
+    Raises:
+        StepError: ``http_result_invalid``: the response is not a JSON
+            object with the ``output_fields`` of the step.
+
+    """
+    if not isinstance(body, dict):
+        raise StepError(
+            'http_result_invalid',
+            retry=False,
+            detail='the response is not a JSON object',
+        )
+    picked = _pick(params.output_fields, body)
+    error = script_runner.schema_error(params.output_fields, picked)
+    if error is not None:
+        raise StepError('http_result_invalid', retry=False, detail=error)
+    return agent.complete_result(params.output_fields, picked)
+
+
+def _pick(
+    fields: list[agent.OutputField], value: dict[str, typing.Any]
+) -> dict[str, typing.Any]:
+    """Return the properties of ``value`` that ``fields`` name, and of
+    each object in them the properties that its fields name."""
+    picked: dict[str, typing.Any] = {}
+    for field in fields:
+        if field.name not in value:
+            continue
+        item = value[field.name]
+        if field.fields:
+            names = {each.name for each in field.fields}
+            item = _pick_names(names, item)
+        picked[field.name] = item
+    return picked
+
+
+def _pick_names(names: set[str], value: typing.Any) -> typing.Any:
+    if isinstance(value, dict):
+        found = typing.cast('dict[str, typing.Any]', value)
+        return {k: v for k, v in found.items() if k in names}
+    if isinstance(value, list):
+        return [
+            _pick_names(names, each)
+            for each in typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
+        ]
+    return value
 
 
 def _params[T: pydantic.BaseModel](model: type[T], call: Call) -> T:

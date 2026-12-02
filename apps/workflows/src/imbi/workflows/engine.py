@@ -27,7 +27,12 @@ from imbi.common.prompts import rendering
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, walk
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import for_each, run_swarm, run_workflow
+from imbi.common.workflows.registry import (
+    for_each,
+    http,
+    run_swarm,
+    run_workflow,
+)
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
@@ -61,6 +66,16 @@ WITH DISTINCT role
 OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission)
 RETURN collect(DISTINCT perm.name) AS permissions
 """
+
+#: The activator, when a member of the owner team of the workflow.
+_TEAM_MEMBER_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{id: {team}}})
+RETURN t.id AS id
+"""
+
+#: The permission that grants any binding (``_scoped_grant_writer`` of
+#: imbi-api).
+_BINDING_WRITE = 'secret_binding:write'
 
 
 def _now() -> datetime.datetime:
@@ -198,7 +213,9 @@ class Engine:
                 await self._notify_owner_team(run, version['slug'])
             return None
         if run['status'] == 'queued':
-            if not await self._activator_allowed(run, wf_graph):
+            if not await self._activator_allowed(
+                run, wf_graph, version['owner_team_id']
+            ):
                 return None
             await self._start(run, wf_graph)
             return _now()
@@ -322,16 +339,18 @@ class Engine:
             await self._close_in(conn, run, others, 'failed', code)
 
     async def _activator_allowed(
-        self, run: store.Row, wf_graph: wf.Graph
+        self, run: store.Row, wf_graph: wf.Graph, owner_team_id: str
     ) -> bool:
         """Check the activator again. Fail the run and pause if not.
 
         The person who activated the version must still be an active
         member of the run's organization and hold, through that
         membership, every permission that its steps need (ADR 0021).
-        An admin passes only as a member too.
+        An admin passes only as a member too. For the secrets of its
+        HTTP request steps, the activator must still be able to grant
+        them to the workflow (:meth:`_may_grant`).
         """
-        if await self._activator_holds(run, wf_graph):
+        if await self._activator_holds(run, wf_graph, owner_team_id):
             return True
         async with self.store.write(run['id']) as conn:
             await conn.execute(
@@ -346,7 +365,7 @@ class Engine:
         return False
 
     async def _activator_holds(
-        self, run: store.Row, wf_graph: wf.Graph
+        self, run: store.Row, wf_graph: wf.Graph, owner_team_id: str
     ) -> bool:
         found = await self.steps.db.execute(
             _ACTIVATOR_QUERY,
@@ -361,7 +380,8 @@ class Engine:
         for node in wf_graph.nodes:
             step = registry.require(node.type)
             required |= step.required_permissions(node.params)
-        if not required:
+        references = http.secret_references(wf_graph.nodes)
+        if not (required or references):
             return True
         records = await self.steps.db.execute(
             _ROLE_PERMISSIONS_QUERY,
@@ -376,7 +396,31 @@ class Engine:
             if isinstance(raw, list)
             else set[str]()
         )
-        return all(auth_permissions.holds(name, held) for name in required)
+        if not all(auth_permissions.holds(name, held) for name in required):
+            return False
+        return (
+            not references
+            or auth_permissions.holds(_BINDING_WRITE, held)
+            or await self._may_grant(run, owner_team_id, references)
+        )
+
+    async def _may_grant(
+        self, run: store.Row, owner_team_id: str, references: set[str]
+    ) -> bool:
+        """Whether every binding of ``references`` is ``grantable`` and
+        the activator is a member of the owner team: the rule by which
+        a person without ``secret_binding:write`` grants a binding to a
+        workflow."""
+        grantable = await self.store.grantable_bindings(
+            run['organization_id'], references
+        )
+        return grantable == references and bool(
+            await self.steps.db.execute(
+                _TEAM_MEMBER_QUERY,
+                {'email': run['activated_by'], 'team': owner_team_id},
+                ['id'],
+            )
+        )
 
     async def _start(self, run: store.Row, wf_graph: wf.Graph) -> None:
         """Write a step row per node and mark the run ``running``.

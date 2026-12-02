@@ -181,6 +181,20 @@ class Store:
             row = await cur.fetchone()
             return str(row[0]) if row else None
 
+    async def grantable_bindings(
+        self, organization_id: str, references: abc.Iterable[str]
+    ) -> set[str]:
+        """Return the references of ``references`` whose binding in the
+        organization is ``grantable``."""
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT reference FROM secrets.bindings'
+                ' WHERE organization_id = %s AND reference = ANY(%s)'
+                ' AND grantable',
+                (organization_id, sorted(references)),
+            )
+            return {str(row[0]) for row in await cur.fetchall()}
+
     async def next_due(self) -> datetime.datetime | None:
         async with self.pool.connection() as conn:
             cur = await conn.execute(_NEXT_DUE, self._params())
