@@ -700,11 +700,19 @@ class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_concurrent_misses_build_once(self) -> None:
         transform = code_mode.ImbiCodeMode()
         inner = self.inner(delay=0.05)
-        with mock.patch.object(
-            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        headers = {'authorization': 'Bearer a'}
+        with (
+            mock.patch.object(
+                fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+            ),
+            mock.patch.object(
+                code_mode.dependencies,
+                'get_http_headers',
+                return_value=headers,
+            ),
         ):
             catalogs = await asyncio.gather(
-                *(self.catalog(transform, 'Bearer a') for _ in range(5))
+                *(transform.get_tool_catalog(mock.Mock()) for _ in range(5))
             )
         self.assertEqual(1, inner.await_count)
         self.assertTrue(all(c is catalogs[0] for c in catalogs))
