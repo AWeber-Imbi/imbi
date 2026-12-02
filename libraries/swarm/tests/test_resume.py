@@ -66,6 +66,20 @@ class WorkspaceTestCase(unittest.TestCase):
             workspace.create(source, self.archive)
         self.assertFalse(self.archive.exists())
 
+    def test_create_stops_at_the_extract_limits(self) -> None:
+        source = self.tmp / 'source'
+        source.mkdir()
+        (source / 'a').write_bytes(b'abc')
+        (source / 'b').write_bytes(b'abc')
+        for name, value in (('MAX_EXTRACTED_BYTES', 5), ('MAX_MEMBERS', 1)):
+            with (
+                self.subTest(name),
+                mock.patch.object(workspace, name, value),
+                self.assertRaises(workspace.UnsafeArchiveError),
+            ):
+                workspace.create(source, self.archive)
+            self.assertFalse(self.archive.exists())
+
     def test_extract_refuses(self) -> None:
         for member in (
             _member('repository/out', tarfile.SYMTYPE, '../../outside'),
@@ -75,6 +89,8 @@ class WorkspaceTestCase(unittest.TestCase):
             _member('fifo', tarfile.FIFOTYPE),
             _member('../escape'),
             _member('workflow/definition.toml'),
+            _member('/workflow'),
+            _member('./workflow/x'),
         ):
             with self.subTest(member.name):
                 _archive(self.archive, member)
@@ -265,3 +281,63 @@ class ResumeTestCase(te.RunProjectBase):
             [branch for _, branch, _ in self.broker.pushes],
             ['imbi-automations/definition'],
         )
+
+    async def test_resume_restores_the_variables(self) -> None:
+        workflow = self._workflow(
+            te.WRITE,
+            {
+                'name': 'release',
+                'type': 'shell',
+                'command': 'test {{ release }} = 1.2',
+                'committable': False,
+            },
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        failed = await self._run(
+            workflow, dry_run=False, keep_workspace=archive
+        )
+        self.assertIsNotNone(failed.resume)
+        assert failed.resume is not None
+        self.assertEqual(failed.resume.variables, {})
+        point = failed.resume.model_copy(
+            update={'variables': {'release': '1.2'}}
+        )
+        result = await self._run(
+            workflow, dry_run=False, resume=point, archive=archive
+        )
+        self.assertEqual(
+            result.state, models.ProjectRunState.succeeded, result
+        )
+
+    async def test_resume_pushes_a_pending_followup_commit(self) -> None:
+        workflow = self._workflow(
+            {
+                'name': 'followup',
+                'type': 'shell',
+                'stage': 'followup',
+                'command': 'sh -c "test -f F.md || echo f > F.md"',
+            },
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        with mock.patch.object(
+            self.broker, 'push', side_effect=RuntimeError('no push')
+        ):
+            failed = await self._run(
+                workflow, dry_run=False, keep_workspace=archive
+            )
+        self.assertEqual(failed.state, models.ProjectRunState.failed)
+        assert failed.resume is not None
+        self.assertTrue(failed.resume.push_pending)
+        self.assertEqual(self.broker.pushes, [])
+
+        result = await self._run(
+            workflow, dry_run=False, resume=failed.resume, archive=archive
+        )
+        self.assertEqual(
+            result.state, models.ProjectRunState.succeeded, result
+        )
+        self.assertEqual(result.outcome, models.ProjectRunOutcome.pushed)
+        # The action finds F.md and makes no commit; the kept commit is
+        # pushed.
+        self.assertEqual(len(self.broker.pushes), 1)
+        self.assertEqual(result.pushed_commit, self.broker.pushes[0][2])

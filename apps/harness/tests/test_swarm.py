@@ -509,13 +509,16 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn('kept for 7 days', str(self.subject.recorder.pending))
 
-        # A refused upload does not change the outcome.
-        self.subject.api.swarm_workspace_upload.side_effect = api.Refused(
-            413, '413'
-        )
-        done = await self.subject._finish({'exit_code': 0})
-        self.assertEqual(done, ('failed_external', 'swarm_failed'))
-        self.assertIn('was not kept', str(self.subject.recorder.pending))
+        # A refused or lost upload does not change the outcome.
+        for error in (api.Refused(413, '413'), httpx.ReadTimeout('slow')):
+            with self.subTest(type(error).__name__):
+                self.subject.recorder.pending.clear()
+                upload.side_effect = error
+                done = await self.subject._finish({'exit_code': 0})
+                self.assertEqual(done, ('failed_external', 'swarm_failed'))
+                self.assertIn(
+                    'was not kept', str(self.subject.recorder.pending)
+                )
 
     async def test_a_closed_task_stops_the_engine(self) -> None:
         self.subject.loop = asyncio.get_running_loop()

@@ -392,7 +392,7 @@ class SwarmRun(task.TaskRun):
                 await self.api.swarm_workspace_upload(
                     archive, resume, imbi.swarm.__version__, workspace.FORMAT
                 )
-        except (OSError, api.Refused) as error:
+        except (OSError, httpx.HTTPError, api.Refused) as error:
             self.recorder.notice(f'The workspace was not kept: {error}')
             return
         self.recorder.notice(

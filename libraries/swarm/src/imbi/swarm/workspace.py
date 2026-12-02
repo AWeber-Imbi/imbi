@@ -54,10 +54,21 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
     """Write ``directory``, without the ``workflow`` link, to ``archive``.
 
     Raises:
-        UnsafeArchiveError: The archive is too large. ``archive`` is
-            then removed.
+        UnsafeArchiveError: The archive is too large, or it has more
+            members or file bytes than :func:`extract` accepts.
+            ``archive`` is then removed.
 
     """
+    count = total = 0
+
+    def limit(member: tarfile.TarInfo) -> tarfile.TarInfo:
+        nonlocal count, total
+        count += 1
+        total += member.size
+        if total > MAX_EXTRACTED_BYTES or count > MAX_MEMBERS:
+            raise UnsafeArchiveError('The archive is too large')
+        return member
+
     try:
         with (
             _Capped(archive, 'wb') as capped,
@@ -65,7 +76,7 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
         ):
             for child in sorted(directory.iterdir()):
                 if child.name != _WORKFLOW:
-                    tar.add(child, child.name)
+                    tar.add(child, child.name, filter=limit)
     except BaseException:
         archive.unlink(missing_ok=True)
         raise
@@ -147,7 +158,10 @@ def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
         members: list[tarfile.TarInfo] = []
         total = 0
         for member in tar:
-            if pathlib.PurePosixPath(member.name).parts[:1] == (_WORKFLOW,):
+            # The data filter removes a leading slash, so "/workflow"
+            # extracts at "workflow".
+            name = posixpath.normpath(member.name.lstrip('/'))
+            if name.split('/', 1)[0] == _WORKFLOW:
                 raise UnsafeArchiveError(f'{member.name}: a reserved path')
             if member.issym() or member.islnk():
                 _check_link(member)

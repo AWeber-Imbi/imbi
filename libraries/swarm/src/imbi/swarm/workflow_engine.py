@@ -93,6 +93,8 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         self.retry_counts: dict[str, int] = {}
         # The last commit the broker accepted in the followup stage
         self.followup_pushed_commit: str | None = None
+        # A followup commit that the broker did not accept yet
+        self._push_pending = False
         self.error_actions: list[models.WorkflowActions] = []
         self.error_handlers: dict[str, models.WorkflowActions] = {}
         self.global_handlers: list[models.WorkflowActions] = []
@@ -246,6 +248,9 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             raise ValueError('Only a followup re-run starts with no archive')
         context.starting_commit = point.starting_commit
         context.has_repository_changes = point.has_repository_changes
+        # The skipped actions do not run again to make their variables:
+        # they can write to other systems.
+        context.variables.update(point.variables)
         self.logger.info(
             '%s resuming the %s stage at action %s',
             context.imbi_project.slug,
@@ -272,11 +277,15 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             result.pull_request_number = pr.number
         if not archived:
             await self._clone(context, clone_url, context.pr_branch)
-        return await self._followup(
-            context,
-            self._stage(models.WorkflowActionStage.followup),
-            result,
-        )
+        followup_actions = self._stage(models.WorkflowActionStage.followup)
+        if self.configuration.dry_run:
+            return await self._dry_run_result(context, followup_actions)
+        if archived and point.push_pending:
+            # The archive has a followup commit that the broker did not
+            # accept. An action that finds its change made does not
+            # commit again, so push it now.
+            await self._push_followup(context)
+        return await self._followup(context, followup_actions, result)
 
     async def _run_stages(
         self, context: models.WorkflowContext, start: int = 0
@@ -513,11 +522,8 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     ):
                         made_commits = True
                         if stage == 'followup':
-                            self.followup_pushed_commit = await self._push(
-                                context,
-                                context.pr_branch
-                                or self._default_branch(context),
-                            )
+                            self._push_pending = True
+                            await self._push_followup(context)
                             self.tracker.incr('followup_commits')
                 self.retry_counts.pop(action.name, None)
                 list_idx += 1
@@ -574,7 +580,17 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             pull_request_number=(
                 context.pull_request.number if context.pull_request else None
             ),
+            push_pending=self._push_pending,
+            variables=dict(context.variables),
         )
+
+    async def _push_followup(self, context: models.WorkflowContext) -> None:
+        """Push a followup commit to the pull request branch, or to the
+        default branch."""
+        self.followup_pushed_commit = await self._push(
+            context, context.pr_branch or self._default_branch(context)
+        )
+        self._push_pending = False
 
     async def _commit(
         self,
