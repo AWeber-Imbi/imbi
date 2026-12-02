@@ -265,11 +265,11 @@ async def patch_task(  # noqa: PLR0913
     dependencies.authorize_system_kind(
         scope.require(needed, organization_id), updated.kind
     )
-    # Only when the patch changes the target or the organization, as for
-    # the path above.
-    if (organization_id, updated.target) != (
+    # Only when the patch changes the webhook or the organization, so an
+    # older task can still be changed in other ways.
+    if (organization_id, getattr(updated.target, 'webhook_id', None)) != (
         task.organization_id,
-        task.target,
+        getattr(task.target, 'webhook_id', None),
     ):
         reason = await scope.webhook_error(organization_id, updated.target)
         if reason is not None:

@@ -246,9 +246,11 @@ _ORG_ID: typing.LiteralString = (
     ' RETURN o.id AS id'
 )
 
+# A WHERE clause, not a property map: AGE uses the unique index on
+# ``Webhook.id`` only for the WHERE form.
 _WEBHOOK_IN_ORG: typing.LiteralString = (
-    'MATCH (w:Webhook {{id: {webhook_id}}})'
-    '-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
+    'MATCH (w:Webhook)-[:BELONGS_TO]->(o:Organization)'
+    ' WHERE w.id = {webhook_id} AND o.id = {org_id}'
     ' RETURN w.id AS id'
 )
 
