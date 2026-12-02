@@ -14,6 +14,7 @@ import {
   LogOut,
   Moon,
   Plus,
+  ScrollText,
   Settings,
   Sparkles,
   Sun,
@@ -27,6 +28,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { useLogSources } from '@/hooks/useOrgResources'
 import { useIcon } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import { useAssistantStore } from '@/stores/assistantStore'
@@ -81,6 +83,12 @@ export function Navigation({ currentView }: NavigationProps) {
     'ticket:read',
     selectedOrganization?.slug,
   )
+  const canReadLogs = useHasPermission('logs:read', selectedOrganization?.slug)
+  const { data: logSources } = useLogSources(selectedOrganization?.slug ?? '', {
+    enabled: canReadLogs,
+  })
+  // The query is disabled without logs:read, so it has no data then.
+  const showLogs = !!logSources?.length
   const { data: waiting } = useWaitingTaskCount(selectedOrganization?.slug)
   // The dialog lists agents, so it needs agent:read too.
   const canCreateTask =
@@ -105,6 +113,9 @@ export function Navigation({ currentView }: NavigationProps) {
         label: 'Documents',
         path: '/documents',
       },
+      ...(showLogs
+        ? [{ icon: ScrollText, id: 'logs', label: 'Logs', path: '/logs' }]
+        : []),
       { icon: BarChart3, id: 'reports', label: 'Reports', path: '/reports' },
     ]
 
@@ -119,7 +130,7 @@ export function Navigation({ currentView }: NavigationProps) {
     }
 
     return items
-  }, [canReadTickets, isAdmin])
+  }, [canReadTickets, isAdmin, showLogs])
 
   // Determine active view from route if not explicitly provided
   const activeView =

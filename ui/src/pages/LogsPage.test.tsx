@@ -1,0 +1,172 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from '@/api/client'
+import * as endpoints from '@/api/endpoints'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
+import type { Environment, LogSourceResponse } from '@/types'
+
+import { LogsPage } from './LogsPage'
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/api/endpoints', () => ({
+  getOrgLogsHistogram: vi.fn(),
+  listEnvironments: vi.fn(),
+  listOrgLogSources: vi.fn(),
+  searchOrgLogs: vi.fn(),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/components/Navigation', () => ({ Navigation: () => null }))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
+}))
+
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ isDarkMode: false }),
+}))
+
+const permission = vi.hoisted(() => ({ granted: true }))
+// fallow-ignore-next-line unresolved-import
+vi.mock('@/hooks/useHasPermission', () => ({
+  useHasPermission: () => permission.granted,
+}))
+
+const logzio: LogSourceResponse = {
+  default_environments: ['production'],
+  name: 'Logz.io',
+  plugin: 'logzio',
+  slug: 'logzio',
+  supports_histogram: true,
+}
+
+const cloudwatch: LogSourceResponse = {
+  default_environments: ['staging'],
+  name: 'CloudWatch',
+  plugin: 'aws',
+  slug: 'cloudwatch',
+  supports_histogram: false,
+}
+
+const environments = [
+  { name: 'Staging', slug: 'staging', sort_order: 1 },
+  { name: 'Production', slug: 'production', sort_order: 2 },
+] as Environment[]
+
+describe('LogsPage', () => {
+  beforeEach(() => {
+    permission.granted = true
+    window.history.pushState({}, '', '/logs')
+    vi.mocked(endpoints.listOrgLogSources).mockResolvedValue([logzio])
+    vi.mocked(endpoints.listEnvironments).mockResolvedValue(environments)
+    vi.mocked(endpoints.getOrgLogsHistogram).mockResolvedValue([])
+    vi.mocked(endpoints.searchOrgLogs).mockResolvedValue({
+      entries: [
+        {
+          level: 'INFO',
+          message: 'hello',
+          raw: {
+            environment: 'production',
+            kubernetes: { labels: { 'app.kubernetes.io/part-of': 'kong' } },
+          },
+          timestamp: '2026-12-02T11:59:00.000Z',
+        },
+      ],
+      next_cursor: null,
+      total: 1,
+    })
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('is not available without logs:read', async () => {
+    permission.granted = false
+    render(<LogsPage />)
+    expect(
+      await screen.findByText('Log search is not available'),
+    ).toBeInTheDocument()
+    expect(endpoints.listOrgLogSources).not.toHaveBeenCalled()
+    expect(endpoints.searchOrgLogs).not.toHaveBeenCalled()
+  })
+
+  it('is not available with no sources', async () => {
+    vi.mocked(endpoints.listOrgLogSources).mockResolvedValue([])
+    render(<LogsPage />)
+    expect(
+      await screen.findByText('Log search is not available'),
+    ).toBeInTheDocument()
+    expect(endpoints.searchOrgLogs).not.toHaveBeenCalled()
+  })
+
+  it('sends the native query from the URL and from the query box', async () => {
+    window.history.pushState({}, '', '/logs?q=status%3A500')
+    render(<LogsPage />)
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+    // The service column shows the Kubernetes part-of label.
+    expect(screen.getByText('Service')).toBeInTheDocument()
+    expect(screen.getByText('kong')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(endpoints.searchOrgLogs).toHaveBeenLastCalledWith(
+        'acme',
+        expect.objectContaining({
+          environment: ['production'],
+          query: 'status:500',
+          source: 'logzio',
+        }),
+        expect.any(AbortSignal),
+      ),
+    )
+    expect(screen.getByText(/Lucene for\s+Logz\.io/)).toBeInTheDocument()
+
+    const box = screen.getByPlaceholderText(/Native query/)
+    fireEvent.change(box, { target: { value: 'trace_id:abc' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() =>
+      expect(endpoints.searchOrgLogs).toHaveBeenLastCalledWith(
+        'acme',
+        expect.objectContaining({ query: 'trace_id:abc' }),
+        expect.any(AbortSignal),
+      ),
+    )
+    expect(window.location.search).toContain('q=trace_id%3Aabc')
+  })
+
+  it('shows the message of a 400 inline', async () => {
+    vi.mocked(endpoints.searchOrgLogs).mockRejectedValue(
+      new ApiError(400, 'Bad Request', {
+        detail: 'Unquoted | is not allowed in the query',
+      }),
+    )
+    render(<LogsPage />)
+    expect(
+      await screen.findByText('Unquoted | is not allowed in the query'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Failed to load logs')).toBeInTheDocument()
+    // No retry for a 400. (A first request with no environments goes out
+    // before the explorer selects the default environments.)
+    const withDefaults = vi
+      .mocked(endpoints.searchOrgLogs)
+      .mock.calls.filter(([, p]) => p?.environment?.[0] === 'production')
+    expect(withDefaults).toHaveLength(1)
+  })
+
+  it('switches between several sources', async () => {
+    vi.mocked(endpoints.listOrgLogSources).mockResolvedValue([
+      logzio,
+      cloudwatch,
+    ])
+    render(<LogsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'CloudWatch' }))
+    await waitFor(() =>
+      expect(endpoints.searchOrgLogs).toHaveBeenLastCalledWith(
+        'acme',
+        expect.objectContaining({ source: 'cloudwatch' }),
+        expect.any(AbortSignal),
+      ),
+    )
+  })
+})

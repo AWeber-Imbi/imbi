@@ -1381,6 +1381,8 @@ export interface LogResultResponse {
   total: null | number
 }
 
+export type LogSourceResponse = Schemas['LogSourceResponse']
+
 // `ignored_tools` and `extra_headers` are restored to required: the API
 // declares them with `default_factory`, which Pydantic does not emit as a
 // schema `default`, so the generated type calls them optional even though
