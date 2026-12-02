@@ -99,6 +99,13 @@ export function jobDisplayState(
   return runs.length ? runDisplayState(runs[0]) : 'never'
 }
 
+// The admin route key of a job: "<organization>:<slug>", and ":<slug>" for a
+// system job. A system job and a job of an organization can have the same
+// slug, so the route must name the organization of the job.
+export function jobKey(task: ScheduledTask): string {
+  return `${ownOrg(task)}:${task.slug}`
+}
+
 // The maintenance run that a firing started. `POST /maintenance/operations/
 // {slug}/run` answers 202 with `{"run_id": ...}`, and the scheduler keeps that
 // body in `response_excerpt`. Other targets, and bodies that are not that
@@ -121,6 +128,24 @@ export function maintenanceRunId(
   } catch {
     return undefined
   }
+}
+
+// The organization slug that selects exactly `task`. The scheduler takes ''
+// as "the job of no organization".
+export function ownOrg(task: ScheduledTask): string {
+  return task.organization ?? ''
+}
+
+// The organization and slug of a route key. A key without ":" (an old link)
+// has no organization; the caller then uses the selected organization.
+export function parseJobKey(key: string): {
+  org: string | undefined
+  slug: string
+} {
+  const i = key.indexOf(':')
+  return i === -1
+    ? { org: undefined, slug: key }
+    : { org: key.slice(0, i), slug: key.slice(i + 1) }
 }
 
 // The scheduler records the target's status code in `http_status` and only
