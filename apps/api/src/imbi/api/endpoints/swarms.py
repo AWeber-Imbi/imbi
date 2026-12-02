@@ -514,8 +514,8 @@ async def create_swarm(
 
     """
     slug = (data.slug or slugify.slugify(data.name)).lower().replace('_', '-')
-    # `schema` is a route, and `new` is the editor page of the UI.
-    if not re.fullmatch(_SLUG, slug) or slug in {'new', 'schema'}:
+    # `schema` and `runs` are routes, and `new` is the editor page of the UI.
+    if not re.fullmatch(_SLUG, slug) or slug in {'new', 'runs', 'schema'}:
         raise _unprocessable(f'Slug {slug!r} is not valid')
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)

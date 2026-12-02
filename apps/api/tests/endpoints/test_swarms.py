@@ -253,7 +253,7 @@ class DefinitionTests(SwarmTestCase):
             self.assertEqual(tomllib.load(toml)['name'], 'Bump')
 
     async def test_reserved_slugs(self) -> None:
-        for slug in ('new', 'schema'):
+        for slug in ('new', 'runs', 'schema'):
             response = await self.create_swarm(slug=slug)
             self.assertEqual(response.status_code, 422, response.text)
 
