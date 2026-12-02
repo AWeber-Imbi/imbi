@@ -121,13 +121,9 @@ changes:
    GitHub token: to clone, it uses `{{ github_repository.clone_url }}`
    (not `ssh_url`), and `git` and `gh` cannot use a private repository
    or the GitHub API as the agent.
-4. Put each `{{ }}` value of a `shell` command outside double quotes:
-   write `cd {{ imbi_project.slug }}`, not
-   `cd "{{ imbi_project.slug }}"`. The engine gives the command a quoted
-   reference to an environment variable, so the shell does not parse
-   the value. `{{ value | raw }}` has no protection. The full rules and
-   their limits are in "Differences from the imbi-automations CLI" in
-   `libraries/swarm/README.md`.
+4. Put each `{{ }}` value of a `shell` command outside double quotes,
+   as the [shell placeholder rules](https://github.com/AWeber-Imbi/imbi/blob/main/libraries/swarm/README.md#differences-from-the-imbi-automations-cli)
+   say.
 5. Remove the `mcp_servers` section; validation refuses it. Use a
    plugin that brings the MCP server. A plugin marketplace must be in
    the allowed marketplaces of the organization.
@@ -141,8 +137,7 @@ document "Migrating from Imbi v1" lists them.
 The runner image has `git`, `gh`, Python, and `crane`. A shell action
 that needs another tool (for example `pandoc`, `taplo`, or
 `pre-commit`) must install it, and the egress allowlist must permit the
-download. "Not available" in `libraries/swarm/README.md` lists what the
-runner cannot do.
+download. See also [what the runner cannot do](https://github.com/AWeber-Imbi/imbi/blob/main/libraries/swarm/README.md#not-available).
 
 ## Runs
 
