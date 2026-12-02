@@ -392,10 +392,10 @@ async def _check_runnable(
             detail='Permission denied: swarm:push_default_branch required '
             'to run a version that pushes to the default branch',
         )
-    return await _pinned_plugins(runners, org_id, version['definition'])
+    return await pinned_plugins(runners, org_id, version['definition'])
 
 
-async def _pinned_plugins(
+async def pinned_plugins(
     runners: harness.HarnessStore, org_id: str, definition: Row
 ) -> list[models.AgentPlugin]:
     """Pin the ``enabled_plugins`` of a definition to the synced
@@ -723,10 +723,53 @@ async def start_swarm_run(
                 status_code=403, detail=f'Permission denied: {needed} required'
             )
     plugins = (
-        await _pinned_plugins(runners, org_id, version['definition'])
+        await pinned_plugins(runners, org_id, version['definition'])
         if active
         else await _check_runnable(db, runners, org_id, swarm, version, auth)
     )
+    return await start_run(
+        db,
+        store,
+        tasks,
+        org_slug,
+        swarm,
+        version,
+        data,
+        plugins,
+        started_by=auth.principal_name,
+    )
+
+
+async def start_run(
+    db: graph.Graph,
+    store: swarms.SwarmStore,
+    tasks: tickets.TicketStore,
+    org_slug: str,
+    swarm: Row,
+    version: Row,
+    data: RunStart,
+    plugins: list[models.AgentPlugin],
+    *,
+    started_by: str,
+    run_id: uuid.UUID | None = None,
+    origin: Row | None = None,
+) -> Row:
+    """Start a run of ``version`` in ``selecting``, with its planner
+    ticket, after the caller checked who can start it.
+
+    The project runs act for the activator of an active version, else
+    for ``started_by``. ``origin`` records the workflow step that
+    started the run; its tickets copy its depth and lineage.
+
+    Raises:
+        409: The model cannot be used (see :func:`_check_model`).
+        422: ``too_many_projects``; ``cost_limit_too_high``; a project or
+            the project type is not in the org.
+
+    """
+    org_id: str = swarm['organization_id']
+    number: int = version['version']
+    active = version['state'] == 'active'
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit
@@ -759,7 +802,7 @@ async def start_swarm_run(
     await _check_model(db, org_id, swarm['owner_team_id'])
     run = await store.create_run(
         {
-            'id': uuid.uuid4(),
+            'id': run_id or uuid.uuid4(),
             'organization_id': org_id,
             'swarm_id': swarm['id'],
             'version': number,
@@ -771,13 +814,12 @@ async def start_swarm_run(
                 **data.options.model_dump(mode='json'),
                 'cost_limit': None if cost_limit is None else str(cost_limit),
             },
-            'started_by': auth.principal_name,
-            'accountable': version['activated_by']
-            if active
-            else auth.principal_name,
+            'started_by': started_by,
+            'accountable': version['activated_by'] if active else started_by,
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],
+            'origin': origin,
         }
     )
     try:
@@ -790,7 +832,7 @@ async def start_swarm_run(
             kind=service.PLANNER_KIND,
             title=f'{swarm["name"]}: select projects',
             key='planner',
-            accountable=auth.principal_name,
+            accountable=started_by,
         )
     except BaseException:
         failed = await store.set_run_state(

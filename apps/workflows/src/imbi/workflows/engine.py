@@ -27,7 +27,7 @@ from imbi.common.prompts import rendering
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, walk
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import for_each, run_workflow
+from imbi.common.workflows.registry import for_each, run_swarm, run_workflow
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
@@ -931,6 +931,8 @@ class Engine:
             running and _waits(step)
         ):
             return self.steps.cancel_child_run
+        if step['node_type'] == run_swarm.STEP.type and running:
+            return self.steps.cancel_swarm_run
         return None
 
     async def _close(

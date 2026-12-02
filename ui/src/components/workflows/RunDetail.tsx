@@ -37,6 +37,7 @@ import {
   originLabel,
   parentRunPath,
   stepNodeId,
+  swarmRun,
   workflowFailures,
 } from './runs'
 import type { StepRun, StepType, WorkflowRunDetail } from './types'
@@ -523,6 +524,7 @@ function StepRow({
   const [open, setOpen] = useState(step?.status === 'failed')
   const output = agentOutput(step)
   const child = step && childRunPath(step)
+  const swarm = step && swarmRun(step)
   const meta = [
     types[line.type]?.label ?? line.type,
     step && `attempt ${step.attempt}`,
@@ -555,6 +557,16 @@ function StepRow({
             <Link className="text-action text-xs hover:underline" to={child}>
               Open the run it started
             </Link>
+          )}
+          {swarm && (
+            <span className="text-xs">
+              <Link className="text-action hover:underline" to={swarm.path}>
+                Open the swarm run
+              </Link>
+              {swarm.counts && (
+                <span className="text-secondary"> · {swarm.counts}</span>
+              )}
+            </span>
           )}
         </div>
         <span

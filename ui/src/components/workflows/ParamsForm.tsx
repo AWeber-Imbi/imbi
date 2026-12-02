@@ -82,35 +82,37 @@ export function ParamsForm({
 }: ParamsFormProps) {
   return (
     <>
-      {fields.map((field) => {
-        const id = `${idPrefix}-${field.name}`
-        const value = params[field.name]
-        return (
-          <FormField
-            description={field.description}
-            htmlFor={id}
-            key={field.name}
-            label={field.label}
-            required={field.required}
-          >
-            <FieldControl
-              field={field}
-              fields={fields}
-              id={id}
-              onChange={(next) =>
-                onChange(paramsPatch(fields, field.name, value, next))
-              }
-              onRemoveItem={(i) => onRemoveItem(field.name, i)}
-              orgSlug={orgSlug}
-              params={params}
-              references={references}
-              value={value}
-              webhookProject={webhookProject}
-              workflowSlug={workflowSlug}
-            />
-          </FormField>
-        )
-      })}
+      {fields
+        .filter((field) => shown(field, fields, params))
+        .map((field) => {
+          const id = `${idPrefix}-${field.name}`
+          const value = params[field.name]
+          return (
+            <FormField
+              description={field.description}
+              htmlFor={id}
+              key={field.name}
+              label={field.label}
+              required={field.required}
+            >
+              <FieldControl
+                field={field}
+                fields={fields}
+                id={id}
+                onChange={(next) =>
+                  onChange(paramsPatch(fields, field.name, value, next))
+                }
+                onRemoveItem={(i) => onRemoveItem(field.name, i)}
+                orgSlug={orgSlug}
+                params={params}
+                references={references}
+                value={value}
+                webhookProject={webhookProject}
+                workflowSlug={workflowSlug}
+              />
+            </FormField>
+          )
+        })}
     </>
   )
 }
@@ -453,6 +455,17 @@ function FieldControl({
           workflowSlug={workflowSlug}
         />
       )
+    case 'sourceList':
+      return (
+        <SourceListField
+          id={id}
+          onChange={onChange}
+          orgSlug={orgSlug}
+          source={field.source}
+          value={Array.isArray(value) ? value.map(String) : []}
+          webhookProject={webhookProject}
+        />
+      )
     case 'text':
       return (
         <TemplateInput
@@ -690,6 +703,19 @@ function RecipientsField({
   )
 }
 
+/** Whether a field with `shownWhen` applies to the current params. */
+function shown(
+  field: ParamField,
+  fields: ParamField[],
+  params: Record<string, unknown>,
+): boolean {
+  return Object.entries(field.shownWhen ?? {}).every(
+    ([name, expected]) =>
+      (params[name] ?? fields.find((f) => f.name === name)?.default) ===
+      expected,
+  )
+}
+
 function SourceField({
   id,
   onChange,
@@ -746,6 +772,61 @@ function SourceField({
         </p>
       )}
     </>
+  )
+}
+
+/** A list of live records, such as the projects of a swarm run. */
+function SourceListField({
+  id,
+  onChange,
+  orgSlug,
+  source,
+  value,
+  webhookProject,
+}: {
+  id: string
+  onChange: (value: string[]) => void
+  orgSlug: string
+  source: FieldSource
+  value: string[]
+  webhookProject: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-2" id={id}>
+      {value.map((item, i) => (
+        <div className="flex items-center gap-1.5" key={i}>
+          <div className="min-w-0 flex-1">
+            <SourceField
+              id={`${id}-${i}`}
+              onChange={(next) =>
+                onChange(value.map((v, j) => (j === i ? (next ?? '') : v)))
+              }
+              optional={false}
+              orgSlug={orgSlug}
+              source={source}
+              value={item}
+              webhookProject={webhookProject}
+            />
+          </div>
+          <button
+            aria-label={`Remove item ${i + 1}`}
+            className="text-secondary hover:bg-secondary flex size-7 shrink-0 items-center justify-center rounded-md"
+            onClick={() => onChange(value.filter((_, j) => j !== i))}
+            type="button"
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
+      ))}
+      <button
+        className="border-input text-secondary hover:border-amber-border hover:text-primary flex h-8.5 items-center justify-center gap-1.5 rounded-md border border-dashed text-sm"
+        onClick={() => onChange([...value, ''])}
+        type="button"
+      >
+        <Plus className="size-3.5" />
+        Add
+      </button>
+    </div>
   )
 }
 

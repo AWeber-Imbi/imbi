@@ -913,7 +913,9 @@ async def _reopen(
     The steps that the failure cancelled are ``pending`` again. A
     ``run_workflow`` step among them gets the next ``task_attempt`` and
     loses the child run in its state, so it starts a new child run
-    with a new key instead of the one that the failure cancelled.
+    with a new key instead of the one that the failure cancelled. A
+    ``run_swarm`` step gets the next ``task_attempt`` too, so it starts
+    a new swarm run.
 
     Return the run's ``last_seq`` before the change.
 
@@ -980,7 +982,8 @@ async def _reopen(
     reopened = await conn.execute(
         "UPDATE workflow_runtime.step_runs SET status = 'pending',"
         ' finished_at = NULL,'
-        " task_attempt = task_attempt + (node_type = 'run_workflow')::int,"
+        ' task_attempt = task_attempt'
+        " + (node_type IN ('run_workflow', 'run_swarm'))::int,"
         " state = CASE WHEN node_type = 'run_workflow'"
         " THEN state - 'run_id' - 'workflow' ELSE state END"
         " WHERE run_id = %s AND status = 'cancelled' RETURNING node_id",

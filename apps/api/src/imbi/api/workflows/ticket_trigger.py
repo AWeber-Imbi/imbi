@@ -61,8 +61,11 @@ KINDS = frozenset({KIND, COMMENT_KIND})
 #: The origin kinds whose origin records a depth and a lineage: the
 #: runs that tickets start, and the child runs of ``run_workflow``
 #: steps. A ticket that an agent step of a child run makes
-#: carries the child run's origin, so its chain goes on from there.
-CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND}
+#: carries the child run's origin, so its chain goes on from there. The
+#: tickets of a swarm run that a ``run_swarm`` step started carry its
+#: depth and lineage; those of a run that a person started carry none,
+#: so they start a chain at depth 1.
+CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND, task_store.SWARM_RUN_ORIGIN}
 
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5

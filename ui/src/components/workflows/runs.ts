@@ -1,4 +1,4 @@
-import { agentsPath } from '@/components/agents/agentsNav'
+import { AGENTS_BASE_PATH, agentsPath } from '@/components/agents/agentsNav'
 
 import { portsOf, type StepTypes } from './graph'
 import type {
@@ -74,6 +74,36 @@ export function childRunPath(step: Pick<StepRun, 'child_run'>): null | string {
     ? agentsPath('workflows', child.workflow, 'runs', child.run_id)
     : null
 }
+
+/** The swarm run of a `run_swarm` step that ended, and its counts. */
+export function swarmRun(
+  step: Pick<StepRun, 'node_type' | 'output'>,
+): null | { counts: string; path: string } {
+  const out = step.output
+  if (step.node_type !== 'run_swarm' || !out?.swarm || !out.run_id) return null
+  const counts = SWARM_COUNTS.filter((name) => Number(out[name]) > 0)
+    .map((name) => `${String(out[name])} ${name}`)
+    .join(' · ')
+  return {
+    counts,
+    // The run page of the swarms area (ADR 0029).
+    path: [
+      AGENTS_BASE_PATH,
+      ...['swarms', out.swarm, 'runs', out.run_id].map((part) =>
+        encodeURIComponent(String(part)),
+      ),
+    ].join('/'),
+  }
+}
+
+const SWARM_COUNTS = [
+  'succeeded',
+  'failed',
+  'skipped',
+  'conflict',
+  'interrupted',
+  'cancelled',
+]
 
 /** The id of the earlier run that a skipped run repeats. */
 export function duplicateOf(run: {

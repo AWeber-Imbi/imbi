@@ -556,6 +556,7 @@ class RegistryTestCase(unittest.TestCase):
                 'condition',
                 'for_each',
                 'run_workflow',
+                'run_swarm',
             },
         )
         self.assertIsNone(described['model_decision']['ports'])

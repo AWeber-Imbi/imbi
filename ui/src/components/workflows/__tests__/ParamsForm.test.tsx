@@ -111,3 +111,55 @@ describe('ParamsForm recipients', () => {
     expect(screen.queryByRole('button', { name: 'Pick a user' })).toBeNull()
   })
 })
+
+describe('ParamsForm shownWhen', () => {
+  const fields = [
+    {
+      default: 'project_ids',
+      kind: 'select' as const,
+      label: 'Target',
+      name: 'target',
+      options: [
+        { label: 'Project ids', value: 'project_ids' },
+        { label: 'Repository url', value: 'repository_url' },
+      ],
+      required: false,
+    },
+    {
+      kind: 'text' as const,
+      label: 'Repository url',
+      name: 'repository_url',
+      required: false,
+      shownWhen: { target: 'repository_url' },
+    },
+  ]
+
+  function renderTarget(params: Record<string, unknown>) {
+    render(
+      <ParamsForm
+        fields={fields}
+        idPrefix="swarm"
+        onChange={vi.fn()}
+        onRemoveItem={vi.fn()}
+        orgSlug="acme"
+        params={params}
+        references={[]}
+        webhookProject={false}
+      />,
+    )
+  }
+
+  it('hides a field of another target, by the default', () => {
+    renderTarget({})
+    expect(
+      screen.queryByText('Repository url', { selector: 'label' }),
+    ).toBeNull()
+  })
+
+  it('shows the field of the chosen target', () => {
+    renderTarget({ target: 'repository_url' })
+    expect(
+      screen.getByText('Repository url', { selector: 'label' }),
+    ).toBeVisible()
+  })
+})
