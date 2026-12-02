@@ -6,7 +6,6 @@ export interface ApiTarget {
   body?: null | Record<string, unknown>
   kind: 'api'
   method: HttpMethod
-  organization?: null | string
   path: string
   query?: Record<string, string>
 }
