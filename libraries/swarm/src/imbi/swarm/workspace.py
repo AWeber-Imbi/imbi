@@ -65,8 +65,8 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
     Raises:
         UnsafeArchiveError: The archive is too large, it has more
             members or file bytes than :func:`extract` accepts, or it has
-            a link that :func:`extract` refuses. ``archive`` is then
-            removed.
+            a link or a special file that :func:`extract` refuses.
+            ``archive`` is then removed.
 
     """
     count = total = 0
@@ -81,6 +81,14 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
             raise UnsafeArchiveError(
                 f'{member.name}: a link to {member.linkname}'
             )
+        # The data filter of extract refuses a device or a FIFO.
+        if not (
+            member.isreg()
+            or member.isdir()
+            or member.issym()
+            or member.islnk()
+        ):
+            raise UnsafeArchiveError(f'{member.name}: a special file')
         if member.issym() or member.islnk():
             _check_link(member)
         return member
