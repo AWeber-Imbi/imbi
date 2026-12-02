@@ -163,13 +163,20 @@ class Scope:
 
     def has(self, permission: str, organization_id: str | None) -> bool:
         """Return whether the caller has `permission` in
-        `organization_id` (see :meth:`require`)."""
-        return (
-            self.everything
-            or self.auth.is_admin
-            or permissions.holds(
-                permission, self.grants.get(organization_id or '', set())
-            )
+        `organization_id` (see :meth:`require`).
+
+        When :attr:`everything` is set, the permissions of the token
+        count in each organization. The caller must still have
+        `permission`: a move of a task needs ``scheduled_task:create``,
+        which the ``scheduled_task:write`` of the route does not give.
+        """
+        if self.auth.is_admin:
+            return True
+        return permissions.holds(
+            permission,
+            self.auth.permissions
+            if self.everything
+            else self.grants.get(organization_id or '', set()),
         )
 
     async def resolve(self, slug: str | None) -> str | None:
@@ -322,8 +329,16 @@ async def load_for_management(
     learns it exists. That is the same disclosure every route here makes to
     anyone holding ``scheduled_task:read`` in the organization of the task
     -- which the ownership rule does not restrict, since reading the
-    schedule is not managing it.
+    schedule is not managing it. A caller with neither `permission` nor
+    ``scheduled_task:read`` there gets the 404 of a missing task.
     """
     task = await load(tasks, slug)
+    if not (
+        scope.has(permission, task.organization_id)
+        or scope.has(READ, task.organization_id)
+    ):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such scheduled task: {slug}'
+        )
     authorize(scope.require(permission, task.organization_id), task)
     return task

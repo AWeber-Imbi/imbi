@@ -28,8 +28,14 @@ async def initialize() -> None:
     different schemas in one database do not queue behind each other.
     """
     schema = settings.Scheduler().schema_name
+    schemata = load_schemata()
+    # The steps name the schema as {schema}, because a deployment chooses it.
+    quoted = '"' + schema.replace('"', '""') + '"'
+    for step in schemata.get('steps', []):
+        step['when'] = step['when'].replace('{schema}', quoted)
+        step['sql'] = [s.replace('{schema}', quoted) for s in step['sql']]
     await relational.initialize(
-        schema, load_schemata(), f'imbi.scheduler.initialize.{schema}'
+        schema, schemata, f'imbi.scheduler.initialize.{schema}'
     )
     await pauses.initialize()
     LOGGER.info('Scheduler schema %r initialized', schema)
