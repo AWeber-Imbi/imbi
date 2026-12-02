@@ -16,7 +16,7 @@ import typing
 import pydantic
 
 from imbi.common.workflows import graph, step_type
-from imbi.common.workflows.registry import agent
+from imbi.common.workflows.registry import agent, slack
 
 #: An email address, or one plain reference. A rendered reference that
 #: is not an email address fails the step with ``invalid_params``.
@@ -38,6 +38,7 @@ REFUSALS = frozenset(
         'invalid_params',
         'owner_forbidden',
         'owner_not_member',
+        'prerequisite_not_found',
         'project_not_found',
         'role_not_member',
         'team_not_found',
@@ -46,6 +47,21 @@ REFUSALS = frozenset(
 )
 
 _Name = typing.Annotated[str, pydantic.StringConstraints(min_length=1)]
+
+
+class Requirement(pydantic.BaseModel):
+    """A prerequisite of the new ticket."""
+
+    ticket: str = pydantic.Field(
+        pattern=slack.TICKET,
+        description='The short id of the prerequisite, such as T-12, or '
+        'a reference.',
+    )
+    gates: bool = pydantic.Field(
+        default=True,
+        description='Hold the ticket until the prerequisite closes with a '
+        'done outcome. Otherwise the dependency is a link only.',
+    )
 
 
 class Params(pydantic.BaseModel):
@@ -104,6 +120,13 @@ class Params(pydantic.BaseModel):
         'blueprints define, by field name, such as {"stage": "triage"}. '
         'Templates are allowed. Each required field with no default '
         'must have a value.',
+    )
+    requires: list[Requirement] = pydantic.Field(
+        default=[],
+        max_length=50,
+        description='The prerequisites of the ticket. An open gating '
+        'prerequisite makes the ticket start held, and an agent ticket '
+        'starts when the last one closes with a done outcome.',
     )
     idempotency_key: str | None = pydantic.Field(
         default=None,

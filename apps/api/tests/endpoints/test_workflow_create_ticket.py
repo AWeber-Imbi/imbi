@@ -116,7 +116,12 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
             ['ok'],
         )
         async with self.task_pool.connection() as conn:
-            for table in ('ticket_projects', 'tickets', 'ticket_id_sequences'):
+            for table in (
+                'ticket_dependencies',
+                'ticket_projects',
+                'tickets',
+                'ticket_id_sequences',
+            ):
                 await conn.execute(
                     f'DELETE FROM tickets.{table} WHERE organization_id = %s',
                     (self.org,),
@@ -430,6 +435,60 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
         self.assertEqual(response.json()['stage'], 'triage')
         task = await self.ticket(response.json()['task_id'])
         self.assertEqual(task['custom_fields'], {'stage': 'triage'})
+
+    async def test_gating_prerequisite_holds_an_agent_ticket(self) -> None:
+        first = await self.make(idempotency_key='release')
+        self.assertEqual(first.status_code, 200, first.text)
+        release = first.json()['task_id']
+        response = await self.make(
+            agent_id=self.agent,
+            idempotency_key='follow-up',
+            requires=[{'ticket': release}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['status'], 'held')
+        task = await self.ticket(body['task_id'])
+        relations = await self.tasks.relations(task)
+        self.assertEqual(
+            [(r['short_id'], r['gates']) for r in relations['requires']],
+            [(release, True)],
+        )
+        await self.tasks.set_outcome(
+            self.org,
+            release,
+            'done_acted',
+            'Released',
+            tickets.Actor('user', self.admin, 'api'),
+        )
+        task = await self.ticket(body['task_id'])
+        self.assertEqual(task['status'], 'queued')
+
+    async def test_non_gating_prerequisite_is_a_link(self) -> None:
+        first = await self.make(idempotency_key='release')
+        release = first.json()['task_id']
+        response = await self.make(
+            agent_id=self.agent,
+            idempotency_key='follow-up',
+            requires=[{'ticket': release, 'gates': False}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['status'], 'queued')
+        relations = await self.tasks.relations(
+            await self.ticket(body['task_id'])
+        )
+        self.assertEqual(
+            [(r['short_id'], r['gates']) for r in relations['requires']],
+            [(release, False)],
+        )
+
+    async def test_unknown_prerequisite_is_refused(self) -> None:
+        response = await self.make(
+            agent_id=self.agent, requires=[{'ticket': 'T-999999'}]
+        )
+        self.assert_refused(response, 422, 'prerequisite_not_found')
+        self.assertEqual(await self.count(), 0)
 
     async def test_run_end_does_not_cancel_the_ticket(self) -> None:
         response = await self.make(agent_id=self.agent)
