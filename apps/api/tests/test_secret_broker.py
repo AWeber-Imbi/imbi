@@ -606,6 +606,41 @@ class CreateResolutionTestCase(secret_support.SecretCase):
             ctx.exception.reason, 'setup_purpose_file_descriptor_only'
         )
 
+    async def test_swarm_purposes_need_a_swarm_task(self) -> None:
+        fd = {'delivery_mode': 'file_descriptor', 'delivery_target': '3'}
+        planner = {'swarm_task_kind': 'swarm_planner', 'project_ids': ()}
+        for purpose, changes in (
+            # Not a task of a swarm run.
+            ('swarm_read', {}),
+            ('swarm_admin', {}),
+            # A project run with no project: an installation token.
+            ('swarm_read', {'swarm_task_kind': 'swarm', 'project_ids': ()}),
+            # The planner reads only.
+            ('swarm_write', planner),
+        ):
+            with self.subTest(purpose=purpose, changes=changes):
+                error = await self._denied(
+                    'secret_access_denied',
+                    self.context(**changes),
+                    self.request(purpose=purpose, **fd),
+                )
+                self.assertEqual(error.reason, 'swarm_purpose_not_allowed')
+        # These pass this rule; the task and the grants decide.
+        for purpose, changes in (
+            ('swarm_read', planner),
+            ('swarm_read', {'swarm_task_kind': 'swarm'}),
+            ('swarm_admin', {'swarm_task_kind': 'swarm'}),
+        ):
+            with self.subTest(purpose=purpose, changes=changes):
+                with self.assertRaises(providers.BrokerError) as ctx:
+                    await self.broker.create_resolution(
+                        self.context(**changes),
+                        self.request(purpose=purpose, **fd),
+                    )
+                self.assertNotEqual(
+                    ctx.exception.reason, 'swarm_purpose_not_allowed'
+                )
+
     async def test_retired_purpose_is_refused(self) -> None:
         for mode, target in (
             ('environment', 'MCP_TOKEN'),

@@ -9,12 +9,17 @@ the scope of the task, adds the credential, and sends it:
   (the planner: of each repository), with a ``swarm_read`` token.
 - ``POST /github/repos/{o}/{r}/pulls``: the task repository, not the
   planner, with a ``swarm_write`` token.
-- ``PUT`` and ``DELETE /github/repos/{o}/{r}/environments/{name}``, and
-  ``PATCH /github/repos/{o}/{r}``: the task repository, only for a
-  definition with a ``github`` action, with a ``swarm_admin`` token. A
-  ``PATCH`` sets only the attributes that the ``update_repository``
-  actions of the definition declare, each to a declared value; a
-  templated value is checked by its key only.
+- ``PUT`` and ``DELETE /github/repos/{o}/{r}/environments/{name}``: the
+  task repository, only for a definition with a ``sync_environments``
+  action, with a ``swarm_admin`` token. A ``PUT`` has no body, so it
+  cannot change the protection rules of an environment. The names come
+  from the project at run time, not from the definition: the broker
+  checks the route only.
+- ``PATCH /github/repos/{o}/{r}``: the task repository, only for a
+  definition with an ``update_repository`` action, with a
+  ``swarm_admin`` token. It sets only the attributes that those actions
+  declare, each to a declared value; a templated value is checked by
+  its key only.
 - ``/imbi/api/organizations/{org}/...``: the organization of the task;
   a ``projects/{id}`` route and each write only for the task project;
   the planner reads only. With the agent API token, which acts for the
@@ -150,14 +155,19 @@ class Scope(typing.NamedTuple):
     repository: str | None = None
     #: The branches that a push or a delete may change.
     branches: frozenset[str] = frozenset()
-    #: The definition has a ``github`` action: repository settings.
-    admin: bool = False
+    #: The definition has a ``sync_environments`` action: environment
+    #: writes. The definition declares no environment names (they are
+    #: the environments of the project at run time), so the broker
+    #: allows each name, as it allows each value of a templated
+    #: attribute.
+    environments: bool = False
     #: The default branch, when ``branches`` has it: a push must be a
     #: fast-forward, and no delete.
     default_branch: str | None = None
     #: The attributes that a ``PATCH`` of the repository can set, each
     #: with its declared values (:func:`json_value`). ``None``: the
-    #: definition gives a template, so any value of that key.
+    #: definition gives a template, so any value of that key. Empty:
+    #: no ``update_repository`` action, so no ``PATCH``.
     repository_attributes: abc.Mapping[str, frozenset[str] | None] = (
         types.MappingProxyType({})
     )
@@ -186,10 +196,11 @@ def github_purpose(  # noqa: PLR0911 - one return for each rule
         return None
     if method == 'POST' and rest == '/pulls':
         return 'swarm_write'
-    if scope.admin and (
-        (method in {'PUT', 'DELETE'} and _ENVIRONMENT.fullmatch(rest))
-        or (method == 'PATCH' and not rest)
-    ):
+    if (
+        scope.environments
+        and method in {'PUT', 'DELETE'}
+        and _ENVIRONMENT.fullmatch(rest)
+    ) or (method == 'PATCH' and not rest and scope.repository_attributes):
         return 'swarm_admin'
     return None
 
@@ -715,6 +726,14 @@ class Broker:
                 403,
                 'attribute_not_allowed',
                 'The definition does not declare each repository attribute',
+            )
+        if method == 'PUT' and body not in {b'', b'{}'}:
+            # sync_environments sends no settings: a body could remove
+            # the reviewers or the branch policy of an environment.
+            return _refused(
+                403,
+                'environment_settings_not_allowed',
+                'An environment PUT has no settings',
             )
         if (early := await self._write('github', method, path)) is not None:
             return early
