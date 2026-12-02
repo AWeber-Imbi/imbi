@@ -1,4 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+
+import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   getSwarm,
@@ -27,16 +29,20 @@ export function useProjectRuns(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  return useQuery({
+  const open = !!run && isRunOpen(run.state)
+  const queryKey = [
+    ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+    'project-runs',
+  ]
+  const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmProjectRuns(orgSlug, slug, run!.id, signal),
-    queryKey: [
-      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
-      'project-runs',
-    ],
-    refetchInterval: run && isRunOpen(run.state) ? PROJECT_RUNS_MS : false,
+    queryKey,
+    refetchInterval: open ? PROJECT_RUNS_MS : false,
   })
+  useRefetchWhenClosed(open, queryKey, query.refetch)
+  return query
 }
 
 /** The selection rows of a run. They change only while it selects. */
@@ -45,17 +51,20 @@ export function useRunSelections(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  return useQuery({
+  const open = run?.state === 'selecting' && !run.selection_done_at
+  const queryKey = [
+    ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+    'selections',
+  ]
+  const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmRunSelections(orgSlug, slug, run!.id, signal),
-    queryKey: [
-      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
-      'selections',
-    ],
-    refetchInterval:
-      run?.state === 'selecting' && !run.selection_done_at ? LIVE_MS : false,
+    queryKey,
+    refetchInterval: open ? LIVE_MS : false,
   })
+  useRefetchWhenClosed(open, queryKey, query.refetch)
+  return query
 }
 
 export function useSwarm(orgSlug: string, slug: string) {
@@ -112,4 +121,23 @@ export function useSwarmVersions(orgSlug: string, slug: string) {
     queryFn: ({ signal }) => listSwarmVersions(orgSlug, slug, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions'),
   })
+}
+
+/** Fetch one last time when a polled phase closes, so the rows are final. */
+function useRefetchWhenClosed(
+  open: boolean,
+  queryKey: QueryKey,
+  refetch: () => unknown,
+) {
+  const queryClient = useQueryClient()
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    // A request in flight can start before the phase closes, and refetch
+    // reuses it when there is no data. Cancel it, so refetch starts a new one.
+    if (wasOpen.current && !open)
+      void queryClient
+        .cancelQueries({ exact: true, queryKey })
+        .then(() => refetch())
+    wasOpen.current = open
+  }, [open, queryClient, queryKey, refetch])
 }

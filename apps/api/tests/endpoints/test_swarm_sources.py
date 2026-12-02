@@ -1,0 +1,490 @@
+"""Tests for swarm sources (ADR 0029, Sources).
+
+A fake repository reader stands in for the GitHub integration of the
+organization; the rest runs against the live Postgres of
+``root:services``, with the fixtures of
+:class:`test_swarms.SwarmTestCase`.
+"""
+
+import hashlib
+import posixpath
+import typing
+from unittest import mock
+
+from apps.api.tests.endpoints import test_swarms
+from imbi.api import swarms
+from imbi.api.harness import marketplaces, platform
+from imbi.common.plugins import base
+
+URL = 'https://github.com/acme/swarms'
+
+DEFINITION = 'name = "Bump"\n[github]\ncreate_pull_request = true\n'
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()
+
+
+class FakeRepository:
+    """A :class:`base.RepositoryReader` of one branch, ``main``, whose
+    head is the last commit of :meth:`commit`."""
+
+    def __init__(self) -> None:
+        self.commits: dict[str, dict[str, str]] = {}
+        self.head = ''
+        self.fail = False
+        self.error = 'GitHub is down'
+        #: The tree and file reads, in order.
+        self.reads: list[str] = []
+
+    def commit(self, files: dict[str, str]) -> str:
+        self.head = _sha(repr(sorted(files.items())))
+        self.commits[self.head] = files
+        return self.head
+
+    def _check(self) -> None:
+        if self.fail:
+            raise RuntimeError(self.error)
+
+    async def list_refs(
+        self, _ctx: object, _credentials: object, /, kind: str = 'all'
+    ) -> list[base.Ref]:
+        del kind
+        self._check()
+        return [base.Ref(name='main', kind='default', sha=self.head)]
+
+    async def resolve_committish(
+        self, _ctx: object, _credentials: object, ref: str, /
+    ) -> base.Ref:
+        self._check()
+        sha = self.head if ref == 'main' else ref
+        if sha not in self.commits:
+            raise ValueError(f'no ref {ref}')
+        return base.Ref(name=ref, kind='branch', sha=sha)
+
+    @staticmethod
+    def _entries(files: dict[str, str]) -> list[base.TreeEntry]:
+        dirs: dict[str, list[str]] = {}
+        for path, text in files.items():
+            parent = posixpath.dirname(path)
+            while parent:
+                rest = path[len(parent) + 1 :]
+                dirs.setdefault(parent, []).append(f'{rest}:{text}')
+                parent = posixpath.dirname(parent)
+        return [
+            base.TreeEntry(path=p, type='tree', sha=_sha(repr(sorted(c))))
+            for p, c in dirs.items()
+        ] + [
+            base.TreeEntry(
+                path=p, type='blob', sha=_sha(t), size=len(t.encode())
+            )
+            for p, t in files.items()
+        ]
+
+    async def list_tree(
+        self, _ctx: object, _credentials: object, sha: str, /
+    ) -> list[base.TreeEntry]:
+        """List a commit, or a tree of a commit (paths relative to it)."""
+        self._check()
+        self.reads.append(f'tree {sha}')
+        if sha in self.commits:
+            return self._entries(self.commits[sha])
+        for files in self.commits.values():
+            for entry in self._entries(files):
+                if entry.type == 'tree' and entry.sha == sha:
+                    prefix = entry.path + '/'
+                    return self._entries(
+                        {
+                            p[len(prefix) :]: t
+                            for p, t in files.items()
+                            if p.startswith(prefix)
+                        }
+                    )
+        raise ValueError(f'no tree {sha}')
+
+    async def get_file(
+        self, _ctx: object, _credentials: object, path: str, ref: str, /
+    ) -> str | None:
+        self._check()
+        self.reads.append(f'file {path}')
+        return self.commits[ref].get(path)
+
+
+class SourceTestCase(test_swarms.SwarmTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions |= {'swarm_source:write'}
+        self.repo = FakeRepository()
+        readers = marketplaces.Readers(
+            [
+                marketplaces._Integration(
+                    'github',
+                    typing.cast('base.DeploymentCapability', self.repo),
+                    base.PluginContext(
+                        project_id='', project_slug='', org_slug=self.org
+                    ),
+                    {},
+                )
+            ],
+            [],
+        )
+        patcher = mock.patch.object(
+            marketplaces, 'organization_readers', return_value=readers
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addAsyncCleanup(self._drop_sources)
+        self.sources = f'/organizations/{self.org}/swarm-sources'
+
+    async def _drop_sources(self) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE organization_id = %s',
+                (self.org,),
+            )
+
+    async def add(self, **body: typing.Any) -> dict[str, typing.Any]:
+        response = await self.client.post(
+            self.sources + '/',
+            json={
+                'name': 'Acme swarms',
+                'repository_url': URL,
+                'path': 'swarms',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+            }
+            | body,
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    async def sync(self) -> dict[str, typing.Any]:
+        response = await self.client.post(f'{self.sources}/acme-swarms/sync')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def versions(self, slug: str) -> list[dict[str, typing.Any]]:
+        response = await self.client.get(f'{self.base}/{slug}/versions')
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+
+class SyncTests(SourceTestCase):
+    async def test_add_syncs_each_directory(self) -> None:
+        sha = self.repo.commit(
+            {
+                'swarms/Python_Upgrade/workflow.toml': DEFINITION,
+                'swarms/Python_Upgrade/prompts/a.md': 'Do it.',
+                'swarms/broken/workflow.toml': 'name = 1\n',
+                'swarms/old/config.toml': DEFINITION,
+                'swarms/notes/README.md': 'not a swarm',
+                'other/x/workflow.toml': DEFINITION,
+            }
+        )
+        source = await self.add()
+        self.assertIsNone(source['sync_error'])
+        self.assertEqual(source['head_sha'], sha)
+        self.assertEqual(source['swarm_count'], 1)
+        found = {d['slug']: d for d in source['directories']}
+        self.assertEqual(set(found), {'python-upgrade', 'broken', 'old'})
+        self.assertEqual(found['python-upgrade']['result'], 'new')
+        self.assertEqual(found['python-upgrade']['errors'], [])
+        self.assertIn('workflow.toml: name', found['broken']['errors'][0])
+        self.assertIn('rename it to workflow.toml', found['old']['errors'][0])
+        self.assertEqual(
+            source['swarms'], [{'slug': 'python-upgrade', 'name': 'Bump'}]
+        )
+
+        swarm = (await self.client.get(f'{self.base}/python-upgrade')).json()
+        self.assertEqual(swarm['origin'], source['id'])
+        self.assertEqual(swarm['draft_version'], 1)
+        response = await self.client.get(
+            f'{self.base}/python-upgrade/versions/1'
+        )
+        version = response.json()
+        self.assertEqual(version['source_commit_sha'], sha)
+        self.assertEqual(version['source_path'], 'swarms/Python_Upgrade')
+        self.assertEqual(version['files'], [])
+
+        # A sourced swarm is read-only.
+        response = await self.client.put(
+            f'{self.base}/python-upgrade',
+            json={
+                'name': 'x',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': test_swarms.DEFINITION,
+            },
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        response = await self.client.delete(f'{self.base}/python-upgrade')
+        self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_a_new_tree_makes_a_new_draft(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        # Another directory changed: the tree of bump did not.
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/other/config.toml': '',
+            }
+        )
+        source = await self.sync()
+        self.assertEqual(source['directories'][0]['result'], 'unchanged')
+        self.assertEqual(len(await self.versions('bump')), 1)
+
+        self.repo.commit(
+            {'swarms/bump/workflow.toml': DEFINITION + 'description = "x"\n'}
+        )
+        source = await self.sync()
+        self.assertEqual(source['directories'][0]['result'], 'new')
+        self.assertEqual(source['directories'][0]['version'], 2)
+        states = {
+            v['version']: v['state'] for v in await self.versions('bump')
+        }
+        # The draft that no one activated is retired.
+        self.assertEqual(states, {1: 'retired', 2: 'draft'})
+
+    async def test_the_same_commit_is_not_read_again(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        self.repo.reads.clear()
+        source = await self.sync()
+        self.assertEqual(self.repo.reads, [])
+        self.assertEqual(source['directories'][0]['result'], 'unchanged')
+
+    async def test_an_unchanged_tree_is_not_read_again(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/new/workflow.toml': DEFINITION,
+            }
+        )
+        self.repo.reads.clear()
+        await self.sync()
+        files = [r for r in self.repo.reads if r.startswith('file ')]
+        self.assertEqual(files, ['file swarms/new/workflow.toml'])
+
+    async def test_a_failed_sync_keeps_the_last_commit(self) -> None:
+        sha = self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        self.repo.fail = True
+        source = await self.sync()
+        self.assertIn(
+            'repository read failed via github: RuntimeError',
+            source['sync_error'],
+        )
+        self.assertEqual(source['head_sha'], sha)
+        self.assertEqual(len(source['directories']), 1)
+
+    async def test_a_sync_error_has_no_credential(self) -> None:
+        self.repo.fail = True
+        self.repo.error = (
+            'GET https://user:secret@github.com/acme?token=t1#x failed'
+        )
+        source = await self.add()
+        for leak in ('secret', 'user', 't1'):
+            self.assertNotIn(leak, source['sync_error'])
+        response = await self.client.post(
+            self.sources + '/test', json={'repository_url': URL}
+        )
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertNotIn('secret', response.text)
+
+    async def test_the_url_carries_no_credential(self) -> None:
+        for url in (
+            'http://github.com/acme/swarms',
+            'https://user@github.com/acme/swarms',
+            'https://user:secret@github.com/acme/swarms',
+            'https://github.com/acme/swarms?token=t1',
+            'https://github.com/acme/swarms#t1',
+        ):
+            with self.subTest(url=url):
+                response = await self.client.post(
+                    self.sources + '/test', json={'repository_url': url}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_a_swarm_of_imbi_keeps_its_slug(self) -> None:
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        source = await self.add()
+        (found,) = source['directories']
+        self.assertEqual(found['result'], 'slug_in_use')
+        self.assertIn('not of this source', found['errors'][0])
+
+    async def test_two_directories_with_one_slug_save_nothing(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/Bump/workflow.toml': DEFINITION,
+                'swarms/bump/workflow.toml': DEFINITION,
+            }
+        )
+        source = await self.add()
+        self.assertEqual(source['swarm_count'], 0)
+        for found in source['directories']:
+            self.assertIsNone(found['result'])
+            self.assertIn('another directory', found['errors'][0])
+
+    async def test_test_saves_nothing(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        response = await self.client.post(
+            self.sources + '/test',
+            json={'repository_url': URL, 'path': '/swarms/'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['directories'][0]['slug'], 'bump')
+        self.assertEqual((await self.client.get(self.base + '/')).json(), [])
+
+        response = await self.client.post(
+            self.sources + '/test',
+            json={'repository_url': URL, 'path': 'missing'},
+        )
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'source_unreadable'
+        )
+
+    async def test_path_and_permission(self) -> None:
+        response = await self.client.post(
+            self.sources + '/test',
+            json={'repository_url': URL, 'path': 'a/../b'},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.permissions -= {'swarm_source:write'}
+        response = await self.client.post(
+            self.sources + '/test', json={'repository_url': URL}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+
+    async def test_remove_leaves_the_swarms(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        response = await self.client.delete(f'{self.sources}/acme-swarms')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(len(await self.versions('bump')), 1)
+        # A swarm of a removed source can be deleted.
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_a_removed_source_saves_nothing(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        source = await self.swarms.source(self.org, 'acme-swarms')
+        assert source is not None
+        await self.swarms.delete_source(self.org, 'acme-swarms')
+        # A sync that read the source before the removal writes nothing.
+        result = await self.swarms.save_sourced(
+            source,
+            'late',
+            swarms.Version({'name': 'Late'}, {}, 'tester'),
+            {
+                'url': URL,
+                'commit_sha': 'a' * 40,
+                'path': 'swarms/late',
+                'tree_sha': 'b' * 40,
+                'size': 10,
+            },
+        )
+        self.assertEqual(result, ('source_gone', None))
+        self.assertIsNone(await self.swarms.get(self.org, 'late'))
+
+
+class VersionTests(SourceTestCase):
+    async def test_activation_validates_with_the_current_config(
+        self,
+    ) -> None:
+        """A sync keeps the result of an unchanged tree, so it does not
+        see a marketplace that is no longer allowed; the activation
+        does."""
+        config = platform.AgentPlatformConfig(allowed_marketplaces=['ours'])
+        load = mock.AsyncMock(return_value=(1, config))
+        patcher = mock.patch.object(platform, 'load', load)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION
+                + '[plugins.enabled_plugins]\n"tool@ours" = true\n'
+            }
+        )
+        source = await self.add()
+        self.assertEqual(source['directories'][0]['result'], 'new')
+
+        load.return_value = (2, platform.AgentPlatformConfig())
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'invalid_definition'
+        )
+
+    async def test_diff_marks_new_capabilities(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/bump/prompts/a.md': 'one\n',
+            }
+        )
+        await self.add()
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        shell = (
+            DEFINITION + '[[actions]]\nname = "x"\ntype = "shell"\n'
+            'command = "make"\n'
+        )
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': shell,
+                'swarms/bump/prompts/a.md': 'two\n',
+                'swarms/bump/prompts/b.md': 'new\n',
+            }
+        )
+        await self.sync()
+        response = await self.client.get(f'{self.base}/bump/versions/2/diff')
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['base_version'], 1)
+        self.assertEqual(
+            [(f['path'], f['status']) for f in body['files']],
+            [
+                ('workflow.toml', 'changed'),
+                ('prompts/a.md', 'changed'),
+                ('prompts/b.md', 'added'),
+            ],
+        )
+        self.assertIn('+command = "make"', body['files'][0]['diff'])
+        self.assertEqual(
+            body['capabilities'],
+            [{'label': 'Runs the shell command make', 'new': True}],
+        )
+
+    async def test_duplicate_as_editable(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/bump/prompts/a.md': 'Do it.',
+            }
+        )
+        await self.add()
+        response = await self.client.post(
+            f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['origin'], 'imbi')
+        response = await self.client.get(f'{self.base}/bump-copy/versions/1')
+        self.assertEqual(
+            [(f['path'], f['content']) for f in response.json()['files']],
+            [('prompts/a.md', 'Do it.')],
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
+        )
+        self.assertEqual(response.status_code, 409, response.text)

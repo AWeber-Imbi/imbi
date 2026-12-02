@@ -499,6 +499,31 @@ class GetComponentVersionTestCase(PromptsTestBase):
 
         self.assertEqual(result, '2.5.0')
 
+    def test_get_component_version_normalizes_names(self) -> None:
+        """Dots, underscores, and hyphens compare equal (PEP 503)."""
+        repo_dir = self.working_dir / 'repository'
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / 'pyproject.toml').write_text(
+            '[project]\ndependencies = ["zope.interface>=6.0"]\n'
+            '[project.optional-dependencies]\n'
+            'dev = ["Typing_Extensions>=4.1"]',
+            encoding='utf-8',
+        )
+
+        for component, expected in (
+            ('zope-interface', '6.0'),
+            ('typing-extensions', '4.1'),
+        ):
+            with self.subTest(component=component):
+                self.assertEqual(
+                    prompts.get_component_version(
+                        self.context,
+                        'repository:///pyproject.toml',
+                        component,
+                    ),
+                    expected,
+                )
+
 
 class TemplateFunctionIntegrationTestCase(PromptsTestBase):
     """Integration tests for template functions in render()."""

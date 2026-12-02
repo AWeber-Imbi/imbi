@@ -713,6 +713,7 @@ class GitHub(http.BaseURLHTTPClient):
         Raises:
             ValueError: If no GitHub repository in context
             httpx.HTTPError: If API request fails
+            RuntimeError: If GitHub truncated the tree
 
         """
         if not context.github_repository:
@@ -734,6 +735,11 @@ class GitHub(http.BaseURLHTTPClient):
             response.raise_for_status()
 
             tree_data = response.json()
+            # A truncated tree omits paths: absence would not be proven
+            if tree_data.get('truncated'):
+                raise RuntimeError(
+                    f'Repository tree for {org}/{repo} is truncated'
+                )
             tree_entries = tree_data.get('tree', [])
 
             # Extract file paths (exclude directories)

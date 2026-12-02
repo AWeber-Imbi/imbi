@@ -490,6 +490,9 @@ export interface Project {
   // not by editing `identifiers`.
   services?: ProjectServiceEdge[]
   slug: string
+  // Per-project override of the project types' and organization's
+  // version formats; empty inherits them.
+  tag_formats?: TagFormat[]
   team: {
     name: string
     organization: {

@@ -16,11 +16,12 @@ import typing
 import uuid
 from unittest import mock
 
+import fastapi
 import httpx
 
 import imbi.scheduler.app
 from apps.scheduler.tests import helpers, test_engine, test_store
-from imbi.common import clickhouse
+from imbi.common import clickhouse, graph
 from imbi.common import models as common_models
 from imbi.common.auth import permissions
 from imbi.scheduler import engine as engine_module
@@ -47,12 +48,20 @@ ALL_PERMISSIONS = frozenset(
 OWNER = 'owner@example.com'
 OTHER = 'other@example.com'
 
+#: The organizations of the caller, unless a case sets others.
+MEMBER_ORGS = {
+    'acme': 'org-acme',
+    'aweber': 'org-aweber',
+    'other': 'org-other',
+}
+
 
 def task_body(**overrides: typing.Any) -> dict[str, typing.Any]:
     """Return a valid ``POST /tasks`` body."""
     body: dict[str, typing.Any] = {
         'slug': 'nightly-recompute',
         'name': 'Nightly recompute',
+        'organization': 'acme',
         'trigger': {'kind': 'cron', 'expression': '0 6 * * *'},
         'identity': {'kind': 'service_account', 'subject': 'imbi-scheduler'},
         'target': {
@@ -87,6 +96,7 @@ class EndpointTestCase(test_store.StoreTestCase):
             lambda: self.engine
         )
         self.as_user(OWNER, ALL_PERMISSIONS)
+        self.in_scope(MEMBER_ORGS)
         # ASGITransport rather than TestClient: TestClient drives the app from
         # a worker thread with its own event loop, and the psycopg pool these
         # cases assert against belongs to this one. Nothing enters the app's
@@ -132,10 +142,47 @@ class EndpointTestCase(test_store.StoreTestCase):
             lambda: context
         )
 
+    def in_scope(
+        self,
+        organizations: dict[str, str],
+        *,
+        everything: bool = False,
+        grants: dict[str, set[str]] | None = None,
+    ) -> None:
+        """Make every subsequent request see these organizations.
+
+        Without `grants`, the caller has all of their permissions in each
+        organization.
+        """
+
+        def scope(
+            auth: typing.Annotated[
+                permissions.AuthContext,
+                fastapi.Depends(permissions.get_current_user),
+            ],
+        ) -> dependencies.Scope:
+            return dependencies.Scope(
+                auth,
+                dict(organizations),
+                everything,
+                grants={
+                    org_id: set(auth.permissions)
+                    for org_id in organizations.values()
+                }
+                if grants is None
+                else grants,
+            )
+
+        self.app.dependency_overrides[dependencies.scope] = scope
+
     async def given_task(self, **overrides: typing.Any) -> models.Task:
-        """Store a task owned by ``OWNER``."""
+        """Store a task owned by ``OWNER``, in ``acme`` by default."""
         overrides.setdefault('created_by', OWNER)
         overrides.setdefault('kind', 'user')
+        overrides.setdefault('organization', 'acme')
+        overrides.setdefault(
+            'organization_id', MEMBER_ORGS.get(overrides['organization'])
+        )
         return await self.tasks.create(helpers.build_task(**overrides))
 
 
@@ -1015,3 +1062,427 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         leases = await self._lease_rows(task_id)
         self.assertEqual(1, len(leases))
         return leases[0]
+
+
+class OrganizationScopeTests(EndpointTestCase):
+    """A caller sees and makes only the tasks of their organizations."""
+
+    async def test_a_task_of_another_organization_is_hidden(self) -> None:
+        await self.given_task(slug='mine')
+        theirs = await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+        run = runs.start(theirs, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        for method, path in (
+            ('GET', '/api/tasks/theirs'),
+            ('GET', '/api/tasks/theirs/runs'),
+            ('POST', '/api/tasks/theirs/dry-run'),
+            ('POST', '/api/tasks/theirs/pause'),
+            ('POST', '/api/tasks/theirs/run'),
+            ('DELETE', '/api/tasks/theirs'),
+            ('GET', f'/api/runs/{run.run_id}'),
+            ('POST', f'/api/runs/{run.run_id}/cancel'),
+        ):
+            with self.subTest(route=f'{method} {path}'):
+                response = await self.client.request(method, path)
+                self.assertEqual(404, response.status_code)
+        self.assertIsNotNone(await self.tasks.get('theirs'))
+
+    async def test_a_platform_admin_sees_every_task(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        self.in_scope({}, everything=True)
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(
+            ['global', 'mine', 'theirs'],
+            [row['slug'] for row in response.json()],
+        )
+
+    async def test_create_in_another_organization_is_refused(self) -> None:
+        for body in (
+            task_body(organization='elsewhere'),
+            task_body(
+                organization=None,
+                target={
+                    'kind': 'api',
+                    'method': 'POST',
+                    'path': '/scoring/recompute-all',
+                    'organization': 'elsewhere',
+                },
+            ),
+        ):
+            with self.subTest(body=body):
+                response = await self.client.post('/api/tasks', json=body)
+                self.assertEqual(403, response.status_code)
+        self.assertIsNone(await self.tasks.get('nightly-recompute'))
+
+    async def test_create_with_no_organization_needs_a_platform_admin(
+        self,
+    ) -> None:
+        body = task_body(organization=None)
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(422, response.status_code)
+        self.in_scope({}, everything=True)
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(201, response.status_code)
+        self.assertIsNone(response.json()['organization_id'])
+
+    async def test_create_writes_the_organization_id(self) -> None:
+        response = await self.client.post('/api/tasks', json=task_body())
+        self.assertEqual('org-acme', response.json()['organization_id'])
+        # The organization of the target comes first, as at fire time.
+        response = await self.client.post(
+            '/api/tasks',
+            json=task_body(
+                slug='by-target',
+                target={
+                    'kind': 'api',
+                    'method': 'POST',
+                    'path': '/scoring/recompute-all',
+                    'organization': 'aweber',
+                },
+            ),
+        )
+        self.assertEqual(201, response.status_code)
+        stored = await self.tasks.get('by-target')
+        assert stored is not None
+        self.assertEqual('org-aweber', stored.organization_id)
+
+    async def test_a_patch_that_moves_the_task_needs_membership(
+        self,
+    ) -> None:
+        task = await self.given_task()
+        refused = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[{'op': 'replace', 'path': '/organization', 'value': 'nope'}],
+        )
+        self.assertEqual(403, refused.status_code)
+        moved = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(200, moved.status_code)
+        self.assertEqual('org-aweber', moved.json()['organization_id'])
+        readonly = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/organization_id',
+                    'value': 'org-x',
+                }
+            ],
+        )
+        self.assertEqual(400, readonly.status_code)
+
+    async def test_a_run_records_the_organization_id(self) -> None:
+        task = await self.given_task()
+        response = await self.client.post(f'/api/tasks/{task.slug}/run')
+        self.assertEqual('org-acme', response.json()['organization_id'])
+        (run,) = await runs.for_task(task.id)
+        self.assertEqual('org-acme', run.organization_id)
+
+
+class MovedTaskRunTests(EndpointTestCase):
+    async def test_a_run_of_a_task_that_moved_away_is_hidden(self) -> None:
+        # The run keeps the organization of the task when it fired. The
+        # task now is in an organization of which the caller is not a
+        # member, so the run must not be readable or cancellable by its
+        # old organization.
+        task = await self.given_task(created_by=OTHER)
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        self.assertEqual('org-acme', run.organization_id)
+        await self.tasks.update(
+            task.model_copy(
+                update={
+                    'organization': 'elsewhere',
+                    'organization_id': 'org-x',
+                }
+            )
+        )
+        cancel = await self.client.post(f'/api/runs/{run.run_id}/cancel')
+        self.assertEqual(404, cancel.status_code)
+        read = await self.client.get(f'/api/runs/{run.run_id}')
+        self.assertEqual(404, read.status_code)
+
+
+class PerOrganizationPermissionTests(EndpointTestCase):
+    """A permission counts only in the organization of the role that
+    gives it."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        # Every permission in acme, only read in aweber, none in other.
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': set(ALL_PERMISSIONS),
+                'org-aweber': {dependencies.READ},
+                'org-other': set(),
+            },
+        )
+
+    async def test_create_needs_the_permission_in_the_organization(
+        self,
+    ) -> None:
+        refused = await self.client.post(
+            '/api/tasks', json=task_body(organization='aweber')
+        )
+        self.assertEqual(403, refused.status_code)
+        created = await self.client.post('/api/tasks', json=task_body())
+        self.assertEqual(201, created.status_code)
+
+    async def test_a_read_only_organization_cannot_be_managed(self) -> None:
+        task = await self.given_task(organization='aweber')
+        self.assertEqual(
+            200, (await self.client.get(f'/api/tasks/{task.slug}')).status_code
+        )
+        for method, path in (
+            ('POST', f'/api/tasks/{task.slug}/pause'),
+            ('POST', f'/api/tasks/{task.slug}/resume'),
+            ('POST', f'/api/tasks/{task.slug}/run'),
+            ('DELETE', f'/api/tasks/{task.slug}'),
+        ):
+            with self.subTest(route=f'{method} {path}'):
+                response = await self.client.request(method, path)
+                self.assertEqual(403, response.status_code)
+
+    async def test_a_move_needs_the_permission_in_the_new_organization(
+        self,
+    ) -> None:
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(403, response.status_code)
+
+    async def test_a_move_needs_create_not_only_write(self) -> None:
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': set(ALL_PERMISSIONS),
+                'org-aweber': {dependencies.READ, dependencies.WRITE},
+            },
+        )
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {'op': 'replace', 'path': '/organization', 'value': 'aweber'}
+            ],
+        )
+        self.assertEqual(403, response.status_code)
+        self.assertIn(dependencies.CREATE, response.json()['detail'])
+
+    async def test_a_run_of_a_deleted_task_without_read_is_404(self) -> None:
+        # Admin without read in the organization of the run: 404, not 403,
+        # so that the route does not show that the run exists.
+        task = await self.given_task(organization='aweber', created_by=OTHER)
+        run = runs.start(task, datetime.datetime.now(datetime.UTC))
+        await runs.record(run)
+        self.assertTrue(await self.tasks.delete(task.slug))
+        self.in_scope(MEMBER_ORGS, grants={'org-aweber': {dependencies.ADMIN}})
+        response = await self.client.get(f'/api/runs/{run.run_id}')
+        self.assertEqual(404, response.status_code)
+
+    async def test_an_organization_with_no_read_is_hidden(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(slug='unreadable', organization='other')
+        response = await self.client.get('/api/tasks')
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+
+
+class ScopeTests(helpers.TestCase):
+    """`dependencies.scope` against the real graph."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await graph.initialize()
+        self.db = graph.Graph()
+        await self.db.open()
+        self.addAsyncCleanup(self.db.close)
+        suffix = uuid.uuid4().hex[:10]
+        self.a, self.b = f'sa-{suffix}', f'sb-{suffix}'
+        self.email = f'scope-{suffix}@example.com'
+        self.account = f'scope-sa-{suffix}'
+        params = {
+            'a': self.a,
+            'b': self.b,
+            'email': self.email,
+            'account': self.account,
+            'full': f'full-{suffix}',
+            'reader': f'reader-{suffix}',
+            'read': dependencies.READ,
+            'create': dependencies.CREATE,
+        }
+        for name in (dependencies.READ, dependencies.CREATE):
+            await self.db.execute(
+                'MERGE (:Permission {{name: {name}}}) RETURN 1 AS ok',
+                {'name': name},
+                ['ok'],
+            )
+        # The user is in a only. The service account is in a with a role
+        # that can create tasks, and in b with a role that can only read.
+        await self.db.execute(
+            'MATCH (pr:Permission {{name: {read}}}),'
+            ' (pc:Permission {{name: {create}}})'
+            ' CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})'
+            ' CREATE (b:Organization {{id: {b}, slug: {b}, name: {b}}})'
+            ' CREATE (full:Role {{slug: {full}}})'
+            ' CREATE (reader:Role {{slug: {reader}}})'
+            ' CREATE (full)-[:GRANTS]->(pr)'
+            ' CREATE (full)-[:GRANTS]->(pc)'
+            ' CREATE (reader)-[:GRANTS]->(pr)'
+            ' CREATE (:User {{email: {email}}})-[:MEMBER_OF]->(a)'
+            ' CREATE (s:ServiceAccount {{slug: {account}}})'
+            ' CREATE (s)-[:MEMBER_OF {{role: {full}}}]->(a)'
+            ' CREATE (s)-[:MEMBER_OF {{role: {reader}}}]->(b)'
+            ' RETURN 1 AS ok',
+            params,
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (n) WHERE n.id IN [{a}, {b}] OR n.email = {email}'
+            ' OR n.slug IN [{account}, {full}, {reader}]'
+            ' DETACH DELETE n RETURN 1 AS ok',
+            params,
+            ['ok'],
+        )
+
+    def _account(self, **kwargs: typing.Any) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=self.account, display_name=self.account
+            ),
+            auth_method='client_credentials',
+            **kwargs,
+        )
+
+    def _auth(self, *, admin: bool = False) -> permissions.AuthContext:
+        return permissions.AuthContext(
+            user=common_models.User(
+                email=self.email, display_name=self.email, is_admin=admin
+            ),
+            auth_method='jwt',
+        )
+
+    async def test_a_member_gets_only_their_organizations(self) -> None:
+        scope = await dependencies.scope(self.db, self._auth())
+        self.assertEqual({self.a: self.a}, scope.organizations)
+        self.assertFalse(scope.everything)
+
+    async def test_a_platform_admin_gets_every_organization(self) -> None:
+        scope = await dependencies.scope(self.db, self._auth(admin=True))
+        self.assertTrue(scope.everything)
+        self.assertEqual(self.b, await scope.resolve(self.b))
+        with self.assertRaises(fastapi.HTTPException) as caught:
+            await scope.resolve('no-such-org')
+        self.assertEqual(422, caught.exception.status_code)
+
+    async def test_a_scheduler_request_gets_only_shared_organizations(
+        self,
+    ) -> None:
+        # The service account is in a and b; the accountable user in a.
+        scope = await dependencies.scope(
+            self.db,
+            self._account(on_behalf_of=('User', 'email', self.email)),
+        )
+        self.assertEqual({self.a: self.a}, scope.organizations)
+
+    async def test_an_org_bound_token_gets_only_its_organization(
+        self,
+    ) -> None:
+        scope = await dependencies.scope(
+            self.db, self._account(organization_slug=self.b)
+        )
+        self.assertEqual({self.b: self.b}, scope.organizations)
+        unbound = await dependencies.scope(self.db, self._account())
+        self.assertEqual(
+            {self.a: self.a, self.b: self.b}, unbound.organizations
+        )
+
+    async def test_imbi_workflows_gets_every_organization(self) -> None:
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=permissions.WORKFLOWS_ACCOUNT,
+                display_name='Imbi Workflows',
+            ),
+            auth_method='client_credentials',
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertTrue(scope.everything)
+
+    async def test_an_org_bound_admin_token_gets_only_its_organization(
+        self,
+    ) -> None:
+        auth = self._auth(admin=True).model_copy(
+            update={'organization_slug': self.a}
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertFalse(scope.everything)
+        self.assertEqual({self.a: self.a}, scope.organizations)
+        # An admin reads where they can write, with no role grant too.
+        no_grants = dependencies.Scope(auth, {self.a: self.a})
+        self.assertEqual([self.a], no_grants.readable)
+
+    async def test_permissions_are_those_of_the_role_in_each_org(
+        self,
+    ) -> None:
+        scope = await dependencies.scope(
+            self.db,
+            self._account(
+                permissions={dependencies.READ, dependencies.CREATE}
+            ),
+        )
+        self.assertEqual(
+            {dependencies.READ, dependencies.CREATE}, scope.grants[self.a]
+        )
+        self.assertEqual({dependencies.READ}, scope.grants[self.b])
+        self.assertCountEqual([self.a, self.b], scope.readable)
+        scope.require(dependencies.CREATE, self.a)
+        with self.assertRaises(fastapi.HTTPException) as caught:
+            scope.require(dependencies.CREATE, self.b)
+        self.assertEqual(403, caught.exception.status_code)
+
+    async def test_a_delegated_internal_request_gets_the_accountable_orgs(
+        self,
+    ) -> None:
+        # imbi-workflows sees everything, but not on behalf of a user:
+        # then only the organizations of the user (a) count.
+        await self.db.execute(
+            'MATCH (a:Organization {{id: {a}}})'
+            ' MERGE (s:ServiceAccount {{slug: {slug}}})'
+            ' CREATE (s)-[:MEMBER_OF]->(a)'
+            ' RETURN 1 AS ok',
+            {'a': self.a, 'slug': permissions.WORKFLOWS_ACCOUNT},
+            ['ok'],
+        )
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug=permissions.WORKFLOWS_ACCOUNT,
+                display_name='Imbi Workflows',
+            ),
+            auth_method='client_credentials',
+            on_behalf_of=('User', 'email', self.email),
+        )
+        scope = await dependencies.scope(self.db, auth)
+        self.assertFalse(scope.everything)
+        self.assertEqual({self.a: self.a}, scope.organizations)

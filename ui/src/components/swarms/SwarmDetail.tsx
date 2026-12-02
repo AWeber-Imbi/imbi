@@ -6,6 +6,7 @@ import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { UserIdentity } from '@/components/ui/user-identity'
 import { JsonBlock } from '@/components/workflows/JsonBlock'
@@ -88,7 +89,11 @@ export function SwarmDetail({
         </ViewTab>
       </nav>
 
-      {tab === 'runs' ? (
+      {tab === 'versions' ? (
+        <Versions orgSlug={orgSlug} slug={slug} />
+      ) : runs.error ? (
+        <ErrorBanner error={runs.error} title="Failed to load the runs" />
+      ) : (
         <AdminTable
           columns={[
             {
@@ -136,8 +141,6 @@ export function SwarmDetail({
           loading={runs.isLoading}
           rows={runs.data ?? []}
         />
-      ) : (
-        <Versions orgSlug={orgSlug} slug={slug} />
       )}
 
       {starting && (
@@ -168,74 +171,87 @@ function Versions({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   const detail = useSwarmVersion(orgSlug, slug, shown)
   return (
     <div className="flex flex-col gap-4">
-      <AdminTable
-        actions={(v) => (
-          <Button
-            onClick={() => setShown(v.version)}
-            size="sm"
-            variant={shown === v.version ? 'secondary' : 'ghost'}
-          >
-            View
-          </Button>
-        )}
-        columns={[
-          {
-            header: 'Version',
-            key: 'version',
-            render: (v) => (
-              <span className="font-mono text-sm">v{v.version}</span>
-            ),
-          },
-          {
-            header: 'State',
-            key: 'state',
-            render: (v) => (
-              <Badge
-                variant={
-                  v.state === 'active'
-                    ? 'success'
-                    : v.state === 'draft'
-                      ? 'info'
-                      : 'neutral'
-                }
-              >
-                {v.state}
-              </Badge>
-            ),
-          },
-          {
-            header: 'Source commit',
-            key: 'sha',
-            render: (v) => (
-              <span className="font-mono text-sm">
-                {v.source_commit_sha?.slice(0, 7) ?? '—'}
-              </span>
-            ),
-          },
-          {
-            header: 'Updated',
-            key: 'updated',
-            render: (v) => (
-              <RelativeTime className="text-sm" value={v.updated_at} />
-            ),
-          },
-          {
-            header: 'Activated by',
-            key: 'activated',
-            render: (v) =>
-              v.activated_by ? (
-                <UserIdentity email={v.activated_by} size="small" />
-              ) : (
-                <span className="text-sm">—</span>
+      {versions.error ? (
+        <ErrorBanner
+          error={versions.error}
+          title="Failed to load the versions"
+        />
+      ) : (
+        <AdminTable
+          actions={(v) => (
+            <Button
+              onClick={() => setShown(v.version)}
+              size="sm"
+              variant={shown === v.version ? 'secondary' : 'ghost'}
+            >
+              View
+            </Button>
+          )}
+          columns={[
+            {
+              header: 'Version',
+              key: 'version',
+              render: (v) => (
+                <span className="font-mono text-sm">v{v.version}</span>
               ),
-          },
-        ]}
-        emptyMessage="No versions."
-        getRowKey={(v) => String(v.version)}
-        getRowLabel={(v) => `Version ${v.version}`}
-        loading={versions.isLoading}
-        rows={versions.data ?? []}
-      />
+            },
+            {
+              header: 'State',
+              key: 'state',
+              render: (v) => (
+                <Badge
+                  variant={
+                    v.state === 'active'
+                      ? 'success'
+                      : v.state === 'draft'
+                        ? 'info'
+                        : 'neutral'
+                  }
+                >
+                  {v.state}
+                </Badge>
+              ),
+            },
+            {
+              header: 'Source commit',
+              key: 'sha',
+              render: (v) => (
+                <span className="font-mono text-sm">
+                  {v.source_commit_sha?.slice(0, 7) ?? '—'}
+                </span>
+              ),
+            },
+            {
+              header: 'Updated',
+              key: 'updated',
+              render: (v) => (
+                <RelativeTime className="text-sm" value={v.updated_at} />
+              ),
+            },
+            {
+              header: 'Activated by',
+              key: 'activated',
+              render: (v) =>
+                v.activated_by ? (
+                  <UserIdentity email={v.activated_by} size="small" />
+                ) : (
+                  <span className="text-sm">—</span>
+                ),
+            },
+          ]}
+          emptyMessage="No versions."
+          getRowKey={(v) => String(v.version)}
+          getRowLabel={(v) => `Version ${v.version}`}
+          loading={versions.isLoading}
+          rows={versions.data ?? []}
+        />
+      )}
+      {detail.error && (
+        <ErrorBanner
+          error={detail.error}
+          title={`Failed to load version ${shown}`}
+        />
+      )}
       {detail.data && (
         <div className="flex flex-col gap-3">
           <JsonBlock

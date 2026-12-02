@@ -25,7 +25,10 @@ import fastapi.responses
 import pydantic
 
 from imbi.api.auth import permissions
-from imbi.api.endpoints._helpers import caller_org_ids
+from imbi.api.endpoints._helpers import (
+    DEPLOYED_TO_ENVIRONMENT,
+    caller_org_ids,
+)
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -558,8 +561,8 @@ async def get_user_stats(
     )
 
     deploy_totals_sql = (
-        'SELECT '
-        "countIf(entry_type = 'Deployed') AS deployed, "
+        'SELECT '  # noqa: S608
+        f'countIf({DEPLOYED_TO_ENVIRONMENT}) AS deployed, '
         "countIf(entry_type = 'Rolled Back') AS rolled_back "
         'FROM operations_log FINAL '
         'WHERE is_deleted = 0 '

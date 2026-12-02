@@ -126,13 +126,18 @@ class HTTPClient:
         """Close the HTTPX client of each instance and drop all instances.
 
         All subclasses share ``HTTPClient._instances``, so a call on any
-        class closes them all.
+        class closes them all. Drop all instances first, so a failed
+        close does not leave a client for the next run. A failed close
+        is logged and does not stop the other closes; it does not raise,
+        so it cannot replace the result of the run.
         """
-        instances = HTTPClient._instances
-        for typ in tuple(instances):
-            # Drop the instance first, so a failed close does not leave a
-            # closed client for the next run.
-            await instances.pop(typ).http_client.aclose()
+        instances = list(HTTPClient._instances.values())
+        HTTPClient._instances.clear()
+        for instance in instances:
+            try:
+                await instance.http_client.aclose()
+            except Exception:
+                LOGGER.exception('Failed to close %r', instance)
 
 
 class BaseURLHTTPClient(HTTPClient):

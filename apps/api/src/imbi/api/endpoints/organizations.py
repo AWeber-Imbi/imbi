@@ -100,6 +100,7 @@ from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
 from .swarm_harness import swarm_harness_router
+from .swarm_sources import swarm_sources_router
 from .swarms import swarms_router
 from .tags import tags_router
 from .teams import teams_router
@@ -324,6 +325,10 @@ org_router.include_router(
     prefix='/swarms',
 )
 org_router.include_router(
+    swarm_sources_router,
+    prefix='/swarm-sources',
+)
+org_router.include_router(
     secret_providers_router,
     prefix='/secret-providers',
 )
@@ -499,10 +504,21 @@ async def create_organization(
         The created organization.
 
     Raises:
+        403: The ``swarm`` settings are not the defaults and the caller
+            lacks ``swarm_source:write``.
         409: Organization with slug already exists.
 
     """
     _check_slack_team_id(auth, None, org.slack_team_id)
+    if org.swarm != models.SwarmSettings() and not (
+        auth.is_admin
+        or permissions.holds('swarm_source:write', auth.permissions)
+    ):
+        # The same gate as a PATCH of the swarm settings.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Setting the swarm settings requires swarm_source:write',
+        )
     now = datetime.datetime.now(datetime.UTC)
     org.created_at = now
     org.updated_at = now
@@ -686,6 +702,7 @@ async def _persist_organization(
     *,
     keep_team_id: bool,
     keep_timezone: bool = False,
+    keep_swarm: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -702,6 +719,8 @@ async def _persist_organization(
         keep_timezone: Keep the stored ``timezone``. Set when the patch
             does not change it, so a write from an older read cannot
             restore a time zone that another request changed.
+        keep_swarm: Keep the stored ``swarm`` settings, as
+            ``keep_timezone`` does.
 
     Returns:
         Organization dict with relationship counts.
@@ -731,7 +750,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.swarm = {swarm},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -748,7 +768,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.swarm = {swarm},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -768,6 +789,7 @@ async def _persist_organization(
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
         'keep_timezone': keep_timezone,
+        'keep_swarm': keep_swarm,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -833,7 +855,7 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
-    if keep_team_id or keep_timezone:
+    if keep_team_id or keep_timezone or keep_swarm:
         # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])
         if isinstance(stored, dict):
@@ -842,6 +864,8 @@ async def _persist_organization(
                 org_dict['slack_team_id'] = node.get('slack_team_id')
             if keep_timezone:
                 org_dict['timezone'] = node.get('timezone') or 'UTC'
+            if keep_swarm:
+                org_dict['swarm'] = node.get('swarm') or org_dict['swarm']
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -928,7 +952,8 @@ async def patch_organization(
             status_code=403,
             detail='Changing the time zone requires release_period:write',
         )
-    if org.swarm != existing.swarm and not (
+    keep_swarm = org.swarm == existing.swarm
+    if not keep_swarm and not (
         auth.is_admin
         or permissions.holds('swarm_source:write', auth.permissions)
     ):
@@ -947,6 +972,7 @@ async def patch_organization(
         db,
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
+        keep_swarm=keep_swarm,
     )
 
 
@@ -1027,6 +1053,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('swarms', 'swarm_files'),
     ('swarms', 'swarm_versions'),
     ('swarms', 'swarms'),
+    ('swarms', 'swarm_sources'),
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),
@@ -1062,8 +1089,8 @@ async def delete_organization(
     deletes only rows that have the organization ID, in the tables of
     ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
     with no organization ID, and a table with no organization column
-    (``document_versions``, the release components,
-    ``scheduler_runs``), stay. One exception: in
+    (``document_versions``, the release components),
+    stay. One exception: in
     ``score_latest_org_data`` it deletes all rows of each project whose
     latest score is of the organization, also the aggregate states of
     that project for other or empty organization IDs. A row that

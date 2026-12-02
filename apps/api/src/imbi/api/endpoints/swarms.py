@@ -13,10 +13,10 @@ Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
 """
 
+import contextlib
 import datetime
 import decimal
 import pathlib
-import re
 import typing
 import uuid
 
@@ -31,8 +31,8 @@ from imbi.api.endpoints._helpers import (
     conflict_on_unique_violation,
     fetch_or_404,
 )
-from imbi.api.harness import platform
-from imbi.api.swarms import service, validation, workspaces
+from imbi.api.harness import marketplaces, platform
+from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
@@ -55,9 +55,6 @@ RunAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('swarm:run')),
 ]
-
-_SLUG = r'^[a-z0-9][a-z0-9-]*$'
-
 
 # --- Schemas -----------------------------------------------------------
 
@@ -84,6 +81,7 @@ class SwarmWrite(pydantic.BaseModel):
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
+        taken = {p.lower() for p in files} | {'workflow.toml'}
         for path, content in files.items():
             pure = pathlib.PurePosixPath(path)
             if (
@@ -93,10 +91,17 @@ class SwarmWrite(pydantic.BaseModel):
                 or str(pure) != path
                 or any(part in ('.', '..') for part in pure.parts)
                 or path.lower() == 'workflow.toml'
+                or '\x00' in path
             ):
                 raise ValueError(f'File path {path!r} is not valid')
+            # A file cannot also be a directory of another file.
+            if any(str(parent).lower() in taken for parent in pure.parents):
+                raise ValueError(f'File path {path!r} is under a file')
             if len(content.encode()) > validation.MAX_FILE_BYTES:
                 raise ValueError(f'File {path!r} is larger than 1 MiB')
+            # PostgreSQL text cannot hold NUL.
+            if '\x00' in content:
+                raise ValueError(f'File {path!r} has a NUL character')
         return files
 
 
@@ -139,6 +144,7 @@ class SwarmVersion(pydantic.BaseModel):
     updated_at: datetime.datetime
     activated_by: str | None
     activated_at: datetime.datetime | None
+    source_url: str | None
     source_commit_sha: str | None
     source_path: str | None
     source_tree_sha: str | None
@@ -159,6 +165,44 @@ class SwarmVersionDetail(SwarmVersion):
 
 class SwarmActivate(pydantic.BaseModel):
     version: int = pydantic.Field(ge=1, description='The draft version.')
+
+
+class SwarmDuplicate(pydantic.BaseModel):
+    slug: str = pydantic.Field(min_length=1, max_length=100)
+    name: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description='Defaults to the name of the swarm.',
+    )
+    version: int | None = pydantic.Field(
+        default=None,
+        ge=1,
+        description='Defaults to the active version, then the newest.',
+    )
+
+
+class SwarmFileDiff(pydantic.BaseModel):
+    path: str
+    status: typing.Literal['added', 'removed', 'changed']
+    #: A unified diff.
+    diff: str
+
+
+class SwarmCapability(pydantic.BaseModel):
+    label: str
+    #: The base version does not have it.
+    new: bool
+
+
+class SwarmVersionDiff(pydantic.BaseModel):
+    #: ``None``: compared with no version.
+    base_version: int | None
+    #: Each file that changed, ``workflow.toml`` first. For a version
+    #: that Imbi owns, ``workflow.toml`` is the definition as JSON.
+    files: list[SwarmFileDiff]
+    #: What the version can do that a reviewer must see.
+    capabilities: list[SwarmCapability]
 
 
 class SwarmRunTarget(pydantic.BaseModel):
@@ -224,8 +268,8 @@ class SwarmRunStart(pydantic.BaseModel):
 class SwarmRun(pydantic.BaseModel):
     id: uuid.UUID
     version: int
-    target: dict[str, typing.Any]
-    options: dict[str, typing.Any]
+    target: SwarmRunTarget
+    options: SwarmRunOptions
     state: typing.Literal[
         'selecting', 'running', 'paused', 'finished', 'cancelled', 'failed'
     ]
@@ -332,7 +376,7 @@ async def _swarm(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
     )
 
 
-async def _require_owner(
+async def require_owner(
     db: graph.Graph, auth: permissions.AuthContext, team_id: str
 ) -> None:
     """Raise 403 ``owner_team_forbidden`` unless the caller is an admin
@@ -348,9 +392,40 @@ async def _require_owner(
         )
 
 
+async def with_owner_teams(
+    db: graph.Graph, org_id: str, rows: list[Row]
+) -> list[Row]:
+    """Add ``owner_team`` to each row."""
+    found = await teams.by_id(
+        db, org_id, sorted({r['owner_team_id'] for r in rows})
+    )
+    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
+
+
 async def _response(db: graph.Graph, org_id: str, row: Row) -> Row:
-    found = await teams.by_id(db, org_id, [row['owner_team_id']])
-    return {**row, 'owner_team': found.get(row['owner_team_id'])}
+    return (await with_owner_teams(db, org_id, [row]))[0]
+
+
+async def owner_and_agent(
+    db: graph.Graph,
+    org_id: str,
+    team_slug: str,
+    agent_slug: str,
+    auth: permissions.AuthContext,
+) -> tuple[str, str]:
+    """Return the ids of the owner team and the agent, or raise: both
+    must be in the org, and the caller an admin or a member of the
+    team."""
+    team = (await teams.ids_by_slug(db, org_id, [team_slug])).get(team_slug)
+    if team is None:
+        raise _unprocessable(f'Team {team_slug!r} is not in the org')
+    agents = await db.execute(
+        _AGENT_QUERY, {'slug': agent_slug, 'org': org_id}, ['id']
+    )
+    if not agents:
+        raise _unprocessable(f'Agent {agent_slug!r} is not in the org')
+    await require_owner(db, auth, team)
+    return team, str(graph.parse_agtype(agents[0]['id']))
 
 
 async def _fields(
@@ -359,25 +434,15 @@ async def _fields(
     data: SwarmWrite,
     auth: permissions.AuthContext,
 ) -> swarms.Fields:
-    """Return the fields of a write, or raise: the owner team and the
-    agent must be in the org, and the caller an admin or a member of the
-    owner team."""
-    team = (await teams.ids_by_slug(db, org_id, [data.owner_team])).get(
-        data.owner_team
+    """Return the fields of a write (see :func:`owner_and_agent`)."""
+    team, agent = await owner_and_agent(
+        db, org_id, data.owner_team, data.agent, auth
     )
-    if team is None:
-        raise _unprocessable(f'Team {data.owner_team!r} is not in the org')
-    agents = await db.execute(
-        _AGENT_QUERY, {'slug': data.agent, 'org': org_id}, ['id']
-    )
-    if not agents:
-        raise _unprocessable(f'Agent {data.agent!r} is not in the org')
-    await _require_owner(db, auth, team)
     return swarms.Fields(
         name=data.name,
         description=data.description,
         owner_team_id=team,
-        agent_id=str(graph.parse_agtype(agents[0]['id'])),
+        agent_id=agent,
     )
 
 
@@ -414,7 +479,7 @@ async def _check_runnable(
         422: ``invalid_definition``, or a plugin cannot be pinned.
 
     """
-    await _require_owner(db, auth, swarm['owner_team_id'])
+    await require_owner(db, auth, swarm['owner_team_id'])
     await _validated(runners, org_id, version['definition'])
     if validation.pushes_default_branch(version['definition']) and not (
         auth.is_admin
@@ -508,11 +573,7 @@ async def list_swarms(
     org_id: OrgId, db: graph.Pool, store: swarms.Store, _: ReadAuth
 ) -> list[Row]:
     """Return the swarms of the organization, by name."""
-    rows = await store.list_all(org_id)
-    found = await teams.by_id(
-        db, org_id, sorted({r['owner_team_id'] for r in rows})
-    )
-    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
+    return await with_owner_teams(db, org_id, await store.list_all(org_id))
 
 
 @swarms_router.post('/', status_code=201, response_model=Swarm)
@@ -533,8 +594,8 @@ async def create_swarm(
             org, a file is not valid, or ``invalid_definition``.
 
     """
-    slug = (data.slug or slugify.slugify(data.name)).lower().replace('_', '-')
-    if not re.fullmatch(_SLUG, slug):
+    slug = validation.slug(data.slug or slugify.slugify(data.name))
+    if not validation.check_slug(slug):
         raise _unprocessable(f'Slug {slug!r} is not valid')
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
@@ -574,10 +635,10 @@ async def save_swarm(
     current = await _swarm(store, org_id, slug)
     if current['origin'] != 'imbi':
         raise conflict('sourced', 'A sourced swarm is read-only')
-    await _require_owner(db, auth, current['owner_team_id'])
+    await require_owner(db, auth, current['owner_team_id'])
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
-    if not await store.save(org_id, slug, fields, version):
+    if not await store.save(org_id, current, fields, version):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
         )
@@ -598,17 +659,20 @@ async def delete_swarm(
     Raises:
         403: ``owner_team_forbidden``.
         404: No such swarm.
-        409: ``sourced``: remove a sourced swarm from its source;
+        409: ``sourced``: remove a sourced swarm from its source (a
+            swarm of a removed source can be deleted);
             ``open_runs``: a run of the swarm has not ended.
 
     """
     swarm = await _swarm(store, org_id, slug)
-    if swarm['origin'] != 'imbi':
+    if swarm['origin'] != 'imbi' and await store.source_exists(
+        org_id, swarm['origin']
+    ):
         raise conflict('sourced', 'A sourced swarm is read-only')
-    await _require_owner(db, auth, swarm['owner_team_id'])
+    await require_owner(db, auth, swarm['owner_team_id'])
     # A swarm with no open run gets no new archive.
     archives = await store.workspace_keys(org_id, swarm['id'])
-    result = await store.delete(org_id, slug)
+    result = await store.delete(org_id, swarm)
     if result == 'missing':
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
@@ -671,7 +735,8 @@ async def activate_swarm(
             default branch and the caller lacks
             ``swarm:push_default_branch``.
         404: No such swarm or version.
-        409: ``not_draft``: the version is not the draft.
+        409: ``not_draft``: the version is not the draft, or a save
+            changed it while the gates ran.
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
@@ -687,10 +752,135 @@ async def activate_swarm(
         raise conflict('not_draft', f'Version {data.version} is not a draft')
     await _check_runnable(db, runners, org_id, swarm, row, auth)
     if not await store.activate(
-        org_id, swarm['id'], data.version, auth.principal_name
+        org_id,
+        swarm['id'],
+        data.version,
+        auth.principal_name,
+        row['updated_at'],
     ):
-        raise conflict('not_draft', f'Version {data.version} is not a draft')
+        raise conflict(
+            'not_draft',
+            f'Version {data.version} is not a draft, or it changed since '
+            'the checks; try again',
+        )
     return await _response(db, org_id, await _swarm(store, org_id, slug))
+
+
+def source_unreadable(err: sources.SyncError) -> fastapi.HTTPException:
+    return fastapi.HTTPException(
+        status_code=502,
+        detail={
+            'error': 'source_unreadable',
+            'message': marketplaces.safe_text(str(err)),
+        },
+    )
+
+
+async def _version_row(
+    store: swarms.SwarmStore, org_id: str, swarm: Row, number: int
+) -> Row:
+    return await fetch_or_404(
+        store.version,
+        org_id,
+        swarm['id'],
+        number,
+        detail=f'Version {number} not found',
+    )
+
+
+async def _readers(
+    db: graph.Graph, org_slug: str, *versions: Row | None
+) -> marketplaces.Readers:
+    """The readers of the org when a version is in git, else none."""
+    if any(v and v['source_commit_sha'] for v in versions):
+        return await marketplaces.organization_readers(db, org_slug)
+    return marketplaces.Readers([], [])
+
+
+@swarms_router.get(
+    '/{slug}/versions/{version}/diff', response_model=SwarmVersionDiff
+)
+async def diff_swarm_version(
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    version: int,
+    db: graph.Pool,
+    store: swarms.Store,
+    _: ReadAuth,
+    base: typing.Annotated[int | None, fastapi.Query(ge=1)] = None,
+) -> Row:
+    """Compare a version with ``base`` (default: the active version), for
+    the review before an activation. The files of a sourced version are
+    read from git at its commit.
+
+    Raises:
+        404: No such swarm or version.
+        502: ``source_unreadable``: git cannot be read.
+
+    """
+    swarm = await _swarm(store, org_id, slug)
+    head = await _version_row(store, org_id, swarm, version)
+    number = base or swarm['active_version']
+    old = (
+        await _version_row(store, org_id, swarm, number)
+        if number and number != version
+        else None
+    )
+    try:
+        return await sources.diff(
+            await _readers(db, org_slug, head, old), old, head
+        )
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+
+
+@swarms_router.post('/{slug}/duplicate', status_code=201, response_model=Swarm)
+async def duplicate_swarm(
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    data: SwarmDuplicate,
+    db: graph.Pool,
+    store: swarms.Store,
+    runners: harness.Store,
+    auth: WriteAuth,
+) -> Row:
+    """Copy a version into a new swarm that Imbi owns, with a draft
+    version 1 ("Duplicate as editable"). The files of a sourced version
+    are read from git at its commit.
+
+    Raises:
+        403: ``owner_team_forbidden``.
+        404: No such swarm or version.
+        409: The slug is in use in the org.
+        422: The slug is not valid, or ``invalid_definition``.
+        502: ``source_unreadable``: git cannot be read.
+
+    """
+    if not validation.check_slug(data.slug):
+        raise _unprocessable(f'Slug {data.slug!r} is not valid')
+    swarm = await _swarm(store, org_id, slug)
+    await require_owner(db, auth, swarm['owner_team_id'])
+    number = data.version or swarm['active_version'] or swarm['draft_version']
+    row = await _version_row(store, org_id, swarm, number)
+    try:
+        files = await sources.files(await _readers(db, org_slug, row), row)
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+    definition = await _validated(runners, org_id, row['definition'])
+    version = swarms.Version(definition, files, auth.principal_name)
+    if version.size > validation.MAX_VERSION_BYTES:
+        raise _unprocessable('The version is larger than 10 MiB')
+    fields = swarms.Fields(
+        name=data.name or swarm['name'],
+        description=swarm['description'],
+        owner_team_id=swarm['owner_team_id'],
+        agent_id=swarm['agent_id'],
+    )
+    with conflict_on_unique_violation(f'Swarm {data.slug!r} already exists'):
+        await store.create(org_id, data.slug, fields, version)
+    return await _response(db, org_id, await _swarm(store, org_id, data.slug))
 
 
 # --- Runs --------------------------------------------------------------
@@ -821,6 +1011,12 @@ async def start_swarm_run(
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],
+            # The content that passed the gates above: a save of the
+            # draft after this does not reach the run.
+            'snapshot': {
+                'definition': version['definition'],
+                'files': {f['path']: f['content'] for f in version['files']},
+            },
         }
     )
     try:
@@ -842,7 +1038,21 @@ async def start_swarm_run(
         if failed is not None:
             await service.publish(failed)
         raise
-    await store.set_planner(run['id'], planner['id'])
+    try:
+        await store.set_planner(run['id'], planner['id'])
+    except BaseException:
+        # No run may wait without its planner, and no planner may run
+        # without its run.
+        failed = await store.set_run_state(
+            run['id'], 'failed', 'planner_not_linked', ('selecting',)
+        )
+        if failed is not None:
+            await service.publish(failed)
+        with contextlib.suppress(Exception):
+            await tasks.set_control(
+                org_id, planner['short_id'], 'cancel', service.ACTOR
+            )
+        raise
     response = await _fresh(store, org_id, run['id'])
     await service.publish(response)
     return response
@@ -962,10 +1172,12 @@ async def cancel_swarm_run(
     _: RunAuth,
 ) -> Row:
     """Cancel the planner and the project runs that are not finished.
+    A repeat on a cancelled run cancels what an earlier cancel left
+    open, for example after an error.
 
     Raises:
         404: No such swarm or run.
-        409: ``run_ended``.
+        409: ``run_ended``: the run finished or failed.
 
     """
     run = (await _swarm_run(store, org_id, slug, run_id))[1]

@@ -136,17 +136,20 @@ class ClientTestCase(base.AsyncTestCase):
         instance2.http_client.aclose.assert_called_once()
 
     async def test_aclose_drops_instance_when_close_fails(self) -> None:
-        """A failed close does not leave the instance for the next run."""
-        instance = mock.MagicMock()
-        instance.http_client.aclose = mock.AsyncMock(
+        """A failed close drops and closes every instance, and logs."""
+        failing = mock.MagicMock()
+        failing.http_client.aclose = mock.AsyncMock(
             side_effect=RuntimeError('boom')
         )
-        http.HTTPClient._instances['failing'] = instance
+        other = mock.MagicMock()
+        other.http_client.aclose = mock.AsyncMock()
+        http.HTTPClient._instances.update({'failing': failing, 'other': other})
 
-        with self.assertRaises(RuntimeError):
+        with self.assertLogs(http.LOGGER, 'ERROR'):
             await http.HTTPClient.aclose()
 
-        self.assertNotIn('failing', http.HTTPClient._instances)
+        self.assertEqual(http.HTTPClient._instances, {})
+        other.http_client.aclose.assert_awaited_once()
 
     async def test_aclose_empty(self) -> None:
         """Test the aclose class method with no instances."""

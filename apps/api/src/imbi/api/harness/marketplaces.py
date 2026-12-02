@@ -13,6 +13,7 @@ The format is the marketplace reference of Claude Code
 
 import asyncio
 import collections.abc
+import dataclasses
 import datetime
 import json
 import logging
@@ -391,13 +392,19 @@ class _Integration(typing.NamedTuple):
     credentials: dict[str, str]
 
 
-class Readers(typing.NamedTuple):
+@dataclasses.dataclass
+class Readers:
     """The repository readers of an organization, looked up once."""
 
     integrations: list[_Integration]
     #: The deployment handlers of the enabled plugins, by plugin slug,
     #: that can offer a credential-free reader for a URL.
     public: list[tuple[str, type[base.DeploymentCapability]]]
+    #: The label of the reader that last read each URL. It is tried
+    #: first, so the readers that cannot read a URL are not asked again.
+    preferred: dict[str, str] = dataclasses.field(
+        default_factory=dict[str, str]
+    )
 
 
 async def organization_readers(db: graph.Graph, org_slug: str) -> Readers:
@@ -456,7 +463,36 @@ async def fetch(readers: Readers, url: str) -> Head:
         )
         return None if text is None else Head(refs[0].name, refs[0].sha, text)
 
-    return await _read(readers, url, read, f'{MARKETPLACE_FILE} not found')
+    return await read_repository(
+        readers, url, read, f'{MARKETPLACE_FILE} not found'
+    )
+
+
+async def resolve_ref(
+    readers: Readers, url: str, ref: str | None, missing: str
+) -> str:
+    """Return the commit of ``ref``, or of the head of the default branch
+    when ``ref`` is ``None``. A sha resolves to itself only when the
+    repository has it.
+
+    Raises:
+        SyncError: No reader could resolve it.
+
+    """
+
+    async def read(
+        handler: base.RepositoryReader,
+        ctx: base.PluginContext,
+        credentials: dict[str, str],
+    ) -> str | None:
+        if ref is not None:
+            return (
+                await handler.resolve_committish(ctx, credentials, ref)
+            ).sha
+        refs = await handler.list_refs(ctx, credentials, kind='default')
+        return refs[0].sha if refs else None
+
+    return await read_repository(readers, url, read, missing)
 
 
 async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
@@ -479,21 +515,8 @@ async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
     elif ref is not None and (not isinstance(ref, str) or not ref):
         raise SyncError(f'invalid ref {ref!r}')
 
-    async def read(
-        handler: base.RepositoryReader,
-        ctx: base.PluginContext,
-        credentials: dict[str, str],
-    ) -> str | None:
-        if ref is not None:
-            # A sha resolves to itself only when the repository has it.
-            return (
-                await handler.resolve_committish(ctx, credentials, ref)
-            ).sha
-        refs = await handler.list_refs(ctx, credentials, kind='default')
-        return refs[0].sha if refs else None
-
-    found = await _read(
-        readers, str(plugin.repository_url), read, 'commit not found'
+    found = await resolve_ref(
+        readers, str(plugin.repository_url), ref, 'commit not found'
     )
     if sha is not None and found != sha:
         raise SyncError(f'sha {sha} is not in the repository')
@@ -510,7 +533,14 @@ type _Attempt = tuple[
 ]
 
 
-def _attempts(
+def _attempts(readers: Readers, url: str) -> list[_Attempt]:
+    """The readers to try for ``url``: the preferred one first."""
+    found = list(_all_attempts(readers, url))
+    preferred = readers.preferred.get(url)
+    return sorted(found, key=lambda attempt: attempt[0] != preferred)
+
+
+def _all_attempts(
     readers: Readers, url: str
 ) -> collections.abc.Iterator[_Attempt]:
     for integration in readers.integrations:
@@ -528,7 +558,7 @@ def _attempts(
         yield 'anonymous', reader, typing.cast('base.PluginContext', None), {}
 
 
-async def _read[T](
+async def read_repository[T](
     readers: Readers,
     url: str,
     read: collections.abc.Callable[
@@ -539,8 +569,9 @@ async def _read[T](
 ) -> T:
     """Read from a repository through the organization's readers.
 
-    Each integration is tried in turn, then each credential-free reader
-    that a plugin offers for ``url``. An integration for another host
+    The reader that last read ``url`` is tried first. Then each
+    integration is tried in turn, then each credential-free reader that
+    a plugin offers for ``url``. An integration for another host
     cannot resolve the URL and is skipped. ``read`` returns ``None``
     when the reader cannot find what it reads; then the next reader is
     tried.
@@ -558,14 +589,24 @@ async def _read[T](
         except NotImplementedError:
             continue
         except Exception as error:  # noqa: BLE001 - try the next one
-            LOGGER.info('%s cannot read %s: %s', label, url, error)
-            errors.append(f'{label}: {error}')
+            LOGGER.info(
+                '%s cannot read %s: %s',
+                label,
+                safe_url(url),
+                safe_text(str(error)),
+            )
+            # The text of a plugin exception can hold a credential: it is
+            # stored and shown, so give only the class.
+            errors.append(
+                f'repository read failed via {label}: {type(error).__name__}'
+            )
             continue
         if result is None:
             # Another reader can have access to the repository.
             not_found = True
             errors.append(f'{label}: {missing}')
             continue
+        readers.preferred[url] = label
         return result
     if not errors:
         raise SyncError(
@@ -599,6 +640,63 @@ async def _public_handlers(
     return handlers
 
 
+def safe_url(url: str) -> str:
+    """Return ``url`` without the parts that can carry a credential: the
+    user information (to the last ``@`` of the netloc), the query, and
+    the fragment. An ``@`` in the path, query, or fragment is not user
+    information. When an unencoded ``?`` or ``#`` comes before an ``@``,
+    the URL is ambiguous, so all text to the last ``@`` is removed."""
+    scheme, sep, rest = url.partition('://')
+    if not sep:
+        scheme, rest = '', url
+    try:
+        netloc = urllib.parse.urlsplit('//' + rest).netloc
+        parsed = rest.startswith(netloc)
+    except ValueError:  # for example, an unclosed IPv6 bracket
+        netloc, parsed = '', False
+    after = rest[len(netloc) :]
+    if not parsed or (after[:1] in ('?', '#') and '@' in after):
+        # The ``@`` can end user information that holds a ``?`` or ``#``,
+        # or it can be in the query or fragment. Do not guess.
+        rest = rest.rpartition('@')[2]
+    else:
+        rest = netloc.rpartition('@')[2] + after
+    return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
+
+
+#: A URL of any scheme, in any case. An apostrophe can be in a password,
+#: so it does not end the match.
+_URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s"<>]+', re.IGNORECASE)
+
+#: User information after any scheme. Adjacent URLs with no space
+#: between them can make one :data:`_URL` match, and :func:`safe_url`
+#: then removes the user information of only one of them. The match is
+#: greedy: it runs to the last ``@`` before the next scheme or space, so
+#: a password that holds an apostrophe or a ``/`` is removed too. When
+#: the path holds an ``@`` (``https://registry/@scope/pkg``), the host
+#: and path before it are removed too. That is acceptable for error text.
+_USERINFO = re.compile(
+    r'([a-z][a-z0-9+.-]*://)(?:(?![a-z][a-z0-9+.-]*://)[^\s"<>])*@',
+    re.IGNORECASE,
+)
+
+
+def _safe_match(match: re.Match[str]) -> str:
+    url, tail = match.group(), ''
+    # In 'quotes', the URL ends at the last apostrophe.
+    if match.start() and match.string[match.start() - 1] == "'":
+        end = url.rfind("'")
+        if end > 0:
+            url, tail = url[:end], url[end:]
+    return safe_url(url) + tail
+
+
+def safe_text(text: str) -> str:
+    """Return ``text`` with :func:`safe_url` applied to each URL in it,
+    for an error message that is stored or shown."""
+    return _USERINFO.sub(r'\1***@', _URL.sub(_safe_match, text))
+
+
 def _public_readers(
     handlers: list[tuple[str, type[base.DeploymentCapability]]], url: str
 ) -> list[base.RepositoryReader]:
@@ -609,19 +707,10 @@ def _public_readers(
         try:
             reader = handler.public_reader(url)
         except Exception as error:  # noqa: BLE001 - skip this plugin
-            # Do not log credentials in the userinfo or query.
-            parts = urllib.parse.urlsplit(url)
-            safe_url = urllib.parse.urlunsplit(
-                parts._replace(
-                    netloc=parts.netloc.rsplit('@', 1)[-1],
-                    query='',
-                    fragment='',
-                )
-            )
             LOGGER.info(
                 'Plugin %s cannot offer a public reader for %s: %s',
                 slug,
-                safe_url,
+                safe_url(url),
                 error,
             )
             continue
@@ -665,7 +754,9 @@ def file_reader(readers: Readers, url: str, ref: str) -> FileReader:
             return await handler.get_file(ctx, credentials, path, ref)
 
         try:
-            return await _read(readers, url, get_file, f'{path} not found')
+            return await read_repository(
+                readers, url, get_file, f'{path} not found'
+            )
         except NotFoundError:
             return None
         except SyncError as error:

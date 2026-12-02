@@ -635,6 +635,17 @@ class GitHubFileOperationsTestCase(base.AsyncTestCase):
         self.assertIn('README.md', result)
         self.assertIn('src/main.py', result)
 
+    async def test_get_repository_tree_truncated_raises(self) -> None:
+        """A truncated tree does not prove that a path is absent."""
+        self.http_client_side_effect = httpx.Response(
+            200,
+            json={'tree': [{'path': 'a', 'type': 'blob'}], 'truncated': True},
+        )
+        with self.assertRaises(RuntimeError):
+            await self.client.get_repository_tree(
+                create_test_workflow_context(), 'main'
+            )
+
 
 class GitHubWorkflowTestCase(base.AsyncTestCase):
     """Test GitHub workflow operations."""

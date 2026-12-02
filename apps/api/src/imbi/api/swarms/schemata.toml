@@ -41,6 +41,33 @@ CREATE UNIQUE INDEX swarm_versions_draft_key ON swarms.swarm_versions
   (organization_id, swarm_id) WHERE state = 'draft'
 """
 
+# Each update of a run or a project run sets `updated_at` to the clock
+# time under the row lock, so it grows with each committed change, in
+# commit order. The ClickHouse history uses it as the row version
+# (ReplacingMergeTree); NOW() is the start of the transaction, which an
+# earlier change can commit after.
+[[steps]]
+name = "row-version-triggers"
+after_tables = true
+when = """
+SELECT NOT EXISTS (SELECT 1 FROM pg_trigger
+                    WHERE tgname = 'runs_row_version')
+"""
+sql = """
+CREATE OR REPLACE FUNCTION swarms.set_row_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.updated_at := clock_timestamp();
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER runs_row_version BEFORE UPDATE ON swarms.runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+CREATE TRIGGER project_runs_row_version BEFORE UPDATE
+  ON swarms.project_runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+"""
+
 # One row per swarm.
 [[tables]]
 name = "swarms"
@@ -101,12 +128,56 @@ updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 activated_by = "TEXT"
 activated_at = "TIMESTAMP WITH TIME ZONE"
 # A sourced version (P5): the commit, the directory, and its git tree.
+# The repository URL is kept here too, so a version still runs after
+# its source is removed.
+source_url = "TEXT"
 source_commit_sha = "TEXT"
 source_path = "TEXT"
 source_tree_sha = "TEXT"
 
 [tables.primary_key]
 columns = ["organization_id", "swarm_id", "version"]
+
+# One row per source: a git repository whose child directories of
+# `path` each hold a `workflow.toml` (ADR 0029, Sources). A sync makes
+# one swarm per directory, owned by `owner_team_id` and run by
+# `agent_id`, and a new draft version when the git tree of the
+# directory changed.
+[[tables]]
+name = "swarm_sources"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+slug = "TEXT NOT NULL"
+name = "TEXT NOT NULL"
+repository_url = "TEXT NOT NULL"
+# A branch, a tag, or a commit. NULL: the default branch.
+ref = "TEXT"
+# The directory that holds the swarm directories. '': the root.
+path = "TEXT NOT NULL DEFAULT ''"
+owner_team_id = "TEXT NOT NULL"
+agent_id = "TEXT NOT NULL"
+# The commit of the last sync that read the repository, and when.
+head_sha = "TEXT"
+synced_at = "TIMESTAMP WITH TIME ZONE"
+# The last sync attempt, and its error. A failed sync keeps head_sha.
+attempted_at = "TIMESTAMP WITH TIME ZONE"
+sync_error = "TEXT"
+# The directories that the last good sync found, with the result of
+# each: [{path, slug, tree_sha, errors, result, version}].
+directories = "JSONB NOT NULL DEFAULT '[]'"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "swarm_sources_organization_slug_key"
+columns = ["organization_id", "slug"]
+unique = true
 
 # One row per other file of a version that Imbi owns (`prompts/`,
 # `templates/`). The files of a sourced version stay in git.
@@ -164,6 +235,11 @@ candidates = "TEXT[]"
 # (imbi.common.models.AgentPlugin). Each ticket of the run copies them
 # into its origin record; the claim gives them to the runner.
 plugins = "JSONB NOT NULL DEFAULT '[]'"
+# The definition and files of the version that passed the gates at the
+# start, `{"definition": {...}, "files": {path: content}}`. The tickets
+# of the run get them from here, so a later save of a draft does not
+# reach a dry run of it.
+snapshot = "JSONB"
 selection_done_at = "TIMESTAMP WITH TIME ZONE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
@@ -234,8 +310,11 @@ result = "JSONB"
 # ends the project run as `interrupted` (ADR 0029).
 external_write_at = "TIMESTAMP WITH TIME ZONE"
 external_writes = "JSONB NOT NULL DEFAULT '[]'"
-# The last recorded head of each branch, as {branch: sha}; null: the
-# branch does not exist. A second attempt in a new pod reads it.
+# The last recorded head of each branch, as
+# {branch: {"head": sha, "by": "clone" | "push" | "delete"}}, written by
+# SwarmStore.set_branch_head. `head` is null when the branch does not
+# exist (a delete, or a clone of a missing branch). A second attempt in
+# a new pod reads it; a clone record does not replace a push or delete.
 branch_heads = "JSONB NOT NULL DEFAULT '{}'"
 # `run`; `resume`: from the workspace archive of the attempt
 # `resume_from`; `rerun_followup`: the followup stage again, on the pull

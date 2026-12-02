@@ -211,10 +211,26 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(head.text, '{}')
         handler.get_file.side_effect = [None, None]
+        # gh2 read the URL last, so it is tried first.
         with self.assertRaisesRegex(
-            marketplaces.NotFoundError, 'gh1: .*not found; gh2: '
+            marketplaces.NotFoundError, 'gh2: .*not found; gh1: '
         ):
             await marketplaces.fetch(readers, 'https://github.com/acme/tools')
+
+    async def test_the_last_reader_of_a_url_is_tried_first(self) -> None:
+        handler = mock.AsyncMock(spec=base.DeploymentCapability)
+        handler.get_file.side_effect = [None, '{}', '{}']
+        readers = await _readers(
+            handler,
+            {'slug': 'gh1', 'plugin': 'github'},
+            {'slug': 'gh2', 'plugin': 'github'},
+        )
+        read = marketplaces.file_reader(readers, 'https://h/a', SHA)
+        self.assertEqual(await read('a'), '{}')
+        self.assertEqual(readers.preferred, {'https://h/a': 'gh2'})
+        # gh1 is not asked again.
+        self.assertEqual(await read('b'), '{}')
+        self.assertEqual(handler.get_file.await_count, 3)
 
     async def test_resolves_an_external_plugin_commit(self) -> None:
         handler = mock.AsyncMock(spec=base.DeploymentCapability)
@@ -369,7 +385,8 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             )
             # A URL that no plugin reads anonymously.
             with self.assertRaisesRegex(
-                marketplaces.SyncError, '^gh: no installation$'
+                marketplaces.SyncError,
+                '^repository read failed via gh: RuntimeError$',
             ):
                 await marketplaces.fetch(
                     readers, 'https://ghe.example.com/a/b'
@@ -782,7 +799,8 @@ class FileReaderTests(unittest.IsolatedAsyncioTestCase):
         self.handler.get_file.side_effect = RuntimeError('no access')
         with self.assertRaisesRegex(
             marketplaces.SyncError,
-            '^cannot read p/.mcp.json: gh1: no access; gh2: no access$',
+            '^cannot read p/.mcp.json: repository read failed via gh1: '
+            'RuntimeError; repository read failed via gh2: RuntimeError$',
         ):
             await self.read('p/.mcp.json')
 
@@ -1847,3 +1865,50 @@ class RenderedPromptTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(prompt)
         self.assertTrue(error)
+
+
+class SafeTextTests(unittest.TestCase):
+    def test_removes_each_credential(self) -> None:
+        cases = {
+            'GET HTTPS://u:p@host/x failed': 'GET HTTPS://host/x failed',
+            'clone git+ssh://tok@host': 'clone git+ssh://host',
+            'https://u:se?cret@host/x?token=t#f': 'https://host/x',
+            'https://host?token=t': 'https://host',
+            # An @ in the path or query is not user information.
+            'https://host/x?token=a@secret': 'https://host/x',
+            # The @ in the path makes the second pass remove too much.
+            'https://u:p@host/a@b?c=d@e': 'https://***@b',
+            # A ? or # before the last @ is ambiguous: remove to that @.
+            'https://u:se#cret@host/x#f': 'https://host/x',
+            'https://host?token=a@secret': 'https://secret',
+            # An encoded @ is not a delimiter.
+            'https://u%40x:p@host/x': 'https://host/x',
+            'https://host/x?u=a%40b': 'https://host/x',
+            # An apostrophe in a password, and a URL in quotes.
+            "https://u:pa'ss@host/x": 'https://host/x',
+            "a 'https://u:p@host/x?t=1' b": "a 'https://host/x' b",
+            "a 'https://u:pa'ss@host/x', b": "a 'https://host/x', b",
+            # Adjacent URLs with no space between them.
+            "'https://a:pw@x','https://b:pw2@y'": (
+                "'https://x','https://***@y'"
+            ),
+            'https://a:pw@x,https://b:pw2@y': 'https://x,https://***@y',
+            '(https://a:pw@x)': '(https://x)',
+            '(https://a:pw@x)(https://b:pw2@y)': (
+                '(https://x)(https://***@y)'
+            ),
+            # Adjacent quoted URLs with an apostrophe in each password.
+            "'https://a:p'w@x','https://b:p'w2@y'": (
+                "'https://x','https://***@y'"
+            ),
+            # A / in a password.
+            'https://u:pa/ss@host/x': 'https://***@host/x',
+            # An @ in the path: too much is removed, as expected.
+            'GET https://registry/@scope/pkg failed': (
+                'GET https://***@scope/pkg failed'
+            ),
+            'no url here': 'no url here',
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(marketplaces.safe_text(text), expected)
