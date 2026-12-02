@@ -23,9 +23,11 @@ import type {
   RunStart,
   Selection,
   Swarm,
+  SwarmCreate,
   SwarmRun,
   SwarmVersion,
   SwarmVersionDetail,
+  SwarmWrite,
 } from '@/components/swarms/types'
 import type {
   Choice,
@@ -5024,3 +5026,48 @@ export const controlSwarmProjectRun = (
   apiClient.post<SwarmRun>(
     `${swarmRunPath(orgSlug, slug, runId)}/project-runs/${encodeURIComponent(projectRunId)}/${action}`,
   )
+
+export const createSwarm = (orgSlug: string, body: SwarmCreate) =>
+  apiClient.post<Swarm>(swarmPath(orgSlug), body)
+
+export const saveSwarm = (orgSlug: string, slug: string, body: SwarmWrite) =>
+  apiClient.put<Swarm>(swarmPath(orgSlug, slug), body)
+
+/** `updatedAt` is the revision of the draft that the caller reviewed. */
+export const activateSwarm = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+  updatedAt: string,
+) =>
+  apiClient.post<Swarm>(`${swarmPath(orgSlug, slug)}/activate`, {
+    updated_at: updatedAt,
+    version,
+  })
+
+/** The JSON Schema of a definition (the engine models), for the editor. */
+export const getSwarmSchema = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Record<string, unknown>>(
+    `${swarmPath(orgSlug)}schema`,
+    undefined,
+    signal,
+  )
+
+/** A definition as workflow.toml text; the API does not validate it. */
+export const renderSwarmToml = (
+  orgSlug: string,
+  definition: Record<string, unknown>,
+  signal?: AbortSignal,
+) =>
+  apiClient.post<{ toml: string }>(
+    `${swarmPath(orgSlug)}toml`,
+    { definition },
+    signal,
+  )
+
+/** The directory of a version as a .tar.gz. */
+export const exportSwarmVersion = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+) => apiClient.getBlob(`${swarmPath(orgSlug, slug)}/versions/${version}/export`)

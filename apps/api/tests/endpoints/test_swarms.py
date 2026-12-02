@@ -7,6 +7,9 @@ agent ``triage``, its service account, and its ticket ``T-1``.
 
 import asyncio
 import contextlib
+import io
+import tarfile
+import tomllib
 import typing
 import unittest
 import uuid
@@ -15,6 +18,7 @@ from unittest import mock
 import httpx
 import orjson
 
+from apps.api.tests import support
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
@@ -124,8 +128,9 @@ class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
                 )
 
     def assert_normalized(self, definition: dict[str, typing.Any]) -> None:
-        """The stored definition is the JSON of the engine model."""
-        self.assertEqual(definition['name'], 'bump')
+        """The stored definition is the JSON of the engine model, with
+        the name of the swarm."""
+        self.assertEqual(definition['name'], 'Bump')
         self.assertIs(definition['github']['create_pull_request'], True)
         self.assertIs(definition['git']['clone'], True)
 
@@ -141,12 +146,25 @@ class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
             | body,
         )
 
+    async def activate(
+        self, version: int, updated_at: str | None = None
+    ) -> httpx.Response:
+        """Activate ``version`` with the ``updated_at`` of a fresh read,
+        or with ``updated_at``."""
+        if updated_at is None:
+            response = await self.client.get(
+                f'{self.base}/bump/versions/{version}'
+            )
+            updated_at = response.json()['updated_at']
+        return await self.client.post(
+            f'{self.base}/bump/activate',
+            json={'version': version, 'updated_at': updated_at},
+        )
+
     async def active_swarm(self) -> None:
         response = await self.create_swarm()
         self.assertEqual(response.status_code, 201, response.text)
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
 
     async def start(self, **body: typing.Any) -> httpx.Response:
@@ -238,15 +256,11 @@ class DefinitionTests(SwarmTestCase):
         response = await self.client.put(f'{self.base}/bump', json=put)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['draft_version'], 1)
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['active_version'], 1)
         self.assertIsNone(response.json()['draft_version'])
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.json()['detail']['error'], 'not_draft')
 
         # The first save after the activation starts draft 2.
@@ -263,6 +277,64 @@ class DefinitionTests(SwarmTestCase):
             [f['path'] for f in response.json()['files']], ['prompts/a.md']
         )
         self.assertIs(response.json()['pushes_default_branch'], False)
+
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 200, response.text)
+        with tarfile.open(
+            fileobj=io.BytesIO(response.content), mode='r:gz'
+        ) as archive:
+            self.assertEqual(
+                sorted(archive.getnames()),
+                ['bump/prompts/a.md', 'bump/workflow.toml'],
+            )
+            toml = archive.extractfile('bump/workflow.toml')
+            assert toml is not None
+            self.assertEqual(tomllib.load(toml)['name'], 'Bump')
+
+    async def test_null_in_callable_args_is_refused(self) -> None:
+        # A TOML array cannot hold null, so the export could not write it.
+        for args in ([None], [1, [None]], [{'a': None}]):
+            with self.subTest(args=args):
+                action = {
+                    'name': 'call',
+                    'type': 'callable',
+                    'callable': 'mod:func',
+                    'args': args,
+                }
+                response = await self.create_swarm(
+                    definition={**DEFINITION, 'actions': [action]}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertIn('actions.0.args', response.text)
+        action = {
+            'name': 'call',
+            'type': 'callable',
+            'callable': 'mod:func',
+            'args': [1, 'a'],
+            'kwargs': {'b': None},
+        }
+        response = await self.create_swarm(
+            definition={**DEFINITION, 'actions': [action]}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_reserved_slugs(self) -> None:
+        for slug in ('new', 'runs', 'schema'):
+            response = await self.create_swarm(slug=slug)
+            self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_editor_schema_and_toml(self) -> None:
+        response = await self.client.get(f'{self.base}/schema')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('actions', response.json()['properties'])
+        response = await self.client.post(
+            f'{self.base}/toml',
+            json={'definition': {'name': 'x', 'prompt': None, 'git': {}}},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['toml'], 'name = "x"\n\n[git]\n')
 
     async def test_bad_writes_are_refused(self) -> None:
         cases = {
@@ -337,6 +409,38 @@ class DefinitionTests(SwarmTestCase):
         response = await self.create_swarm()
         self.assertEqual(response.status_code, 403, response.text)
 
+    async def test_activate_refuses_a_draft_changed_after_the_read(
+        self,
+    ) -> None:
+        await self.create_swarm()
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        reviewed = response.json()['updated_at']
+        response = await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': DEFINITION,
+                'files': {'prompts/a.md': 'changed'},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        response = await self.activate(1, reviewed)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'draft_changed')
+        response = await self.client.get(f'{self.base}/bump/versions/1')
+        self.assertEqual(response.json()['state'], 'draft')
+        # The fresh revision activates.
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['active_version'], 1)
+        # The revision is required.
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_push_to_default_branch_needs_permission(self) -> None:
         # The string is what the model reads: the check uses the model.
         response = await self.create_swarm(
@@ -352,14 +456,10 @@ class DefinitionTests(SwarmTestCase):
             False,
         )
         self.assertIs(response.json()['pushes_default_branch'], True)
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 403, response.text)
         self.permissions.add('swarm:push_default_branch')
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
 
     async def test_needs_permission(self) -> None:
@@ -379,6 +479,7 @@ class DefinitionTests(SwarmTestCase):
             '../a',
             'a/../b',
             'WORKFLOW.TOML',
+            'workflow.toml/extra.txt',
             'a\x00b',
             'workflow.toml/a',
         ):
@@ -453,9 +554,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(response.json()['accountable'], self.email)
 
         # A retired version cannot run, not even as a dry run.
-        await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        await self.activate(1)
         await self.client.put(
             f'{self.base}/bump',
             json={
@@ -465,9 +564,7 @@ class RunTests(SwarmTestCase):
                 'definition': DEFINITION,
             },
         )
-        await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 2}
-        )
+        await self.activate(2)
         response = await self.start(**dry)
         self.assertEqual(
             response.json()['detail']['error'], 'version_not_active'
@@ -506,9 +603,7 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             response.json()['detail']['error'], 'no_active_version'
         )
-        await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        await self.activate(1)
         response = await self.start(options={'concurrency': 1})
         self.assertEqual(response.status_code, 201, response.text)
         run = response.json()
@@ -1071,9 +1166,7 @@ class WorkspaceTests(SwarmTestCase):
             | {'actions': [FOLLOWUP | {'command': 'true'}]}
         )
         self.assertEqual(response.status_code, 201, response.text)
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate(1)
         self.assertEqual(response.status_code, 200, response.text)
         run_id = (await self.start(options={'concurrency': 2})).json()['id']
         await self.selected('T-2')
@@ -1506,6 +1599,19 @@ class GraphTests(SwarmTestCase):
         self.assertEqual(slug, self.org)
         self.assertEqual(settings.max_concurrent_project_runs, 5)
         self.assertFalse(settings.ai_commits)
+
+
+class ExportOpenAPITests(support.SharedAppTestCase):
+    def test_export_is_octet_stream(self) -> None:
+        # imbi-cli generates its client from this document, and
+        # openapi-python-client does not support application/gzip.
+        path = (
+            '/organizations/{org_slug}/swarms/{slug}/versions/{version}/export'
+        )
+        content = self.test_app.openapi()['paths'][path]['get']['responses'][
+            '200'
+        ]['content']
+        self.assertEqual(list(content), ['application/octet-stream'])
 
 
 class ClaimPluginTests(unittest.TestCase):

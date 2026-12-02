@@ -75,6 +75,30 @@ export function childRunPath(step: Pick<StepRun, 'child_run'>): null | string {
     : null
 }
 
+/** The swarm run of a `run_swarm` step that ended, and its counts. */
+export function swarmRun(
+  step: Pick<StepRun, 'node_type' | 'output'>,
+): null | { counts: string; path: string } {
+  const out = step.output
+  if (step.node_type !== 'run_swarm' || !out?.swarm || !out.run_id) return null
+  const counts = SWARM_COUNTS.filter((name) => Number(out[name]) > 0)
+    .map((name) => `${String(out[name])} ${name}`)
+    .join(' · ')
+  return {
+    counts,
+    path: agentsPath('swarms', String(out.swarm), 'runs', String(out.run_id)),
+  }
+}
+
+const SWARM_COUNTS = [
+  'succeeded',
+  'failed',
+  'skipped',
+  'conflict',
+  'interrupted',
+  'cancelled',
+]
+
 /** The id of the earlier run that a skipped run repeats. */
 export function duplicateOf(run: {
   duplicate_of: null | string

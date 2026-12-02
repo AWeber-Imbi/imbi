@@ -30,8 +30,8 @@ import psycopg
 import pydantic
 import slugify
 
+from imbi.api import swarms, teams, workflows
 from imbi.api import tags as org_tags
-from imbi.api import teams, workflows
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import prompts
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -61,6 +61,7 @@ from imbi.common.workflows.registry import (
     update_ticket,
 )
 from imbi.common.workflows.registry import llm_call as llm_call_step
+from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import script as script_step
 
@@ -514,8 +515,8 @@ async def _check_decision_models(
 def _check_trigger_project(
     wf_graph: wf.Graph, result: wf.ValidationResult
 ) -> None:
-    """An agent step that takes the webhook's project needs every
-    trigger to be a webhook: other runs have no project.
+    """An agent or run swarm step that takes the webhook's project needs
+    every trigger to be a webhook: other runs have no project.
     """
     if all(
         n.type == 'webhook'
@@ -527,6 +528,11 @@ def _check_trigger_project(
         if (
             node.type == 'agent'
             and node.params.get('project_id') == agent_step.TRIGGER_PROJECT
+        ) or (
+            node.type == run_swarm_step.STEP.type
+            and node.params.get('target', 'project_ids') == 'project_ids'
+            and run_swarm_step.TRIGGER_PROJECT
+            in _listed(node.params.get('project_ids'))
         ):
             result.issues.append(
                 wf.ValidationIssue(
@@ -592,9 +598,31 @@ async def _run_workflow_problem(
     return None
 
 
+async def _run_swarm_problem(
+    swarm_store: swarms.SwarmStore, org_id: str, node: wf.Node
+) -> tuple[str, str] | None:
+    """Return the code and message of what is wrong with the swarm of a
+    ``run_swarm`` step, or ``None``. The step's permissions check that
+    the caller can start it."""
+    try:
+        params = run_swarm_step.Params.model_validate(node.params)
+    except pydantic.ValidationError:
+        return None
+    swarm = await swarm_store.get(org_id, params.swarm)
+    if swarm is None:
+        return 'swarm_not_found', f'No swarm {params.swarm!r}'
+    if swarm['active_version'] is None:
+        return (
+            'swarm_not_active',
+            f'Swarm {params.swarm!r} has no active version',
+        )
+    return None
+
+
 async def _check_run_workflow_steps(
     db: graph.Graph,
     store: workflows.WorkflowStore,
+    swarm_store: swarms.SwarmStore,
     org_id: str,
     slug: str,
     wf_graph: wf.Graph,
@@ -606,15 +634,19 @@ async def _check_run_workflow_steps(
     The target must exist, be active, and not be the workflow itself.
     Its manual trigger must be the only one or the one the step names,
     its ``who`` must include the caller, and its inputs must be the
-    names in the step's ``inputs``.
+    names in the step's ``inputs``. The swarm of a ``run_swarm`` step
+    must be in the organization and have an active version.
     """
     issues: list[wf.ValidationIssue] = []
     for node in wf_graph.nodes:
-        if node.type != run_workflow_step.STEP.type:
+        if node.type == run_workflow_step.STEP.type:
+            problem = await _run_workflow_problem(
+                db, store, org_id, slug, node, auth
+            )
+        elif node.type == run_swarm_step.STEP.type:
+            problem = await _run_swarm_problem(swarm_store, org_id, node)
+        else:
             continue
-        problem = await _run_workflow_problem(
-            db, store, org_id, slug, node, auth
-        )
         if problem is not None:
             issues.append(
                 wf.ValidationIssue(
@@ -1418,6 +1450,7 @@ async def activate_workflow(
     slug: str,
     db: graph.Pool,
     store: workflows.Store,
+    swarm_store: swarms.Store,
     auth: WriteAuth,
     data: WorkflowActivate | None = None,
 ) -> dict[str, typing.Any]:
@@ -1431,8 +1464,9 @@ async def activate_workflow(
             permission that the steps of the version need.
         404: No such workflow or version.
         422: ``validation_failed``: the version has issues other than
-            advisory warnings, or a ``run_workflow`` step has a target
-            that the caller cannot start.
+            advisory warnings, a ``run_workflow`` step has a target
+            that the caller cannot start, or a ``run_swarm`` step has a
+            swarm that is missing or not active.
 
     """
     workflow = await _get(store, db, org_id, slug)
@@ -1452,7 +1486,7 @@ async def activate_workflow(
         for issue in result.issues
         if issue.code not in validation.ADVISORY_CODES
     ] + await _check_run_workflow_steps(
-        db, store, org_id, slug, wf_graph, auth
+        db, store, swarm_store, org_id, slug, wf_graph, auth
     )
     if blocking:
         raise fastapi.HTTPException(

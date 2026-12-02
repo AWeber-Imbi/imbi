@@ -6,6 +6,19 @@
  * what the filters left on screen.
  */
 
+/** Save `blob` as a file with the browser's download. */
+export function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.download = filename
+  a.href = url
+  a.style.display = 'none'
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 /**
  * Build a CSV from `header` + `rows` and hand it to the browser as a
  * download named `filename`.
@@ -25,18 +38,12 @@ export function downloadCsv(
   header: string[],
   rows: unknown[][],
 ): void {
-  const blob = new Blob(['\uFEFF', toCsv(header, rows)], {
-    type: 'text/csv;charset=utf-8',
-  })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.download = filename
-  a.href = url
-  a.style.display = 'none'
-  document.body.append(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  downloadBlob(
+    filename,
+    new Blob(['\uFEFF', toCsv(header, rows)], {
+      type: 'text/csv;charset=utf-8',
+    }),
+  )
 }
 
 /** Render a header row plus data rows as CSV text. */

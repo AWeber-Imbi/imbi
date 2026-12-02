@@ -27,6 +27,7 @@ from imbi.common.workflows.registry import (
     model_decision,
     release,
     rollback,
+    run_swarm,
     run_workflow,
     schedule,
     script,
@@ -69,6 +70,7 @@ STEP_TYPES: dict[str, StepType] = {
         search_logs,
         agent,
         run_workflow,
+        run_swarm,
     )
 }
 

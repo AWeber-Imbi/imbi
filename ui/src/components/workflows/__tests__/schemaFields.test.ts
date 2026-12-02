@@ -150,6 +150,7 @@ describe('paramFields', () => {
       },
       { kind: 'boolean', label: 'Notify', name: 'notify', required: false },
       {
+        default: 'last_healthy',
         kind: 'select',
         label: 'Target',
         name: 'target',
@@ -298,6 +299,7 @@ describe('paramFields for the condition step', () => {
         required: false,
       },
       {
+        default: 'all',
         kind: 'select',
         label: 'Match',
         name: 'match',
@@ -488,5 +490,30 @@ describe('paramFields for the run workflow step', () => {
       type: 'object',
     })
     expect(unknown?.kind).toBe('text')
+  })
+})
+
+describe('paramFields for the run swarm step', () => {
+  it('takes the projects as a list of projects', () => {
+    const [field] = paramFields({
+      properties: {
+        project_ids: {
+          items: { type: 'string' },
+          type: 'array',
+          'x-imbi-shown-when': { target: 'project_ids' },
+          'x-imbi-source': 'project',
+        },
+      },
+    })
+    expect(field).toEqual({
+      description: undefined,
+      kind: 'sourceList',
+      label: 'Project ids',
+      name: 'project_ids',
+      plugin: undefined,
+      required: false,
+      shownWhen: { target: 'project_ids' },
+      source: 'project',
+    })
   })
 })
