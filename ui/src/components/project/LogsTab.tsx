@@ -7,7 +7,7 @@ import {
   listProjectPlugins,
   searchProjectLogs,
 } from '@/api/endpoints'
-import { LogsExplorer, LogsUnavailable } from '@/components/logs/LogsExplorer'
+import { LogsExplorer, LogsUnavailable } from '@/components/LogsExplorer'
 import type { Environment } from '@/types'
 
 interface LogsTabProps {

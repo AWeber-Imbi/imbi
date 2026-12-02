@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { getOrgLogsHistogram, searchOrgLogs } from '@/api/endpoints'
-import { LogsExplorer, LogsUnavailable } from '@/components/logs/LogsExplorer'
+import { LogsExplorer, LogsUnavailable } from '@/components/LogsExplorer'
 import { Navigation } from '@/components/Navigation'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
