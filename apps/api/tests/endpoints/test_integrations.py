@@ -556,6 +556,39 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                 # The update read the Integration and wrote nothing.
                 self.assertEqual(self.mock_db.execute.await_count, 1)
 
+    @staticmethod
+    def _patch_identity_slug() -> typing.Any:
+        return mock.patch(
+            'imbi.api.endpoints.integrations._identity_slug_by_id',
+            new=mock.AsyncMock(return_value='idp'),
+        )
+
+    def test_get_integration_returns_identity_integration_slug(self) -> None:
+        self.mock_db.execute.return_value = [
+            {
+                'integration': _node(
+                    capabilities={
+                        'logs': {
+                            'enabled': True,
+                            'identity_integration_id': 'idp-id',
+                        }
+                    }
+                )
+            }
+        ]
+        with self._patch_identity_slug() as lookup:
+            response = self.client.get(
+                '/organizations/myorg/integrations/logzio-prod'
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()['capabilities']['logs'][
+                'identity_integration_slug'
+            ],
+            'idp',
+        )
+        lookup.assert_awaited_once_with(mock.ANY, 'myorg', 'idp-id')
+
     def test_update_integration_keeps_identity_integration_id(self) -> None:
         existing = _node(
             capabilities={
@@ -572,6 +605,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                 self.subTest(body=body),
                 self._patch_plugin(),
                 self._patch_identity_lookup(),
+                self._patch_identity_slug(),
             ):
                 response = self.client.patch(
                     '/organizations/myorg/integrations/logzio-prod',
