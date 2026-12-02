@@ -119,20 +119,18 @@ export function VersionFormatsEditor({
     commit(checked, seeded ? buildRows(inherited ?? []) : rows)
   }
 
-  // With no enabled rows the saved value is empty, which means inherit, so
-  // show the inherited state too.
-  const commitRows = (nextRows: FormatRow[]) => {
-    commit(override && toFormats(nextRows).length > 0, nextRows)
-  }
-
   const toggleRow = (id: string) => {
-    commitRows(
+    commit(
+      override,
       rows.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)),
     )
   }
 
   const removeRow = (id: string) => {
-    commitRows(rows.filter((r) => r.id !== id))
+    commit(
+      override,
+      rows.filter((r) => r.id !== id),
+    )
   }
 
   const upsert = (

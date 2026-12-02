@@ -160,6 +160,22 @@ describe('ProjectSettingsTab version formats', () => {
     })
   })
 
+  it('keeps the override draft open when the last format is disabled', async () => {
+    const { findByRole, findByText, getByRole, getByText } = renderTab()
+    await findByText('pt-.*')
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    fireEvent.click(await findByRole('switch', { name: 'Disable PT' }))
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenLastCalledWith('/tag_formats', [])
+    })
+    // The disabled custom format stays in the draft, and the empty list
+    // it saves inherits.
+    expect(getByRole('switch', { name: 'Enable PT' })).toBeInTheDocument()
+    expect(getByText('Using defaults')).toBeInTheDocument()
+  })
+
   it('restores the inherited state after a rejected save', async () => {
     mockPatch.mockRejectedValue(new Error('nope'))
     const { findByText, getByRole } = renderTab()
