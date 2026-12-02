@@ -1183,7 +1183,11 @@ class WorkspaceTests(SwarmTestCase):
             await self.swarms.set_workspace(first['id'], {'key': 'other'})
         self.assertEqual((await self.manifest(first['id']))['key'], key)
 
-    async def test_delete_keeps_the_swarm_when_an_archive_stays(self) -> None:
+    async def test_delete_commits_the_rows_before_the_archives_go(
+        self,
+    ) -> None:
+        """A rollback cannot bring back a manifest of a deleted
+        archive: the archives go only after the rows commit."""
         run_id, (first, second) = await self.failed_run()
         await self.upload(first['short_id'])
         [kept] = self.storage.objects
@@ -1191,32 +1195,30 @@ class WorkspaceTests(SwarmTestCase):
         await self.close(first['short_id'], outcome='failed_external')
         await self.close(second['short_id'], outcome='failed_external')
         delete = self.storage.delete
+        runs_at_delete: list[int] = []
 
         async def fail_kept(key: str) -> None:
+            async with self.pool.connection() as conn:
+                cur = await conn.execute(
+                    'SELECT count(*) FROM swarms.project_runs'
+                    ' WHERE run_id = %s',
+                    (run_id,),
+                )
+                row = await cur.fetchone()
+            assert row is not None
+            runs_at_delete.append(row[0])
             if key == kept:
                 raise RuntimeError('storage')
             await delete(key)
 
         with mock.patch.object(self.storage, 'delete', side_effect=fail_kept):
             response = await self.client.delete(f'{self.base}/bump')
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(
-            response.json()['detail']['error'], 'archive_delete_failed'
-        )
-        self.assertEqual(list(self.storage.objects), [kept])
-        # Only the manifest of the deleted archive is cleared, so a
-        # resume cannot point to it.
-        async with self.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT id::text, workspace ->> 'key' FROM"
-                ' swarms.project_runs WHERE run_id = %s',
-                (run_id,),
-            )
-            found = dict(await cur.fetchall())
-        self.assertEqual(found, {first['id']: kept, second['id']: None})
-        response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(self.storage.objects, {})
+        self.assertEqual(runs_at_delete, [0, 0])
+        # The failed delete leaves an object with no manifest.
+        self.assertEqual(list(self.storage.objects), [kept])
+        response = await self.client.get(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 404, response.text)
 
     async def test_no_attempt_after_a_cancel(self) -> None:
         """A cancel that commits before the insert wins."""

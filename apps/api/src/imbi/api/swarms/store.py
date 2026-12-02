@@ -219,21 +219,26 @@ class SwarmStore:
         organization_id: str,
         checked: Row,
         delete_archives: abc.Callable[[list[str]], abc.Awaitable[list[str]]],
-    ) -> typing.Literal[
-        'deleted', 'missing', 'open_runs', 'archive_delete_failed'
-    ]:
+    ) -> typing.Literal['deleted', 'missing', 'open_runs']:
         """Delete a swarm with no open run, its ended runs, and their
         workspace archives. ``delete_archives`` deletes the archives
-        before the rows, because the manifests are the only record of
-        the keys; it returns the keys that it deleted.
-
-        The run rows stay locked until the end, so a resume or a retry
-        cannot open a run again while its archives go.
+        after the rows commit, so a rollback cannot bring back a
+        manifest of a deleted archive. An archive that does not delete
+        stays in storage with no manifest; ``delete_archives`` logs it.
 
         ``missing``: the swarm is gone, or its owner team changed since
-        the caller read ``checked``. ``archive_delete_failed``: an
-        archive did not delete; the swarm stays, and only the manifests
-        of the deleted archives are cleared."""
+        the caller read ``checked``."""
+        keys = await self._delete_rows(organization_id, checked)
+        if isinstance(keys, str):
+            return keys
+        await delete_archives(keys)
+        return 'deleted'
+
+    async def _delete_rows(
+        self, organization_id: str, checked: Row
+    ) -> list[str] | typing.Literal['missing', 'open_runs']:
+        """Delete the rows of :meth:`delete` in one transaction; return
+        the archive keys of their manifests."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
             swarm = await _one(
@@ -258,29 +263,15 @@ class SwarmStore:
                 (organization_id, swarm['id']),
             )
             keys: list[str] = [row[0] for row in await cur.fetchall()]
-            deleted: list[str] = []
-            # Delete the rows first: a failed statement then stops the
-            # delete before an archive goes. A failed archive delete
-            # rolls back to this savepoint, and the swarm stays.
-            async with conn.transaction():
-                await conn.execute(
-                    'DELETE FROM swarms.runs WHERE organization_id = %s'
-                    ' AND swarm_id = %s',
-                    (organization_id, swarm['id']),
-                )
-                await conn.execute(
-                    'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
-                )
-                deleted = await delete_archives(keys)
-                if len(deleted) == len(keys):
-                    return 'deleted'
-                raise psycopg.Rollback
             await conn.execute(
-                'UPDATE swarms.project_runs SET workspace = NULL,'
-                " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
-                (deleted,),
+                'DELETE FROM swarms.runs WHERE organization_id = %s'
+                ' AND swarm_id = %s',
+                (organization_id, swarm['id']),
             )
-            return 'archive_delete_failed'
+            await conn.execute(
+                'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
+            )
+            return keys
 
     async def has_open_runs(
         self, organization_id: str, swarm_id: uuid.UUID

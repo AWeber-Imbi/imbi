@@ -660,9 +660,6 @@ async def delete_swarm(
         404: No such swarm.
         409: ``sourced``: remove a sourced swarm from its source;
             ``open_runs``: a run of the swarm has not ended.
-        503: ``archive_delete_failed``: an archive did not delete. The
-            swarm stays, and the manifests of the archives that did not
-            delete keep their keys; try again.
 
     """
     swarm = await _swarm(store, org_id, slug)
@@ -676,14 +673,6 @@ async def delete_swarm(
         swarm,
         functools.partial(workspaces.delete, storage_client),
     )
-    if result == 'archive_delete_failed':
-        raise fastapi.HTTPException(
-            status_code=503,
-            detail={
-                'error': 'archive_delete_failed',
-                'message': 'A workspace archive did not delete; try again',
-            },
-        )
     if result == 'missing':
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
