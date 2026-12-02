@@ -14,11 +14,16 @@ projects deleted before this operation existed.
 A row with an empty ``project_id`` or ``document_id`` is not an orphan.
 The ticket, agent usage, and secret audit rows have a ``project_id``
 but belong to a ticket or an organization, so they stay.
+
+The operation also deletes the orphan uploads, with the same grace
+period: an ``Upload`` node that has no organization (``org_id``) and
+that no object value names (see :mod:`imbi.api.upload_orgs`). It
+deletes the S3 objects of the upload, then the node.
 """
 
 import typing
 
-from imbi.api import clickhouse_orgs
+from imbi.api import clickhouse_orgs, upload_orgs
 from imbi.common import clickhouse, graph
 
 
@@ -80,7 +85,7 @@ async def purge(db: graph.Graph, grace_days: int) -> int:
     deleted = 0
     for kind in KINDS:
         deleted += await _purge_kind(db, kind, grace_days)
-    return deleted
+    return deleted + await _purge_uploads(db, grace_days)
 
 
 async def _purge_kind(db: graph.Graph, kind: Kind, grace_days: int) -> int:
@@ -126,3 +131,63 @@ async def _delete(db: graph.Graph, kind: Kind, ids: list[str]) -> int:
             table, where, {'ids': ids}
         )
     return deleted
+
+
+_UNLINKED_UPLOADS: typing.LiteralString = """
+MATCH (u:Upload)
+WHERE u.org_id IS NULL
+RETURN u.id AS id
+"""
+_UPLOADS_TO_DELETE: typing.LiteralString = """
+MATCH (u:Upload)
+WHERE u.org_id IS NULL AND u.id IN {ids}
+RETURN u.id AS id, u.s3_key AS s3_key, u.thumbnail_s3_key AS thumb
+"""
+_DELETE_UPLOAD: typing.LiteralString = """
+MATCH (u:Upload {{id: {id}}})
+WHERE u.org_id IS NULL
+DELETE u
+RETURN 1 AS ok
+"""
+
+
+async def _orphan_uploads(db: graph.Graph) -> set[str]:
+    rows = await db.execute(_UNLINKED_UPLOADS, {}, ['id'])
+    unlinked = {str(graph.parse_agtype(row['id'])) for row in rows}
+    if not unlinked:
+        return unlinked
+    return unlinked - await upload_orgs.used_ids(db)
+
+
+async def _purge_uploads(db: graph.Graph, grace_days: int) -> int:
+    ids = sorted(await _orphan_uploads(db))
+    async with db.pool.connection() as conn:
+        await conn.execute(_FORGET, ('upload', ids))
+        await conn.execute(_RECORD, ('upload', ids))
+        cursor = await conn.execute(_DUE, ('upload', grace_days))
+        due = sorted(str(row[0]) for row in await cursor.fetchall())
+    if not due:
+        return 0
+    # A second read just before the delete, as in _delete.
+    due = sorted(set(due) & await _orphan_uploads(db))
+    if not due:
+        return 0
+    from imbi.api import lifespans
+
+    rows = await db.execute(
+        _UPLOADS_TO_DELETE, {'ids': due}, ['id', 's3_key', 'thumb']
+    )
+    async with lifespans.storage_hook() as storage:
+        for row in rows:
+            # The objects first: when a delete fails, the node stays,
+            # and the next run tries again.
+            for column in ('s3_key', 'thumb'):
+                key = graph.parse_agtype(row[column])
+                if key:
+                    await storage.delete(str(key))
+            await db.execute(
+                _DELETE_UPLOAD,
+                {'id': str(graph.parse_agtype(row['id']))},
+                ['ok'],
+            )
+    return len(rows)

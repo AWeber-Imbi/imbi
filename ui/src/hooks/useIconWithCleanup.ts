@@ -23,19 +23,20 @@ export function useIconWithCleanup(
       // with a different non-empty value (e.g. switching to a Simple Icon),
       // delete the old upload from the server. Skip cleanup when newValue
       // is empty: the form may still be cancelled, which keeps the upload.
-      if (
-        currentIcon &&
-        currentIcon.startsWith('/uploads/') &&
-        newValue !== currentIcon &&
-        newValue !== ''
-      ) {
-        const match = currentIcon.match(/\/uploads\/(.+)$/)
+      if (currentIcon && newValue !== currentIcon && newValue !== '') {
+        const match = currentIcon.match(
+          /^\/organizations\/([^/]+)\/uploads\/([^/]+)$/,
+        )
         if (match) {
-          mutateDeleteUpload(match[1], {
-            onError: () => {
-              // Best-effort cleanup; ignore errors
+          const [, orgSlug, id] = match.map(decodeURIComponent)
+          mutateDeleteUpload(
+            { id, orgSlug },
+            {
+              onError: () => {
+                // Best-effort cleanup; ignore errors
+              },
             },
-          })
+          )
         }
       }
       setIcon(newValue)

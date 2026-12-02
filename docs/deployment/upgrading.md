@@ -120,6 +120,38 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    again. Until it runs, the **Releases** tile on the admin overview
    counts only the releases cut after the upgrade.
 
+3. Uploads (icons and avatars) now belong to one organization.
+   **Breaking API change:** the upload routes move from `/uploads` to
+   `/organizations/{org_slug}/uploads` (create, list, file, `meta`,
+   `thumbnail`, delete). The old `/uploads` paths return 404. The
+   `upload:*` permissions are checked in the organization in the path,
+   and an upload of another organization is not found (404). A client
+   of the old routes must use the new ones. New files go to S3 keys
+   that start with `organizations/<org_id>/uploads/`. Existing files
+   keep their keys; no S3 object is copied.
+
+   Deploy imbi-api and the UI together. Then run **Link Uploads to
+   their Organization** (`upload-org-backfill`) one time from
+   **Admin > Global Admin > Maintenance**. Until it runs, the icons and
+   avatars uploaded before the upgrade do not show. For each upload it
+   finds the objects that show it (an `icon`, or the `avatar_url` of a
+   service account), links the upload to their organization, and
+   changes their value from `/uploads/<id>` to
+   `/organizations/<slug>/uploads/<id>`. It logs, and does not change:
+
+    - an upload that objects of more than one organization show (a
+      service account in more than one organization counts as each of
+      them). Upload the image again in each organization.
+    - an upload that no object of an organization shows. The
+      `orphan-purge` operation deletes such an upload (its node and S3
+      objects) `IMBI_PURGE_GRACE_DAYS` days after it first finds it,
+      if no object shows it then.
+
+   The `org-purge` operation now also deletes the uploads (nodes and
+   S3 objects) of a deleted organization. The profile activity of a
+   user shows uploads again, only those of the caller's
+   organizations.
+
 ## 2.70.0
 
 1. The analytics data of a deleted organization (its ClickHouse rows,

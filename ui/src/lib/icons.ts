@@ -133,7 +133,7 @@ export function getIcon(
   if (!iconName) return fb
 
   // Uploaded files or absolute URLs → render as <img>
-  if (iconName.startsWith('/uploads/')) {
+  if (isUploadPath(iconName)) {
     return createImgComponent(apiUrl(iconName))
   }
   if (iconName.startsWith('http://') || iconName.startsWith('https://')) {
@@ -182,6 +182,11 @@ export function getIconUrl(
   return result
 }
 
+/** Whether `value` names an upload: `/organizations/<slug>/uploads/<id>`. */
+export function isUploadPath(value: string): boolean {
+  return /^\/organizations\/[^/]+\/uploads\//.test(value)
+}
+
 export function useIcon(
   iconName: null | string | undefined,
   fallback: null,
@@ -213,7 +218,7 @@ export function useIconRegistryVersion(): number {
 }
 
 function computeIconUrl(iconName: string, color?: string): null | string {
-  if (iconName.startsWith('/uploads/')) {
+  if (isUploadPath(iconName)) {
     return apiUrl(iconName)
   }
   if (iconName.startsWith('http://') || iconName.startsWith('https://')) {

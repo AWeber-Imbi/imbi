@@ -7,6 +7,7 @@ from fastapi import testclient
 
 from apps.api.tests import support
 from imbi.api import models
+from imbi.api.auth import organizations as org_auth
 from imbi.api.storage.client import StorageClient
 from imbi.api.storage.dependencies import _get_storage_client
 from imbi.common import graph
@@ -63,6 +64,11 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             mock_get_storage
         )
 
+        support.as_org_member(self.test_app)
+        self.test_app.dependency_overrides[org_auth.cookie_member_org_id] = (
+            lambda: 'org-1'
+        )
+
         self.client = testclient.TestClient(self.test_app)
 
         self.test_upload = models.Upload(
@@ -93,7 +99,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.merge.return_value = mock.MagicMock()
 
         response = self.client.post(
-            '/uploads/',
+            '/organizations/org-1/uploads/',
             files={
                 'file': (
                     'test.txt',
@@ -111,6 +117,11 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.assertFalse(data['has_thumbnail'])
         mock_validate.assert_called_once()
         self.mock_storage.upload.assert_called_once()
+        key = self.mock_storage.upload.call_args.args[0]
+        self.assertEqual(
+            key, f'organizations/org-1/uploads/{data["id"]}/test.txt'
+        )
+        self.assertEqual(self.mock_db.merge.call_args.args[0].org_id, 'org-1')
 
     @mock.patch(
         'imbi.api.endpoints.uploads.validation.validate_upload',
@@ -127,7 +138,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         )
 
         response = self.client.post(
-            '/uploads/',
+            '/organizations/org-1/uploads/',
             files={
                 'file': (
                     'bad.exe',
@@ -162,7 +173,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.merge.return_value = mock.MagicMock()
 
         response = self.client.post(
-            '/uploads/',
+            '/organizations/org-1/uploads/',
             files={
                 'file': (
                     'photo.jpg',
@@ -177,12 +188,16 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.assertTrue(data['has_thumbnail'])
         # Two uploads: original + thumbnail
         self.assertEqual(self.mock_storage.upload.call_count, 2)
+        self.assertEqual(
+            self.mock_storage.upload.call_args.args[0],
+            f'organizations/org-1/uploads/{data["id"]}/thumbnail.webp',
+        )
 
     def test_list_uploads_empty(self) -> None:
         """Test listing uploads when none exist."""
         self.mock_db.match.return_value = []
 
-        response = self.client.get('/uploads/')
+        response = self.client.get('/organizations/org-1/uploads/')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
@@ -191,7 +206,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         """Test listing uploads returns data."""
         self.mock_db.match.return_value = [self.test_upload]
 
-        response = self.client.get('/uploads/')
+        response = self.client.get('/organizations/org-1/uploads/')
 
         self.assertEqual(response.status_code, 200)
         data = response.json()
@@ -203,7 +218,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.match.return_value = [self.test_upload]
 
         response = self.client.get(
-            '/uploads/?content_type=image/png',
+            '/organizations/org-1/uploads/?content_type=image/png',
         )
 
         self.assertEqual(response.status_code, 200)
@@ -218,7 +233,9 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_storage.download.return_value = b'file-data'
         self.mock_db.match.return_value = [self.test_upload]
 
-        response = self.client.get('/uploads/test-uuid-1234')
+        response = self.client.get(
+            '/organizations/org-1/uploads/test-uuid-1234'
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b'file-data')
@@ -243,7 +260,9 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
             )
         ]
 
-        response = self.client.get('/uploads/test-uuid-1234')
+        response = self.client.get(
+            '/organizations/org-1/uploads/test-uuid-1234'
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, svg)
@@ -272,7 +291,9 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         )
         self.mock_db.match.return_value = [self.test_upload]
 
-        response = self.client.get('/uploads/test-uuid-1234')
+        response = self.client.get(
+            '/organizations/org-1/uploads/test-uuid-1234'
+        )
 
         self.assertEqual(response.status_code, 404)
         self.assertIn(
@@ -284,16 +305,30 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         """Test getting non-existent upload returns 404."""
         self.mock_db.match.return_value = []
 
-        response = self.client.get('/uploads/nonexistent')
+        response = self.client.get('/organizations/org-1/uploads/nonexistent')
 
         self.assertEqual(response.status_code, 404)
+        # Only an upload of the organization in the path is found.
+        self.assertEqual(
+            self.mock_db.match.call_args.args[1],
+            {'id': 'nonexistent', 'org_id': 'org-1'},
+        )
+
+    def test_routes_outside_an_organization_are_gone(self) -> None:
+        for method, path in (
+            ('GET', '/uploads/'),
+            ('GET', '/uploads/test-uuid-1234'),
+            ('DELETE', '/uploads/test-uuid-1234'),
+        ):
+            response = self.client.request(method, path)
+            self.assertEqual(response.status_code, 404, path)
 
     def test_get_upload_meta(self) -> None:
         """Test getting upload metadata."""
         self.mock_db.match.return_value = [self.test_upload]
 
         response = self.client.get(
-            '/uploads/test-uuid-1234/meta',
+            '/organizations/org-1/uploads/test-uuid-1234/meta',
         )
 
         self.assertEqual(response.status_code, 200)
@@ -308,7 +343,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.match.return_value = [self.test_upload]
 
         response = self.client.get(
-            '/uploads/test-uuid-1234/thumbnail',
+            '/organizations/org-1/uploads/test-uuid-1234/thumbnail',
         )
 
         self.assertEqual(response.status_code, 200)
@@ -343,7 +378,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.match.return_value = [self.test_upload]
 
         response = self.client.get(
-            '/uploads/test-uuid-1234/thumbnail',
+            '/organizations/org-1/uploads/test-uuid-1234/thumbnail',
         )
 
         self.assertEqual(response.status_code, 404)
@@ -367,7 +402,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.match.return_value = [upload_no_thumb]
 
         response = self.client.get(
-            '/uploads/no-thumb/thumbnail',
+            '/organizations/org-1/uploads/no-thumb/thumbnail',
         )
 
         self.assertEqual(response.status_code, 404)
@@ -382,7 +417,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.execute.return_value = [{'n': 'true'}]
 
         response = self.client.delete(
-            '/uploads/test-uuid-1234',
+            '/organizations/org-1/uploads/test-uuid-1234',
         )
 
         self.assertEqual(response.status_code, 204)
@@ -394,7 +429,7 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         self.mock_db.match.return_value = []
 
         response = self.client.delete(
-            '/uploads/nonexistent',
+            '/organizations/org-1/uploads/nonexistent',
         )
 
         self.assertEqual(response.status_code, 404)
@@ -429,9 +464,9 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
         ] = _non_admin
         try:
             for path in (
-                '/uploads/test-uuid-1234',
-                '/uploads/test-uuid-1234/meta',
-                '/uploads/test-uuid-1234/thumbnail',
+                '/organizations/org-1/uploads/test-uuid-1234',
+                '/organizations/org-1/uploads/test-uuid-1234/meta',
+                '/organizations/org-1/uploads/test-uuid-1234/thumbnail',
             ):
                 response = self.client.get(path)
                 self.assertEqual(
@@ -458,11 +493,11 @@ class UploadEndpointsTestCase(support.SharedAppTestCase):
 
         unauth_client = testclient.TestClient(self.test_app)
 
-        response = unauth_client.get('/uploads/')
+        response = unauth_client.get('/organizations/org-1/uploads/')
         self.assertEqual(response.status_code, 401)
 
         response = unauth_client.post(
-            '/uploads/',
+            '/organizations/org-1/uploads/',
             files={
                 'file': (
                     'test.txt',

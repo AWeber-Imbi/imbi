@@ -1,4 +1,12 @@
-"""Upload CRUD endpoints."""
+"""Upload CRUD endpoints.
+
+Each upload belongs to one organization (``Upload.org_id``). The routes
+are at ``/organizations/{org_slug}/uploads``: :data:`uploads_router` is
+in ``org_router``, and :data:`upload_files_router`, which serves the
+file and the thumbnail, has its own membership check that also accepts
+the access cookie (``<img>`` requests send no ``Authorization``
+header). An upload of another organization is not found (404).
+"""
 
 import datetime
 import logging
@@ -12,6 +20,7 @@ from botocore import (  # pyright: ignore[reportMissingTypeStubs]
 )
 
 from imbi.api import models, settings, storage
+from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.storage import thumbnails, validation
 from imbi.common import graph
@@ -30,10 +39,12 @@ def _safe_s3_basename(filename: str) -> str:
     return cleaned[:128]
 
 
-uploads_router = fastapi.APIRouter(
-    prefix='/uploads',
-    tags=['Uploads'],
-)
+uploads_router = fastapi.APIRouter(tags=['Uploads'])
+upload_files_router = fastapi.APIRouter(tags=['Uploads'])
+
+CookieMemberOrgId = typing.Annotated[
+    str, fastapi.Depends(org_auth.cookie_member_org_id)
+]
 
 
 _SERVE_HEADERS = {
@@ -84,6 +95,7 @@ async def create_upload(
     file: fastapi.UploadFile,
     storage_client: storage.InjectStorageClient,
     db: graph.Pool,
+    org_id: org_auth.MemberOrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('upload:create')),
@@ -123,7 +135,8 @@ async def create_upload(
         ) from err
 
     upload_id = str(uuid.uuid4())
-    s3_key = f'uploads/{upload_id}/{_safe_s3_basename(filename)}'
+    prefix = f'organizations/{org_id}/uploads/{upload_id}'
+    s3_key = f'{prefix}/{_safe_s3_basename(filename)}'
 
     # Upload original file
     await storage_client.upload(s3_key, data, content_type)
@@ -137,7 +150,7 @@ async def create_upload(
                 data,
                 storage_settings,
             )
-            thumbnail_s3_key = f'uploads/{upload_id}/thumbnail.webp'
+            thumbnail_s3_key = f'{prefix}/thumbnail.webp'
             await storage_client.upload(
                 thumbnail_s3_key,
                 thumb_data,
@@ -153,6 +166,7 @@ async def create_upload(
     # Create graph node
     upload_model = models.Upload(
         id=upload_id,
+        org_id=org_id,
         filename=filename,
         content_type=content_type,
         size=len(data),
@@ -189,6 +203,7 @@ async def create_upload(
 @uploads_router.get('/')
 async def list_uploads(
     db: graph.Pool,
+    org_id: org_auth.MemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('upload:read')),
@@ -206,7 +221,7 @@ async def list_uploads(
         List of upload metadata records.
 
     """
-    parameters: dict[str, typing.Any] = {}
+    parameters: dict[str, typing.Any] = {'org_id': org_id}
     if content_type is not None:
         parameters['content_type'] = content_type
     if uploaded_by is not None:
@@ -214,17 +229,18 @@ async def list_uploads(
 
     uploads = await db.match(
         models.Upload,
-        parameters or None,
+        parameters,
         order_by='created_at',
     )
     return [_upload_response(u) for u in uploads]
 
 
-@uploads_router.get('/{upload_id}')
+@upload_files_router.get('/{upload_id}')
 async def get_upload(
     upload_id: str,
     storage_client: storage.InjectStorageClient,
     db: graph.Pool,
+    org_id: CookieMemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -245,7 +261,7 @@ async def get_upload(
     """
     results = await db.match(
         models.Upload,
-        {'id': upload_id},
+        {'id': upload_id, 'org_id': org_id},
     )
     upload = results[0] if results else None
     if upload is None:
@@ -279,6 +295,7 @@ async def get_upload(
 async def get_upload_meta(
     upload_id: str,
     db: graph.Pool,
+    org_id: org_auth.MemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('upload:read')),
@@ -292,7 +309,7 @@ async def get_upload_meta(
     """
     results = await db.match(
         models.Upload,
-        {'id': upload_id},
+        {'id': upload_id, 'org_id': org_id},
     )
     upload = results[0] if results else None
     if upload is None:
@@ -303,11 +320,12 @@ async def get_upload_meta(
     return _upload_response(upload)
 
 
-@uploads_router.get('/{upload_id}/thumbnail')
+@upload_files_router.get('/{upload_id}/thumbnail')
 async def get_upload_thumbnail(
     upload_id: str,
     storage_client: storage.InjectStorageClient,
     db: graph.Pool,
+    org_id: CookieMemberOrgId,
     _auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -328,7 +346,7 @@ async def get_upload_thumbnail(
     """
     results = await db.match(
         models.Upload,
-        {'id': upload_id},
+        {'id': upload_id, 'org_id': org_id},
     )
     upload = results[0] if results else None
     if upload is None:
@@ -368,6 +386,7 @@ async def delete_upload(
     upload_id: str,
     storage_client: storage.InjectStorageClient,
     db: graph.Pool,
+    org_id: org_auth.MemberOrgId,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('upload:delete')),
@@ -384,7 +403,7 @@ async def delete_upload(
     """
     results = await db.match(
         models.Upload,
-        {'id': upload_id},
+        {'id': upload_id, 'org_id': org_id},
     )
     upload = results[0] if results else None
     if upload is None:

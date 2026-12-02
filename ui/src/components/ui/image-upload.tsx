@@ -6,6 +6,7 @@ import { Loader2, Upload } from 'lucide-react'
 
 import { uploadFile } from '@/api/endpoints'
 import { Button, type ButtonProps } from '@/components/ui/button'
+import { useOptionalOrganization } from '@/contexts/OrganizationContext'
 
 const TYPES = ['image/png', 'image/jpeg', 'image/svg+xml']
 
@@ -32,8 +33,10 @@ export function ImageUpload({
   ...props
 }: ImageUploadProps) {
   const input = useRef<HTMLInputElement>(null)
+  // An upload belongs to the selected organization.
+  const orgSlug = useOptionalOrganization()?.selectedOrganization?.slug
   const upload = useMutation({
-    mutationFn: uploadFile,
+    mutationFn: (file: File) => uploadFile(orgSlug!, file),
     onMutate: () => onPendingChange?.(true),
     onSettled: () => onPendingChange?.(false),
   })
@@ -62,7 +65,7 @@ export function ImageUpload({
   }
 
   const trigger = {
-    disabled: disabled || upload.isPending,
+    disabled: disabled || !orgSlug || upload.isPending,
     onClick: () => input.current?.click(),
     title: `PNG, JPG or SVG, up to ${maxSizeKB} KB`,
     type: 'button' as const,

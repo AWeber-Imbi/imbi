@@ -17,6 +17,9 @@ organization), or a table with no organization column
 In ``score_latest_org_data`` it deletes all rows of each project whose
 latest score is of the organization, also the aggregate states of that
 project for other or empty organization IDs.
+
+The operation also deletes the uploads of the organization
+(``Upload.org_id``): their S3 objects, then their nodes.
 """
 
 import typing
@@ -113,3 +116,41 @@ async def _purge_score_latest(org_id: str) -> int:
             {'ids': ids[start : start + chunk]},
         )
     return len(ids)
+
+
+_ORG_UPLOADS: typing.LiteralString = """
+MATCH (u:Upload {{org_id: {org_id}}})
+RETURN u.id AS id, u.s3_key AS s3_key, u.thumbnail_s3_key AS thumb
+"""
+_DELETE_UPLOAD: typing.LiteralString = """
+MATCH (u:Upload {{id: {id}, org_id: {org_id}}})
+DELETE u
+RETURN 1 AS ok
+"""
+
+
+async def purge_uploads(db: graph.Graph, org_id: str) -> int:
+    """Delete the uploads of the organization; return the count.
+
+    The S3 objects of an upload go first: when a delete fails, the node
+    stays, and the next run tries again.
+    """
+    rows = await db.execute(
+        _ORG_UPLOADS, {'org_id': org_id}, ['id', 's3_key', 'thumb']
+    )
+    if not rows:
+        return 0
+    from imbi.api import lifespans
+
+    async with lifespans.storage_hook() as storage:
+        for row in rows:
+            for column in ('s3_key', 'thumb'):
+                key = graph.parse_agtype(row[column])
+                if key:
+                    await storage.delete(str(key))
+            await db.execute(
+                _DELETE_UPLOAD,
+                {'id': str(graph.parse_agtype(row['id'])), 'org_id': org_id},
+                ['ok'],
+            )
+    return len(rows)

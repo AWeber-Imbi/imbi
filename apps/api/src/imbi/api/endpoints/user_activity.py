@@ -1,11 +1,11 @@
 """User profile activity endpoints.
 
 Aggregates per-user activity from ClickHouse (`operations_log`,
-`events`) and the AGE graph (`Document`, `Release`, `Conversation`)
-into a small set of read-only endpoints that power the v2 UI's user
-profile page. Each read returns only rows of the caller's
-organizations. An `Upload` has no organization, thus no read returns
-uploads.
+`events`) and the AGE graph (`Document`, `Release`, `Upload`,
+`Conversation`) into a small set of read-only endpoints that power the
+v2 UI's user profile page. Each read returns only rows of the caller's
+organizations. An `Upload` without an organization (made before uploads
+had one, not yet linked by `upload-org-backfill`) is not returned.
 
 All endpoints are mounted on the existing :data:`users_router` so they
 share the ``/users`` prefix and the OpenAPI tag.
@@ -307,6 +307,13 @@ _GRAPH_BUCKET_QUERIES: dict[str, str] = {
           AND r.created_at <  {until}
         RETURN r.created_at AS ts
     """,
+    'upload': """
+        MATCH (u:Upload {{uploaded_by: {email}}})
+        WHERE u.org_id IN {org_ids}
+          AND u.created_at >= {since}
+          AND u.created_at <  {until}
+        RETURN u.created_at AS ts
+    """,
     'conversation': """
         MATCH (c:Conversation {{user_email: {email}}})
         WHERE c.org_id IN {org_ids}
@@ -367,8 +374,8 @@ async def get_user_contributions(
     """Return per-day contribution counts for the user.
 
     Aggregates ClickHouse opslog/events with graph-authored items (Document,
-    Release, Conversation) into one daily map keyed by the requested
-    ``tz``.
+    Release, Upload, Conversation) into one daily map keyed by the
+    requested ``tz``.
     """
     await _ensure_user_exists(db, email)
     zone = _resolve_tz(tz)
@@ -408,6 +415,15 @@ async def get_user_contributions(
         ),
         _graph_buckets(
             db,
+            label='upload',
+            email=email,
+            org_ids=org_ids,
+            since=start,
+            until=end,
+            zone=zone,
+        ),
+        _graph_buckets(
+            db,
             label='conversation',
             email=email,
             org_ids=org_ids,
@@ -421,6 +437,7 @@ async def get_user_contributions(
         'events',
         'document',
         'release',
+        'upload',
         'conversation',
     )
 
@@ -860,6 +877,16 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
         ORDER BY r.created_at DESC, r.id DESC
         LIMIT {row_limit}
     """,
+    'upload': """
+        MATCH (u:Upload {{uploaded_by: {email}}})
+        WHERE u.org_id IN {org_ids}
+          AND u.created_at <= {before}
+        RETURN u.id AS id,
+               u.created_at AS ts,
+               u.filename AS filename
+        ORDER BY u.created_at DESC, u.id DESC
+        LIMIT {row_limit}
+    """,
     'conversation': """
         MATCH (c:Conversation {{user_email: {email}}})
         WHERE c.org_id IN {org_ids}
@@ -892,6 +919,9 @@ def _graph_summary(label: str, row: dict[str, typing.Any]) -> str:
             or 'a project'
         )
         return f'Released {display} of {proj}'.strip()
+    if label == 'upload':
+        filename = graph.parse_agtype(row.get('filename')) or '(unknown)'
+        return f'Uploaded {filename}'
     if label == 'conversation':
         title = graph.parse_agtype(row.get('title')) or '(untitled)'
         return f'Started conversation: {title}'
@@ -901,12 +931,14 @@ def _graph_summary(label: str, row: dict[str, typing.Any]) -> str:
 _LABEL_TO_SOURCE: dict[str, ActivitySource] = {
     'document': 'document',
     'release': 'release',
+    'upload': 'upload',
     'conversation': 'conversation',
 }
 
 _LABEL_TO_TYPE: dict[str, str] = {
     'document': 'Document',
     'release': 'Release',
+    'upload': 'Upload',
     'conversation': 'Conversation',
 }
 
@@ -936,6 +968,7 @@ _GRAPH_ACTIVITY_COLUMNS: dict[str, list[str]] = {
         'project_slug',
         'project_name',
     ],
+    'upload': ['id', 'ts', 'filename'],
     'conversation': ['id', 'ts', 'title'],
 }
 
@@ -1045,6 +1078,14 @@ async def get_user_activity(
         _graph_activity(
             db,
             label='release',
+            email=email,
+            org_ids=org_ids,
+            before=before,
+            limit=per_source,
+        ),
+        _graph_activity(
+            db,
+            label='upload',
             email=email,
             org_ids=org_ids,
             before=before,
