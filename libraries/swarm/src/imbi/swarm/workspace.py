@@ -5,19 +5,25 @@ as a gzip tar archive. A resume extracts it into a new working
 directory, with the ``data`` filter of :mod:`tarfile`: it refuses a
 link that points out of the directory, a path out of the directory, and
 a device file. The engine makes the ``workflow`` link again.
+
+The template variables of the failed run go in the archive, at
+``.imbi-swarm/variables.json``, and not in the manifest: they can hold
+sensitive data, and imbi-api returns the manifest.
 """
 
 import io
+import json
 import os
 import pathlib
 import posixpath
 import shutil
 import tarfile
+import typing
 
 #: Change this when the layout of the archive or the meaning of
 #: ``models.ResumePoint`` changes: a resume refuses an archive of
 #: another format.
-FORMAT = 1
+FORMAT = 2
 #: The largest archive (compressed). imbi-api has the same limit.
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 #: The largest total size of the files in an archive.
@@ -28,6 +34,9 @@ _WORKFLOW = 'workflow'
 #: During an extract, ``workflow`` points here, out of the directory, so
 #: a path through ``workflow`` resolves out of the directory.
 _SENTINEL = '/nonexistent-imbi-swarm-workflow'
+#: The engine state in the archive: a directory with ``variables.json``.
+_STATE = '.imbi-swarm'
+_VARIABLES = 'variables.json'
 
 
 class UnsafeArchiveError(ValueError):
@@ -54,9 +63,10 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
     """Write ``directory``, without the ``workflow`` link, to ``archive``.
 
     Raises:
-        UnsafeArchiveError: The archive is too large, or it has more
-            members or file bytes than :func:`extract` accepts.
-            ``archive`` is then removed.
+        UnsafeArchiveError: The archive is too large, it has more
+            members or file bytes than :func:`extract` accepts, or it has
+            a link that :func:`extract` refuses. ``archive`` is then
+            removed.
 
     """
     count = total = 0
@@ -67,9 +77,18 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
         total += member.size
         if total > MAX_EXTRACTED_BYTES or count > MAX_MEMBERS:
             raise UnsafeArchiveError('The archive is too large')
+        if member.issym() and posixpath.isabs(member.linkname):
+            raise UnsafeArchiveError(
+                f'{member.name}: a link to {member.linkname}'
+            )
+        if member.issym() or member.islnk():
+            _check_link(member)
         return member
 
     try:
+        # A resume cannot extract an archive with such a link, so do not
+        # keep one.
+        _check_tree(directory)
         with (
             _Capped(archive, 'wb') as capped,
             tarfile.open(fileobj=capped, mode='w:gz') as tar,
@@ -128,6 +147,39 @@ def _check_tree(directory: pathlib.Path) -> None:
                 raise UnsafeArchiveError(
                     f'{path.relative_to(root)}: a link to {path.readlink()}'
                 )
+
+
+def _remove(path: pathlib.Path) -> None:
+    """Remove ``path``. A link is not followed."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def write_variables(
+    directory: pathlib.Path, variables: dict[str, typing.Any]
+) -> None:
+    """Write ``variables`` to ``directory``, for :func:`create`."""
+    state = directory / _STATE
+    # An action can leave a link at this path: do not write through it.
+    _remove(state)
+    state.mkdir()
+    (state / _VARIABLES).write_text(json.dumps(variables, default=str))
+
+
+def read_variables(directory: pathlib.Path) -> dict[str, typing.Any]:
+    """Return the variables in ``directory`` after :func:`extract`, and
+    remove them from it."""
+    state = directory / _STATE
+    path = state / _VARIABLES
+    try:
+        if state.is_symlink() or path.is_symlink() or not path.is_file():
+            return {}
+        found = json.loads(path.read_text())
+    finally:
+        _remove(state)
+    return found if isinstance(found, dict) else {}
 
 
 def _clear(directory: pathlib.Path) -> None:
