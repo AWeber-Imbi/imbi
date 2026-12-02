@@ -300,6 +300,8 @@ def _replace_markers(command: str, prefix: str) -> str:
     marker = re.compile(re.escape(prefix) + r'(\d+)_')
     out: list[str] = []
     quote: str | None = None
+    # True where a new word starts, the only place where # opens a comment
+    word_start = True
     i = 0
     while i < len(command):
         match = marker.match(command, i)
@@ -311,6 +313,7 @@ def _replace_markers(command: str, prefix: str) -> str:
                 )
             out.append(f'"${{IMBI_SWARM_{match.group(1)}}}"')
             i = match.end()
+            word_start = False
             continue
         char = command[i]
         if char == '\\' and marker.match(command, i + 1):
@@ -319,14 +322,14 @@ def _replace_markers(command: str, prefix: str) -> str:
             i += 1
             continue
         if char == '\\' and quote != "'":
+            # A backslash-newline continues the line and does not end
+            # the word. Another escaped character is part of the word.
+            if command[i + 1 : i + 2] != '\n':
+                word_start = False
             out.append(command[i : i + 2])
             i += 2
             continue
-        if (
-            quote is None
-            and char == '#'
-            and (i == 0 or command[i - 1] in ' \t\n;&|(')
-        ):
+        if quote is None and char == '#' and word_start:
             # A comment: its quote characters do not open a string
             end = command.find('\n', i)
             end = len(command) if end == -1 else end
@@ -337,6 +340,7 @@ def _replace_markers(command: str, prefix: str) -> str:
             quote = char
         elif char == quote:
             quote = None
+        word_start = quote is None and char in ' \t\n;&|('
         out.append(char)
         i += 1
     return ''.join(out)

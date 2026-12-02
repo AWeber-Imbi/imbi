@@ -309,6 +309,10 @@ class ShellTestCase(base.AsyncTestCase):
             ('bash -c \'printf "%s|" {{ v }}\'', f'{value}|'),
             # A quote in a comment does not open a string
             ("# \"\nprintf '%s|' {{ v }}", f'{value}|'),
+            ("{ printf '%s|' a # \" {{ v }}\n}", 'a|'),
+            # An escaped space or a line continuation: # is in the word
+            ("printf '%s|' \\ #{{ v }}", f' #{value}|'),
+            ("printf '%s|' a\\\n#{{ v }}", f'a#{value}|'),
             # An escape before the value; a paired backslash stays
             ("printf '%s|' \\{{ v }}", f'{value}|'),
             ("printf '%s|' \\\\{{ v }}", f'\\{value}|'),
