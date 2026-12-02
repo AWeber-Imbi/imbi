@@ -1771,7 +1771,7 @@ class ProcessNotificationTests(helpers.TestCase):
         identifier_selector: str = '/repo/id',
         user_subject_selector: str | None = None,
         user_type_selector: str | None = None,
-        identity_plugin_slug: str | None = None,
+        identity_integration_slug: str | None = None,
         event_type_selector: str | None = None,
     ) -> None:
         """Replace the IMPLEMENTED_BY edge with one carrying given props."""
@@ -1788,7 +1788,7 @@ class ProcessNotificationTests(helpers.TestCase):
             'identifier_selector: {sel},'
             ' user_subject_selector: {uss},'
             ' user_type_selector: {uts},'
-            ' identity_plugin_slug: {ips},'
+            ' identity_integration_slug: {ips},'
             ' event_type_selector: {ets}'
             '}}]->(intg) RETURN w',
             {
@@ -1797,7 +1797,7 @@ class ProcessNotificationTests(helpers.TestCase):
                 'sel': identifier_selector,
                 'uss': user_subject_selector,
                 'uts': user_type_selector,
-                'ips': identity_plugin_slug,
+                'ips': identity_integration_slug,
                 'ets': event_type_selector,
             },
             ['w'],
@@ -1843,10 +1843,11 @@ class ProcessNotificationTests(helpers.TestCase):
     async def test_identity_edge_pin_overrides_integration(self) -> None:
         # An explicit identity slug on the IMPLEMENTED_BY edge is trusted
         # as-is, overriding the delivery Integration's own identity.
+        await self._enable_identity()
         await self._add_rule(filter_expression='true')
         await self._set_implemented_by(
             user_subject_selector='/sender/id',
-            identity_plugin_slug='pinned-identity',
+            identity_integration_slug='pinned-identity',
         )
         body = {'repo': {'id': self.ext_id}, 'sender': {'id': 12345}}
         with (

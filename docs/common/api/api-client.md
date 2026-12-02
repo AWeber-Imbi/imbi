@@ -4,9 +4,9 @@ The `imbi.common.api` subpackage provides an async HTTP client for
 talking to the Imbi API and a `pydantic_settings.BaseSettings` class
 for configuring it from environment variables.
 
-It is used by services that integrate with Imbi (e.g. `imbi-gateway`)
-to record releases, push deployment events, patch project metadata,
-and look up users by external identity.
+It is used by code that integrates with Imbi (e.g. the Sentry plugin)
+to record releases, push deployment events, and patch project
+metadata.
 
 ## Overview
 
@@ -15,8 +15,7 @@ and look up users by external identity.
 
 - Sets the `Authorization` and `User-Agent` headers on every request.
 - Adds task-oriented helpers for the bookkeeping endpoints
-  (`patch_project`, `find_user_by_identity`, `create_release`,
-  `record_deployment`).
+  (`patch_project`, `create_release`, `record_deployment`).
 - Logs non-2xx responses at warning level while still returning the
   raw response so callers can decide how to react.
 
