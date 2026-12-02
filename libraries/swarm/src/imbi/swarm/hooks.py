@@ -1,4 +1,4 @@
-"""The reporter and cancel check callbacks of a project run.
+"""The reporter, cancel check, and message callbacks of a project run.
 
 ``entrypoints.run_project`` sets a ``Session`` for its task. A context
 variable carries it to each place that reports or checks, also the
@@ -17,6 +17,8 @@ Reporter = collections.abc.Callable[
     [models.ProjectEvent], collections.abc.Awaitable[None]
 ]
 CancelCheck = collections.abc.Callable[[], collections.abc.Awaitable[bool]]
+#: Gets each message of the Claude sessions of a project run.
+MessageHook = collections.abc.Callable[[typing.Any], None]
 
 
 @dataclasses.dataclass
@@ -25,6 +27,7 @@ class Session:
 
     reporter: Reporter | None = None
     cancel_check: CancelCheck | None = None
+    on_message: MessageHook | None = None
     writes: int = 0
 
 

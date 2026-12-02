@@ -612,6 +612,7 @@ class BundleTests(PlatformTestCase):
         self.assertEqual(bundle['config']['permission_mode'], 'default')
         self.assertEqual(bundle['config']['plugins'], [])
         self.assertEqual(bundle['repositories'], [])
+        self.assertIsNone(bundle['github_host'])
         # From the AI provider of the task, not the configuration.
         self.assertEqual(
             bundle['config']['model_upstream'],
@@ -685,6 +686,16 @@ class BundleTests(PlatformTestCase):
         self.assertEqual(
             [(r.host, r.name) for r in bundle.repositories],
             [('acme.ghe.com', 'ops/billing')],
+        )
+        self.assertEqual(bundle.github_host, 'acme.ghe.com')
+        # A task with no project (a swarm planner) has the host too.
+        response = await self.create_task()
+        planner = await self.task_row(response.json()['short_id'])
+        bundle = await harness_api._identity(
+            self.graph, self.harness, self.secret_store, planner, self.org, 0
+        )
+        self.assertEqual(
+            (bundle.repositories, bundle.github_host), ([], 'acme.ghe.com')
         )
         # A link on another host than the provider's gives nothing.
         await self.set_links(

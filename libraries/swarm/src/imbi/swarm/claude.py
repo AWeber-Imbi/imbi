@@ -23,7 +23,7 @@ import pydantic
 from anthropic import types as anthropic_types
 from claude_agent_sdk import types
 
-from imbi.swarm import git, mixins, models, prompts, tracker, utils
+from imbi.swarm import git, hooks, mixins, models, prompts, tracker, utils
 
 LOGGER = logging.getLogger(__name__)
 BASE_PATH = pathlib.Path(__file__).parent
@@ -1050,6 +1050,9 @@ class Claude(mixins.WorkflowLoggerMixin):
 
     def _parse_message(self, message: claude_agent_sdk.Message) -> None:
         """Parse the response from Claude Code."""
+        current = hooks.session.get()
+        if current is not None and current.on_message is not None:
+            current.on_message(message)
         if isinstance(message, claude_agent_sdk.AssistantMessage):
             self._log_message('Claude Assistant', message.content)
             # Check for tool use blocks

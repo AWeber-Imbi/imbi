@@ -345,6 +345,40 @@ class TaskApi:
         )
         return _body(response)
 
+    # --- Swarm tickets (ADR 0029) ------------------------------------
+
+    async def swarm(self) -> Body:
+        """The run, the version, and the project run of a swarm ticket."""
+        response = await self.client.request(
+            'GET', f'{self.path}/swarm', self.token
+        )
+        return _body(response)
+
+    async def _swarm(self, method: str, path: str, body: Body) -> None:
+        await self.client.request(
+            method, f'{self.path}/swarm{path}', self.token, json=body
+        )
+
+    async def swarm_candidates(self, project_ids: list[str]) -> None:
+        """The candidates of the planner, before the GitHub checks."""
+        await self._swarm('PUT', '/candidates', {'project_ids': project_ids})
+
+    async def swarm_selections(self, rows: list[Body], *, done: bool) -> None:
+        await self._swarm('POST', '/selections', {'rows': rows, 'done': done})
+
+    async def swarm_external_write(self, kind: str, target: str) -> None:
+        """Record an external write before it is sent."""
+        await self._swarm(
+            'POST', '/external-writes', {'kind': kind, 'target': target}
+        )
+
+    async def swarm_branch_head(
+        self, branch: str, head: str | None, by: str
+    ) -> None:
+        await self._swarm(
+            'PUT', '/branch-heads', {'branch': branch, 'head': head, 'by': by}
+        )
+
     async def check_tool(self, tool_key: str) -> Body:
         """Count a call against the tool's rate limit, across runners."""
         response = await self.client.post(
