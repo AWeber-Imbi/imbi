@@ -74,7 +74,9 @@ def parse_column(text: str) -> tuple[str, dict[str, object]]:
     col_type = (rest[: match.start()] if match else rest).strip()
     return name.strip('`'), {
         'type': col_type,
-        'nullable': col_type.startswith('Nullable('),
+        'nullable': re.sub(
+            r'^LowCardinality\((.*)\)$', r'\1', col_type
+        ).startswith('Nullable('),
         'default': rest[match.start() :].strip() if match else '',
     }
 

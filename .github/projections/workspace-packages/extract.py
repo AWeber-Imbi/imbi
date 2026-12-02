@@ -87,7 +87,13 @@ for name, (rel, project) in members.items():
             entities.setdefault(
                 target, {'kind': 'external', 'label': dep, 'data': {}}
             )
-        rel_id = f'{kind}:{name}->{dep}' + (f'[{extra}]' if extra else '')
+        # The marker is part of the ID: one dependency can be declared
+        # once per platform or Python version.
+        rel_id = (
+            f'{kind}:{name}->{dep}'
+            + (f'[{extra}]' if extra else '')
+            + (f'; {data["marker"]}' if data['marker'] else '')
+        )
         relationships[rel_id] = {
             'kind': kind,
             'from': f'package:{name}',

@@ -112,10 +112,15 @@ jobs:
     # and uploads the documents as the `projections` artifact. The
     # extractors only parse files (tomllib, ast), so this job installs no
     # dependencies and does not wait on `moon ci`. trust runs the
-    # extractors from the PR head: the job has contents: read and no
-    # secrets, as `ci`, which already runs PR code.
+    # extractors from the PR head: the job has read-only permissions and
+    # no secrets, as `ci`, which already runs PR code. actions: read lets
+    # the action download the merge base's artifact instead of extracting
+    # the base again.
     name: "Projections"
     runs-on: "ubuntu-latest"
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: "actions/checkout@v7"
         with:

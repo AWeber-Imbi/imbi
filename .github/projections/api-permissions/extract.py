@@ -88,11 +88,22 @@ def kwarg(call: ast.Call, name: str) -> ast.expr | None:
 # A scoped workspace is not a git checkout, and API holds no ignored .py.
 ROOT = pathlib.Path(request.root)
 
-entities, relationships = {}, {}
+
+def imported_module(module: str, node: ast.ImportFrom) -> str:
+    """Return the module path (relative to API) that `node` imports from."""
+    if node.level:
+        package = module.split('/')[: -node.level]
+        return '/'.join([*package, *(node.module or '').split('.')])
+    return (node.module or '').removeprefix('imbi.api.').replace('.', '/')
+
+
+# Pass 1: each module's aliases and the routers it defines.
+modules = {}  # module -> (rel, tree, aliases)
+routers = {}  # (module, variable) -> (prefix, router-level dependencies)
 for source in sorted(ROOT.glob(f'{API}/**/*.py')):
     rel = source.relative_to(ROOT).as_posix()
+    module = rel.removeprefix(API + '/').removesuffix('.py')
     tree = ast.parse(source.read_text(), rel)
-
     aliases = {}  # module-level name -> value
     for node in tree.body:
         match node:
@@ -103,17 +114,27 @@ for source in sorted(ROOT.glob(f'{API}/**/*.py')):
             case ast.TypeAlias(name=ast.Name(id=name), value=value):
                 aliases[name] = value
 
-    routers = {}  # variable -> (prefix, router-level dependencies)
+    modules[module] = (rel, tree, aliases)
     for name, value in aliases.items():
         if isinstance(value, ast.Call) and call_name(value) == 'APIRouter':
             prefix = kwarg(value, 'prefix')
             deps = kwarg(value, 'dependencies')
-            routers[name] = (
+            routers[module, name] = (
                 prefix.value if isinstance(prefix, ast.Constant) else '',
                 [deps] if deps else [],
             )
 
-    module = rel.removeprefix(API + '/').removesuffix('.py')
+# Pass 2: the routes, on the module's own routers and on imported ones.
+entities, relationships = {}, {}
+for module, (_rel, tree, aliases) in modules.items():
+    visible = {var: (mod, var) for mod, var in routers if mod == module}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            origin = imported_module(module, node)
+            for name in node.names:
+                if (origin, name.name) in routers:
+                    visible[name.asname or name.name] = (origin, name.name)
+
     for node in tree.body:  # every route handler is module-level
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -123,32 +144,37 @@ for source in sorted(ROOT.glob(f'{API}/**/*.py')):
                 and isinstance(deco.func, ast.Attribute)
                 and deco.func.attr in METHODS
                 and isinstance(deco.func.value, ast.Name)
-                and deco.func.value.id in routers
+                and deco.func.value.id in visible
                 and deco.args
                 and isinstance(deco.args[0], ast.Constant)
             ):
                 continue
-            router = deco.func.value.id
-            prefix, router_deps = routers[router]
+            home, router = visible[deco.func.value.id]
+            prefix, router_deps = routers[home, router]
             method = deco.func.attr.upper()
             path = prefix + deco.args[0].value
-            perms, dyn, guards = required(
-                [node.args, deco, *router_deps], aliases
+            # Router-level dependencies resolve in the router's own module.
+            perms, dyn, guards = required([node.args, deco], aliases)
+            r_perms, r_dyn, r_guards = required(router_deps, modules[home][2])
+            perms, dyn, guards = (
+                perms | r_perms,
+                dyn or r_dyn,
+                guards | r_guards,
             )
             # ponytail: one entity per router, not per route; the graph
             # renderer shows at most 500 entities and there are ~600 routes.
-            router_id = f'router:{module}.{router}'
+            router_id = f'router:{home}.{router}'
             entity = entities.setdefault(
                 router_id,
                 {
                     'kind': 'router',
                     'label': f'{router} ({prefix or "/"})',
-                    'data': {'module': module, 'prefix': prefix, 'routes': {}},
-                    'evidence': [{'kind': 'file', 'source': rel}],
+                    'data': {'module': home, 'prefix': prefix, 'routes': {}},
+                    'evidence': [{'kind': 'file', 'source': modules[home][0]}],
                 },
             )
             entity['data']['routes'][f'{method} {path}'] = {
-                'handler': node.name,
+                'handler': f'{module}.{node.name}',
                 'permissions': sorted(perms),
                 'dynamicPermission': dyn,
                 'guards': sorted(guards),
