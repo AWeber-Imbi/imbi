@@ -176,6 +176,52 @@ describe('runs', () => {
     })
   })
 
+  it('names the case a condition step took after the cases move', () => {
+    const graph = {
+      edges: [],
+      nodes: [
+        node({
+          id: 'c',
+          params: {
+            cases: [
+              { conditions: [], label: 'Staging', match: 'all' },
+              { conditions: [], label: 'Prod', match: 'all' },
+            ],
+            mode: 'case',
+          },
+          type: 'condition',
+        }),
+      ],
+    }
+    const step = {
+      attempt: 1,
+      error: null,
+      finished_at: '2026-10-12T00:00:01Z',
+      input: null,
+      node_id: 'c',
+      node_key: 'condition',
+      node_type: 'condition',
+      output: {
+        case: 'Prod',
+        cases: [{ conditions: [], label: 'Prod', match: 'all', result: true }],
+        conditions: [],
+        result: true,
+      },
+      port: 0,
+      started_at: '2026-10-12T00:00:00Z',
+      status: 'succeeded' as const,
+      title: 'Condition',
+    }
+    const noMatch = {
+      ...step,
+      node_id: 'c',
+      output: { ...step.output, case: null, result: false },
+      port: 2,
+    }
+    expect(runResults([step], graph, TYPES).c.branch).toBe('Prod')
+    expect(runResults([noMatch], graph, TYPES).c.branch).toBe('No match')
+  })
+
   it('marks the skipped nodes of a test run', () => {
     const results = testResults({
       skipped: ['x'],
