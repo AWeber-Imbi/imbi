@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { Plus, X } from 'lucide-react'
 
@@ -54,6 +54,7 @@ export function SecretsField({
       name,
     })),
   )
+  const committed = useRef(rows)
   const update = (next: Row[]) => {
     setRows(next)
     const named = next.filter((row) => row.name)
@@ -63,11 +64,12 @@ export function SecretsField({
         named.map(({ key: _key, name, ...secret }) => [name, secret]),
       ),
     }
-    const authKey = rows.find((row) => row.name === auth)?.key
+    const authKey = committed.current.find((row) => row.name === auth)?.key
     if (authKey) {
       const followed = next.find((row) => row.key === authKey)?.name
       if (followed !== auth) patch.auth = followed || undefined
     }
+    committed.current = next
     onChange(patch)
   }
   const set = (index: number, patch: Partial<Row>) =>

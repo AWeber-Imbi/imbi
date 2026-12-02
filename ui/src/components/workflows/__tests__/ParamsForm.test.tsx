@@ -482,6 +482,24 @@ describe('ParamsForm HTTP request', () => {
     })
   })
 
+  it('keeps the auth secret across a repeated name', () => {
+    const OTHER = { ...GITHUB, reference: 'secret://team/other' }
+    const { onChange } = renderForm(only('secrets', 'auth'), {
+      auth: 'b',
+      secrets: { a: OTHER, b: GITHUB },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 name'), {
+      target: { value: 'b' },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 2 name'), {
+      target: { value: 'c' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith({
+      auth: 'c',
+      secrets: { b: OTHER, c: GITHUB },
+    })
+  })
+
   it('takes any header name', () => {
     const { onChange } = renderForm(only('headers'), {})
     fireEvent.click(screen.getByRole('button', { name: 'Add input' }))

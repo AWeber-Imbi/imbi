@@ -49,11 +49,11 @@ export const SETUP_PURPOSES = [
 /** The purpose slug format that the broker accepts. */
 export const PURPOSE_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
 
-const TITLES: Record<string, string> = { http_header: 'HTTP Header' }
+const TITLES = new Map<string, string>([['http_header', 'HTTP Header']])
 
 /** A list of slugs in title case, for a table cell. */
 export const titleList = (values: readonly string[]) =>
-  values.map((value) => TITLES[value] ?? toTitleCase(value)).join(', ')
+  values.map((value) => TITLES.get(value) ?? toTitleCase(value)).join(', ')
 
 /** Seconds as the largest whole unit, for example 900 as 15 min. */
 export const duration = (seconds: number) =>
