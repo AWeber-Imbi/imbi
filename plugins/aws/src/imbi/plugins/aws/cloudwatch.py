@@ -191,6 +191,38 @@ def _quote_source_string(value: str) -> str:
     return f"'{escaped}'"
 
 
+def _user_filter_clause(user_query: str | None) -> str | None:
+    """Translate the native ``LogQuery.query`` into a ``filter`` command.
+
+    Return ``None`` for no query. Raise :class:`ValueError` when
+    the query has a ``|`` outside a quoted string or an unterminated
+    quote: either lets the user add other commands (``stats``,
+    ``fields``) to the query.
+    """
+    if not user_query:
+        return None
+    quote: str | None = None
+    escaped = False
+    for char in user_query:
+        if escaped:
+            escaped = False
+        elif quote is not None:
+            if char == '\\' and quote != '`':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in '"\'`':
+            quote = char
+        elif char == '|':
+            raise ValueError(
+                'The query must be one filter expression; a "|" is '
+                'permitted only in a quoted string'
+            )
+    if quote is not None:
+        raise ValueError(f'The query has an unterminated {quote} quote')
+    return f'filter {user_query}'
+
+
 def _resolve_cache_key(
     creds: AwsCredentials,
     pattern: str,
@@ -370,6 +402,8 @@ class CloudWatchLogs(LogsCapability):
         credentials: dict[str, str],
         query: LogQuery,
     ) -> LogResult:
+        # Check the user query before any AWS call.
+        user_filter = _user_filter_clause(query.query)
         creds = resolve_credentials(
             credentials, region=integration_region(ctx), ctx=ctx
         )
@@ -403,7 +437,7 @@ class CloudWatchLogs(LogsCapability):
             fields=fields,
             level_field=level_field,
             levels=query.levels,
-            user_query=query.query,
+            user_filter=user_filter,
         )
 
         start_resp = await self._start_with_cache_bust(
@@ -478,6 +512,8 @@ class CloudWatchLogs(LogsCapability):
         field, so Logs Insights drops null grouping keys), the totals
         query still populates the chart.
         """
+        # Check the user query before any AWS call.
+        user_filter = _user_filter_clause(query.query)
         creds = resolve_credentials(
             credentials, region=integration_region(ctx), ctx=ctx
         )
@@ -538,7 +574,7 @@ class CloudWatchLogs(LogsCapability):
             filters=query.filters,
             bin_seconds=bin_seconds,
             level_field=None,
-            user_query=query.query,
+            user_filter=user_filter,
         )
         level_q = (
             build_histogram_query(
@@ -546,7 +582,7 @@ class CloudWatchLogs(LogsCapability):
                 filters=query.filters,
                 bin_seconds=bin_seconds,
                 level_field=level_field,
-                user_query=query.query,
+                user_filter=user_filter,
             )
             if level_field
             else None

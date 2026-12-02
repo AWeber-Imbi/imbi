@@ -5,7 +5,7 @@ import unittest
 
 from imbi.common.plugins.base import LogFilter
 from imbi.common.plugins.errors import CursorExpiredError
-from imbi.plugins.aws import query
+from imbi.plugins.aws import cloudwatch, query
 
 
 class FilterClauseTestCase(unittest.TestCase):
@@ -103,11 +103,11 @@ class BuildQueryTestCase(unittest.TestCase):
 
 class UserFilterClauseTestCase(unittest.TestCase):
     def test_none_gives_none(self) -> None:
-        self.assertIsNone(query.user_filter_clause(None))
+        self.assertIsNone(cloudwatch._user_filter_clause(None))
 
     def test_wraps_in_filter(self) -> None:
         self.assertEqual(
-            query.user_filter_clause('@requestId = "abc"'),
+            cloudwatch._user_filter_clause('@requestId = "abc"'),
             'filter @requestId = "abc"',
         )
 
@@ -118,7 +118,7 @@ class UserFilterClauseTestCase(unittest.TestCase):
             '`a` | fields @message',
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
-                query.user_filter_clause(value)
+                cloudwatch._user_filter_clause(value)
 
     def test_accepts_pipe_in_quotes(self) -> None:
         for value in (
@@ -129,23 +129,25 @@ class UserFilterClauseTestCase(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(
-                    query.user_filter_clause(value), f'filter {value}'
+                    cloudwatch._user_filter_clause(value), f'filter {value}'
                 )
 
     def test_rejects_unterminated_quote(self) -> None:
         with self.assertRaises(ValueError):
-            query.user_filter_clause('@message like "abc')
+            cloudwatch._user_filter_clause('@message like "abc')
 
     def test_escaped_quote_does_not_end_string(self) -> None:
         with self.assertRaises(ValueError):
-            query.user_filter_clause('@message like "a\\" | stats count(*)')
+            cloudwatch._user_filter_clause(
+                '@message like "a\\" | stats count(*)'
+            )
 
     def test_build_query_keeps_base_filter(self) -> None:
         q = query.build_query(
             base_filter='@logStream like "prod"',
             filters=[],
             limit=5,
-            user_query='@requestId = "abc"',
+            user_filter='filter @requestId = "abc"',
         )
         self.assertEqual(
             q,
@@ -161,7 +163,7 @@ class UserFilterClauseTestCase(unittest.TestCase):
             base_filter='@logStream like "prod"',
             filters=[],
             bin_seconds=60,
-            user_query='@requestId = "abc"',
+            user_filter='filter @requestId = "abc"',
         )
         self.assertEqual(
             q,

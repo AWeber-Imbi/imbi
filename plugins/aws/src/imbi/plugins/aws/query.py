@@ -74,38 +74,6 @@ def filter_clause(filt: LogFilter) -> str:
             return f'filter {field} like {_quote_regex(filt.value)}'
 
 
-def user_filter_clause(user_query: str | None) -> str | None:
-    """Translate the native ``LogQuery.query`` into a ``filter`` command.
-
-    Return ``None`` for no query. Raise :class:`ValueError` when
-    the query has a ``|`` outside a quoted string or an unterminated
-    quote: either lets the user add other commands (``stats``,
-    ``fields``) to the query.
-    """
-    if not user_query:
-        return None
-    quote: str | None = None
-    escaped = False
-    for char in user_query:
-        if escaped:
-            escaped = False
-        elif quote is not None:
-            if char == '\\' and quote != '`':
-                escaped = True
-            elif char == quote:
-                quote = None
-        elif char in '"\'`':
-            quote = char
-        elif char == '|':
-            raise ValueError(
-                'The query must be one filter expression; a "|" is '
-                'permitted only in a quoted string'
-            )
-    if quote is not None:
-        raise ValueError(f'The query has an unterminated {quote} quote')
-    return f'filter {user_query}'
-
-
 def build_query(
     *,
     base_filter: str | None,
@@ -119,14 +87,14 @@ def build_query(
     ),
     level_field: str | None = None,
     levels: collections.abc.Sequence[str] = (),
-    user_query: str | None = None,
+    user_filter: str | None = None,
 ) -> str:
     """Assemble a Logs Insights query string."""
     parts: list[str] = ['fields ' + ', '.join(fields)]
     if base_filter:
         parts.append(f'filter {base_filter.strip()}')
-    if user_clause := user_filter_clause(user_query):
-        parts.append(user_clause)
+    if user_filter:
+        parts.append(user_filter)
     parts.extend(filter_clause(f) for f in filters)
     if level_field and levels:
         parts.append(_levels_clause(level_field, levels))
@@ -159,7 +127,7 @@ def build_histogram_query(
     filters: collections.abc.Sequence[LogFilter],
     bin_seconds: int,
     level_field: str | None = None,
-    user_query: str | None = None,
+    user_filter: str | None = None,
 ) -> str:
     """Assemble a Logs Insights histogram query.
 
@@ -170,8 +138,8 @@ def build_histogram_query(
     parts: list[str] = []
     if base_filter:
         parts.append(f'filter {base_filter.strip()}')
-    if user_clause := user_filter_clause(user_query):
-        parts.append(user_clause)
+    if user_filter:
+        parts.append(user_filter)
     parts.extend(filter_clause(f) for f in filters)
     bin_clause = f'bin({max(1, int(bin_seconds))}s) as ts'
     if level_field:
@@ -254,5 +222,4 @@ __all__ = [
     'encode_cursor',
     'filter_clause',
     'query_fingerprint',
-    'user_filter_clause',
 ]

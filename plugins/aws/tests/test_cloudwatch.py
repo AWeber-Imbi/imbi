@@ -1205,12 +1205,19 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     @respx.mock
-    async def test_unquoted_pipe_raises_before_start_query(self) -> None:
-        starts = _capture_start_queries()
+    async def test_unquoted_pipe_raises_before_any_aws_call(self) -> None:
+        route = respx.post(_LOGS_URL).mock(
+            return_value=httpx.Response(500, text='unexpected')
+        )
+        # A glob selection calls DescribeLogGroups first.
+        ctx = _ctx({'log_group_names': _GLOB_PATTERN})
         bad = _query().model_copy(update={'query': 'x = 1 | stats count(*)'})
+        plugin = CloudWatchLogs()
         with self.assertRaises(ValueError):
-            await CloudWatchLogs().search(_ctx(), _creds(), bad)
-        self.assertEqual(starts, [])
+            await plugin.search(ctx, _creds(), bad)
+        with self.assertRaises(ValueError):
+            await plugin.histogram(ctx, _creds(), bad)
+        self.assertEqual(route.call_count, 0)
 
     @respx.mock
     async def test_adhoc_uses_adhoc_log_groups(self) -> None:
