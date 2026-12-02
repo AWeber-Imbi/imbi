@@ -2,8 +2,13 @@ import pathlib
 import re
 import unittest
 
+import pydantic
+
+from imbi.swarm import validation
 from imbi.swarm.models.workflow import (
+    ResourceUrl,
     WorkflowCondition,
+    WorkflowConfiguration,
     WorkflowDockerAction,
     WorkflowDockerActionCommand,
     WorkflowFileAction,
@@ -103,3 +108,62 @@ class ModelValidatorsTestCase(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CommonActionFieldsTestCase(unittest.TestCase):
+    def test_error_fields_are_allowed_for_a_command_action(self) -> None:
+        configuration = WorkflowConfiguration.model_validate(
+            {
+                'name': 't',
+                'actions': [
+                    {
+                        'name': 'f',
+                        'type': 'file',
+                        'command': 'write',
+                        'path': 'repository:///X',
+                        'content': 'x',
+                        'ignore_errors': True,
+                    },
+                    {
+                        'name': 'fix',
+                        'type': 'file',
+                        'command': 'write',
+                        'path': 'repository:///Y',
+                        'content': 'y',
+                        'stage': 'on_error',
+                        'committable': False,
+                        'recovery_behavior': 'retry',
+                        'max_retry_attempts': 1,
+                        'error_filter': {'action_types': ['file']},
+                    },
+                ],
+            }
+        )
+        self.assertTrue(configuration.actions[0].ignore_errors)
+
+    def test_dangling_on_error_is_refused_by_validate(self) -> None:
+        result = validation.validate(
+            {
+                'name': 't',
+                'actions': [
+                    {
+                        'name': 'a',
+                        'type': 'shell',
+                        'command': 'true',
+                        'on_error': 'missing',
+                    }
+                ],
+            },
+            set(),
+        )
+        self.assertIsInstance(result, list)
+        self.assertIn('non-existent error handler', result[0])
+
+    def test_resource_url_refuses_other_schemes(self) -> None:
+        adapter = pydantic.TypeAdapter(ResourceUrl)
+        self.assertEqual(
+            str(adapter.validate_python('repository:///a')),
+            'repository:///a',
+        )
+        with self.assertRaises(pydantic.ValidationError):
+            adapter.validate_python('https://example.com/a')

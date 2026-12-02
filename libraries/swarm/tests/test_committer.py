@@ -201,6 +201,15 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
 
         self.action = models.WorkflowAction(name='test-action', ai_commit=True)
 
+        # HEAD before and after the agent runs; a new HEAD is a commit
+        self.heads = ['aaa', 'bbb']
+        patcher = mock.patch(
+            'imbi.swarm.committer.git.get_head_commit',
+            side_effect=lambda _path: self.heads.pop(0),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def tearDown(self) -> None:
         super().tearDown()
         self.temp_dir.cleanup()
@@ -235,6 +244,7 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
     ) -> None:
         """Test _claude_commit returns False when no changes to commit."""
+        self.heads = ['aaa', 'aaa']
         mock_client = mock.MagicMock()
         mock_claude_class.return_value = mock_client
         mock_client.prompt_kwargs = {}
@@ -258,6 +268,7 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
     ) -> None:
         """Test _claude_commit returns False when working tree is clean."""
+        self.heads = ['aaa', 'aaa']
         mock_client = mock.MagicMock()
         mock_claude_class.return_value = mock_client
         mock_client.prompt_kwargs = {}
@@ -303,10 +314,10 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
 
     @mock.patch('imbi.swarm.committer.prompts.render')
     @mock.patch('imbi.swarm.committer.claude.Claude')
-    async def test_case_insensitive_phrase_matching(
+    async def test_repository_state_overrides_message(
         self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
     ) -> None:
-        """Test phrase matching is case-insensitive."""
+        """A new HEAD is a commit, whatever the agent message says."""
         mock_client = mock.MagicMock()
         mock_claude_class.return_value = mock_client
         mock_client.prompt_kwargs = {}
@@ -322,7 +333,7 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         c = committer.Committer(self.config, verbose=False)
         result = await c._claude_commit(self.context, self.action)
 
-        self.assertFalse(result)
+        self.assertTrue(result)
 
     # test_passes_correct_response_model removed - agent_query no longer
     # takes response_model parameter with unified ClaudeAgentResponse

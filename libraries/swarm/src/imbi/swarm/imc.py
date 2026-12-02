@@ -13,6 +13,7 @@ import asyncio
 import datetime
 import json
 import logging
+import os
 import pathlib
 
 import pydantic
@@ -50,7 +51,6 @@ class ImbiMetadataCache:
         self.cache_data: CacheData = CacheData()
         self.cache_file: pathlib.Path | None = None
         self.config: configuration.Configuration | None = None
-        self.imbi_client: clients.Imbi | None = None
 
     def is_cache_expired(self) -> bool:
         """Return True if the cache has aged past the TTL."""
@@ -128,17 +128,18 @@ class ImbiMetadataCache:
                     LOGGER.debug('Using cached Imbi metadata')
                     return
 
-        if not self.imbi_client:
-            self.imbi_client = clients.Imbi.get_instance(config=self.config)
+        # Get the client for each refresh: the run closes the clients
+        # when it ends, so a client kept from an earlier run is closed.
+        imbi_client = clients.Imbi.get_instance(config=self.config)
 
         LOGGER.info(
             'Fetching fresh Imbi metadata from API for org %s',
             config.imbi.organization,
         )
         environments, project_types, link_definitions = await asyncio.gather(
-            self.imbi_client.get_environments(),
-            self.imbi_client.get_project_types(),
-            self.imbi_client.get_link_definitions(),
+            imbi_client.get_environments(),
+            imbi_client.get_project_types(),
+            imbi_client.get_link_definitions(),
         )
         self.cache_data = CacheData(
             org_slug=config.imbi.organization,
@@ -147,20 +148,31 @@ class ImbiMetadataCache:
             link_definitions=link_definitions,
         )
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-        with self.cache_file.open('w') as file:
-            file.write(self.cache_data.model_dump_json())
+        # Write a temporary file and rename it, so that a concurrent
+        # reader never sees a partial file.
+        temporary = self.cache_file.with_name(
+            f'{self.cache_file.name}.{os.getpid()}.tmp'
+        )
+        temporary.write_text(
+            self.cache_data.model_dump_json(), encoding='utf-8'
+        )
+        temporary.replace(self.cache_file)
         LOGGER.debug('Cached Imbi metadata to %s', self.cache_file)
 
     def _load_cache_file(self) -> CacheData | None:
         if self.cache_file is None:
             return None
-        with self.cache_file.open('r') as file:
+        with self.cache_file.open('r', encoding='utf-8') as file:
             try:
                 payload = json.load(file)
-            except json.JSONDecodeError as err:
+            except (json.JSONDecodeError, UnicodeDecodeError) as err:
                 LOGGER.warning('Cache file corrupted, regenerating: %s', err)
                 self.cache_file.unlink(missing_ok=True)
                 return None
+        if not isinstance(payload, dict):
+            LOGGER.warning('Cache file is not a JSON object, regenerating')
+            self.cache_file.unlink(missing_ok=True)
+            return None
         if payload.get('schema_version') != CACHE_SCHEMA_VERSION:
             LOGGER.info(
                 'Discarding cache with schema version %s != %d',

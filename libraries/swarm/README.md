@@ -97,28 +97,33 @@ body.
 - A `shell` action does not put `{{ }}` values into the command text.
   Each value goes into an environment variable for that command
   (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...). The engine reads the quote
-  state of the command at each placeholder and puts a reference to the
-  variable there:
+  state of the command at each placeholder:
 
-  | Placeholder is                     | Command gets           |
-  |------------------------------------|------------------------|
-  | outside quotes                     | `"${IMBI_SWARM_<n>}"`  |
-  | inside `"..."`                     | `${IMBI_SWARM_<n>}`    |
-  | inside `'...'`                     | `${IMBI_SWARM_<n>}`    |
-  | inside `"..."` that follows `-c`   | refused (error)        |
+  | Placeholder is   | Command gets                                  |
+  |------------------|-----------------------------------------------|
+  | outside quotes   | `"${IMBI_SWARM_<n>}"`                          |
+  | inside `'...'`   | `"${IMBI_SWARM_<n>}"` (literal text)           |
+  | inside `"..."`   | refused at render, unless the value uses `raw` |
 
-  Protected: outside quotes and inside `"..."`, the value is one shell
-  word. `$(...)`, backticks, `;`, spaces, and `*` in the value do not
-  run, split, or expand. Inside `bash -c '... {{ v }} ...'`, the inner
-  shell reads the variable, so `$(...)` and backticks do not run.
+  Outside quotes, the value is one shell word. `$(...)`, backticks,
+  `;`, spaces, and `*` in the value do not run, split, or expand.
+
+  Inside `'...'`, the outer shell keeps the text as it is. An inner
+  shell (`bash -c '... {{ v }} ...'`) reads a quoted expansion, so the
+  value is one word there and does not run.
+
+  Inside `"..."`, the outer shell would put the value into the text,
+  and an inner `bash -c "..."` would then parse it. Put the placeholder
+  outside the double quotes, or use a single-quoted inner script.
+
+  A value must reach an inner script only through a single-quoted
+  script or a positional argument (`bash -c '... "$1"' _ {{ v }}`).
 
   Not protected:
-  - Inside `'...'` the inner shell gets `${IMBI_SWARM_<n>}` with no
-    quotes, so it splits the value on spaces and expands `*`. Write
-    `bash -c 'cmd "{{ v }}"'` to keep the value one word.
-  - Inside `'...'` with no inner shell, for example `echo '{{ v }}'`,
-    the command shows the literal text `${IMBI_SWARM_0}`.
   - `{{ value | raw }}` inserts the plain value. The shell parses it.
+    Use `raw` only for trusted values.
+  - Inside `'...'` with no inner shell, for example `echo '{{ v }}'`,
+    the command shows the literal text `"${IMBI_SWARM_0}"`.
   - A program that runs its arguments as code (`eval`, `sh -c "$1"`,
     `ssh host cmd`) gets the value as code.
   - The scan knows only `'`, `"`, and `\`. It does not know `$'...'`,

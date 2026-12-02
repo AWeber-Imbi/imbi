@@ -164,6 +164,12 @@ class ClaudeAction(mixins.WorkflowLoggerMixin):
             agents.append(models.ClaudeAgentType.validation)
 
         for agent in agents:
+            if (
+                agent == models.ClaudeAgentType.task
+                and self.task_plan
+                and self.task_plan.skip_task
+            ):
+                continue  # Planning found no work; validate the last edits
             self.logger.debug(
                 '%s [%s/%s] %s executing Claude Code %s agent in cycle %d',
                 self.context.imbi_project.slug,
@@ -183,7 +189,9 @@ class ClaudeAction(mixins.WorkflowLoggerMixin):
             )
 
             # Execute agent query (unified response via MCP tool)
-            run = await self.claude.agent_query(prompt, timeout=action.timeout)
+            run = await self.claude.agent_query(
+                prompt, timeout=action.timeout, agent_type=agent
+            )
             self.logger.info(
                 '%s [%s/%s] %s executed Claude Code %s agent in cycle %d',
                 self.context.imbi_project.slug,
@@ -202,28 +210,29 @@ class ClaudeAction(mixins.WorkflowLoggerMixin):
                 run,
             )
 
-            # Check response type by populated fields
-            if run.skip_task:  # Planning agent found no work, plan or not
+            # Read the response by the role of the agent that ran
+            if agent == models.ClaudeAgentType.planning:
                 self.task_plan = run
-                self.logger.info(
-                    '%s [%s/%s] %s planning agent determined no work '
-                    'needed - skipping task and validation',
-                    self.context.imbi_project.slug,
-                    self.context.current_action_index,
-                    self.context.total_actions,
-                    action.name,
-                )
-                return True  # Success - no work needed
-            if run.plan is not None:  # Planning agent response
-                self.task_plan = run
+                if run.skip_task and self.last_error is None:
+                    self.logger.info(
+                        '%s [%s/%s] %s planning agent determined no work '
+                        'needed - skipping task and validation',
+                        self.context.imbi_project.slug,
+                        self.context.current_action_index,
+                        self.context.total_actions,
+                        action.name,
+                    )
+                    return True  # Success - no work needed
+                # After a failed validation, a skip still validates the
+                # edits of the earlier cycle.
                 self.logger.debug(
                     '%s %s planning agent created plan with %d tasks',
                     self.context.imbi_project.slug,
                     action.name,
-                    len(run.plan),
+                    len(run.plan or []),
                 )
                 # Continue to task agent - don't return yet
-            elif run.message is not None:  # Task agent response
+            elif agent == models.ClaudeAgentType.task:
                 self.task_message = run.message
                 self.logger.debug(
                     '%s %s task result: %s',
@@ -231,16 +240,15 @@ class ClaudeAction(mixins.WorkflowLoggerMixin):
                     action.name,
                     run.message,
                 )
-            elif run.validated is not None:  # Validation agent response
+            else:  # Validation agent; the response tool requires a verdict
                 self.logger.debug(
                     '%s %s validation result: %r',
                     self.context.imbi_project.slug,
                     action.name,
                     run,
                 )
-                self.task_plan = None
                 self.last_error = run if not run.validated else None
-                return run.validated
+                return run.validated is True
 
         return True
 

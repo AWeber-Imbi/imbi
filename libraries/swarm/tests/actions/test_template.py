@@ -4,6 +4,8 @@ import pathlib
 import tempfile
 import unittest
 
+import jinja2
+
 from imbi.swarm import models
 from imbi.swarm.actions import template
 from libraries.swarm.tests import base, factories
@@ -265,6 +267,27 @@ class TemplateActionsTestCase(base.AsyncTestCase):
         content = dest_file.read_text()
         self.assertNotIn('Original content', content)
         self.assertIn('New content from test-project', content)
+
+    async def test_execute_template_render_error_keeps_destination(
+        self,
+    ) -> None:
+        """A failed render does not empty the destination."""
+        dest_file = self.working_directory / 'repository' / 'existing.txt'
+        dest_file.write_text('Original content\n')
+        source_file = self.working_directory / 'workflow' / 'bad.j2'
+        source_file.write_text('{{ broken\n')
+
+        action = models.WorkflowTemplateAction(
+            name='render-bad',
+            type='template',
+            source='workflow:///bad.j2',
+            destination='repository:///existing.txt',
+        )
+
+        with self.assertRaises(jinja2.TemplateSyntaxError):
+            await self.template_executor.execute(action)
+
+        self.assertEqual(dest_file.read_text(), 'Original content\n')
 
     async def test_execute_template_with_workflow_context(self) -> None:
         """Test template has access to workflow context."""

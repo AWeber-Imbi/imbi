@@ -124,6 +124,71 @@ class GitHubActionsTestCase(base.AsyncTestCase):
             'test-org', 'test-repo', 'old-env'
         )
 
+    async def _sync(self, github_names: list[str]) -> mock.AsyncMock:
+        client = mock.AsyncMock()
+        client.get_repository_environments.return_value = [
+            models.GitHubEnvironment(
+                id=i, name=name, created_at='2024-01-01T00:00:00Z'
+            )
+            for i, name in enumerate(github_names)
+        ]
+        with mock.patch(
+            'imbi.swarm.actions.github.clients.GitHub', return_value=client
+        ):
+            await self.github_actions.execute(
+                models.WorkflowGitHubAction(
+                    name='sync-envs',
+                    type='github',
+                    command=models.WorkflowGitHubCommand.sync_environments,
+                )
+            )
+        return client
+
+    async def test_sync_environments_ignores_case(self) -> None:
+        client = await self._sync(['Development', 'Staging', 'Production'])
+        client.create_environment.assert_not_called()
+        client.delete_environment.assert_not_called()
+
+    async def test_sync_environments_creates_before_delete(self) -> None:
+        client = await self._sync(['development', 'production', 'old-env'])
+        names = [
+            name
+            for name, *_ in client.mock_calls
+            if name in ('create_environment', 'delete_environment')
+        ]
+        self.assertEqual(names, ['create_environment', 'delete_environment'])
+
+    async def test_update_repository_refreshes_context(self) -> None:
+        """A later update compares with the values of an earlier one."""
+        self.github_repository.description = 'old'
+        self.github_repository.model_copy.side_effect = lambda update: (
+            mock.Mock(
+                spec=models.GitHubRepository,
+                full_name='test-org/test-repo',
+                **update,
+            )
+        )
+        client = mock.AsyncMock()
+        with mock.patch(
+            'imbi.swarm.actions.github.clients.GitHub', return_value=client
+        ):
+            for value in ('new', 'old'):
+                await self.github_actions.execute(
+                    models.WorkflowGitHubAction(
+                        name='update',
+                        type='github',
+                        command=models.WorkflowGitHubCommand.update_repository,
+                        attributes={'description': value},
+                    )
+                )
+        self.assertEqual(
+            [
+                c.kwargs['attributes']
+                for c in client.update_repository.mock_calls
+            ],
+            [{'description': 'new'}, {'description': 'old'}],
+        )
+
     async def test_sync_environments_no_environments_in_imbi(self) -> None:
         """Test sync with None environments deletes all GitHub envs."""
         # Create context with no environments (None)

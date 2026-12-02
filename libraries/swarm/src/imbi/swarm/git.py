@@ -3,6 +3,7 @@
 # ruff: noqa: PLR2004, PLW2901, RET505, TC003
 """Git Related Functionality"""
 
+import asyncio
 import datetime
 import logging
 import pathlib
@@ -13,6 +14,13 @@ from imbi.swarm import models, utils
 LOGGER = logging.getLogger(__name__)
 
 _run_git_command = utils.run_command
+
+# Start each git log record with RS and end each field with NUL. Neither
+# byte occurs in a name, an email, a commit message or a path, but ``|``
+# and blank lines do.
+_LOG_FORMAT = (
+    '%x1e%H%x00%an%x00%ae%x00%cn%x00%ce%x00%at%x00%ct%x00%s%x00%b%x00'
+)
 
 # Refuse every transport except HTTPS, so a clone URL cannot use ext::
 # (runs a command), file:// (reads the local disk) or SSH (the pod has
@@ -221,7 +229,7 @@ async def remove_files(
     LOGGER.debug('Removing %d files from git tracking', len(files))
 
     # Use git rm with multiple files
-    command = ['git', 'rm', *files]
+    command = ['git', 'rm', '--', *files]
 
     returncode, stdout, stderr = await _run_git_command(
         command, cwd=working_directory, timeout_seconds=60
@@ -262,7 +270,9 @@ async def commit_changes(
     if not message.startswith('imbi-automations:'):
         message = f'imbi-automations: {message}'
 
-    with (working_directory.parent / 'commit-msg.txt').open('w') as f:
+    with (working_directory.parent / 'commit-msg.txt').open(
+        'w', encoding='utf-8'
+    ) as f:
         f.write(message)
 
     command = ['git', 'commit', '-F', '../commit-msg.txt']
@@ -637,9 +647,11 @@ async def get_commits_since(
     # Get commit log with detailed format
     command = [
         'git',
+        '-c',
+        'core.quotePath=false',
         'log',
         f'{starting_commit}..HEAD',
-        '--pretty=format:%H|%an|%ae|%cn|%ce|%at|%ct|%s|%b',
+        f'--pretty=format:{_LOG_FORMAT}',
         '--name-status',
     ]
 
@@ -706,7 +718,14 @@ async def _add_diffs_to_commit(
         return
 
     # Get the diff for this specific commit
-    command = ['git', 'show', '--format=', commit.hash]
+    command = [
+        'git',
+        '-c',
+        'core.quotePath=false',
+        'show',
+        '--format=',
+        commit.hash,
+    ]
     returncode, stdout, stderr = await _run_git_command(
         command, cwd=working_directory, timeout_seconds=60
     )
@@ -731,58 +750,45 @@ async def _add_diffs_to_commit(
 
 
 def _parse_diff_output(diff_output: str) -> dict[str, str]:
-    """Parse git diff output into file-specific diffs."""
-    file_diffs = {}
-    if not diff_output.strip():
-        return file_diffs
+    """Parse git diff output into diffs keyed by the new file path."""
+    sections: list[tuple[list[str | None], list[str]]] = []
+    for line in diff_output.split('\n'):
+        if line.startswith('diff --git '):
+            sections.append(([_diff_header_path(line)], [line]))
+        elif sections:
+            sections[-1][1].append(line)
+            for prefix in ('rename to ', 'copy to '):
+                if line.startswith(prefix):
+                    sections[-1][0][0] = line.removeprefix(prefix)
+    return {path[0]: '\n'.join(lines) for path, lines in sections if path[0]}
 
-    lines = diff_output.split('\n')
-    current_file = None
-    current_diff_lines = []
 
-    for line in lines:
-        if line.startswith('diff --git'):
-            # Save previous file's diff if any
-            if current_file and current_diff_lines:
-                file_diffs[current_file] = '\n'.join(current_diff_lines)
+def _diff_header_path(line: str) -> str | None:
+    """Return the path of a ``diff --git a/X b/X`` header.
 
-            # Extract file path from diff header
-            # Format: diff --git a/path/file.py b/path/file.py
-            parts = line.split(' ')
-            if len(parts) >= 4:
-                # Remove 'a/' prefix from path
-                current_file = parts[2].removeprefix('a/')
-            else:
-                current_file = None
-            current_diff_lines = [line]
-        elif current_file:
-            current_diff_lines.append(line)
-
-    # Don't forget the last file
-    if current_file and current_diff_lines:
-        file_diffs[current_file] = '\n'.join(current_diff_lines)
-
-    return file_diffs
+    The path can contain spaces, so the header cannot be split on spaces.
+    A header with two different paths (a rename or a copy) gives None;
+    the ``rename to`` or ``copy to`` line then gives the path.
+    """
+    rest = line.removeprefix('diff --git ')
+    size, odd = divmod(len(rest) - 5, 2)
+    if (
+        not odd
+        and rest.startswith('a/')
+        and rest[size + 2 : size + 5] == ' b/'
+        and rest[2 : size + 2] == rest[size + 5 :]
+    ):
+        return rest[2 : size + 2]
+    return None
 
 
 def _parse_commit_log_output(output: str) -> list[models.GitCommit]:
-    """Parse git log output into GitCommit objects."""
+    """Parse git log output (``_LOG_FORMAT``) into GitCommit objects."""
     commits = []
-    lines = output.strip().split('\n')
-    i = 0
-
-    while i < len(lines):
-        line = lines[i].strip()
-        if not line:
-            i += 1
+    for record in output.split('\x1e'):
+        parts = record.split('\x00')
+        if len(parts) != 10:
             continue
-
-        # Parse commit metadata line
-        parts = line.split('|', 8)
-        if len(parts) < 8:
-            i += 1
-            continue
-
         (
             commit_hash,
             author_name,
@@ -792,42 +798,15 @@ def _parse_commit_log_output(output: str) -> list[models.GitCommit]:
             author_ts,
             commit_ts,
             subject,
-        ) = parts[:8]
-        initial_body = parts[8] if len(parts) > 8 else ''
-
-        # Parse timestamps
-        author_date = datetime.datetime.fromtimestamp(
-            int(author_ts), tz=datetime.UTC
-        )
-        commit_date = datetime.datetime.fromtimestamp(
-            int(commit_ts), tz=datetime.UTC
-        )
-
-        # Collect body lines (everything until file changes or next commit)
-        i += 1
-        body_lines = [initial_body] if initial_body else []
-
-        while i < len(lines):
-            line = lines[i].strip()
-            # Stop if we hit file status line or next commit metadata line
-            if not line or '\t' in line or '|' in line:
-                break
-            body_lines.append(line)
-            i += 1
-
-        # Parse commit message body and trailers
-        full_body = '\n'.join(body_lines).strip()
-        commit_body, trailers = _parse_commit_body_and_trailers(full_body)
-
-        # Parse file changes for this commit
-        files_changed = []
-        while i < len(lines) and lines[i].strip() and '\t' in lines[i]:
-            file_line = lines[i].strip()
-            file_change = _parse_file_change_line(file_line)
-            if file_change:
-                files_changed.append(file_change)
-            i += 1
-
+            body,
+            name_status,
+        ) = parts
+        commit_body, trailers = _parse_commit_body_and_trailers(body.strip())
+        files_changed = [
+            file_change
+            for line in name_status.split('\n')
+            if (file_change := _parse_file_change_line(line.strip()))
+        ]
         commits.append(
             models.GitCommit(
                 hash=commit_hash,
@@ -835,15 +814,18 @@ def _parse_commit_log_output(output: str) -> list[models.GitCommit]:
                 author_email=author_email,
                 committer_name=committer_name,
                 committer_email=committer_email,
-                author_date=author_date,
-                commit_date=commit_date,
+                author_date=datetime.datetime.fromtimestamp(
+                    int(author_ts), tz=datetime.UTC
+                ),
+                commit_date=datetime.datetime.fromtimestamp(
+                    int(commit_ts), tz=datetime.UTC
+                ),
                 subject=subject,
                 body=commit_body,
                 trailers=trailers,
                 files_changed=files_changed,
             )
         )
-
     return commits
 
 
@@ -956,8 +938,8 @@ async def extract_file_from_commit(
     # Ensure destination directory exists
     destination_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # Write the extracted content to destination
-    destination_file.write_text(file_content, encoding='utf-8')
+    # Write the extracted bytes, so a binary file stays intact
+    destination_file.write_bytes(file_content)
 
     LOGGER.debug(
         'Successfully extracted %s (%d bytes) to %s',
@@ -970,7 +952,7 @@ async def extract_file_from_commit(
 
 async def get_file_at_commit(
     working_directory: pathlib.Path, file_path: str, commit_hash: str
-) -> str | None:
+) -> bytes | None:
     """Get the content of a file at a specific commit.
 
     Args:
@@ -979,7 +961,7 @@ async def get_file_at_commit(
         commit_hash: Git commit hash
 
     Returns:
-        File content as string, or None if file doesn't exist at that commit
+        File content as bytes, or None if file doesn't exist at that commit
 
     Raises:
         RuntimeError: If git operations fail
@@ -991,7 +973,7 @@ async def get_file_at_commit(
 
     command = ['git', 'show', f'{commit_hash}:{file_path}']
 
-    returncode, stdout, stderr = await _run_git_command(
+    returncode, stdout, stderr = await _run_git_command_bytes(
         command, cwd=working_directory, timeout_seconds=30
     )
 
@@ -1018,6 +1000,41 @@ async def get_file_at_commit(
     return stdout
 
 
+async def _run_git_command_bytes(
+    command: list[str], cwd: pathlib.Path, timeout_seconds: float
+) -> tuple[int, bytes, str]:
+    """Run a git command and return its stdout as bytes, not text.
+
+    ``utils.run_command`` decodes stdout as UTF-8, which fails for the
+    content of a binary file.
+
+    Raises:
+        RuntimeError: If the command times out
+
+    """
+    process = await asyncio.create_subprocess_exec(
+        *command,
+        cwd=cwd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(), timeout=timeout_seconds
+        )
+    except TimeoutError as exc:
+        process.kill()
+        await process.wait()
+        raise RuntimeError(
+            f'{" ".join(command)} timed out after {timeout_seconds} seconds'
+        ) from exc
+    return (
+        process.returncode or 0,
+        stdout,
+        stderr.decode('utf-8', errors='replace'),
+    )
+
+
 # The tree of a repository with no commit, to diff an empty clone.
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
@@ -1034,6 +1051,14 @@ async def diff_since(
         RuntimeError: If git diff fails
 
     """
+    returncode, _stdout, _stderr = await _run_git_command(
+        ['git', 'rev-parse', '--verify', '--quiet', 'HEAD'],
+        cwd=working_directory,
+        timeout_seconds=30,
+    )
+    if returncode != 0:
+        # HEAD is unborn: an empty clone where the run made no commit
+        return '', ''
     base = starting_commit or EMPTY_TREE
     output: list[str] = []
     for options in (['--binary'], ['--stat']):

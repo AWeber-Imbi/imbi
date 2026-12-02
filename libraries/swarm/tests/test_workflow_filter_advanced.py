@@ -356,6 +356,19 @@ class WorkflowFilterAdvancedTestCase(base.AsyncTestCase):
         )
         self.assertIsNotNone(self.filter._filter_project_fields(project, wf))
 
+    def test_filter_project_fields_is_empty_false_with_empty_value(
+        self,
+    ) -> None:
+        project = self._create_project(description='  ')
+        wf = models.WorkflowFilter(
+            project={
+                'description': workflow_models.ProjectFieldFilter(
+                    is_empty=False
+                )
+            }
+        )
+        self.assertIsNone(self.filter._filter_project_fields(project, wf))
+
     def test_filter_project_fields_nonexistent_field(self) -> None:
         project = self._create_project()
         wf = models.WorkflowFilter(

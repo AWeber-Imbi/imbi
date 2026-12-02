@@ -19,13 +19,14 @@ choice is intentional but carries security implications:
    - Store workflows in version control with code review requirements
    - Never dynamically generate workflow files from untrusted user input
    - Each `{{ }}` value goes into an environment variable for the
-     command (`IMBI_SWARM_<n>`). The command gets a reference to that
-     variable, quoted for the place where it is: `"${IMBI_SWARM_<n>}"`
-     outside quotes, `${IMBI_SWARM_<n>}` inside quotes. The shell does
-     not parse the value. See the package README for the limits.
-   - A value inside double quotes after `-c` is refused, because the
-     outer shell puts it into the inner script. Use single quotes.
+     command (`IMBI_SWARM_<n>`). The command gets the quoted reference
+     `"${IMBI_SWARM_<n>}"`. The shell does not parse the value. See the
+     package README for the limits.
+   - A value inside double quotes is refused. Put the placeholder
+     outside double quotes, or inside a single-quoted inner script
+     (`bash -c '... {{ value }} ...'`).
    - The `raw` filter (`{{ value | raw }}`) inserts the plain value.
+     It has no protection.
 
 3. **Safe Usage Patterns**:
    - Use explicit paths: `/usr/bin/ls` instead of `ls`
@@ -52,9 +53,11 @@ shell commands when possible.
 """
 
 import asyncio
+import contextlib
 import os
 import re
 import secrets
+import signal
 import subprocess
 import typing
 
@@ -119,6 +122,9 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
                 env={**os.environ, **env_vars} if env_vars else None,
+                # A process group of its own, so that a stop also stops
+                # the children of the shell.
+                start_new_session=True,
             )
 
             # Parse timeout to seconds
@@ -138,21 +144,23 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                     action.name,
                     action.timeout,
                 )
-                try:
-                    process.terminate()
-                    await asyncio.wait_for(process.wait(), timeout=5)
-                except TimeoutError:
-                    process.kill()
-                    await process.wait()
-
+                await _stop(process)
                 raise TimeoutError(
                     f'Shell command timed out after {action.timeout}: '
                     f'{command_str}'
                 ) from None
+            except asyncio.CancelledError:
+                await _stop(process)
+                raise
 
-            # Decode output
-            stdout_str = stdout.decode('utf-8') if stdout else ''
-            stderr_str = stderr.decode('utf-8') if stderr else ''
+            # Decode output; output that is not UTF-8 does not fail
+            # the command.
+            stdout_str = (
+                stdout.decode('utf-8', errors='replace') if stdout else ''
+            )
+            stderr_str = (
+                stderr.decode('utf-8', errors='replace') if stderr else ''
+            )
 
             self.logger.info(
                 '%s [%s/%s] %s shell command completed with exit code %d',
@@ -260,55 +268,79 @@ class ShellAction(mixins.WorkflowLoggerMixin):
         return action.command, env_vars
 
 
-_INNER_SHELL = re.compile(r'(?:^|\s)-[A-Za-z]*c\s*$')
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    """Stop the process group of the shell: SIGTERM, then SIGKILL.
+
+    The SIGKILL also stops a child that ignores SIGTERM after the shell
+    exits.
+    """
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=5)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    await process.wait()
 
 
 def _replace_markers(command: str, prefix: str) -> str:
-    """Replace each value marker with a reference to its variable.
+    """Replace each value marker with a quoted reference to its variable.
 
     Scan the command from left to right and keep the shell quote state.
-    Outside quotes, a marker becomes ``"${IMBI_SWARM_<n>}"``. Inside
-    double or single quotes, it becomes ``${IMBI_SWARM_<n>}``.
+    Outside quotes and inside single quotes, a marker becomes
+    ``"${IMBI_SWARM_<n>}"``. Inside single quotes the outer shell keeps
+    this text as it is, so an inner ``bash -c '...'`` script gets a
+    quoted expansion.
 
     Raises:
-        ValueError: If a marker is inside double quotes that follow
-            ``-c``, because the outer shell then puts the value into the
-            inner script
+        ValueError: If a marker is inside double quotes, because a
+            ``bash -c "..."`` inner script would then parse the value
 
     """
     marker = re.compile(re.escape(prefix) + r'(\d+)_')
     out: list[str] = []
     quote: str | None = None
-    inner_script = False
+    # True where a new word starts, the only place where # opens a comment
+    word_start = True
     i = 0
     while i < len(command):
         match = marker.match(command, i)
         if match:
-            ref = f'${{IMBI_SWARM_{match.group(1)}}}'
-            if quote is None:
-                ref = f'"{ref}"'
-            elif quote == '"' and inner_script:
+            if quote == '"':
                 raise ValueError(
-                    'A {{ }} value is inside double quotes after -c. '
-                    'The outer shell puts the value into the inner '
-                    'script. Use single quotes for the inner script: '
-                    "bash -c '... {{ value }} ...'"
+                    'A {{ }} value is inside double quotes. Put the '
+                    'placeholder outside double quotes, or use | raw'
                 )
-            out.append(ref)
+            out.append(f'"${{IMBI_SWARM_{match.group(1)}}}"')
             i = match.end()
+            word_start = False
             continue
         char = command[i]
-        if char == '\\' and quote != "'" and not marker.match(command, i + 1):
+        if char == '\\' and marker.match(command, i + 1):
+            # The quoted reference is literal already. A backslash
+            # before it would escape its opening quote.
+            i += 1
+            continue
+        if char == '\\' and quote != "'":
+            # A backslash-newline continues the line and does not end
+            # the word. Another escaped character is part of the word.
+            if command[i + 1 : i + 2] != '\n':
+                word_start = False
             out.append(command[i : i + 2])
             i += 2
             continue
+        if quote is None and char == '#' and word_start:
+            # A comment: its quote characters do not open a string
+            end = command.find('\n', i)
+            end = len(command) if end == -1 else end
+            out.append(command[i:end])
+            i = end
+            continue
         if quote is None and char in '"\'':
             quote = char
-            inner_script = char == '"' and bool(
-                _INNER_SHELL.search(command, 0, i)
-            )
         elif char == quote:
             quote = None
+        word_start = quote is None and char in ' \t\n;&|('
         out.append(char)
         i += 1
     return ''.join(out)

@@ -143,6 +143,19 @@ class ImbiActions(mixins.WorkflowLoggerMixin):
                 exc,
             )
             raise
+        # Keep the context current, so that a later action in this run
+        # (a GitHub environment sync) sees the new environments.
+        current = {
+            env.slug: env
+            for env in self.context.registry.cache_data.environments
+        }
+        current.update(
+            (env.slug, env)
+            for env in self.context.imbi_project.environments or []
+        )
+        self.context.imbi_project.environments = [
+            current[slug] for slug in env_slugs
+        ]
         self.logger.info(
             '%s [%s/%s] %s updated environments for project %s',
             self.context.imbi_project.slug,

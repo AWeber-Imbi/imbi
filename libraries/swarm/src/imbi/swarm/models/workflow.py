@@ -16,7 +16,6 @@ import re
 import typing
 
 import pydantic
-import pydantic_core
 from pydantic import AnyUrl
 
 from . import claude as claude_models
@@ -31,18 +30,24 @@ def _ensure_file_scheme(v: str | pathlib.Path | pydantic.AnyUrl) -> str:
     return v
 
 
+RESOURCE_URL_SCHEMES = frozenset(
+    {'extracted', 'repository', 'workflow', 'file', 'external'}
+)
+
+
+def _check_resource_scheme(v: pydantic.AnyUrl) -> pydantic.AnyUrl:
+    if v.scheme not in RESOURCE_URL_SCHEMES:
+        raise ValueError(
+            f'URL scheme {v.scheme!r} is not one of '
+            f'{", ".join(sorted(RESOURCE_URL_SCHEMES))}'
+        )
+    return v
+
+
 ResourceUrl: type[AnyUrl] = typing.Annotated[
     pydantic.AnyUrl,
     pydantic.BeforeValidator(_ensure_file_scheme),
-    pydantic_core.core_schema.url_schema(
-        allowed_schemes=[
-            'extracted',
-            'repository',
-            'workflow',
-            'file',
-            'external',
-        ]
-    ),
+    pydantic.AfterValidator(_check_resource_scheme),
 ]
 
 TRAILER_KEY_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*')
@@ -590,6 +595,9 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
     Executes Imbi API operations including setting project facts and managing
     project metadata. These actions don't modify repository files, so
     committable defaults to False.
+
+    ``skip_validations`` is deprecated and has no effect. The model keeps
+    it so that existing workflow files continue to load.
     """
 
     type: typing.Literal['imbi'] = 'imbi'
@@ -944,6 +952,51 @@ class WorkflowConfiguration(pydantic.BaseModel):
             )
         return data
 
+    @pydantic.model_validator(mode='after')
+    def _validate_error_handlers(self) -> typing.Self:
+        """Validate error handler references and attachments."""
+        # Build map of action names
+        action_names = {a.name for a in self.actions}
+
+        # Validate on_error references
+        for action in self.actions:
+            if action.on_error:
+                if action.on_error not in action_names:
+                    raise ValueError(
+                        f'Action "{action.name}" references non-existent '
+                        f'error handler "{action.on_error}"'
+                    )
+
+                # Verify the referenced action is an error handler
+                handler = next(
+                    a for a in self.actions if a.name == action.on_error
+                )
+                if handler.stage != WorkflowActionStage.on_error:
+                    raise ValueError(
+                        f'Action "{action.name}" on_error references '
+                        f'"{action.on_error}" which is not stage=on_error'
+                    )
+
+        # Validate error actions have attachment
+        for action in self.actions:
+            if action.stage == WorkflowActionStage.on_error:
+                # Must be either:
+                # 1. Referenced by another action's on_error
+                # 2. Have an error_filter (global handler)
+
+                is_referenced = any(
+                    a.on_error == action.name for a in self.actions
+                )
+
+                if not is_referenced and action.error_filter is None:
+                    raise ValueError(
+                        f'Error action "{action.name}" must be either '
+                        f"referenced by another action's on_error or "
+                        f'have an error_filter'
+                    )
+
+        return self
+
 
 class WorkflowActionResult(pydantic.BaseModel):
     """Result information for a completed workflow action.
@@ -969,54 +1022,6 @@ class Workflow(pydantic.BaseModel):
     def _set_slug(self) -> Workflow:
         if not self.slug:
             self.slug = self.path.name.lower().replace('_', '-')
-        return self
-
-    @pydantic.model_validator(mode='after')
-    def _validate_error_handlers(self) -> Workflow:
-        """Validate error handler references and attachments."""
-        # Build map of action names
-        action_names = {a.name for a in self.configuration.actions}
-
-        # Validate on_error references
-        for action in self.configuration.actions:
-            if action.on_error:
-                if action.on_error not in action_names:
-                    raise ValueError(
-                        f'Action "{action.name}" references non-existent '
-                        f'error handler "{action.on_error}"'
-                    )
-
-                # Verify the referenced action is an error handler
-                handler = next(
-                    a
-                    for a in self.configuration.actions
-                    if a.name == action.on_error
-                )
-                if handler.stage != WorkflowActionStage.on_error:
-                    raise ValueError(
-                        f'Action "{action.name}" on_error references '
-                        f'"{action.on_error}" which is not stage=on_error'
-                    )
-
-        # Validate error actions have attachment
-        for action in self.configuration.actions:
-            if action.stage == WorkflowActionStage.on_error:
-                # Must be either:
-                # 1. Referenced by another action's on_error
-                # 2. Have an error_filter (global handler)
-
-                is_referenced = any(
-                    a.on_error == action.name
-                    for a in self.configuration.actions
-                )
-
-                if not is_referenced and action.error_filter is None:
-                    raise ValueError(
-                        f'Error action "{action.name}" must be either '
-                        f"referenced by another action's on_error or "
-                        f'have an error_filter'
-                    )
-
         return self
 
 

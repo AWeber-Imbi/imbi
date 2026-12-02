@@ -384,6 +384,120 @@ class WorkflowEnginePrimaryStageTestCase(base.AsyncTestCase):
             self.assertEqual(result.state, models.ProjectRunState.succeeded)
             mock_execute.assert_not_called()
 
+    async def test_action_condition_type_is_used(self) -> None:
+        """The action condition_type, not the workflow one, is checked."""
+        conditions = [models.WorkflowCondition(file_exists='a.txt')]
+        action = models.WorkflowShellAction(
+            name='action-1',
+            type=models.WorkflowActionTypes.shell,
+            command='echo test',
+            conditions=conditions,
+            condition_type=models.WorkflowConditionType.any,
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, self.workflow)
+        context = models.WorkflowContext(
+            workflow=self.workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+        )
+        with (
+            mock.patch.object(
+                engine.condition_checker, 'check', return_value=True
+            ) as check,
+            mock.patch.object(
+                engine.condition_checker, 'check_remote', return_value=True
+            ) as check_remote,
+            mock.patch.object(
+                engine.actions, 'execute', new_callable=mock.AsyncMock
+            ),
+        ):
+            await engine._run_action(context, action, 'primary')
+
+        any_ = models.WorkflowConditionType.any
+        check.assert_called_once_with(context, any_, conditions)
+        check_remote.assert_awaited_once_with(context, any_, conditions)
+
+    async def _run_mixed_any_action(
+        self, local: bool, remote: bool
+    ) -> tuple[bool, mock.AsyncMock]:
+        """Run an action with 'any' over a local and a remote condition."""
+        remote_condition = models.WorkflowCondition(remote_file_exists='r')
+        action = models.WorkflowShellAction(
+            name='action-1',
+            type=models.WorkflowActionTypes.shell,
+            command='echo test',
+            conditions=[
+                models.WorkflowCondition(file_exists='a.txt'),
+                remote_condition,
+            ],
+            condition_type=models.WorkflowConditionType.any,
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, self.workflow)
+        context = models.WorkflowContext(
+            workflow=self.workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+        )
+        with (
+            mock.patch.object(
+                engine.condition_checker, 'check', return_value=local
+            ),
+            mock.patch.object(
+                engine.condition_checker, 'check_remote', return_value=remote
+            ) as check_remote,
+            mock.patch.object(
+                engine.actions, 'execute', new_callable=mock.AsyncMock
+            ),
+        ):
+            executed = await engine._run_action(context, action, 'primary')
+        if check_remote.await_count:
+            check_remote.assert_awaited_once_with(
+                context, action.condition_type, [remote_condition]
+            )
+        return executed, check_remote
+
+    async def test_any_runs_on_remote_match_only(self) -> None:
+        """Under 'any', a remote match runs the action."""
+        executed, _ = await self._run_mixed_any_action(False, True)
+        self.assertTrue(executed)
+
+    async def test_any_runs_on_local_match_only(self) -> None:
+        """Under 'any', a local match runs the action, with no remote call."""
+        executed, check_remote = await self._run_mixed_any_action(True, False)
+        self.assertTrue(executed)
+        check_remote.assert_not_awaited()
+
+    async def test_any_skips_when_no_phase_matches(self) -> None:
+        """Under 'any', the action is skipped only if both phases fail."""
+        executed, _ = await self._run_mixed_any_action(False, False)
+        self.assertFalse(executed)
+
+    async def test_skipped_error_handler_is_not_recovery(self) -> None:
+        """An error handler that is skipped does not recover the action."""
+        handler = models.WorkflowShellAction(
+            name='handler',
+            type=models.WorkflowActionTypes.shell,
+            command='echo fix',
+            stage=models.WorkflowActionStage.on_error,
+            committable=False,
+            recovery_behavior=models.ErrorRecoveryBehavior.skip,
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, self.workflow)
+        context = models.WorkflowContext(
+            workflow=self.workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+        )
+        with mock.patch.object(engine, '_execute_action', return_value=False):
+            result = await engine._recover(
+                context,
+                self.workflow.configuration.actions[0],
+                handler,
+                RuntimeError('boom'),
+                'primary',
+            )
+        self.assertEqual(result, 'failed')
+
     async def test_execute_committable_action_makes_commit(self) -> None:
         """Test that committable action triggers commit."""
         # Create repository directory for the action to run in
@@ -473,6 +587,43 @@ class WorkflowEnginePrimaryStageTestCase(base.AsyncTestCase):
             result = await engine.execute(self.project)
 
             self.assertEqual(result.state, models.ProjectRunState.skipped)
+
+    async def test_execute_any_remote_match_skips_local_check(self) -> None:
+        """Under 'any', a remote match is enough for the workflow."""
+        remote_condition = models.WorkflowCondition(remote_file_exists='r')
+        workflow = models.Workflow(
+            path=pathlib.Path('/mock/workflow'),
+            configuration=models.WorkflowConfiguration(
+                name='test-workflow',
+                git=models.WorkflowGit(clone=False),
+                condition_type=models.WorkflowConditionType.any,
+                conditions=[
+                    models.WorkflowCondition(file_exists='a.txt'),
+                    remote_condition,
+                ],
+                actions=[],
+            ),
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, workflow)
+
+        with (
+            mock.patch.object(engine, '_setup_workflow_run'),
+            mock.patch.object(
+                engine.condition_checker, 'check_remote', return_value=True
+            ) as check_remote,
+            mock.patch.object(
+                engine.condition_checker, 'check', return_value=False
+            ) as check,
+            # The run passes the condition gate and reaches the actions
+            mock.patch.object(
+                engine, '_run_actions', side_effect=RuntimeError('reached')
+            ),
+            self.assertRaisesRegex(RuntimeError, 'reached'),
+        ):
+            await engine.execute(self.project)
+
+        check.assert_not_called()
+        self.assertEqual(check_remote.await_args.args[2], [remote_condition])
 
     async def test_execute_clones_repository_when_configured(self) -> None:
         """Test that repository is cloned when git.clone=True."""
@@ -1118,6 +1269,57 @@ class WorkflowEngineFollowupStageTestCase(base.AsyncTestCase):
             self.assertEqual(engine.actions.execute.call_count, 4)
             # Refresh called after first two cycles (not after final cycle)
             self.assertEqual(mock_refresh.call_count, 2)
+
+    async def test_execute_reports_followup_push(self) -> None:
+        """A followup commit pushed to the default branch is the result."""
+        (self.working_directory / 'repository').mkdir(parents=True)
+        workflow = models.Workflow(
+            path=pathlib.Path('/mock/workflow'),
+            configuration=models.WorkflowConfiguration(
+                name='test-workflow',
+                git=models.WorkflowGit(clone=False),
+                github=models.WorkflowGitHub(create_pull_request=False),
+                actions=[
+                    models.WorkflowShellAction(
+                        name='primary-action',
+                        type=models.WorkflowActionTypes.shell,
+                        command='echo test',
+                    ),
+                    models.WorkflowShellAction(
+                        name='followup-action',
+                        type=models.WorkflowActionTypes.shell,
+                        command='echo followup',
+                        stage=models.WorkflowActionStage.followup,
+                    ),
+                ],
+            ),
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, workflow)
+        context = models.WorkflowContext(
+            workflow=workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+            github_repository=create_mock_github_repository(),
+        )
+        with (
+            mock.patch.object(
+                engine, '_setup_workflow_run', return_value=context
+            ),
+            mock.patch.object(
+                engine.actions, 'execute', new_callable=mock.AsyncMock
+            ),
+            mock.patch.object(
+                engine.committer, 'commit', side_effect=[False, True, False]
+            ),
+            mock.patch.object(
+                engine, '_push', new_callable=mock.AsyncMock
+            ) as mock_push,
+        ):
+            result = await engine.execute(self.project)
+
+        mock_push.assert_awaited_once_with(context, 'main')
+        self.assertEqual(result.outcome, models.ProjectRunOutcome.pushed)
+        self.assertEqual(result.pushed_commit, 'abc123')
 
     async def test_execute_followup_stage_raises_on_max_cycles(self) -> None:
         """Test that followup stage raises RuntimeError when max_cycles reached."""

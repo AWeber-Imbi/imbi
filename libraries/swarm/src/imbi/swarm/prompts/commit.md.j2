@@ -118,11 +118,11 @@ rm {{ working_directory }}/do-commit.sh
 
 # RESPONSE FORMAT
 
-After successfully creating commits (or determining there are no changes), you MUST call the `submit_task_response` tool with a message summarizing what was done.
+After successfully creating commits (or determining there are no changes), you MUST call the `submit_agent_response` tool with a message summarizing what was done.
 
 Examples:
-- If commits were created: `submit_task_response(message="Created 2 commits: fix-auth-bug (a1b2c3d) and update-docs (e4f5g6h)")`
-- If no changes: `submit_task_response(message="No changes to commit - working tree is clean")`
-- If commit failed: `submit_task_response(message="Commit failed: <error details>")`
+- If commits were created: `submit_agent_response(message="Created 2 commits: fix-auth-bug (a1b2c3d) and update-docs (e4f5g6h)")`
+- If no changes: `submit_agent_response(message="No changes to commit - working tree is clean")`
+- If commit failed: `submit_agent_response(message="Commit failed: <error details>")`
 
-IMPORTANT: You MUST call submit_task_response - simply outputting JSON is not sufficient.
+IMPORTANT: You MUST call submit_agent_response - simply outputting JSON is not sufficient.
