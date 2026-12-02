@@ -1399,3 +1399,55 @@ class MarketplaceSyncTests(unittest.IsolatedAsyncioTestCase):
         self.db.execute.return_value = []
         self.assertEqual('skipped', await self._run())
         self.sync.assert_not_awaited()
+
+
+class OpslogReleasedBackfillTests(unittest.IsolatedAsyncioTestCase):
+    """Library release-action rows become Released (#1198)."""
+
+    async def test_only_libraries_become_released(
+        self,
+    ) -> None:
+        deliveries = {
+            'lib': common_models.Delivery(deployable=False, releasable=True),
+            'svc': common_models.Delivery(deployable=True, releasable=False),
+        }
+        query = mock.AsyncMock(
+            return_value=[
+                {'project_id': 'lib', 'c': 3},
+                {'project_id': 'svc', 'c': 2},
+            ]
+        )
+        command = mock.AsyncMock()
+        ctx = _ctx('one-time')
+        with (
+            mock.patch.object(operations.clickhouse, 'query', query),
+            mock.patch.object(operations.clickhouse, 'command', command),
+            mock.patch(
+                'imbi.api.endpoints.project_deployments._project_delivery',
+                mock.AsyncMock(side_effect=lambda _db, pid: deliveries[pid]),
+            ),
+        ):
+            outcome = await operations.execute_opslog_released_backfill(
+                mock.AsyncMock(), mock.AsyncMock(), 'one-time', ctx=ctx
+            )
+        self.assertEqual('succeeded', outcome)
+        # Only the library is changed; the service rows are left alone.
+        command.assert_awaited_once()
+        sql, params = command.await_args.args
+        self.assertIn("UPDATE entry_type = 'Released'", sql)
+        self.assertIn("IN ('release', 'publish', 'blocker-deleted')", sql)
+        self.assertEqual({'ids': ['lib']}, params)
+        self.assertIn('Changed 3 release-action', _rows(ctx)[-1].message)
+
+    async def test_nothing_to_move_runs_no_mutation(self) -> None:
+        command = mock.AsyncMock()
+        with (
+            mock.patch.object(
+                operations.clickhouse, 'query', mock.AsyncMock(return_value=[])
+            ),
+            mock.patch.object(operations.clickhouse, 'command', command),
+        ):
+            await operations.execute_opslog_released_backfill(
+                mock.AsyncMock(), mock.AsyncMock(), 'one-time', ctx=_ctx()
+            )
+        command.assert_not_awaited()

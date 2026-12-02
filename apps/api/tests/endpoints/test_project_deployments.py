@@ -29,6 +29,7 @@ from imbi.api.plugins.resolution import ResolvedCapability
 from imbi.api.release_promote import service as release_promote_service
 from imbi.common import deployments as common_deployments
 from imbi.common import graph, versioning
+from imbi.common import models as common_models
 from imbi.common.llm import AnthropicClient, CompletionResult
 from imbi.common.models import SEMVER_TAG_FORMAT, TagFormat
 from imbi.common.plugins import errors as plugin_errors
@@ -3124,12 +3125,25 @@ class DeployedOperationLogTestCase(unittest.TestCase):
 class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
     """A release-action row is complete when it is written (#488)."""
 
-    async def _record(self, environment_slug: str) -> dict[str, typing.Any]:
+    async def _record(
+        self,
+        environment_slug: str,
+        *,
+        deployable: bool = False,
+        action: str | None = None,
+    ) -> list[dict[str, typing.Any]]:
         db = mock.AsyncMock()
+        delivery = common_models.Delivery(
+            deployable=deployable, releasable=not deployable
+        )
         with (
             mock.patch(
                 f'{_MODULE}.iggy.publish_rows', new_callable=mock.AsyncMock
             ) as publish,
+            mock.patch(
+                f'{_MODULE}._project_delivery',
+                mock.AsyncMock(return_value=delivery),
+            ),
             mock.patch(
                 f'{_MODULE}.lookup_project_organization_id',
                 mock.AsyncMock(return_value='org-1'),
@@ -3141,27 +3155,45 @@ class RecordDeploymentAuditTestCase(unittest.IsolatedAsyncioTestCase):
                 project_slug='webform',
                 environment_slug=environment_slug,
                 recorded_by='dang@aweber.com',
-                action='release' if not environment_slug else 'deploy',
+                action=action
+                or ('release' if not environment_slug else 'deploy'),
                 tag='1.2.3',
                 committish='c67213d',
                 plugin_slug='github',
                 run_url=None,
             )
+        if publish.await_args is None:
+            lookup.assert_not_awaited()
+            return []
         lookup.assert_awaited_once_with(db, 'p1')
-        return publish.await_args.args[2][0]
+        return publish.await_args.args[2]
 
     async def test_row_records_the_project_organization(self) -> None:
-        row = await self._record('production')
+        [row] = await self._record('production')
         self.assertEqual('org-1', row['organization_id'])
 
     async def test_release_action_row_is_born_completed(self) -> None:
-        row = await self._record('')
+        [row] = await self._record('')
         self.assertIsNotNone(row['completed_at'])
         self.assertEqual(row['occurred_at'], row['completed_at'])
 
+    async def test_library_release_action_is_released(self) -> None:
+        [row] = await self._record('')
+        self.assertEqual('Released', row['entry_type'])
+
+    async def test_service_release_action_writes_no_row(self) -> None:
+        self.assertEqual([], await self._record('', deployable=True))
+
+    async def test_service_blocker_delete_is_audited(self) -> None:
+        [row] = await self._record(
+            '', deployable=True, action='blocker-deleted'
+        )
+        self.assertEqual('Released', row['entry_type'])
+
     async def test_rollout_row_stays_open(self) -> None:
-        row = await self._record('production')
+        [row] = await self._record('production', deployable=True)
         self.assertIsNone(row['completed_at'])
+        self.assertEqual('Deployed', row['entry_type'])
 
 
 class DispatchDrivenPromoteTestCase(ProjectDeploymentsTestCase):
@@ -6851,6 +6883,15 @@ class ReleasePublishTestCase(ProjectDeploymentsTestCase):
             if 'MERGE (p)-[:HAS_RELEASE]->' in query:
                 seen['upsert'].append(params)
                 return [{'rid': 'rel-1'}]
+            if 'p.delivery_mode AS mode' in query:
+                # A library: only a library records a publish row.
+                return [
+                    {
+                        'mode': json.dumps(None),
+                        'flags': json.dumps([False]),
+                        'releasable': json.dumps([True]),
+                    }
+                ]
             return []
 
         self.mock_db.execute = mock.AsyncMock(side_effect=_execute)
