@@ -1139,3 +1139,103 @@ class HistogramTestCase(unittest.IsolatedAsyncioTestCase):
         for qs in captured:
             self.assertIn('bin(2s)', qs)
             self.assertNotIn('bin(1s)', qs)
+
+
+def _adhoc_ctx(extras: dict[str, object] | None = None) -> PluginContext:
+    return _ctx(extras).model_copy(
+        update={'project_id': '', 'project_slug': ''}
+    )
+
+
+def _capture_start_queries() -> list[dict[str, typing.Any]]:
+    """Mock CloudWatch Logs; return the StartQuery payloads it gets."""
+    starts: list[dict[str, typing.Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        target = request.headers['x-amz-target']
+        if target.endswith('StartQuery'):
+            starts.append(json.loads(request.content))
+            return httpx.Response(200, json={'queryId': 'q-1'})
+        return httpx.Response(200, json={'status': 'Complete', 'results': []})
+
+    respx.post(_LOGS_URL).mock(side_effect=handler)
+    return starts
+
+
+class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
+    @respx.mock
+    async def test_query_none_body_unchanged(self) -> None:
+        starts = _capture_start_queries()
+        await CloudWatchLogs().search(
+            _ctx({'base_filter': '@logStream like "${project_slug}"'}),
+            _creds(),
+            _query(),
+        )
+        self.assertEqual(
+            starts,
+            [
+                {
+                    'queryString': (
+                        'fields @timestamp, @message, @logStream, level'
+                        ' | filter @logStream like "widget"'
+                        ' | filter level = "ERROR"'
+                        ' | sort @timestamp desc'
+                        ' | limit 2'
+                    ),
+                    'startTime': 1704067200,
+                    'endTime': 1704153600,
+                    'limit': 2,
+                    'logGroupNames': ['/imbi/prod/widget'],
+                }
+            ],
+        )
+
+    @respx.mock
+    async def test_query_keeps_base_filter(self) -> None:
+        starts = _capture_start_queries()
+        user_query = _query().model_copy(update={'query': '@requestId = "a"'})
+        await CloudWatchLogs().search(
+            _ctx({'base_filter': '@logStream like "${project_slug}"'}),
+            _creds(),
+            user_query,
+        )
+        self.assertIn(
+            ' | filter @logStream like "widget" | filter @requestId = "a" |',
+            starts[0]['queryString'],
+        )
+
+    @respx.mock
+    async def test_unquoted_pipe_raises_before_start_query(self) -> None:
+        starts = _capture_start_queries()
+        bad = _query().model_copy(update={'query': 'x = 1 | stats count(*)'})
+        with self.assertRaises(ValueError):
+            await CloudWatchLogs().search(_ctx(), _creds(), bad)
+        self.assertEqual(starts, [])
+
+    @respx.mock
+    async def test_adhoc_uses_adhoc_log_groups(self) -> None:
+        starts = _capture_start_queries()
+        ctx = _adhoc_ctx(
+            {
+                'adhoc_log_group_names': '/shared/${environment}',
+                'base_filter': '@logStream like "${project_slug}"',
+            }
+        )
+        await CloudWatchLogs().search(ctx, _creds(), _query())
+        self.assertEqual(starts[0]['logGroupNames'], ['/shared/prod'])
+        self.assertNotIn('@logStream like', starts[0]['queryString'])
+
+    @respx.mock
+    async def test_adhoc_histogram_uses_adhoc_log_groups(self) -> None:
+        starts = _capture_start_queries()
+        ctx = _adhoc_ctx({'adhoc_log_group_names': '/shared/${environment}'})
+        user_query = _query().model_copy(update={'query': '@requestId = "a"'})
+        await CloudWatchLogs().histogram(ctx, _creds(), user_query)
+        self.assertEqual(len(starts), 2)
+        for start in starts:
+            self.assertEqual(start['logGroupNames'], ['/shared/prod'])
+            self.assertIn('filter @requestId = "a"', start['queryString'])
+
+    async def test_adhoc_without_option_raises(self) -> None:
+        with self.assertRaisesRegex(ValueError, 'adhoc_log_group_names'):
+            await CloudWatchLogs().search(_adhoc_ctx(), _creds(), _query())

@@ -51,6 +51,18 @@ def _build_bool_clause(
             }
         )
 
+    # A separate clause: the user query cannot remove the base clause,
+    # thus it cannot make the scope wider.
+    if query.query:
+        must.append(
+            {
+                'query_string': {
+                    'query': query.query,
+                    'allow_leading_wildcard': False,
+                }
+            }
+        )
+
     for f in query.filters:
         _translate_filter(f, must, must_not, message_field)
 

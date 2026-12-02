@@ -494,6 +494,18 @@ class LogModelsTestCase(unittest.TestCase):
         self.assertEqual(q.limit, 100)
         self.assertEqual(q.filters[0].op, 'eq')
 
+    def test_log_query_query_is_stripped_and_blank_is_none(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        for raw, expected in (
+            (None, None),
+            ('', None),
+            ('  ', None),
+            (' trace_id:abc ', 'trace_id:abc'),
+        ):
+            with self.subTest(raw=raw):
+                q = LogQuery(start_time=now, end_time=now, query=raw)
+                self.assertEqual(q.query, expected)
+
 
 class IdentityModelsTestCase(unittest.TestCase):
     def test_identity_profile(self) -> None:

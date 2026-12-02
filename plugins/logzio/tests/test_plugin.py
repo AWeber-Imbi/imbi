@@ -692,3 +692,113 @@ async def test_histogram_dayoffset_url_for_old_range() -> None:
     await plugin.histogram(_make_ctx(), _CREDS, query)
     # At least one request should carry a dayOffset param.
     assert any('dayOffset' in url for url in captured_urls)
+
+
+# --- ad-hoc search and LogQuery.query ---------------------------------------
+
+_SEARCH_URL = 'https://api.logz.io/v1/search'
+
+
+def _adhoc_ctx(**opts: object) -> PluginContext:
+    return _make_ctx(**opts).model_copy(
+        update={'project_id': '', 'project_slug': ''}
+    )
+
+
+def _query_strings(request: httpx.Request) -> list[str]:
+    body = json.loads(request.content)
+    return [
+        clause['query_string']['query']
+        for clause in body['query']['bool']['must']
+        if 'query_string' in clause
+    ]
+
+
+@respx.mock
+async def test_search_query_none_body_unchanged() -> None:
+    route = respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([]))
+    )
+    ctx = _make_ctx(base_query='service:${project_slug}')
+    await LogzioLogs().search(ctx, _CREDS, _make_query())
+    assert json.loads(route.calls[0].request.content) == {
+        'query': {
+            'bool': {
+                'must': [
+                    {
+                        'range': {
+                            '@timestamp': {
+                                'gte': '2025-01-01T00:00:00+00:00',
+                                'lte': '2025-01-02T00:00:00+00:00',
+                            }
+                        }
+                    },
+                    {
+                        'query_string': {
+                            'query': 'service:my-project',
+                            'allow_leading_wildcard': False,
+                        }
+                    },
+                ]
+            }
+        },
+        'sort': [{'@timestamp': 'desc'}, '_doc'],
+        'size': 10,
+        '_source': True,
+    }
+
+
+@respx.mock
+async def test_search_query_keeps_base_clause() -> None:
+    route = respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([]))
+    )
+    ctx = _make_ctx(base_query='service:${project_slug}')
+    await LogzioLogs().search(ctx, _CREDS, _make_query(query='trace_id:abc'))
+    assert _query_strings(route.calls[0].request) == [
+        'service:my-project',
+        'trace_id:abc',
+    ]
+
+
+@respx.mock
+async def test_search_adhoc_uses_adhoc_base_query() -> None:
+    route = respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([]))
+    )
+    ctx = _adhoc_ctx(
+        base_query='service:${project_slug}',
+        adhoc_base_query='env:${environment}',
+    )
+    await LogzioLogs().search(ctx, _CREDS, _make_query())
+    assert _query_strings(route.calls[0].request) == ['env:production']
+
+
+@respx.mock
+async def test_search_adhoc_without_option_has_no_base_clause() -> None:
+    route = respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([]))
+    )
+    ctx = _adhoc_ctx(base_query='service:${project_slug}')
+    await LogzioLogs().search(ctx, _CREDS, _make_query())
+    assert _query_strings(route.calls[0].request) == []
+
+
+@respx.mock
+async def test_histogram_adhoc_applies_adhoc_base_and_query() -> None:
+    route = respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_agg_response([]))
+    )
+    ctx = _adhoc_ctx(
+        base_query='service:${project_slug}',
+        adhoc_base_query='env:${environment}',
+    )
+    await LogzioLogs().histogram(
+        ctx, _CREDS, _make_query(query='trace_id:abc')
+    )
+    assert route.calls
+    for call in route.calls:
+        assert _query_strings(call.request) == [
+            'env:production',
+            'trace_id:abc',
+        ]

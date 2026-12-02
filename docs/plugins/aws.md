@@ -45,6 +45,7 @@ secrets broker. It is not part of an integration: configure it in
 | Option | Label | Default | Meaning |
 |---|---|---|---|
 | `log_group_names` | Log Group Names | (required) | Comma-separated log group selectors. See [Log group selectors](#log-group-selectors) |
+| `adhoc_log_group_names` | Ad-hoc Log Group Names | (empty) | Log group selectors for a search with no project, in the same format. A search with no project fails until you set it. Only `${org_slug}` and `${environment}` have values. `base_filter` does not apply |
 | `base_filter` | Base Filter Expression | (empty) | A Logs Insights expression, with no leading `filter`, that every search must match. Supports the template variables |
 | `message_field` | Message Field | `@message` | The field that holds the log message |
 | `timestamp_field` | Timestamp Field | `@timestamp` | The field that holds the log time |

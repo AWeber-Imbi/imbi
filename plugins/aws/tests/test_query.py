@@ -101,6 +101,77 @@ class BuildQueryTestCase(unittest.TestCase):
         self.assertIn('limit 1', q)
 
 
+class UserFilterClauseTestCase(unittest.TestCase):
+    def test_none_gives_none(self) -> None:
+        self.assertIsNone(query.user_filter_clause(None))
+
+    def test_wraps_in_filter(self) -> None:
+        self.assertEqual(
+            query.user_filter_clause('@requestId = "abc"'),
+            'filter @requestId = "abc"',
+        )
+
+    def test_rejects_unquoted_pipe(self) -> None:
+        for value in (
+            '@message like "x" | stats count(*)',
+            '@message like /a|b/',
+            '`a` | fields @message',
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                query.user_filter_clause(value)
+
+    def test_accepts_pipe_in_quotes(self) -> None:
+        for value in (
+            '@message like "a|b"',
+            "@message like 'a|b'",
+            '`a|b` = "x"',
+            '@message like "say \\"a|b\\" now"',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    query.user_filter_clause(value), f'filter {value}'
+                )
+
+    def test_rejects_unterminated_quote(self) -> None:
+        with self.assertRaises(ValueError):
+            query.user_filter_clause('@message like "abc')
+
+    def test_escaped_quote_does_not_end_string(self) -> None:
+        with self.assertRaises(ValueError):
+            query.user_filter_clause('@message like "a\\" | stats count(*)')
+
+    def test_build_query_keeps_base_filter(self) -> None:
+        q = query.build_query(
+            base_filter='@logStream like "prod"',
+            filters=[],
+            limit=5,
+            user_query='@requestId = "abc"',
+        )
+        self.assertEqual(
+            q,
+            'fields @timestamp, @message, @logStream'
+            ' | filter @logStream like "prod"'
+            ' | filter @requestId = "abc"'
+            ' | sort @timestamp desc'
+            ' | limit 5',
+        )
+
+    def test_histogram_query_keeps_base_filter(self) -> None:
+        q = query.build_histogram_query(
+            base_filter='@logStream like "prod"',
+            filters=[],
+            bin_seconds=60,
+            user_query='@requestId = "abc"',
+        )
+        self.assertEqual(
+            q,
+            'filter @logStream like "prod"'
+            ' | filter @requestId = "abc"'
+            ' | stats count(*) as count by bin(60s) as ts'
+            ' | sort ts asc',
+        )
+
+
 class CursorTestCase(unittest.TestCase):
     def test_round_trip(self) -> None:
         ts = datetime.datetime(2024, 5, 1, 12, 0, 0, tzinfo=datetime.UTC)

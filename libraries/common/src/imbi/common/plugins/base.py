@@ -193,7 +193,8 @@ _COMMON_HINTS: frozenset[str] = frozenset({'cacheable'})
 #: fails at manifest construction so typos surface at load.
 HINT_ALLOWLIST: dict[str, frozenset[str]] = {
     'configuration': _COMMON_HINTS | frozenset({'supports_history'}),
-    'logs': _COMMON_HINTS | frozenset({'supports_histogram'}),
+    'logs': _COMMON_HINTS
+    | frozenset({'supports_histogram', 'supports_adhoc'}),
     'identity': _COMMON_HINTS
     | frozenset({'login_capable', 'default_scopes', 'widget_text'}),
     'deployment': _COMMON_HINTS | frozenset({'supports_deployment_sync'}),
@@ -239,8 +240,9 @@ class Capability(pydantic.BaseModel):
     requires_identity: bool = False
     #: Kind-specific hints (validated against :data:`HINT_ALLOWLIST`):
     #: ``supports_history`` (configuration),
-    #: ``supports_histogram`` (logs), ``supports_deployment_sync``
-    #: (deployment), ``supports_lifecycle_sync`` + ``lifecycle_events``
+    #: ``supports_histogram`` + ``supports_adhoc`` (logs),
+    #: ``supports_deployment_sync`` (deployment),
+    #: ``supports_lifecycle_sync`` + ``lifecycle_events``
     #: (lifecycle), ``login_capable`` + ``default_scopes`` +
     #: ``widget_text`` (identity), ``cacheable`` (any kind).
     hints: dict[str, typing.Any] = {}
@@ -745,6 +747,11 @@ class PluginContext(pydantic.BaseModel):
         pydantic.Field(default=None, exclude=True, repr=False),
     ] = None
 
+    @property
+    def is_adhoc(self) -> bool:
+        """``True`` for a call with no project (an ad-hoc search)."""
+        return self.project_id == ''
+
 
 class ConfigValue(pydantic.BaseModel):
     data_type: str
@@ -794,6 +801,14 @@ class LogQuery(pydantic.BaseModel):
     # query time so matching events can be returned even when the
     # requested levels are rare in the time window.
     levels: list[str] = []
+    # A native query that the plugin applies as an extra AND clause.
+    # None: no change.
+    query: str | None = None
+
+    @pydantic.field_validator('query')
+    @classmethod
+    def _blank_query_is_none(cls, value: str | None) -> str | None:
+        return (value or '').strip() or None
 
 
 class LogEntry(pydantic.BaseModel):

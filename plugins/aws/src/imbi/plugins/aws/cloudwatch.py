@@ -403,6 +403,7 @@ class CloudWatchLogs(LogsCapability):
             fields=fields,
             level_field=level_field,
             levels=query.levels,
+            user_query=query.query,
         )
 
         start_resp = await self._start_with_cache_bust(
@@ -537,6 +538,7 @@ class CloudWatchLogs(LogsCapability):
             filters=query.filters,
             bin_seconds=bin_seconds,
             level_field=None,
+            user_query=query.query,
         )
         level_q = (
             build_histogram_query(
@@ -544,6 +546,7 @@ class CloudWatchLogs(LogsCapability):
                 filters=query.filters,
                 bin_seconds=bin_seconds,
                 level_field=level_field,
+                user_query=query.query,
             )
             if level_field
             else None
@@ -663,10 +666,12 @@ class CloudWatchLogs(LogsCapability):
         *,
         timeout: float,
     ) -> _Selection:
-        raw = ctx.capability_options.get('log_group_names')
+        # An ad-hoc call (no project) never expands the project template.
+        option = 'adhoc_log_group_names' if ctx.is_adhoc else 'log_group_names'
+        raw = ctx.capability_options.get(option)
         if not isinstance(raw, str) or not raw.strip():
             raise ValueError(
-                'aws-cloudwatch-logs requires the "log_group_names" '
+                f'aws-cloudwatch-logs requires the "{option}" '
                 'option (comma-separated)'
             )
         entries = parse_entries(raw, ctx)
@@ -845,7 +850,9 @@ class CloudWatchLogs(LogsCapability):
 
     def _expanded_base_filter(self, ctx: PluginContext) -> str | None:
         raw = ctx.capability_options.get('base_filter')
-        if not raw:
+        # ``base_filter`` is a project template: an ad-hoc call (no
+        # project) does not use it.
+        if not raw or ctx.is_adhoc:
             return None
         return expand_template(str(raw), template_vars(ctx)) or None
 

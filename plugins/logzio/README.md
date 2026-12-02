@@ -26,6 +26,7 @@ query-shaping settings are scoped to the Logs capability.
 | Name | Label | Default | Description |
 |---|---|---|---|
 | `base_query` | Base Query Template | — | Elasticsearch `query_string` applied as a must clause. Supports `${project_slug}`, `${org_slug}`, `${team_slug}`, `${environment}`, `${project_id}`, `${project_type_slug}`. |
+| `adhoc_base_query` | Ad-hoc Base Query | — | Used in place of `base_query` for a search with no project. Leave blank to search the whole account. |
 | `timestamp_field` | Timestamp Field | `@timestamp` | Source field containing the log timestamp. |
 | `message_field` | Message Field | `message` | Source field containing the log message. |
 | `level_field` | Level Field | `level` | Source field containing the log severity level. |
