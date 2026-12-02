@@ -1221,6 +1221,27 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(route.call_count, 0)
 
     @respx.mock
+    async def test_malformed_native_query_raises_query_invalid(self) -> None:
+        respx.post(_LOGS_URL).mock(
+            return_value=httpx.Response(
+                400,
+                json={
+                    '__type': 'MalformedQueryException',
+                    'message': 'unexpected end of input',
+                },
+            )
+        )
+        plugin = CloudWatchLogs()
+        native = _query().model_copy(update={'query': 'status ='})
+        with self.assertRaises(PluginQueryInvalid):
+            await plugin.search(_ctx(), _creds(), native)
+        with self.assertRaises(PluginQueryInvalid):
+            await plugin.histogram(_ctx(), _creds(), native)
+        # A project search with no native query keeps the ValueError.
+        with self.assertRaises(ValueError):
+            await plugin.search(_ctx(), _creds(), _query())
+
+    @respx.mock
     async def test_adhoc_uses_adhoc_log_groups(self) -> None:
         starts = _capture_start_queries()
         ctx = _adhoc_ctx(

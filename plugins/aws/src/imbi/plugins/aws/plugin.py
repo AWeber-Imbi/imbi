@@ -162,7 +162,8 @@ class AWSPlugin(plugins.Plugin):
                         'A Logs Insights filter expression, for example '
                         '@message like /timeout/ or status = 500. A "|" '
                         'must be inside a quoted string, so /a|b/ regex '
-                        'alternation is not accepted.'
+                        'alternation is not accepted. A "#" comment must be '
+                        'inside a quoted string or a regex.'
                     ),
                 },
                 options=[

@@ -107,7 +107,9 @@ async def search_org_logs(
     """
     await require_org_environments(db, org_slug, environment)
     resolved = await resolve_org_capability(db, org_slug, 'logs', source)
-    start_dt, end_dt = _logs.parse_time_range(start_time, end_time)
+    start_dt, end_dt = _logs.parse_time_range(
+        start_time, end_time, ordered=True
+    )
     query = LogQuery(
         start_time=start_dt,
         end_time=end_dt,
@@ -157,7 +159,9 @@ async def get_org_log_histogram(
     resolved = await resolve_org_capability(db, org_slug, 'logs', source)
     if not _logs.supports_histogram(resolved):
         return []
-    start_dt, end_dt = _logs.parse_time_range(start_time, end_time)
+    start_dt, end_dt = _logs.parse_time_range(
+        start_time, end_time, ordered=True
+    )
     query = LogQuery(
         start_time=start_dt,
         end_time=end_dt,

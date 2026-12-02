@@ -135,6 +135,30 @@ class UserFilterClauseTestCase(unittest.TestCase):
                     cloudwatch._user_filter_clause(value), f'filter {value}'
                 )
 
+    def test_regex_literal_hides_quotes_and_comments(self) -> None:
+        for value in (
+            "@message like /can't/",
+            '@message =~ /a#b/',
+            '@message not like /say "hi"/',
+            'duration / 1000 > 5',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    cloudwatch._user_filter_clause(value), f'filter {value}'
+                )
+
+    def test_rejects_comment_outside_literals(self) -> None:
+        for value in ('status = 500 #', '@message like "a" # x'):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(PluginQueryInvalid),
+            ):
+                cloudwatch._user_filter_clause(value)
+        self.assertEqual(
+            cloudwatch._user_filter_clause('@message like "a#b"'),
+            'filter @message like "a#b"',
+        )
+
     def test_rejects_unterminated_quote(self) -> None:
         with self.assertRaises(PluginQueryInvalid):
             cloudwatch._user_filter_clause('@message like "abc')

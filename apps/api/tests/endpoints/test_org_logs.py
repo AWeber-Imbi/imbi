@@ -286,6 +286,17 @@ class OrgLogsTestCase(support.SharedAppTestCase):
             ['hello production', 'hello staging'],
         )
 
+    def test_reversed_time_range_returns_400(self) -> None:
+        times = (
+            '?start_time=2026-01-02T00:00:00Z&end_time=2026-01-01T00:00:00Z'
+        )
+        for path in (BASE, BASE + 'histogram'):
+            with self.subTest(path):
+                response = self._get(path + times)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('start_time', response.json()['detail'])
+        self.assertEqual(CALLS, [])
+
     def test_unknown_environment_returns_422(self) -> None:
         self.mock_db.execute.return_value = []
         response = self._get(BASE + '?environment=other-org-env')

@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import collections.abc
+import contextlib
 import dataclasses
 import datetime
 import hashlib
 import json
 import logging
+import re
 import typing
 
 from imbi.common.plugins.base import (
@@ -67,13 +70,34 @@ class _ResourceNotFound(ValueError):
     """
 
 
+class _MalformedQuery(ValueError):
+    """MalformedQueryException from CloudWatch Logs.
+
+    A ``ValueError``, as before, for a project search. A search with a
+    native query raises :class:`PluginQueryInvalid` instead (see
+    :func:`_native_query_errors`), because the user wrote the query.
+    """
+
+
+@contextlib.contextmanager
+def _native_query_errors(native: bool) -> collections.abc.Generator[None]:
+    """Raise :class:`PluginQueryInvalid` for a query that AWS rejects
+    when the user wrote it (``native``)."""
+    try:
+        yield
+    except _MalformedQuery as exc:
+        if not native:
+            raise
+        raise PluginQueryInvalid(str(exc)) from exc
+
+
 _LOGS_ERROR_MAP: dict[str, type[Exception]] = {
     'AccessDeniedException': PluginCredentialsMissing,
     'UnrecognizedClientException': PluginCredentialsMissing,
     'ExpiredTokenException': PluginCredentialsMissing,
     'InvalidSignatureException': PluginCredentialsMissing,
     'ResourceNotFoundException': _ResourceNotFound,
-    'MalformedQueryException': ValueError,
+    'MalformedQueryException': _MalformedQuery,
     'InvalidParameterException': ValueError,
     'LimitExceededException': PluginUnavailableError,
     'ThrottlingException': PluginUnavailableError,
@@ -196,15 +220,22 @@ def _user_filter_clause(user_query: str | None) -> str | None:
     """Translate the native ``LogQuery.query`` into a ``filter`` command.
 
     Return ``None`` for no query. Raise :class:`PluginQueryInvalid` when
-    the query has a ``|`` outside a quoted string or an unterminated
-    quote: either lets the user add other commands (``stats``,
-    ``fields``) to the query.
+    the query has a ``|`` outside a quoted string (a regex alternation
+    included), a ``#`` comment outside a quoted string or a regex, or an
+    unterminated quote or regex: each lets the user add other commands
+    (``stats``, ``fields``) to the query or remove the generated ones.
+    A ``/`` starts a regex only after ``like`` or ``=~``, so that a
+    division stays a division.
     """
     if not user_query:
         return None
+    pipe_error = (
+        'The query must be one filter expression; a "|" is '
+        'permitted only in a quoted string'
+    )
     quote: str | None = None
     escaped = False
-    for char in user_query:
+    for index, char in enumerate(user_query):
         if escaped:
             escaped = False
         elif quote is not None:
@@ -212,18 +243,28 @@ def _user_filter_clause(user_query: str | None) -> str | None:
                 escaped = True
             elif char == quote:
                 quote = None
+            elif char == '|' and quote == '/':
+                raise PluginQueryInvalid(pipe_error)
         elif char in '"\'`':
             quote = char
+        elif char == '/' and _REGEX_OPERATOR.search(user_query[:index]):
+            quote = char
         elif char == '|':
+            raise PluginQueryInvalid(pipe_error)
+        elif char == '#':
             raise PluginQueryInvalid(
-                'The query must be one filter expression; a "|" is '
-                'permitted only in a quoted string'
+                'The query must be one filter expression; a "#" is '
+                'permitted only in a quoted string or a regex'
             )
     if quote is not None:
         raise PluginQueryInvalid(
             f'The query has an unterminated {quote} quote'
         )
     return f'filter {user_query}'
+
+
+#: The operators after which a ``/`` starts a regex literal.
+_REGEX_OPERATOR = re.compile(r'(?:\blike|=~)\s*$', re.IGNORECASE)
 
 
 def _resolve_cache_key(
@@ -448,15 +489,16 @@ class CloudWatchLogs(LogsCapability):
             user_filter=user_filter,
         )
 
-        start_resp = await self._start_with_cache_bust(
-            creds=creds,
-            ctx=ctx,
-            timeout=timeout,
-            selection=selection,
-            base_query_string=base_query_string,
-            query=query,
-            capped_limit=capped_limit,
-        )
+        with _native_query_errors(bool(query.query)):
+            start_resp = await self._start_with_cache_bust(
+                creds=creds,
+                ctx=ctx,
+                timeout=timeout,
+                selection=selection,
+                base_query_string=base_query_string,
+                query=query,
+                capped_limit=capped_limit,
+            )
         # _start_with_cache_bust may have replaced selection on retry.
         selection = start_resp.selection
         if start_resp.empty:
@@ -621,18 +663,19 @@ class CloudWatchLogs(LogsCapability):
                 )
                 raise
 
-        try:
-            totals_rows, level_rows = await _execute()
-        except _ResourceNotFound:
-            if not selection.cache_keys:
-                raise
-            await _cache_delete(_try_get_valkey(), selection.cache_keys)
-            selection = await self._build_selection(
-                ctx, creds, timeout=timeout
-            )
-            if selection.names is not None and not selection.names:
-                return []
-            totals_rows, level_rows = await _execute()
+        with _native_query_errors(bool(query.query)):
+            try:
+                totals_rows, level_rows = await _execute()
+            except _ResourceNotFound:
+                if not selection.cache_keys:
+                    raise
+                await _cache_delete(_try_get_valkey(), selection.cache_keys)
+                selection = await self._build_selection(
+                    ctx, creds, timeout=timeout
+                )
+                if selection.names is not None and not selection.names:
+                    return []
+                totals_rows, level_rows = await _execute()
         return _merge_histogram_rows(totals_rows, level_rows)
 
     async def _start_with_cache_bust(

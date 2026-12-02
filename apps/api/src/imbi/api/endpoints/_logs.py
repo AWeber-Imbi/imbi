@@ -36,9 +36,16 @@ _VALID_FILTER_OPS = frozenset({'eq', 'ne', 'contains', 'starts_with', 'regex'})
 
 
 def parse_time_range(
-    start_time: str | None, end_time: str | None
+    start_time: str | None,
+    end_time: str | None,
+    *,
+    ordered: bool = False,
 ) -> tuple[datetime.datetime, datetime.datetime]:
-    """Parse the ISO time range. The default is the last 30 minutes."""
+    """Parse the ISO time range. The default is the last 30 minutes.
+
+    With ``ordered``, a start that is later than the end is a 400. The
+    project routes do not set it, so that their behavior stays the same.
+    """
     now = datetime.datetime.now(datetime.UTC)
     try:
         start_dt = (
@@ -60,6 +67,11 @@ def parse_time_range(
         start_dt = start_dt.replace(tzinfo=datetime.UTC)
     if end_dt.tzinfo is None:
         end_dt = end_dt.replace(tzinfo=datetime.UTC)
+    if ordered and start_dt > end_dt:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail='start_time must not be later than end_time',
+        )
     return start_dt, end_dt
 
 
