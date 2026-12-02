@@ -231,6 +231,100 @@ class ClaudeActionTestCase(base.AsyncTestCase):
         self.assertTrue(result)
         self.assertEqual(mock_agent_query.call_count, 1)  # planner only
 
+    def _three_agent_action(self) -> models.WorkflowClaudeAction:
+        for name in ('plan.md', 'task.md', 'validate.md'):
+            (self.working_directory / 'workflow' / name).write_text('Prompt')
+        return models.WorkflowClaudeAction(
+            name='test-action',
+            type='claude',
+            planning_prompt='plan.md',
+            task_prompt='task.md',
+            validation_prompt='validate.md',
+        )
+
+    def _action_with_agents(self) -> claude.ClaudeAction:
+        with mock.patch('claude_agent_sdk.ClaudeSDKClient'):
+            return claude.ClaudeAction(self.config, self.context, verbose=True)
+
+    @mock.patch('imbi.swarm.claude.Claude.agent_query')
+    @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
+    async def test_skip_after_failed_validation_still_validates(
+        self,
+        mock_get_agent_prompt: mock.Mock,
+        mock_agent_query: mock.AsyncMock,
+    ) -> None:
+        """A planning skip after a rejection does not skip validation."""
+        mock_get_agent_prompt.return_value = '# AGENT'
+        mock_agent_query.side_effect = [
+            models.ClaudeAgentResponse(skip_task=True),
+            models.ClaudeAgentResponse(validated=False, errors=['still bad']),
+        ]
+        claude_action = self._action_with_agents()
+        claude_action.last_error = models.ClaudeAgentResponse(
+            validated=False, errors=['bad']
+        )
+
+        result = await claude_action._execute_cycle(
+            self._three_agent_action(), cycle=2
+        )
+
+        self.assertFalse(result)
+        roles = [
+            c.kwargs['agent_type'] for c in mock_agent_query.call_args_list
+        ]
+        self.assertEqual(
+            roles,
+            [
+                models.ClaudeAgentType.planning,
+                models.ClaudeAgentType.validation,
+            ],
+        )
+
+    @mock.patch('imbi.swarm.claude.Claude.agent_query')
+    @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
+    async def test_validation_without_verdict_is_not_success(
+        self,
+        mock_get_agent_prompt: mock.Mock,
+        mock_agent_query: mock.AsyncMock,
+    ) -> None:
+        """A validation response that only has a message fails the cycle."""
+        mock_get_agent_prompt.return_value = '# AGENT'
+        mock_agent_query.side_effect = [
+            models.ClaudeAgentResponse(plan=['step']),
+            models.ClaudeAgentResponse(message='done'),
+            models.ClaudeAgentResponse(message='looks fine'),
+        ]
+        claude_action = self._action_with_agents()
+
+        result = await claude_action._execute_cycle(
+            self._three_agent_action(), cycle=1
+        )
+
+        self.assertFalse(result)
+        self.assertEqual(claude_action.task_message, 'done')
+
+    @mock.patch('imbi.swarm.claude.Claude.agent_query')
+    @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
+    async def test_successful_plan_is_kept_for_committer(
+        self,
+        mock_get_agent_prompt: mock.Mock,
+        mock_agent_query: mock.AsyncMock,
+    ) -> None:
+        """The plan of a validated cycle reaches the commit context."""
+        mock_get_agent_prompt.return_value = '# AGENT'
+        mock_agent_query.side_effect = [
+            models.ClaudeAgentResponse(plan=['step'], analysis='why'),
+            models.ClaudeAgentResponse(message='done'),
+            models.ClaudeAgentResponse(validated=True),
+        ]
+        claude_action = self._action_with_agents()
+
+        await claude_action.execute(self._three_agent_action())
+
+        commit_context = self.context.variables['_commit_context']
+        self.assertEqual(commit_context['plan'], ['step'])
+        self.assertEqual(commit_context['analysis'], 'why')
+
     @mock.patch('imbi.swarm.claude.Claude.agent_query')
     @mock.patch('imbi.swarm.claude.Claude.get_agent_prompt')
     async def test_execute_cycle_validation_failure(

@@ -25492,14 +25492,8 @@ export interface components {
             id: string;
             /** Version */
             version: number;
-            /** Target */
-            target: {
-                [key: string]: unknown;
-            };
-            /** Options */
-            options: {
-                [key: string]: unknown;
-            };
+            target: components["schemas"]["SwarmRunTarget"];
+            options: components["schemas"]["SwarmRunOptions-Output"];
             /**
              * State
              * @enum {string}
@@ -25537,7 +25531,7 @@ export interface components {
             cost: string;
         };
         /** SwarmRunOptions */
-        SwarmRunOptions: {
+        "SwarmRunOptions-Input": {
             /**
              * Include Archived
              * @default false
@@ -25577,10 +25571,51 @@ export interface components {
              */
             log_level: "debug" | "info" | "warning" | "error";
         };
+        /** SwarmRunOptions */
+        "SwarmRunOptions-Output": {
+            /**
+             * Include Archived
+             * @default false
+             */
+            include_archived: boolean;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Concurrency
+             * @description Project runs at one time.
+             * @default 1
+             */
+            concurrency: number;
+            /**
+             * Exit On Error
+             * @description Cancel the project runs that are not claimed when one fails.
+             * @default false
+             */
+            exit_on_error: boolean;
+            /**
+             * Cost Limit
+             * @description USD. Reaching it pauses the run. Defaults to, and cannot be more than, the organization limit.
+             */
+            cost_limit?: string | null;
+            /**
+             * Keep Workspace On Failure
+             * @default false
+             */
+            keep_workspace_on_failure: boolean;
+            /**
+             * Log Level
+             * @default info
+             * @enum {string}
+             */
+            log_level: "debug" | "info" | "warning" | "error";
+        };
         /** SwarmRunStart */
         SwarmRunStart: {
             target: components["schemas"]["SwarmRunTarget"];
-            options?: components["schemas"]["SwarmRunOptions"];
+            options?: components["schemas"]["SwarmRunOptions-Input"];
             /**
              * Version
              * @description Defaults to the active version. A dry run can name the draft.

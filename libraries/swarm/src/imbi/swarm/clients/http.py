@@ -12,6 +12,8 @@ adds it. Each write is reported as an external write.
 
 import asyncio
 import contextlib
+import datetime
+import email.utils
 import http
 import logging
 import typing
@@ -24,6 +26,28 @@ from imbi.swarm import __version__, broker, models, utils
 LOGGER = logging.getLogger(__name__)
 
 HTTPStatus = http.HTTPStatus
+
+# Errors that occur before the request is sent. Only these are safe to
+# retry for a request that is not idempotent.
+_NOT_SENT_ERRORS = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+)
+NOT_IDEMPOTENT_METHODS = frozenset({'POST', 'PATCH'})
+
+
+def _retry_after(value: str) -> float | None:
+    """Return the seconds of a ``Retry-After`` value (seconds or HTTP-date)."""
+    with contextlib.suppress(ValueError):
+        return float(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=datetime.UTC)
+    return (when - datetime.datetime.now(datetime.UTC)).total_seconds()
 
 
 def answer(
@@ -84,9 +108,10 @@ class HTTPClient:
         refuses a second concurrent run), so one instance for each class
         is correct. ``aclose`` closes all of them when the run ends.
         """
-        if cls not in cls._instances:
-            cls._instances[cls] = cls(config)
-        return cls._instances[cls]
+        instances = HTTPClient._instances
+        if cls not in instances:
+            instances[cls] = cls(config)
+        return instances[cls]
 
     def __getattr__(self, name: str) -> typing.Any:
         """Dynamically pass through methods on the http client"""
@@ -98,11 +123,21 @@ class HTTPClient:
 
     @classmethod
     async def aclose(cls) -> None:
-        """Explicitly close the underlying HTTPX client."""
-        for typ, instance in tuple(cls._instances.items()):
-            await instance.http_client.aclose()
-            del cls._instances[typ]
-        cls._instances = {}
+        """Close the HTTPX client of each instance and drop all instances.
+
+        All subclasses share ``HTTPClient._instances``, so a call on any
+        class closes them all. Drop all instances first, so a failed
+        close does not leave a client for the next run. A failed close
+        is logged and does not stop the other closes; it does not raise,
+        so it cannot replace the result of the run.
+        """
+        instances = list(HTTPClient._instances.values())
+        HTTPClient._instances.clear()
+        for instance in instances:
+            try:
+                await instance.http_client.aclose()
+            except Exception:
+                LOGGER.exception('Failed to close %r', instance)
 
 
 class BaseURLHTTPClient(HTTPClient):
@@ -142,9 +177,14 @@ class BaseURLHTTPClient(HTTPClient):
         *args: typing.Any,
         max_retries: int = 3,
         base_delay: float = 1.0,
+        idempotent: bool = True,
         **kwargs: typing.Any,
     ) -> httpx.Response:
-        """Retry HTTP requests with exponential backoff on 429 errors."""
+        """Retry HTTP requests with exponential backoff on 429 errors.
+
+        A request error is retried only when the request is idempotent or
+        was not sent, so a timeout does not repeat a write.
+        """
         for attempt in range(max_retries + 1):
             try:
                 response = await method(url, *args, **kwargs)
@@ -160,10 +200,11 @@ class BaseURLHTTPClient(HTTPClient):
 
                 # Check for Retry-After header
                 retry_after = response.headers.get('retry-after')
-                if retry_after:
-                    with contextlib.suppress(ValueError):
-                        # Retry-After can be in seconds or HTTP-date
-                        delay = max(delay, float(retry_after))
+                if (
+                    retry_after
+                    and (seconds := _retry_after(retry_after)) is not None
+                ):
+                    delay = max(delay, seconds)
 
                 LOGGER.warning(
                     'Rate limited (429) on %s, retrying in %.1f seconds '
@@ -176,7 +217,9 @@ class BaseURLHTTPClient(HTTPClient):
                 await asyncio.sleep(delay)
 
             except httpx.RequestError as exc:
-                if attempt == max_retries:
+                if attempt == max_retries or not (
+                    idempotent or isinstance(exc, _NOT_SENT_ERRORS)
+                ):
                     raise
                 delay = base_delay * (2**attempt)
                 LOGGER.warning(
@@ -204,7 +247,11 @@ class BaseURLHTTPClient(HTTPClient):
                 modified_url = self._prepend_base_url(url)
                 LOGGER.debug('Using URL: %s', utils.sanitize(modified_url))
                 return await self._retry_on_rate_limit(
-                    attr, modified_url, *args, **kwargs
+                    attr,
+                    modified_url,
+                    *args,
+                    idempotent=name.upper() not in NOT_IDEMPOTENT_METHODS,
+                    **kwargs,
                 )
 
             return wrapper

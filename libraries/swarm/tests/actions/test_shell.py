@@ -1,6 +1,7 @@
 """Comprehensive tests for the shell module."""
 
 import asyncio
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -88,6 +89,7 @@ class ShellTestCase(base.AsyncTestCase):
             stderr=asyncio.subprocess.PIPE,
             cwd=self.repository_dir,
             env=None,
+            start_new_session=True,
         )
 
     @mock.patch('asyncio.create_subprocess_shell')
@@ -176,7 +178,7 @@ class ShellTestCase(base.AsyncTestCase):
         action = models.WorkflowShellAction(
             name='test-template',
             type='shell',
-            command='echo "Project: {{ imbi_project.name }}"',
+            command='echo Project: {{ imbi_project.name }}',
         )
 
         await self.shell_executor.execute(action)
@@ -184,9 +186,7 @@ class ShellTestCase(base.AsyncTestCase):
         # Verify the command was templated and executed
         mock_subprocess.assert_called_once()
         call_args = mock_subprocess.call_args
-        self.assertEqual(
-            call_args.args[0], 'echo "Project: "${IMBI_SWARM_0}""'
-        )
+        self.assertEqual(call_args.args[0], 'echo Project: "${IMBI_SWARM_0}"')
         self.assertEqual(
             call_args.kwargs['env']['IMBI_SWARM_0'], 'test-project'
         )
@@ -206,8 +206,8 @@ class ShellTestCase(base.AsyncTestCase):
             type='shell',
             command=(
                 'curl -H "Authorization: Bearer token" '
-                '"https://api.example.com/projects/{{ imbi_project.id }}/'
-                '{{ imbi_project.slug }}"'
+                'https://api.example.com/projects/{{ imbi_project.id }}/'
+                '{{ imbi_project.slug }}'
             ),
         )
 
@@ -216,8 +216,8 @@ class ShellTestCase(base.AsyncTestCase):
         # Verify the command was properly templated
         expected_command = (
             'curl -H "Authorization: Bearer token" '
-            '"https://api.example.com/projects/"${IMBI_SWARM_0}"/'
-            '"${IMBI_SWARM_1}""'
+            'https://api.example.com/projects/"${IMBI_SWARM_0}"/'
+            '"${IMBI_SWARM_1}"'
         )
         call_args = mock_subprocess.call_args
         self.assertEqual(call_args.args[0], expected_command)
@@ -263,7 +263,7 @@ class ShellTestCase(base.AsyncTestCase):
 
     def test_render_command_with_templating(self) -> None:
         """Test command rendering with Jinja2 templating."""
-        command = 'echo "Project: {{ imbi_project.name }}"'
+        command = 'echo Project: {{ imbi_project.name }}'
         action = models.WorkflowShellAction(
             name='test-action', command=command
         )
@@ -271,7 +271,7 @@ class ShellTestCase(base.AsyncTestCase):
         self.assertEqual(
             result,
             (
-                'echo "Project: "${IMBI_SWARM_0}""',
+                'echo Project: "${IMBI_SWARM_0}"',
                 {'IMBI_SWARM_0': 'test-project'},
             ),
         )
@@ -296,23 +296,81 @@ class ShellTestCase(base.AsyncTestCase):
         return (self.repository_dir / 'out.txt').read_text()
 
     async def test_values_are_not_parsed_by_the_shell(self) -> None:
-        """A value with shell syntax does not run, in each quote form."""
-        self.context.variables = {'v': '$(touch pwned); x'}
+        """A value with shell syntax is one argument and does not run."""
+        value = '$(touch pwned) a b *'
+        self.context.variables = {'v': value}
+        (self.repository_dir / 'file').touch()
         for command, expected in (
-            ('echo {{ v }}', '$(touch pwned); x\n'),
-            ('echo "a {{ v }} b"', 'a $(touch pwned); x b\n'),
-            ("bash -c 'echo a {{ v }} b'", 'a $(touch pwned); x b\n'),
+            # Outside quotes: one argument
+            ("sh -c 'echo $#' _ {{ v }}", '1\n'),
+            ("printf '%s|' pre{{ v }}post", f'pre{value}post|'),
+            # Inside a single-quoted inner script: one argument
+            ("bash -c 'set -- {{ v }}; echo $#'", '1\n'),
+            ('bash -c \'printf "%s|" {{ v }}\'', f'{value}|'),
+            # A quote in a comment does not open a string
+            ("# \"\nprintf '%s|' {{ v }}", f'{value}|'),
+            ("{ printf '%s|' a # \" {{ v }}\n}", 'a|'),
+            # An escaped space or a line continuation: # is in the word
+            ("printf '%s|' \\ #{{ v }}", f' #{value}|'),
+            ("printf '%s|' a\\\n#{{ v }}", f'a#{value}|'),
+            # An escape before the value; a paired backslash stays
+            ("printf '%s|' \\{{ v }}", f'{value}|'),
+            ("printf '%s|' \\\\{{ v }}", f'\\{value}|'),
         ):
             with self.subTest(command=command):
-                output = await self._run(command)
-                self.assertEqual(output, expected)
+                self.assertEqual(await self._run(command), expected)
                 self.assertFalse((self.repository_dir / 'pwned').exists())
 
     async def test_value_reaches_inner_shell(self) -> None:
-        """A value inside bash -c '...' reaches the inner command."""
+        """The update-schemata-ci form gives the value to the inner shell."""
         self.context.variables = {'v': 'owner/repo'}
-        output = await self._run("bash -c 'echo --repo {{ v }}'")
-        self.assertEqual(output, '--repo owner/repo\n')
+        output = await self._run(
+            "bash -c 'echo workflow run x.yml --repo {{ v }} --ref main'"
+        )
+        self.assertEqual(
+            output, 'workflow run x.yml --repo owner/repo --ref main\n'
+        )
+
+    def test_value_in_double_quotes_is_refused(self) -> None:
+        """A value inside double quotes is refused at render."""
+        self.context.variables = {'v': 'x'}
+        for command in (
+            'echo "{{ v }}"',
+            'bash -c "{{ v }}"',
+            'bash -lc "echo a {{ v }}"',
+            # A command substitution inside double quotes
+            'printf "%s" "$(printf x {{ v }})"',
+            # Also for a -c option that is not a shell
+            'grep -c "{{ v }}" file',
+        ):
+            with self.subTest(command=command):
+                action = models.WorkflowShellAction(
+                    name='test-action', command=command
+                )
+                with self.assertRaisesRegex(ValueError, 'use [|] raw'):
+                    self.shell_executor._render_command(action, self.context)
+
+    def test_raw_value_in_double_quotes_passes(self) -> None:
+        """A raw value inside double quotes is inserted as plain text."""
+        self.context.variables = {'v': 'a b'}
+        action = models.WorkflowShellAction(
+            name='test-action', command='echo "{{ v | raw }}"'
+        )
+        self.assertEqual(
+            self.shell_executor._render_command(action, self.context),
+            ('echo "a b"', {}),
+        )
+
+    def test_raw_value_is_not_read_as_a_marker(self) -> None:
+        """A raw value is plain text, also when it holds quotes."""
+        self.context.variables = {'flags': "-n 'a b'", 'v': 'x'}
+        action = models.WorkflowShellAction(
+            name='test-action', command='echo {{ flags | raw }} {{ v }}'
+        )
+        self.assertEqual(
+            self.shell_executor._render_command(action, self.context),
+            ('echo -n \'a b\' "${IMBI_SWARM_0}"', {'IMBI_SWARM_0': 'x'}),
+        )
 
     def test_render_command_template_error(self) -> None:
         """Test command rendering with template error."""
@@ -352,6 +410,50 @@ class ShellTestCase(base.AsyncTestCase):
     # Removed test_execute_no_working_directory - context.working_directory
     # is always required in the refactored architecture since
     # action.working_directory defaults to repository:// which needs resolution
+
+    async def _assert_child_stopped(self) -> None:
+        """Assert that the background child of the shell is gone."""
+        pid = int((self.repository_dir / 'child.pid').read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0.1)
+        self.fail(f'child process {pid} is still running')
+
+    def _sleeper(self, timeout: str = '1h') -> models.WorkflowShellAction:
+        return models.WorkflowShellAction(
+            name='test-sleeper',
+            type='shell',
+            command='sleep 60 & echo $! > child.pid; wait',
+            timeout=timeout,
+        )
+
+    async def test_timeout_stops_children(self) -> None:
+        with self.assertRaises(TimeoutError):
+            await self.shell_executor.execute(self._sleeper('1s'))
+        await self._assert_child_stopped()
+
+    async def test_cancel_stops_children(self) -> None:
+        task = asyncio.create_task(
+            self.shell_executor.execute(self._sleeper())
+        )
+        pid_file = self.repository_dir / 'child.pid'
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await self._assert_child_stopped()
+
+    async def test_non_utf8_output_succeeds(self) -> None:
+        action = models.WorkflowShellAction(
+            name='test-bytes', type='shell', command="printf '\\377'"
+        )
+        await self.shell_executor.execute(action)
 
     async def test_invalid_command_syntax(self) -> None:
         """Test invalid shell command syntax handled by shell."""
