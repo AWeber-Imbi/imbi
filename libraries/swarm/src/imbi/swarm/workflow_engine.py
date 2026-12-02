@@ -310,7 +310,15 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             self.resume_point = point
             await self._push_followup(context)
             self.resume_point = None
-        return await self._followup(context, followup_actions, result)
+        # A resume in the archive starts at the failed action, so an
+        # earlier action does not write again. A re-run starts at the
+        # first action.
+        return await self._followup(
+            context,
+            followup_actions,
+            result,
+            point.action_index if archived else 0,
+        )
 
     async def _run_stages(
         self, context: models.WorkflowContext, start: int = 0
@@ -363,9 +371,12 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         context: models.WorkflowContext,
         followup_actions: list[tuple[int, models.WorkflowActions]],
         result: models.ProjectRunResult,
+        start: int = 0,
     ) -> models.ProjectRunResult:
         if followup_actions:
-            await self._execute_followup_stage(context, followup_actions)
+            await self._execute_followup_stage(
+                context, followup_actions, start
+            )
             # Followup commits are pushed as they are made; report only
             # a commit that the broker accepted
             if (
@@ -642,12 +653,15 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         self,
         context: models.WorkflowContext,
         followup_actions: list[tuple[int, models.WorkflowActions]],
+        start: int = 0,
     ) -> None:
         """Execute followup stage actions with commit cycling.
 
         Followup actions can make commits. After each commit cycle completes,
         if any commits were made, the followup stage restarts to allow
-        monitoring of the new changes.
+        monitoring of the new changes. The first cycle starts at the
+        action index ``start``; each next cycle starts at the first
+        action.
 
         Raises:
             RuntimeError: If max_followup_cycles reached without success
@@ -669,7 +683,9 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 max_cycles,
             )
             if not await self._run_actions(
-                context, followup_actions, 'followup'
+                context,
+                [(i, a) for i, a in followup_actions if i >= start],
+                'followup',
             ):
                 self.logger.info(
                     '%s followup stage completed (no commits in cycle %d)',
@@ -677,6 +693,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     cycle,
                 )
                 return
+            start = 0
 
             # Refresh PR status for next cycle (if PR exists)
             if context.pull_request:

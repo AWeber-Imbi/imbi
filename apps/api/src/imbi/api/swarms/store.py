@@ -219,11 +219,25 @@ class SwarmStore:
         return True
 
     async def delete(
-        self, organization_id: str, checked: Row
-    ) -> typing.Literal['deleted', 'missing', 'open_runs']:
-        """Delete a swarm with no open run, and its ended runs.
+        self,
+        organization_id: str,
+        checked: Row,
+        delete_archives: abc.Callable[[list[str]], abc.Awaitable[list[str]]],
+    ) -> typing.Literal[
+        'deleted', 'missing', 'open_runs', 'archive_delete_failed'
+    ]:
+        """Delete a swarm with no open run, its ended runs, and their
+        workspace archives. ``delete_archives`` deletes the archives
+        before the rows, because the manifests are the only record of
+        the keys; it returns the keys that it deleted.
+
+        The run rows stay locked until the end, so a resume or a retry
+        cannot open a run again while its archives go.
+
         ``missing``: the swarm is gone, or its owner team changed since
-        the caller read ``checked``."""
+        the caller read ``checked``. ``archive_delete_failed``: an
+        archive did not delete; the swarm stays, and only the manifests
+        of the deleted archives are cleared."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
             swarm = await _one(
@@ -234,8 +248,28 @@ class SwarmStore:
             )
             if swarm is None:
                 return 'missing'
+            await conn.execute(
+                'SELECT id FROM swarms.runs WHERE organization_id = %s'
+                ' AND swarm_id = %s FOR UPDATE',
+                (organization_id, swarm['id']),
+            )
             if await _has_open_runs(conn, organization_id, swarm['id']):
                 return 'open_runs'
+            cur = await conn.execute(
+                "SELECT workspace ->> 'key' FROM swarms.project_runs"
+                ' WHERE organization_id = %s AND swarm_id = %s'
+                ' AND workspace IS NOT NULL',
+                (organization_id, swarm['id']),
+            )
+            keys: list[str] = [row[0] for row in await cur.fetchall()]
+            deleted = await delete_archives(keys)
+            if len(deleted) < len(keys):
+                await conn.execute(
+                    'UPDATE swarms.project_runs SET workspace = NULL,'
+                    " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
+                    (deleted,),
+                )
+                return 'archive_delete_failed'
             await conn.execute(
                 'DELETE FROM swarms.runs WHERE organization_id = %s'
                 ' AND swarm_id = %s',
@@ -811,8 +845,9 @@ class SwarmStore:
         manifest of ``source``, and keeps the recorded branch heads; a
         followup re-run starts at ``resume`` from the remote heads.
         Return False when ``source`` is not the last attempt of its
-        project, the swarm has an open project run for the project, or
-        the run is cancelled, failed, or paused."""
+        project, the swarm has an open project run for the project, the
+        run is cancelled, failed, or paused, or a resume has no archive
+        that has not expired."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(
                 conn, source['organization_id']
@@ -838,7 +873,10 @@ class SwarmStore:
                 ' FROM swarms.project_runs AS p WHERE id = %(id)s AND NOT'
                 ' EXISTS (SELECT 1 FROM swarms.project_runs AS n WHERE'
                 ' n.run_id = p.run_id AND n.project_id = p.project_id AND'
-                ' n.attempt > p.attempt) ON CONFLICT DO NOTHING',
+                ' n.attempt > p.attempt)'
+                # A purge can clear the archive after the caller read it.
+                " AND (NOT %(keep)s OR (workspace ->> 'expires_at')"
+                '::timestamptz > NOW()) ON CONFLICT DO NOTHING',
                 {
                     'keep': mode == 'resume',
                     'mode': mode,
@@ -879,18 +917,6 @@ class SwarmStore:
             '::timestamptz < NOW() LIMIT %s',
             (limit,),
         )
-
-    async def workspace_keys(
-        self, organization_id: str, swarm_id: uuid.UUID
-    ) -> list[str]:
-        """Return the storage keys of the archives of a swarm."""
-        found = await self._all(
-            "SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
-            ' WHERE organization_id = %s AND swarm_id = %s'
-            ' AND workspace IS NOT NULL',
-            (organization_id, swarm_id),
-        )
-        return [row['key'] for row in found]
 
     async def clear_workspaces(self, project_run_ids: list[uuid.UUID]) -> None:
         async with self._pool.connection() as conn:

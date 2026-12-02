@@ -55,6 +55,7 @@ class WorkspaceTestCase(unittest.TestCase):
         link = self.dest / 'repository' / 'link'
         self.assertEqual(link.readlink(), pathlib.Path('a'))
         self.assertEqual(link.read_text(), 'a')
+        self.assertFalse((self.dest / 'workflow').is_symlink())
         self.assertFalse((self.dest / 'workflow').exists())
 
     def test_create_stops_at_the_size_limit(self) -> None:
@@ -96,6 +97,27 @@ class WorkspaceTestCase(unittest.TestCase):
                 with self.assertRaises(workspace.UnsafeArchiveError):
                     workspace.create(source, self.archive)
                 self.assertFalse(self.archive.exists())
+
+    def test_create_refuses_a_link_that_extract_changes(self) -> None:
+        source = self.tmp / 'source'
+        (source / 'a' / 'b').mkdir(parents=True)
+        (source / 'a' / 'note').write_text('a')
+        (source / 'note').write_text('root')
+        (source / 'alias').symlink_to('a/b')
+        (source / 'selected').symlink_to('alias/../note')
+        with self.assertRaisesRegex(
+            workspace.UnsafeArchiveError, '^selected: a link'
+        ):
+            workspace.create(source, self.archive)
+        self.assertFalse(self.archive.exists())
+        # A link with no ".." after a name, or a leading "..", is kept.
+        (source / 'selected').unlink()
+        (source / 'selected').symlink_to('a/note')
+        (source / 'a' / 'up').symlink_to('../note')
+        workspace.create(source, self.archive)
+        workspace.extract(self.archive, self.dest)
+        self.assertEqual((self.dest / 'selected').read_text(), 'a')
+        self.assertEqual((self.dest / 'a' / 'up').read_text(), 'root')
 
     def test_create_refuses_a_fifo(self) -> None:
         source = self.tmp / 'source'
@@ -203,6 +225,7 @@ class WorkspaceTestCase(unittest.TestCase):
         root = self.dest.resolve()
         for link in (self.dest / 'sub' / 's', self.dest / 't'):
             self.assertTrue(link.resolve().is_relative_to(root))
+        self.assertFalse((self.dest / 'workflow').is_symlink())
         self.assertFalse((self.dest / 'workflow').exists())
 
     def test_extract_limits(self) -> None:
@@ -263,6 +286,39 @@ class ResumeTestCase(te.RunProjectBase):
         # the archive.
         self.assertEqual(self._results(), [('flaky', 'executed')])
         self.assertEqual(len(self.broker.pushes), 1)
+
+    async def test_followup_resume_starts_at_the_failed_action(self) -> None:
+        log = self.tmp / 'writes.log'
+        workflow = self._workflow(
+            {
+                'name': 'write',
+                'type': 'shell',
+                'stage': 'followup',
+                'command': f'sh -c "echo w >> {shlex.quote(str(log))}"',
+                'committable': False,
+            },
+            {**self._flaky(), 'stage': 'followup'},
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        failed = await self._run(
+            workflow, dry_run=False, keep_workspace=archive
+        )
+        assert failed.resume is not None
+        self.assertEqual(
+            (failed.resume.stage, failed.resume.action_index), ('followup', 1)
+        )
+
+        (self.tmp / 'fixed').touch()
+        self.events.clear()
+        result = await self._run(
+            workflow, dry_run=False, resume=failed.resume, archive=archive
+        )
+        self.assertEqual(
+            result.state, models.ProjectRunState.succeeded, result
+        )
+        # The earlier action does not write again.
+        self.assertEqual(log.read_text(), 'w\n')
+        self.assertEqual(self._results(), [('flaky', 'executed')])
 
     async def test_no_archive_no_resume_point(self) -> None:
         result = await self._run(self._workflow(self._flaky()), dry_run=False)
