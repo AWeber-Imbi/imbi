@@ -1043,15 +1043,6 @@ class HarnessStore:
         found: list[Row] = chain['egress']
         return found
 
-    async def chain_subagents(self, chain_id: uuid.UUID) -> list[Row] | None:
-        """Return the frozen subagent tree of a running chain, or
-        ``None`` when the chain does not run or has no frozen tree."""
-        chain = await self.chain(chain_id)
-        if chain is None or chain['state'] != 'running':
-            return None
-        found: list[Row] | None = chain['subagents']
-        return found
-
     async def task_agent(self, task_id: uuid.UUID) -> Row | None:
         """Return the agent and pinned agent version of a task."""
         return await self._fetch_one(

@@ -1455,7 +1455,8 @@ export interface paths {
          *             ``owner_forbidden`` (the owner of the parent can no longer
          *             make agent tasks in the organization).
          *         404: No such task.
-         *         409: The parent is closed, the child agent is disabled, or the
+         *         409: The parent is closed, its chain does not run
+         *             (``chain_not_running``), the child agent is disabled, or the
          *             runner of the chain does not have a label that the child
          *             agent needs (``runner_label_missing``), or the pod of the
          *             chain does not have an egress destination that the child

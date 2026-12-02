@@ -595,6 +595,24 @@ class ClaimTests(RunnerTestCase):
             ],
         )
 
+    async def test_cycle_to_the_root_uses_the_pinned_root(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        stranger_id = await self.make_agent('stranger', name='Stranger')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        await self.set_agent(
+            helper_id, subagents=[{'agent_id': self.agent_id}]
+        )
+        # The current root has a subagent that the pinned version has not.
+        await self.set_agent(
+            self.agent_id, subagents=[{'agent_id': stranger_id}]
+        )
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(
+            [s['agent_id'] for s in claim['bundle']['subagents']],
+            [helper_id, self.agent_id],
+        )
+
     async def test_claim_freezes_the_subagent_tree(self) -> None:
         helper_id = await self.make_agent('helper', name='Helper')
         reviewer_id = await self.make_agent('reviewer', name='Reviewer')
@@ -1660,6 +1678,29 @@ class ChildTaskTests(RunnerTestCase):
         )
         self.assertEqual(
             (await self.child('helper')).status_code, 201, 'a subagent'
+        )
+
+    async def test_chain_that_does_not_run_makes_no_child(self) -> None:
+        await self.helper()
+        real = harness_store.HarnessStore.chain
+        calls = 0
+
+        async def stops_after_the_token_check(
+            store: harness_store.HarnessStore, chain_id: uuid.UUID
+        ) -> typing.Any:
+            nonlocal calls
+            calls += 1
+            row = await real(store, chain_id)
+            # The token check reads the chain first; then it stops.
+            return row if calls == 1 else {**row, 'state': 'fencing'}
+
+        with mock.patch.object(
+            harness_store.HarnessStore, 'chain', stops_after_the_token_check
+        ):
+            response = await self.child('helper')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'chain_not_running'
         )
 
     async def test_root_delegates_to_a_folded_subagent(self) -> None:

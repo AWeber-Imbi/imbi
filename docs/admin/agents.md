@@ -348,7 +348,14 @@ composed requirements of that tree:
   `egress_destination_missing`.
 - The tree is frozen. A subagent that an agent gets after the chain
   starts is not in it, and the harness refuses that child with
-  `subagent_forbidden`.
+  `subagent_forbidden`. A chain that started before Imbi froze the tree
+  reads the tree when it makes a child task, so for it a subagent added
+  later passes this check.
+- A cycle back to the root agent uses the version that the root task
+  pinned, not the current version of the root agent.
+- A chain that does not run (for example, a chain that the harness
+  fences) cannot make a child task: the harness refuses it with
+  `chain_not_running`.
 
 Each child task keeps the tools and the tool policy of its own agent.
 
