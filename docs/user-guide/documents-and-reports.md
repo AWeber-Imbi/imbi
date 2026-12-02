@@ -16,7 +16,10 @@ selected organization.
 
 - **Activity feed** shows the documents, newest change first.
 - **Index** shows a table with the columns **Document**, **Attached to**,
-  **Author**, **Tags**, and **Updated**.
+  **Author**, **Tags**, and **Updated**. Click a column header, except
+  **Tags**, to sort by that column. Click it again to reverse the order. Use the filter icon
+  next to **Attached to** or **Author** to show only some attachment kinds
+  or authors.
 - **Search all documents…** filters both views.
 
 On a project, the **Documents** tab shows the project documents. The tab
