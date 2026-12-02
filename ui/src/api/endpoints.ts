@@ -275,6 +275,9 @@ export const getAuthProviders = (signal?: AbortSignal) =>
 export const loginWithPassword = (credentials: LoginRequest) =>
   apiClient.post<TokenResponse>('/auth/login', credentials)
 
+export const confirmPasswordReset = (token: string, password: string) =>
+  apiClient.post<void>('/auth/password-reset/confirm', { password, token })
+
 // The API answers a password login for an MFA user that sent no code with
 // 401 "MFA code required". ApiError does not keep the X-MFA-Required
 // header, so match the detail instead.

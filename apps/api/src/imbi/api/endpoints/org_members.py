@@ -18,7 +18,7 @@ import pydantic
 
 from imbi.api import email as mailer
 from imbi.api import models, settings
-from imbi.api.auth import permissions
+from imbi.api.auth import local_auth, permissions
 from imbi.api.email import client as email_client
 from imbi.api.email import templates as email_templates
 from imbi.api.endpoints import _helpers, users
@@ -166,10 +166,11 @@ async def invite_member(
 ) -> InviteResult:
     """Invite a user to the organization.
 
-    A new email gets a new user with no password and no admin rights,
-    and a welcome email when ``IMBI_UI_URL`` is set. The user sets a
-    password with the password reset flow, or signs in with SSO. An
-    existing user only gets the membership.
+    A new email gets a new user with no password and no admin rights.
+    When ``IMBI_UI_URL`` is set, the user also gets an email: with
+    local login enabled, a password reset link to set a password
+    (``/reset-password``); else a welcome email with the login link
+    for SSO. An existing user only gets the membership.
 
     Raises:
         403: The role is a platform role or a service account role.
@@ -194,17 +195,25 @@ async def invite_member(
     ui_url = settings.get_server_config().ui_url
     if ui_url:
         try:
-            await mailer.send_welcome_email(
-                *mail,
-                username=address,
-                email=address,
-                display_name=data.display_name,
-                login_url=f'{ui_url}/login',
-            )
+            if (await local_auth.get_config(db)).enabled:
+                await mailer.send_password_reset(
+                    *mail,
+                    db,
+                    username=address,
+                    email=address,
+                    display_name=data.display_name,
+                    reset_url_base=f'{ui_url}/reset-password',
+                )
+            else:
+                await mailer.send_welcome_email(
+                    *mail,
+                    username=address,
+                    email=address,
+                    display_name=data.display_name,
+                    login_url=f'{ui_url}/login',
+                )
         except Exception:  # noqa: BLE001 - the user exists; mail is extra
-            LOGGER.warning(
-                'Welcome email to %s failed', address, exc_info=True
-            )
+            LOGGER.warning('Invite email to %s failed', address, exc_info=True)
     return InviteResult(email=address, created=True)
 
 

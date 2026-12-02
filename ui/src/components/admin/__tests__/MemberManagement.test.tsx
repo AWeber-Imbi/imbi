@@ -45,6 +45,7 @@ describe('MemberManagement', () => {
     vi.mocked(endpoints.getRoles).mockResolvedValue([
       { name: 'Admin', slug: 'admin' } as Role,
       { name: 'Developer', slug: 'developer' } as Role,
+      { name: 'Imbi Scheduler', slug: 'imbi-scheduler' } as Role,
     ])
   })
 
@@ -63,6 +64,16 @@ describe('MemberManagement', () => {
         [{ op: 'replace', path: '/role_slug', value: 'admin' }],
       ),
     )
+  })
+
+  it('hides the service account roles', async () => {
+    render(<MemberManagement />)
+    fireEvent.keyDown(
+      await screen.findByRole('combobox', { name: 'Role for bo@example.com' }),
+      { key: 'ArrowDown' },
+    )
+    expect(await screen.findByRole('option', { name: 'Admin' })).toBeVisible()
+    expect(screen.queryByRole('option', { name: 'Imbi Scheduler' })).toBeNull()
   })
 
   it('removes a member with the organization route', async () => {

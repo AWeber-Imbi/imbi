@@ -482,6 +482,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Password Reset
+         * @description Set a password with the token of a password reset email.
+         *
+         *     A token works once and expires (24 hours by default). The new
+         *     password must agree with the password policy.
+         *
+         *     Raises:
+         *         400: The token is unknown, used, or expired, or its user cannot
+         *             have a password. All cases give the same response.
+         *         422: The password does not agree with the password policy.
+         */
+        post: operations["confirm_password_reset_api_auth_password_reset_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -2303,10 +2331,11 @@ export interface paths {
          * Invite Member
          * @description Invite a user to the organization.
          *
-         *     A new email gets a new user with no password and no admin rights,
-         *     and a welcome email when ``IMBI_UI_URL`` is set. The user sets a
-         *     password with the password reset flow, or signs in with SSO. An
-         *     existing user only gets the membership.
+         *     A new email gets a new user with no password and no admin rights.
+         *     When ``IMBI_UI_URL`` is set, the user also gets an email: with
+         *     local login enabled, a password reset link to set a password
+         *     (``/reset-password``); else a welcome email with the login link
+         *     for SSO. An existing user only gets the membership.
          *
          *     Raises:
          *         403: The role is a platform role or a service account role.
@@ -21087,6 +21116,13 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** PasswordResetConfirm */
+        PasswordResetConfirm: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
+        };
         /**
          * PatchOperation
          * @description A single JSON Patch operation (RFC 6902).
@@ -30170,6 +30206,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OAuthClientRegistrationResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_password_reset_api_auth_password_reset_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

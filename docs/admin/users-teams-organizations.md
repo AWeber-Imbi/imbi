@@ -134,10 +134,18 @@ administrator:
 | `DELETE /organizations/{org_slug}/members/{email}` | Remove the membership. |
 
 An invite for a new email creates the user with no password and without
-platform administrator rights. When `IMBI_UI_URL` is set, Imbi sends the
-welcome email with a link to the login page. The user signs in with SSO,
-or a platform administrator sets a password. An invite for an existing
-user only adds the membership.
+platform administrator rights. When `IMBI_UI_URL` is set, Imbi also sends
+an email:
+
+- With local (password) login enabled, the email has a link to
+  `/reset-password`. The user sets a password there, then signs in. See
+  [Set a password from an email link](authentication.md#set-a-password-from-an-email-link).
+- With local login disabled, the welcome email has a link to the login
+  page. The user signs in with SSO.
+
+If the email fails, the invite still succeeds, and Imbi logs the
+failure. An invite for an existing user only adds the membership and
+sends no email.
 
 These routes refuse (`403`) a role with `platform = true` and the roles
 of the internal service accounts (`imbi-scheduler`, `imbi-gateway`,

@@ -38,6 +38,15 @@ import type { MemberInvite, Role } from '@/types'
 
 import { AdminSection } from './AdminSection'
 
+/** The roles of Imbi's own service accounts. The API refuses them here. */
+const SERVICE_ROLES = new Set([
+  'imbi-assistant',
+  'imbi-gateway',
+  'imbi-scheduler',
+  'imbi-slackbot',
+  'imbi-workflows',
+])
+
 /**
  * The users of the organization and their roles. A member with
  * `organization:members:manage` invites users, changes roles, and
@@ -65,6 +74,7 @@ export function MemberManagement() {
     enabled: canManage,
     queryFn: ({ signal }) => getRoles(signal),
     queryKey: ['roles'],
+    select: (all: Role[]) => all.filter((r) => !SERVICE_ROLES.has(r.slug)),
   })
 
   const onSuccess = () => {

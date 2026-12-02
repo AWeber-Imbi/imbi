@@ -32,7 +32,9 @@ export async function bootstrapAuth(deps: BootstrapDeps): Promise<void> {
 }
 
 function triggerRedirect(deps: BootstrapDeps): void {
-  if (deps.pathname === '/login') return
+  // The reset page needs no session, and its URL holds a token that must
+  // not be saved as the post-login target.
+  if (deps.pathname === '/login' || deps.pathname === '/reset-password') return
   session.setItem('imbi_redirect_after_login', deps.pathname + deps.search)
   deps.onRedirect()
 }

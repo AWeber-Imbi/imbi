@@ -203,10 +203,23 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
             )
         self.assertEqual(ctx.exception.status_code, 403)
 
-    async def test_invite_new_user(self) -> None:
-        send = mock.AsyncMock()
+    async def _invite_new(
+        self, local_enabled: bool, reset: mock.AsyncMock | None = None
+    ) -> tuple[mock.AsyncMock, mock.AsyncMock]:
+        reset = reset or mock.AsyncMock()
+        welcome = mock.AsyncMock()
         with (
-            mock.patch.object(org_members.mailer, 'send_welcome_email', send),
+            mock.patch.object(
+                org_members.mailer, 'send_password_reset', reset
+            ),
+            mock.patch.object(
+                org_members.mailer, 'send_welcome_email', welcome
+            ),
+            mock.patch.object(
+                org_members.local_auth,
+                'get_config',
+                mock.AsyncMock(return_value=mock.Mock(enabled=local_enabled)),
+            ),
             mock.patch.object(
                 org_members.settings,
                 'get_server_config',
@@ -223,14 +236,35 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
             )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json(), {'email': self.new, 'created': True})
+        return reset, welcome
+
+    async def test_invite_new_local_user(self) -> None:
+        reset, welcome = await self._invite_new(local_enabled=True)
         self.assertEqual(await self._role_in(self.new, self.a), self.role)
         users = await self.graph.match(models.User, {'email': self.new})
         self.assertIsNone(users[0].password_hash)
         self.assertFalse(users[0].is_admin)
-        send.assert_awaited_once()
+        reset.assert_awaited_once()
         self.assertEqual(
-            send.await_args.kwargs['login_url'], 'https://imbi.test/login'
+            reset.await_args.kwargs['reset_url_base'],
+            'https://imbi.test/reset-password',
         )
+        welcome.assert_not_awaited()
+
+    async def test_invite_new_sso_user(self) -> None:
+        reset, welcome = await self._invite_new(local_enabled=False)
+        reset.assert_not_awaited()
+        welcome.assert_awaited_once()
+        self.assertEqual(
+            welcome.await_args.kwargs['login_url'], 'https://imbi.test/login'
+        )
+
+    async def test_invite_survives_mail_failure(self) -> None:
+        await self._invite_new(
+            local_enabled=True,
+            reset=mock.AsyncMock(side_effect=OSError('smtp down')),
+        )
+        self.assertEqual(await self._role_in(self.new, self.a), self.role)
 
     async def test_invite_existing_user(self) -> None:
         send = mock.AsyncMock()
