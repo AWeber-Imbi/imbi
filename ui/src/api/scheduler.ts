@@ -14,39 +14,59 @@ import type {
 // IMBI_API_URL if the UI ever runs cross-origin from the scheduler.
 const client = new ApiClient('/scheduler/api')
 
-const task = (slug: string) => `/tasks/${encodeURIComponent(slug)}`
+// A task slug is unique only in each organization, so every call that names
+// a task also names the selected organization. The scheduler falls back to
+// the system job (no organization) with the slug.
+const task = (slug: string, organization: string, action = '') =>
+  `/tasks/${encodeURIComponent(slug)}${action}?organization=${encodeURIComponent(organization)}`
 
 export const listScheduledTasks = (
   filter: { include_unscoped?: boolean; organization: string },
   signal?: AbortSignal,
 ) => client.get<ScheduledTask[]>('/tasks', filter, signal)
 
-export const getScheduledTask = (slug: string, signal?: AbortSignal) =>
-  client.get<ScheduledTask>(task(slug), undefined, signal)
+export const getScheduledTask = (
+  slug: string,
+  organization: string,
+  signal?: AbortSignal,
+) => client.get<ScheduledTask>(task(slug, organization), undefined, signal)
 
 export const createScheduledTask = (body: ScheduledTaskCreate) =>
   client.post<ScheduledTask>('/tasks', body)
 
-export const patchScheduledTask = (slug: string, body: PatchOperation[]) =>
-  client.patch<ScheduledTask>(task(slug), body)
+export const patchScheduledTask = (
+  slug: string,
+  organization: string,
+  body: PatchOperation[],
+) => client.patch<ScheduledTask>(task(slug, organization), body)
 
-export const deleteScheduledTask = (slug: string) =>
-  client.delete<void>(task(slug))
+export const deleteScheduledTask = (slug: string, organization: string) =>
+  client.delete<void>(task(slug, organization))
 
-export const pauseScheduledTask = (slug: string) =>
-  client.post<ScheduledTask>(`${task(slug)}/pause`)
+export const pauseScheduledTask = (slug: string, organization: string) =>
+  client.post<ScheduledTask>(task(slug, organization, '/pause'))
 
-export const resumeScheduledTask = (slug: string) =>
-  client.post<ScheduledTask>(`${task(slug)}/resume`)
+export const resumeScheduledTask = (slug: string, organization: string) =>
+  client.post<ScheduledTask>(task(slug, organization, '/resume'))
 
-export const runScheduledTask = (slug: string) =>
-  client.post<ScheduledRun>(`${task(slug)}/run`)
+export const runScheduledTask = (slug: string, organization: string) =>
+  client.post<ScheduledRun>(task(slug, organization, '/run'))
 
-export const dryRunScheduledTask = (slug: string, signal?: AbortSignal) =>
-  client.post<DryRun>(`${task(slug)}/dry-run`, undefined, signal)
+export const dryRunScheduledTask = (
+  slug: string,
+  organization: string,
+  signal?: AbortSignal,
+) =>
+  client.post<DryRun>(task(slug, organization, '/dry-run'), undefined, signal)
 
 export const listScheduledTaskRuns = (
   slug: string,
+  organization: string,
   limit: number,
   signal?: AbortSignal,
-) => client.get<ScheduledRun[]>(`${task(slug)}/runs`, { limit }, signal)
+) =>
+  client.get<ScheduledRun[]>(
+    `/tasks/${encodeURIComponent(slug)}/runs`,
+    { limit, organization },
+    signal,
+  )

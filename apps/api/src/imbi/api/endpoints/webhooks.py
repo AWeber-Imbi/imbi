@@ -399,6 +399,7 @@ async def create_webhook(
             ' MATCH (tps:Integration {{slug: {tps_slug}}})'
             ' -[:BELONGS_TO]->(o)'
             f' CREATE (w:Webhook {create_tpl})'
+            ' SET w.org_id = o.id'
             ' CREATE (w)-[:BELONGS_TO]->(o)'
             ' CREATE (w)-[:IMPLEMENTED_BY {{'
             'identifier_selector: {identifier_selector},'
@@ -421,6 +422,7 @@ async def create_webhook(
         write_query = (
             'MATCH (o:Organization {{slug: {org_slug}}})'
             f' CREATE (w:Webhook {create_tpl})'
+            ' SET w.org_id = o.id'
             ' CREATE (w)-[:BELONGS_TO]->(o)'
             + rule_clauses
             + ' RETURN w.id AS id'

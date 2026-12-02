@@ -17,6 +17,7 @@ import logging
 import time
 import typing
 
+import fastapi
 import pydantic
 
 from imbi.api import settings
@@ -91,6 +92,13 @@ _LOGIN_INTEGRATION_QUERY: typing.LiteralString = """
 MATCH (i:Integration {{slug: {slug}}})
 WHERE i.used_as_login = true
 RETURN i
+LIMIT 1
+"""
+
+_LOGIN_SLUG_TAKEN_QUERY: typing.LiteralString = """
+MATCH (i:Integration {{slug: {slug}}})
+WHERE i.used_as_login = true AND coalesce(i.org_id, '') <> {org_id}
+RETURN i.id AS id
 LIMIT 1
 """
 
@@ -182,6 +190,38 @@ async def list_login_apps(
 
     _list_cache[enabled_only] = (list(apps), now)
     return apps
+
+
+def login_slug_lock(slug: str) -> str:
+    """Return the advisory lock key that serializes promotions of ``slug``.
+
+    Hold this lock (:meth:`graph.Graph.locked`) across
+    :func:`ensure_login_slug_free` and the ``used_as_login`` write, so
+    that two concurrent promotions cannot both pass the check.
+    """
+    return f'login-provider-slug:{slug}'
+
+
+async def ensure_login_slug_free(
+    execute: graph.CypherExecute, slug: str, org_id: str
+) -> None:
+    """Raise 409 when a login provider outside ``org_id`` has ``slug``.
+
+    Integration slugs are unique only in each organization. The OAuth
+    callback URL and ``OAuthIdentity`` use the slug of the login
+    provider, so the slugs of login providers must be unique in the
+    install. ``org_id`` is ``''`` for an org-less login provider.
+
+    Call this in the transaction of the ``used_as_login`` write, under
+    the lock of :func:`login_slug_lock`.
+    """
+    if await execute(
+        _LOGIN_SLUG_TAKEN_QUERY, {'slug': slug, 'org_id': org_id}, ['id']
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Another login provider has the slug {slug!r}',
+        )
 
 
 async def get_login_app(db: graph.Graph, slug: str) -> LoginApp | None:

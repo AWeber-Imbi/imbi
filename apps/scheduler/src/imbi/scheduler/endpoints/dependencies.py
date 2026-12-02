@@ -309,9 +309,28 @@ Tasks = typing.Annotated[store.Tasks, fastapi.Depends(_scoped_tasks)]
 ReadableTasks = typing.Annotated[store.Tasks, fastapi.Depends(_readable_tasks)]
 
 
-async def load(tasks: store.Tasks, slug: str) -> models.Task:
-    """Return the task with `slug`, or raise 404."""
-    task = await tasks.get(slug)
+#: The organization slug of a task, for the routes that take a task slug.
+Organization = typing.Annotated[
+    str | None,
+    fastapi.Query(
+        description='The organization of the task. Without a task of'
+        ' this organization, the task of no organization with the slug.'
+        ' An empty value selects only the task of no organization.'
+        ' Required when the caller can see more than one task with the'
+        ' slug.'
+    ),
+]
+
+
+async def load(
+    tasks: store.Tasks, slug: str, organization: str | None = None
+) -> models.Task:
+    """Return the task with `slug`, or raise 404.
+
+    :class:`store.DuplicateSlug` (409) when `organization` is ``None``
+    and more than one task has the slug.
+    """
+    task = await tasks.get(slug, organization)
     if task is None:
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such scheduled task: {slug}'
@@ -320,7 +339,11 @@ async def load(tasks: store.Tasks, slug: str) -> models.Task:
 
 
 async def load_for_management(
-    tasks: store.Tasks, slug: str, scope: Scope, permission: str
+    tasks: store.Tasks,
+    slug: str,
+    scope: Scope,
+    permission: str,
+    organization: str | None = None,
 ) -> models.Task:
     """Return the task with `slug`, enforcing the ownership rule and
     `permission` in the organization of the task.
@@ -332,7 +355,7 @@ async def load_for_management(
     schedule is not managing it. A caller with neither `permission` nor
     ``scheduled_task:read`` there gets the 404 of a missing task.
     """
-    task = await load(tasks, slug)
+    task = await load(tasks, slug, organization)
     if not (
         scope.has(permission, task.organization_id)
         or scope.has(READ, task.organization_id)

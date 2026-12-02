@@ -394,6 +394,7 @@ async def list_users(
 async def get_user_by_identity(
     integration_slug: str,
     subject: str,
+    org_id: str,
     db: graph.Pool,
     _auth: typing.Annotated[
         permissions.AuthContext,
@@ -404,10 +405,14 @@ async def get_user_by_identity(
 
     Used by inbound webhook gateways to attribute external events
     (e.g. a GitHub deployment) to the corresponding Imbi user.
-    Returns 404 when no active ``IdentityConnection`` matches.
+    Integration slugs are unique only in each organization, so only the
+    Integration of ``org_id`` and the org-less Integrations (login
+    providers and other Integrations with no organization) match. When
+    the Integration of ``org_id`` has the slug, only its connections
+    match. Returns 404 when no active ``IdentityConnection`` matches.
     """
     user_id = await identity_repository.find_user_by_integration_slug(
-        db, integration_slug, subject
+        db, integration_slug, subject, org_id
     )
     if user_id is None:
         raise fastapi.HTTPException(

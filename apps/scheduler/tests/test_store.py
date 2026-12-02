@@ -336,6 +336,53 @@ class CrudTests(StoreTestCase):
         with self.assertRaises(tasks_repo.DuplicateSlug):
             await self.tasks.create(helpers.build_task(id=uuid.uuid4()))
 
+    async def test_slug_is_unique_per_organization(self) -> None:
+        first = await self.tasks.create(
+            helpers.build_task(organization='a', organization_id='org-a')
+        )
+        second = await self.tasks.create(
+            helpers.build_task(organization='b', organization_id='org-b')
+        )
+        # Without the organization, the slug names more than one task.
+        with self.assertRaises(tasks_repo.DuplicateSlug):
+            await self.tasks.get(first.slug)
+        self.assertEqual(first, await self.tasks.get(first.slug, 'a'))
+        self.assertEqual(second, await self.tasks.get(second.slug, 'b'))
+        self.assertEqual(
+            first, await self.tasks.scoped(['org-a']).get(first.slug)
+        )
+        # With an organization, a task of no organization is the fallback.
+        system = await self.tasks.create(helpers.build_task())
+        self.assertEqual(first, await self.tasks.get(first.slug, 'a'))
+        self.assertEqual(system, await self.tasks.get(first.slug, 'c'))
+        # A move into an organization that has the slug is refused.
+        with self.assertRaises(tasks_repo.DuplicateSlug):
+            await self.tasks.update(
+                second.model_copy(
+                    update={'organization': 'a', 'organization_id': 'org-a'}
+                )
+            )
+        # A move into an organization without the slug succeeds. The
+        # moved task then wins over the system task in that organization.
+        moved = await self.tasks.update(
+            second.model_copy(
+                update={'organization': 'c', 'organization_id': 'org-c'}
+            )
+        )
+        assert moved is not None
+        self.assertEqual('org-c', moved.organization_id)
+        self.assertEqual(moved, await self.tasks.get(first.slug, 'c'))
+        self.assertEqual(system, await self.tasks.get(first.slug, 'b'))
+        # '' selects only the task of no organization.
+        self.assertEqual(system, await self.tasks.get(first.slug, ''))
+        # A scoped copy does not see the system task, and cannot change it.
+        self.assertIsNone(await self.tasks.scoped(['org-b']).get(first.slug))
+        self.assertIsNone(
+            await self.tasks.scoped(['org-b']).set_enabled(
+                system.id, enabled=False
+            )
+        )
+
     async def test_update_replaces_and_stamps(self) -> None:
         task = await self.tasks.create(helpers.build_task())
         changed = task.model_copy(
@@ -459,10 +506,10 @@ class CrudTests(StoreTestCase):
 
     async def test_set_enabled(self) -> None:
         task = await self.tasks.create(helpers.build_task())
-        paused = await self.tasks.set_enabled(task.slug, enabled=False)
+        paused = await self.tasks.set_enabled(task.id, enabled=False)
         assert paused is not None
         self.assertFalse(paused.enabled)
-        resumed = await self.tasks.set_enabled(task.slug, enabled=True)
+        resumed = await self.tasks.set_enabled(task.id, enabled=True)
         assert resumed is not None
         self.assertTrue(resumed.enabled)
 
@@ -470,8 +517,8 @@ class CrudTests(StoreTestCase):
         task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2020, 1, 1))
         )
-        await self.tasks.set_enabled(task.slug, enabled=False)
-        resumed = await self.tasks.set_enabled(task.slug, enabled=True)
+        await self.tasks.set_enabled(task.id, enabled=False)
+        resumed = await self.tasks.set_enabled(task.id, enabled=True)
         assert resumed is not None
         assert resumed.next_run_at is not None
         self.assertGreater(
@@ -486,12 +533,14 @@ class CrudTests(StoreTestCase):
         task = await self.tasks.create(
             helpers.build_task(next_run_at=utc(2026, 7, 28, 6))
         )
-        paused = await self.tasks.set_enabled(task.slug, enabled=False)
+        paused = await self.tasks.set_enabled(task.id, enabled=False)
         assert paused is not None
         self.assertEqual(utc(2026, 7, 28, 6), paused.next_run_at)
 
     async def test_set_enabled_unknown_task(self) -> None:
-        self.assertIsNone(await self.tasks.set_enabled('nope', enabled=False))
+        self.assertIsNone(
+            await self.tasks.set_enabled(uuid.uuid4(), enabled=False)
+        )
 
     async def test_set_enabled_in_a_different_organization(self) -> None:
         for n, org_id in enumerate(ORGANIZATION_IDS):
@@ -503,12 +552,12 @@ class CrudTests(StoreTestCase):
                 )
                 self.assertIsNone(
                     await self.tasks.set_enabled(
-                        task.slug, enabled=False, organization_id='other-org'
+                        task.id, enabled=False, organization_id='other-org'
                     )
                 )
                 self.assertTrue(await self._column_value(task.id, 'enabled'))
                 paused = await self.tasks.set_enabled(
-                    task.slug, enabled=False, organization_id=org_id
+                    task.id, enabled=False, organization_id=org_id
                 )
                 assert paused is not None
                 self.assertFalse(paused.enabled)

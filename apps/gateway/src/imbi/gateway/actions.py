@@ -107,20 +107,25 @@ class ImbiClient(httpx.AsyncClient):
         return response
 
     async def find_user_by_identity(
-        self, integration_slug: str, subject: str
+        self, integration_slug: str, subject: str, *, org_id: str
     ) -> str | None:
         """Look up an Imbi user by external identity subject.
 
         ``integration_slug`` names the identity Integration whose
         ``IdentityConnection`` edges are searched (an
-        ``IdentityConnection`` is keyed by Integration in v3). Returns
+        ``IdentityConnection`` is keyed by Integration in v3) in the
+        organization ``org_id``, or a login provider. Returns
         the user's email (the principal identity used by the Release
         ``created_by`` field) or ``None`` when no active connection
         matches.
         """
         response = await self.get(
             '/users/by-identity',
-            params={'integration_slug': integration_slug, 'subject': subject},
+            params={
+                'integration_slug': integration_slug,
+                'subject': subject,
+                'org_id': org_id,
+            },
         )
         if response.status_code == http.HTTPStatus.NOT_FOUND:
             return None

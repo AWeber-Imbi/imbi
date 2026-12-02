@@ -102,10 +102,11 @@ const json = (value: unknown) => (value ? JSON.stringify(value, null, 2) : '')
 export function ScheduledJobForm({ slug }: { slug: null | string }) {
   const { isLoading: organizationsLoading, selectedOrganization } =
     useOrganization()
+  const orgSlug = selectedOrganization?.slug ?? ''
   const { data: task, error } = useQuery({
-    enabled: !!slug,
-    queryFn: ({ signal }) => getScheduledTask(slug!, signal),
-    queryKey: ['scheduler', 'task', slug],
+    enabled: !!slug && !!orgSlug,
+    queryFn: ({ signal }) => getScheduledTask(slug!, orgSlug, signal),
+    queryKey: ['scheduler', 'task', orgSlug, slug],
   })
   if (error) return <ErrorBanner error={error} title="Failed to load job" />
   if (slug && !task) return <Sk h={320} w="100%" />
@@ -114,7 +115,7 @@ export function ScheduledJobForm({ slug }: { slug: null | string }) {
   if (!slug && organizationsLoading) return <Sk h={320} w="100%" />
   return (
     <JobForm
-      key={task?.slug ?? `new:${selectedOrganization?.slug ?? ''}`}
+      key={task?.id ?? `new:${selectedOrganization?.slug ?? ''}`}
       task={task ?? null}
     />
   )
@@ -222,7 +223,11 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
       if (!task) return createScheduledTask(body)
       const operations = buildTaskPatch(task, body)
       return operations.length
-        ? patchScheduledTask(task.slug, operations)
+        ? patchScheduledTask(
+            task.slug,
+            selectedOrganization?.slug ?? '',
+            operations,
+          )
         : task
     },
     onSuccess: (saved) => {
