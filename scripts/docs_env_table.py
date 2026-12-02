@@ -171,6 +171,16 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
                 'Imbi OAuth issuer URL, for example `https://imbi.example.com`'
                 ' (`--auth-server-url`)',
             ),
+            (
+                'IMBI_MCP_MODE',
+                'str',
+                '`code`',
+                'The tools of a request that asks for no mode (`--mode`): '
+                '`code` (search and execute Python) or `tools` (one tool '
+                'for each operation). A client asks with `?mode=` or the '
+                '`X-Imbi-MCP-Mode` header. See '
+                '[MCP Server](../mcp/index.md#code-mode)',
+            ),
         ],
     ),
     (

@@ -59,6 +59,8 @@ A client that needs one tool for each operation asks for the tools mode:
   `https://imbi.example.com/mcp?mode=tools`, or
 - send the header `X-Imbi-MCP-Mode: tools`.
 
+Over the `sse` transport only the header works: the client posts each message to a session URL that does not carry the `?mode=` of the connect URL.
+
 The agent runner relay sends the header, so agents in the harness still
 get each Imbi tool by name. `IMBI_MCP_MODE=tools` makes the tools mode the
 default for all clients.

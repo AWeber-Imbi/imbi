@@ -1,5 +1,7 @@
 import asyncio
 import json
+import math
+import time
 import typing
 import unittest
 from unittest import mock
@@ -13,6 +15,7 @@ from mcp import types as mcp_types
 from starlette import middleware as starlette_middleware
 
 from imbi.common import access_log
+from imbi.common import mcp as common_mcp
 from imbi.mcp import code_mode, server
 
 API_URL = 'http://api'
@@ -71,10 +74,13 @@ class _FakeApi:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.profile_down = False
 
     async def __call__(self, request: httpx2.Request) -> httpx2.Response:
         path = request.url.path
         credential = request.headers.get('authorization')
+        if path == '/users/me' and self.profile_down:
+            return httpx2.Response(503)
         if path == '/users/me':
             if credential == READER:
                 return httpx2.Response(
@@ -354,7 +360,7 @@ class ToolsModeServerTestCase(_TestCase):
                     "{'project_id': 'p'})"
                 },
             )
-        self.assertTrue(result.isError)
+        self.assertTrue(result.is_error)
         self.assertEqual([], self.api.calls)
 
     async def test_operations_keep_their_annotations(self) -> None:
@@ -532,6 +538,19 @@ class PermissionsOverHttpTestCase(HttpTestCase):
         is_error, text = await self.archive('exec_write', ADMIN)
         self.assertFalse(is_error, text)
 
+    async def test_failed_permission_lookup_is_not_cached(self) -> None:
+        self.api.profile_down = True
+        with self.assertLogs('imbi.common.mcp', 'WARNING'):
+            _, found = await self.tool(
+                'search', {'query': 'archive projects'}, credential=READER
+            )
+        self.assertIn('archive_project', found)
+        self.api.profile_down = False
+        _, found = await self.tool(
+            'search', {'query': 'archive projects'}, credential=READER
+        )
+        self.assertNotIn('archive_project', found)
+
 
 class AccessLogOverHttpTestCase(HttpTestCase):
     async def test_line_names_the_tool_the_client_called(self) -> None:
@@ -605,9 +624,23 @@ class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
         ):
             return await transform.get_tool_catalog(mock.Mock())
 
+    @staticmethod
+    def inner(
+        deadline: float | None = math.inf, delay: float = 0
+    ) -> mock.AsyncMock:
+        """Stand in for the catalog build and its permission filter."""
+
+        async def build(*_args: object, **_kwargs: object) -> list[object]:
+            await asyncio.sleep(delay)
+            if deadline is not None:
+                common_mcp._report_deadline(deadline)
+            return [object()]
+
+        return mock.AsyncMock(side_effect=build)
+
     async def test_cached_for_each_credential(self) -> None:
         transform = code_mode.ImbiCodeMode()
-        inner = mock.AsyncMock(side_effect=lambda *_a, **_k: [object()])
+        inner = self.inner()
         with mock.patch.object(
             fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
         ):
@@ -620,7 +653,7 @@ class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_not_cached_without_a_credential(self) -> None:
         transform = code_mode.ImbiCodeMode()
-        inner = mock.AsyncMock(return_value=[])
+        inner = self.inner()
         with mock.patch.object(
             fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
         ):
@@ -628,8 +661,30 @@ class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
             await self.catalog(transform, None)
         self.assertEqual(2, inner.await_count)
 
-    async def test_expires(self) -> None:
-        inner = mock.AsyncMock(side_effect=lambda *_a, **_k: [object()])
+    async def test_not_cached_when_the_permission_lookup_failed(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = self.inner(deadline=None)
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            await self.catalog(transform, 'Bearer a')
+            await self.catalog(transform, 'Bearer a')
+        self.assertEqual(2, inner.await_count)
+        self.assertEqual(0, len(transform._catalogs))
+
+    async def test_expires_with_the_profile(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = self.inner(deadline=time.monotonic() + 0.01)
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            await self.catalog(transform, 'Bearer a')
+            await asyncio.sleep(0.02)
+            await self.catalog(transform, 'Bearer a')
+        self.assertEqual(2, inner.await_count)
+
+    async def test_expires_after_the_ttl(self) -> None:
+        inner = self.inner()
         with (
             mock.patch.object(
                 fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
@@ -642,9 +697,21 @@ class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
             await self.catalog(transform, 'Bearer a')
         self.assertEqual(2, inner.await_count)
 
+    async def test_concurrent_misses_build_once(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = self.inner(delay=0.05)
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            catalogs = await asyncio.gather(
+                *(self.catalog(transform, 'Bearer a') for _ in range(5))
+            )
+        self.assertEqual(1, inner.await_count)
+        self.assertTrue(all(c is catalogs[0] for c in catalogs))
+
     async def test_the_credential_is_not_a_key(self) -> None:
         transform = code_mode.ImbiCodeMode()
-        inner = mock.AsyncMock(return_value=[])
+        inner = self.inner()
         with mock.patch.object(
             fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
         ):

@@ -20,6 +20,7 @@ by name) asks for the tools mode with ``?mode=tools`` or the
 from __future__ import annotations
 
 import hashlib
+import time
 import typing
 
 from fastmcp import exceptions
@@ -28,6 +29,7 @@ from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
 from fastmcp.server import dependencies
 
 from imbi.common import cache
+from imbi.common import mcp as common_mcp
 from mcp import types as mcp_types
 
 if typing.TYPE_CHECKING:
@@ -44,9 +46,9 @@ MODE_PARAM = 'mode'
 READ_TOOL = 'exec_read'
 WRITE_TOOL = 'exec_write'
 
-#: The catalog is the same for each caller with the same permissions,
-#: and building it dereferences every schema, which takes about 180 ms.
-#: Kept as long as the permission profile in ``PermissionFilterMiddleware``.
+#: Building a catalog dereferences every schema, which takes about
+#: 180 ms. A catalog is kept no longer than the permission profile that
+#: filtered it, and not at all when the permission lookup failed.
 CATALOG_TTL_SECONDS = 60
 CATALOG_MAX_ENTRIES = 1024
 
@@ -187,7 +189,8 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
         self._reader = _ReadOnly(self, sandbox)
         self._catalogs: cache.LRUCache[
             str, abc.Sequence[fastmcp_tools.Tool]
-        ] = cache.LRUCache(CATALOG_MAX_ENTRIES, ttl=CATALOG_TTL_SECONDS)
+        ] = cache.LRUCache(CATALOG_MAX_ENTRIES)
+        self._building: cache.KeyedLock[str] = cache.KeyedLock()
 
     def _code_mode(self) -> bool:
         return requested_mode(self.default_mode) == 'code'
@@ -232,10 +235,16 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
             )
         digest = hashlib.sha256(credential.encode('utf-8')).hexdigest()
         key = f'{run_middleware}:{digest}'
-        catalog = self._catalogs.get(key)
-        if catalog is None:
-            catalog = await super().get_tool_catalog(
-                ctx, run_middleware=run_middleware
-            )
-            self._catalogs.set(key, catalog)
+        async with self._building(key):
+            if (catalog := self._catalogs.get(key)) is not None:
+                return catalog
+            with common_mcp.tool_list_deadline() as deadlines:
+                catalog = await super().get_tool_catalog(
+                    ctx, run_middleware=run_middleware
+                )
+            if deadlines:
+                expires_at = min(
+                    [*deadlines, time.monotonic() + CATALOG_TTL_SECONDS]
+                )
+                self._catalogs.set(key, catalog, expires_at=expires_at)
         return catalog

@@ -175,6 +175,12 @@ class Relay:
                     (k for k in _IDEMPOTENCY_KEYS if k in properties), None
                 ),
             )
+        if self.mapped and not self.tools:
+            LOGGER.warning(
+                '%s lists none of the %d mapped tools',
+                self.url,
+                len(self.mapped),
+            )
         return sorted(self.tools)
 
     def allowed_tools(self) -> list[str]:

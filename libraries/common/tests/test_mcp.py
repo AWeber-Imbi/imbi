@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 import typing
 import unittest
@@ -449,6 +450,55 @@ class PermissionCacheTests(unittest.IsolatedAsyncioTestCase):
         await self._resolve(None)
         await self._resolve(None)
         self.assertEqual(2, len(self.calls))
+
+    async def test_lookup_reports_the_profile_deadline(self) -> None:
+        """A resolved profile, fetched or cached, reports when it expires."""
+        before = time.monotonic()
+        with mcp.tool_list_deadline() as fetched:
+            await self._resolve('Bearer token-a')
+        with mcp.tool_list_deadline() as cached:
+            await self._resolve('Bearer token-a')
+        self.assertEqual(1, len(self.calls))
+        self.assertEqual(1, len(fetched))
+        self.assertGreaterEqual(
+            fetched[0],
+            before + mcp.PermissionFilterMiddleware.CACHE_TTL_SECONDS,
+        )
+        self.assertEqual(fetched, cached)
+
+    async def test_failed_lookup_reports_no_deadline(self) -> None:
+        """A fail-open result must not be reused."""
+        async with httpx2.AsyncClient(
+            base_url='http://localhost:8000',
+            transport=httpx2.MockTransport(
+                lambda _request: httpx2.Response(500)
+            ),
+        ) as client:
+            self.middleware = mcp.PermissionFilterMiddleware(
+                client, _permission_spec()
+            )
+            with (
+                self.assertLogs('imbi.common.mcp', level='WARNING'),
+                mcp.tool_list_deadline() as deadlines,
+            ):
+                await self._resolve('Bearer token-a')
+        self.assertEqual([], deadlines)
+
+    async def test_ungated_list_holds_forever(self) -> None:
+        """A list with nothing to filter does not depend on the caller."""
+
+        async def call_next(_context: object) -> list[object]:
+            return []
+
+        with mcp.tool_list_deadline() as deadlines:
+            await self.middleware.on_list_tools(
+                unittest.mock.Mock(), call_next
+            )
+        self.assertEqual([math.inf], deadlines)
+
+    async def test_deadline_outside_a_block_is_ignored(self) -> None:
+        await self._resolve('Bearer token-a')
+        self.assertIsNone(mcp._list_deadlines.get())
 
     async def test_cache_is_bounded(self) -> None:
         """The cache never grows past its maximum size."""

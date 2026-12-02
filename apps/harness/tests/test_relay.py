@@ -183,6 +183,12 @@ class RelayTestCase(_ServerTestCase):
         self.assertEqual(CLIENTS, ['imbi-harness'])
         self.assertEqual(set(MODES), {'tools'})
 
+    async def test_warns_when_no_mapped_tool_is_listed(self) -> None:
+        subject = relay.imbi(self.url, lambda: self.token, {'imbi.gone': {}})
+        with self.assertLogs('imbi.harness.relay', 'WARNING') as logs:
+            self.assertEqual(await subject.start(), [])
+        self.assertIn('none of the 1 mapped tools', logs.output[0])
+
     async def test_call_is_untrusted_and_audited(self) -> None:
         await self.relay.start()
         tool = next(
