@@ -35,6 +35,7 @@ from imbi.harness import (
     privilege,
     proxy,
     swarm_broker,
+    swarm_engine,
     task,
 )
 
@@ -51,9 +52,7 @@ ORIGIN_KIND = 'swarm_run'
 PLANNER = 'swarm_planner'
 #: The most selection rows in one post (imbi-api ``MAX_ROWS``).
 ROWS_PER_POST = 500
-#: The largest dry-run patch in the structured output. imbi-api takes
-#: at most 256 KiB of output.
-PATCH_LIMIT = 192 * 1024
+PATCH_LIMIT = swarm_engine.PATCH_LIMIT
 #: The time that the engine gets to stop at its next cancel check
 #: before the runner stops the command.
 CANCEL_GRACE = 120.0
@@ -83,12 +82,7 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
         'detail': result.get('error') or result.get('diff_stat'),
     }
     if kind == 'dry_run':
-        patch = str(result.get('patch') or '')
-        if len(patch.encode()) > PATCH_LIMIT:
-            patch = (
-                patch.encode()[:PATCH_LIMIT].decode(errors='ignore')
-                + '\n[The patch is cut at 192 KiB.]\n'
-            )
+        patch = swarm_engine.cut_patch(str(result.get('patch') or ''))
         output |= {'patch': patch, 'diff_stat': result.get('diff_stat')}
     match state:
         case 'succeeded' if kind == 'no_change':
@@ -161,7 +155,7 @@ def repository_attributes(
         for key, value in attributes.items():
             encoded = swarm_broker.json_value(value)
             values = found.setdefault(key, set())
-            if '{{' in encoded:
+            if any(marker in encoded for marker in ('{{', '{%', '{#')):
                 found[key] = None
             elif values is not None:
                 values.add(encoded)
@@ -232,6 +226,20 @@ class SwarmRun(task.TaskRun):
         mirror = None
         if repository is not None and clone:
             mirror = self._repo_dirs()[0]
+        git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
+        remote = heads = None
+        branches: frozenset[str] = frozenset()
+        default_branch: str | None = None
+        if repository is not None:
+            remote = str(repository['url'])
+            branch = f'imbi-automations/{self.ticket["swarm_slug"]}'
+            # Read the heads before the mirror clone: a branch that moves
+            # after the read then fails the push lease (409), and its new
+            # commits are not overwritten.
+            default, heads = await self._clone_heads(git, remote, branch)
+            branches, default_branch = push_branches(
+                definition, branch, default
+            )
         # The executor runs one clone at a time; the token requests of
         # the three overlap.
         source_dir = await _all(
@@ -244,17 +252,6 @@ class SwarmRun(task.TaskRun):
         home = self.layout.make_task(str(self.task['id']))
         proxy_url = await self.start_model_proxy()
         host = self._github_host(repository)
-        git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
-        remote = heads = None
-        branches: frozenset[str] = frozenset()
-        default_branch: str | None = None
-        if repository is not None:
-            remote = str(repository['url'])
-            branch = f'imbi-automations/{self.ticket["swarm_slug"]}'
-            default, heads = await self._clone_heads(git, remote, branch)
-            branches, default_branch = push_branches(
-                definition, branch, default
-            )
         scope = swarm_broker.Scope(
             organization=str(self.claim['organization_slug']),
             planner=self.planner,
@@ -452,6 +449,8 @@ class SwarmRun(task.TaskRun):
                 }
             )
         )
+        # A close or cancel that came during the setup applies now.
+        self.stop()
         flusher = asyncio.create_task(self._flush_loop())
         try:
             await asyncio.wait([self.engine])

@@ -127,7 +127,12 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_project_run(self) -> None:
-        owner = Owner(self.spec('project'))
+        spec = self.spec('project')
+        spec['configuration'] |= {
+            'dry_run': True,
+            'workspace_dir': str(self.tmp / 'ws'),
+        }
+        owner = Owner(spec)
 
         async def run_project(
             _workflow: models.Workflow,
@@ -137,6 +142,10 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         ) -> models.ProjectRunResult:
             self.assertEqual(project_id, 'p1')
             self.assertIsNotNone(configuration.broker)
+            self.assertTrue(configuration.dry_run)
+            self.assertEqual(
+                str(configuration.workspace_dir), str(self.tmp / 'ws')
+            )
             self.assertFalse(await kwargs['cancel_check']())
             await kwargs['reporter'](
                 models.ProjectEvent(
@@ -147,7 +156,9 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
             )
             return models.ProjectRunResult(
                 state=models.ProjectRunState.succeeded,
-                outcome=models.ProjectRunOutcome.no_change,
+                outcome=models.ProjectRunOutcome.dry_run,
+                # The engine cuts a large patch before the broker limit.
+                patch='x' * (swarm_broker.BODY_LIMIT + 1),
             )
 
         with mock.patch.object(entrypoints, 'run_project', run_project):
@@ -157,4 +168,5 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
             owner.events[0]['event']['kind'], 'possible_external_write'
         )
         assert owner.result is not None
-        self.assertEqual(owner.result['result']['outcome'], 'no_change')
+        self.assertEqual(owner.result['result']['outcome'], 'dry_run')
+        self.assertIn('cut at 192 KiB', owner.result['result']['patch'])

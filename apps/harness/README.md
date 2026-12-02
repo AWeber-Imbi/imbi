@@ -66,17 +66,19 @@ A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
 (select the projects) or `swarm` (run one project).
 
 1. The runner gets the ticket from `GET .../tickets/{short_id}/swarm`.
-2. For a project run, the runner makes a bare clone of the repository in
-   the executor, and reads the remote heads. It records each head with
-   `PUT .../swarm/branch-heads` (`by: clone`).
+2. For a project run, the runner reads the remote heads, then makes a
+   bare clone of the repository in the executor. It records each head
+   with `PUT .../swarm/branch-heads` (`by: clone`).
 3. The runner starts a broker (`swarm_broker.py`) on
    `<task dir>/broker.sock`, owned by `agent`.
 4. The executor runs the engine (`python -m imbi.harness.swarm_engine`)
    as `agent`, as one command with a limit of 24 hours, not 600 s. A
    stop of the task stops it. The engine clones
    the mirror, and runs `select` or `run_project` of `imbi-swarm`.
-5. The engine sends each GitHub, Imbi, git, and model call to the broker.
-   The broker adds the credential, and applies the scope:
+5. The engine sends each GitHub, Imbi, and git call to the broker. Model
+   calls do not go to the broker: they go to the model proxy of the task
+   (`configuration.model.base_url`). The broker adds the credential, and
+   applies the scope:
     - The planner only reads.
     - A project run writes only to its repository and to
       `imbi-automations/<slug>`. A definition with

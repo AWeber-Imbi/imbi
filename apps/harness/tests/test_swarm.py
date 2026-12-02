@@ -13,6 +13,7 @@ from unittest import mock
 import httpx
 
 from imbi.harness import api, ipc, privilege, redact, runner, swarm, task
+from imbi.swarm import models
 
 from . import test_task
 
@@ -130,6 +131,7 @@ class SelectionTestCase(unittest.TestCase):
                     'attributes': {
                         'visibility': 'internal',
                         'homepage': '{{ project.links.docs }}',
+                        'description': '{% if x %}a{% else %}b{% endif %}',
                     },
                 },
                 {
@@ -148,6 +150,7 @@ class SelectionTestCase(unittest.TestCase):
                 'visibility': frozenset({'"internal"', '"private"'}),
                 # A template: the key only.
                 'homepage': None,
+                'description': None,
             },
         )
 
@@ -255,6 +258,24 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             'secret-value-123456',
             str(self.subject.recorder.pending[0]['payload']),
         )
+
+    def test_spec_gives_dry_run_and_workspace_to_the_engine(self) -> None:
+        self.subject.ticket = {
+            'kind': 'swarm',
+            'swarm_slug': 'fix-ci',
+            'options': {'dry_run': True},
+        }
+        self.subject.bundle = {'model': {'model_id': 'claude-x'}}
+        home = self.tmp / 'home'
+        spec = self.subject._spec(
+            home, 'http://proxy', 'github.com', {}, None, 'p1', None
+        )
+        configuration = models.Configuration.model_validate(
+            spec['configuration']
+        )
+        self.assertEqual(spec['kind'], 'project')
+        self.assertTrue(configuration.dry_run)
+        self.assertEqual(str(configuration.workspace_dir), str(home / 'tmp'))
 
     def test_github_host_of_the_repository_or_the_binding(self) -> None:
         self.subject.bundle = {'github_host': 'acme.ghe.com'}

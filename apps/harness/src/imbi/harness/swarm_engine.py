@@ -26,6 +26,19 @@ from imbi.harness import events, redact
 type Body = dict[str, typing.Any]
 
 LOGGER = logging.getLogger(__name__)
+#: The largest dry-run patch in the structured output. imbi-api takes
+#: at most 256 KiB of output.
+PATCH_LIMIT = 192 * 1024
+
+
+def cut_patch(patch: str) -> str:
+    """``patch``, cut at ``PATCH_LIMIT`` bytes with a marker."""
+    if len(patch.encode()) <= PATCH_LIMIT:
+        return patch
+    return (
+        patch.encode()[:PATCH_LIMIT].decode(errors='ignore')
+        + '\n[The patch is cut at 192 KiB.]\n'
+    )
 
 
 def write_files(directory: pathlib.Path, files: dict[str, str]) -> None:
@@ -140,6 +153,10 @@ async def run(socket_path: str) -> int:
                 cancel_check=cancel_check,
                 on_message=recorder.message,
             )
+            # A large patch must not make the result too large for the
+            # broker.
+            if result.patch:
+                result.patch = cut_patch(result.patch)
             body = {'result': result.model_dump(mode='json')}
         body['events'] = recorder.take()
         (await client.post('/swarm/result', json=body)).raise_for_status()
