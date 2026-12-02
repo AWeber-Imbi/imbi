@@ -136,6 +136,27 @@ class PersonReopenTests(ReopenTestCase):
         response = await self.reopen(short_id)
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_pending_field_change_is_refused(self) -> None:
+        """A custom field change run reads the chain at its start too."""
+        short_id = await self.closed_person_ticket()
+        task = await self.store.get(self.org, short_id)
+        assert task is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO tickets.fields_outbox'
+                " (ticket_id, status, changes) VALUES (%s, 'open', '[]')",
+                (task['id'],),
+            )
+        response = await self.reopen(short_id)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'triggers_pending'
+        )
+        rows = await self.store.field_changes(task['id'])
+        await self.store.field_changes_started([r['id'] for r in rows])
+        response = await self.reopen(short_id)
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_an_open_ticket_is_refused(self) -> None:
         short_id = (await self.create_person()).json()['short_id']
         response = await self.reopen(short_id)

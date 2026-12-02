@@ -99,17 +99,7 @@ class OperationLogResponse(pydantic.BaseModel):
     project_id: str
     project_slug: str
     environment_slug: str
-    entry_type: typing.Literal[
-        'Configured',
-        'Decommissioned',
-        'Deployed',
-        'Migrated',
-        'Provisioned',
-        'Restarted',
-        'Rolled Back',
-        'Scaled',
-        'Upgraded',
-    ]
+    entry_type: models.OPSLOG_ENTRY_TYPES
     description: str
     link: str | None = None
     notes: str | None = None

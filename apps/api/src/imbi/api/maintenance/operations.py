@@ -1287,6 +1287,66 @@ async def execute_document_clickhouse_org_backfill(
     return 'succeeded'
 
 
+_RELEASE_ACTION_ROWS = (
+    "is_deleted = 0 AND entry_type = 'Deployed' AND environment_slug = ''"
+    " AND JSONExtractString(description, 'action')"
+    " IN ('release', 'publish', 'blocker-deleted')"
+)
+_RELEASE_ACTION_COUNTS = (
+    'SELECT project_id, count() AS c FROM imbi.operations_log'  # noqa: S608
+    ' WHERE ' + _RELEASE_ACTION_ROWS + ' GROUP BY project_id'
+)
+_RELEASE_ACTIONS_TO_RELEASED = (
+    "ALTER TABLE imbi.operations_log UPDATE entry_type = 'Released' WHERE "
+    + _RELEASE_ACTION_ROWS
+    + ' AND has({ids:Array(String)}, project_id)'
+    ' SETTINGS mutations_sync = 2'
+)
+
+
+async def execute_opslog_released_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Change the release-action ops-log rows of libraries to
+    ``Released``. The rows of other projects are not changed.
+
+    ``entry_type`` is not in the sorting key, so an in-place mutation
+    is safe. ``mutations_sync = 2`` waits for every replica, and only
+    rows still ``Deployed`` match, so a re-run changes nothing.
+    """
+    from imbi.api.clickhouse_orgs import CHUNK
+    from imbi.api.endpoints.project_deployments import (
+        _project_delivery,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    counts = {
+        str(row['project_id']): int(row['c'])
+        for row in await clickhouse.query(_RELEASE_ACTION_COUNTS)
+    }
+    libraries = [
+        project_id
+        for project_id in counts
+        if (await _project_delivery(db, project_id)).releases_only
+    ]
+    for start in range(0, len(libraries), CHUNK):
+        await clickhouse.command(
+            _RELEASE_ACTIONS_TO_RELEASED,
+            {'ids': libraries[start : start + CHUNK]},
+        )
+    changed = sum(counts[pid] for pid in libraries)
+    ctx.log.record(
+        'succeeded',
+        'opslog-released-backfill',
+        f'Changed {changed} release-action entries to Released',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
 async def execute_clickhouse_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,

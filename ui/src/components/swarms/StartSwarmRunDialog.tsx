@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useNavigate } from 'react-router-dom'
 
@@ -79,13 +79,20 @@ export function StartSwarmRunDialog({
     log_level: 'info',
   })
   const [confirming, setConfirming] = useState(false)
-  // Set when the dialog closes, so that a pending preflight read does
-  // not start the run after the user cancelled it.
+  // Set when the dialog closes or unmounts, so that a pending preflight
+  // read does not start the run after the user left the dialog.
   const closed = useRef(false)
   const close = () => {
     closed.current = true
     onClose()
   }
+  useEffect(() => {
+    // Reset on mount, because React StrictMode mounts twice.
+    closed.current = false
+    return () => {
+      closed.current = true
+    }
+  }, [])
   const set = (patch: Partial<Options>) =>
     setOptions((o) => ({ ...o, ...patch }))
 

@@ -8,6 +8,40 @@
 # The schema name itself is not recorded here; it comes from
 # IMBI_SCHEDULER_SCHEMA so a deployment can relocate it.
 
+# 2.70.0: an api target has no organization of its own, and the path of
+# a task of an organization is relative to /organizations/<slug>. Move a
+# target organization to the task (the target value wins, as it did), then
+# remove /organizations/<task org> from the front of the path. {schema} is
+# the schema of the scheduler (`initializer.initialize` puts it in).
+[[steps]]
+name = "tasks-org-relative-paths"
+after_tables = true
+when = """
+SELECT EXISTS (
+  SELECT 1 FROM {schema}.tasks
+   WHERE target ? 'organization'
+      OR (target->>'kind' = 'api'
+          AND (target->>'path' = '/organizations/' || organization
+               OR target->>'path' LIKE '/organizations/' || organization || '/%')))
+"""
+sql = [
+  """
+  UPDATE {schema}.tasks
+     SET organization = COALESCE(target->>'organization', organization),
+         target = target - 'organization'
+   WHERE target ? 'organization'
+  """,
+  """
+  UPDATE {schema}.tasks
+     SET target = jsonb_set(target, ARRAY['path'], to_jsonb(COALESCE(NULLIF(
+           substr(target->>'path', length('/organizations/' || organization) + 1),
+           ''), '/')))
+   WHERE target->>'kind' = 'api'
+     AND (target->>'path' = '/organizations/' || organization
+          OR target->>'path' LIKE '/organizations/' || organization || '/%')
+  """,
+]
+
 [[tables]]
 name = "tasks"
 

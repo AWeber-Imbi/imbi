@@ -1296,7 +1296,7 @@ class OperationLogTestCase(unittest.TestCase):
             self._make(entry_type='NotAType')
 
     def test_all_valid_entry_types(self) -> None:
-        for entry_type in typing.get_args(models._OPSLOG_ENTRY_TYPES):
+        for entry_type in typing.get_args(models.OPSLOG_ENTRY_TYPES):
             with self.subTest(entry_type=entry_type):
                 entry = self._make(entry_type=entry_type)
                 self.assertEqual(entry.entry_type, entry_type)
