@@ -10,6 +10,7 @@ import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { UserIdentity } from '@/components/ui/user-identity'
@@ -249,6 +250,12 @@ export function SwarmRunDetail({
         placeholder="Search projects"
         value={search}
       />
+      {projectRuns.error && (
+        <ErrorBanner
+          error={projectRuns.error}
+          title="Failed to load the project runs"
+        />
+      )}
       <AdminTable
         columns={[
           {
@@ -305,7 +312,11 @@ export function SwarmRunDetail({
           },
         ]}
         emptyMessage={
-          rows.length ? 'No project runs match.' : 'No project runs yet.'
+          rows.length
+            ? 'No project runs match.'
+            : projectRuns.error
+              ? 'The project runs did not load.'
+              : 'No project runs yet.'
         }
         getRowHref={(p) => agentsPath('swarms', slug, 'runs', runId, p.id)}
         getRowKey={(p) => p.id}

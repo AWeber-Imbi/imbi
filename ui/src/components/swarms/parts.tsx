@@ -106,7 +106,10 @@ export function RunProgress({ counts }: { counts: Record<string, number> }) {
   if (!total) return <span className="text-tertiary text-sm">—</span>
   return (
     <div className="flex w-40 flex-col gap-1">
-      <div className="bg-secondary flex h-1.5 overflow-hidden rounded-full">
+      <div
+        aria-hidden="true"
+        className="bg-secondary flex h-1.5 overflow-hidden rounded-full"
+      >
         {Object.keys(BAR).map((state) =>
           counts[state] ? (
             <span
@@ -120,6 +123,15 @@ export function RunProgress({ counts }: { counts: Record<string, number> }) {
       </div>
       <span className="text-tertiary font-mono text-[11px]">
         {total - countOf(counts, ['active', 'pending'])} of {total} done
+      </span>
+      <span className="sr-only">
+        {Object.keys(BAR)
+          .filter((state) => counts[state])
+          .map(
+            (state) =>
+              `${counts[state]} ${PROJECT_STATE[state].label.toLowerCase()}`,
+          )
+          .join(', ')}
       </span>
     </div>
   )
