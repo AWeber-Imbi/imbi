@@ -589,6 +589,26 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         )
         lookup.assert_awaited_once_with(mock.ANY, 'myorg', 'idp-id')
 
+    def test_list_integrations_looks_up_each_identity_once(self) -> None:
+        capabilities = {
+            'logs': {'enabled': True, 'identity_integration_id': 'idp-id'}
+        }
+        self.mock_db.execute.return_value = [
+            {'integration': _node(slug, capabilities=capabilities)}
+            for slug in ('logzio-prod', 'logzio-test')
+        ]
+        with self._patch_identity_slug() as lookup:
+            response = self.client.get('/organizations/myorg/integrations/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [
+                i['capabilities']['logs']['identity_integration_slug']
+                for i in response.json()
+            ],
+            ['idp', 'idp'],
+        )
+        lookup.assert_awaited_once_with(mock.ANY, 'myorg', 'idp-id')
+
     def test_update_integration_keeps_identity_integration_id(self) -> None:
         existing = _node(
             capabilities={

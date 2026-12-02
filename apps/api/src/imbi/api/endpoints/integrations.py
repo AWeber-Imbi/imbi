@@ -92,22 +92,31 @@ def _identity_id(state: object) -> str | None:
 
 
 async def _response(
-    db: graph.Graph, org_slug: str, props: dict[str, typing.Any]
+    db: graph.Graph,
+    org_slug: str,
+    props: dict[str, typing.Any],
+    slug_cache: dict[str, str | None] | None = None,
 ) -> models.IntegrationResponse:
     """``build_response`` that returns the slug of each identity
     Integration, so that a client can send the capabilities back
-    unchanged."""
+    unchanged.
+
+    ``slug_cache`` keeps the identity slugs between calls, so that a
+    list looks up each identity Integration one time only.
+    """
+    cache: dict[str, str | None] = {} if slug_cache is None else slug_cache
     raw_capabilities: dict[str, typing.Any] = (
         hydrate_integration(props).get('capabilities') or {}
     )
-    slugs: dict[str, str] = {}
     for state in raw_capabilities.values():
         identity_id = _identity_id(state)
-        if identity_id and identity_id not in slugs:
-            slug = await _identity_slug_by_id(db, org_slug, identity_id)
-            if slug:
-                slugs[identity_id] = slug
-    return build_response(props, slugs)
+        if identity_id and identity_id not in cache:
+            cache[identity_id] = await _identity_slug_by_id(
+                db, org_slug, identity_id
+            )
+    return build_response(
+        props, {key: slug for key, slug in cache.items() if slug}
+    )
 
 
 def _plugin_icon(plugin_slug: str) -> str | None:
@@ -188,8 +197,11 @@ async def list_integrations(
     records = await db.execute(
         _LIST_QUERY, {'org_slug': org_slug}, ['integration']
     )
+    slug_cache: dict[str, str | None] = {}
     return [
-        await _response(db, org_slug, graph.parse_agtype(r['integration']))
+        await _response(
+            db, org_slug, graph.parse_agtype(r['integration']), slug_cache
+        )
         for r in records
     ]
 
