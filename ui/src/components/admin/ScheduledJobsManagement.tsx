@@ -60,13 +60,15 @@ const RECENT_RUNS = 8
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
   const { slug: key, viewMode } = useAdminNav()
-  const selected = useOrganization().selectedOrganization?.slug
+  const { isLoading, selectedOrganization } = useOrganization()
   if (viewMode === 'create') return <ScheduledJobForm job={null} />
   if (!key || viewMode === 'list') return <ScheduledJobsList />
   const { org, slug } = parseJobKey(key)
   // An old link has no organization: use the selected one.
-  const orgSlug = org ?? selected
-  if (orgSlug === undefined) return <Sk h={160} w="100%" />
+  const orgSlug = org ?? selectedOrganization?.slug
+  if (orgSlug === undefined) {
+    return isLoading ? <Sk h={160} w="100%" /> : <ScheduledJobsList />
+  }
   return viewMode === 'edit' ? (
     <ScheduledJobForm job={{ orgSlug, slug }} />
   ) : (
@@ -123,9 +125,8 @@ function ScheduledJobsList() {
       toast.error(extractApiErrorDetail(error, 'Could not change the job')),
     onSuccess: (t) => {
       toast.success(t.enabled ? `Resumed ${t.slug}` : `Paused ${t.slug}`)
-      // Refetch, not setQueryData: the detail cache is keyed by the
-      // organization selected when it was read, which can differ from the
-      // job's own organization.
+      // Refetch, not setQueryData: an old link caches the job under the
+      // selected organization, which can differ from the job's own.
       void queryClient.invalidateQueries({ queryKey: ['scheduler', 'task'] })
       return queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] })
     },

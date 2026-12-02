@@ -130,8 +130,6 @@ export function maintenanceRunId(
   }
 }
 
-// The scheduler records the target's status code in `http_status` and only
-// the response body in `response_excerpt`, so the 409 is read from there.
 // The organization slug that selects exactly `task`. The scheduler takes ''
 // as "the job of no organization".
 export function ownOrg(task: ScheduledTask): string {
@@ -150,6 +148,8 @@ export function parseJobKey(key: string): {
     : { org: key.slice(0, i), slug: key.slice(i + 1) }
 }
 
+// The scheduler records the target's status code in `http_status` and only
+// the response body in `response_excerpt`, so the 409 is read from there.
 export function runDisplayState(run: ScheduledRun): DisplayState {
   return run.state === 'failed' && run.http_status === HTTP_CONFLICT
     ? 'busy'
