@@ -175,7 +175,23 @@ jobs:
             echo "::error::Artifact names PR $number, not $PR_NUMBER"
             exit 1
           fi
-      - run: "node projections-action/packages/integrations/github-action/src/comment.mjs"
+      # A queued older run can finish after a newer push. Do not let it
+      # replace the comment with a stale result.
+      - name: "Check that this run is for the current PR head"
+        id: "head"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          if [ "$head" = "$RUN_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped: run is for $RUN_SHA, PR head is $head"
+          fi
+      - if: steps.head.outputs.current == 'true'
+        run: "node projections-action/packages/integrations/github-action/src/comment.mjs"
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_ARTIFACT_NAME: "projections"
