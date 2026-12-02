@@ -23,6 +23,7 @@ import {
 } from '@tanstack/react-query'
 import {
   Bot,
+  Boxes,
   ChevronRight,
   CircleCheck,
   Clock,
@@ -438,6 +439,12 @@ function TaskInbox({
     false,
     (raw) => (typeof raw === 'boolean' ? raw : undefined),
   )
+  // The API leaves out the tickets of swarm runs unless asked (ADR 0029).
+  const [swarmRuns, setSwarmRuns] = useStoredState<boolean>(
+    'imbi.tasks.swarmRuns',
+    false,
+    (raw) => (typeof raw === 'boolean' ? raw : undefined),
+  )
   // The units of work shown expanded in the run view, by unit key.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const listRef = useRef<HTMLDivElement>(null)
@@ -468,6 +475,7 @@ function TaskInbox({
     owner: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     q,
     status: nonEmpty(filters.states),
+    swarm_runs: swarmRuns || undefined,
     team: nonEmpty(filters.teams),
   }
   const paramsKey = JSON.stringify(params)
@@ -774,6 +782,21 @@ function TaskInbox({
                 variant="outline"
               >
                 <Layers />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Show swarm runs">
+              <Button
+                aria-label="Show swarm runs"
+                aria-pressed={swarmRuns}
+                className={cn(
+                  'size-8 shrink-0 border-input',
+                  swarmRuns && 'bg-secondary text-primary',
+                )}
+                onClick={() => setSwarmRuns(!swarmRuns)}
+                size="icon"
+                variant="outline"
+              >
+                <Boxes />
               </Button>
             </IconTooltip>
             <IconTooltip label="Waiting on me">
