@@ -1,8 +1,8 @@
 """HTTP client for talking to the Imbi API.
 
 Exposes ``Imbi``, an ``httpx.AsyncClient`` subclass with bookkeeping
-methods used by services that integrate with the Imbi API (e.g.
-``imbi-gateway``).
+methods used by code that integrates with the Imbi API (e.g. the
+Sentry plugin).
 """
 
 from imbi.common.api.client import Imbi

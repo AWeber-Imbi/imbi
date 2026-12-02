@@ -4,7 +4,7 @@ The `imbi.common.api` subpackage provides an async HTTP client for
 talking to the Imbi API and a `pydantic_settings.BaseSettings` class
 for configuring it from environment variables.
 
-It is used by services that integrate with Imbi (e.g. `imbi-gateway`)
+It is used by code that integrates with Imbi (e.g. the Sentry plugin)
 to record releases, push deployment events, and patch project
 metadata.
 
