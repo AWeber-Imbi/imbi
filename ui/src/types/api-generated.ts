@@ -7265,7 +7265,8 @@ export interface paths {
          * Delete Workflow
          * @description Delete a workflow that has no open runs.
          *
-         *     The CMS prompts of its LLM Call nodes are archived.
+         *     The CMS prompts of its LLM Call nodes are archived, and the workflow
+         *     is removed from the Secret Grants that name it.
          *     ``workflow:delete`` deletes any workflow. With only
          *     ``workflow:write``, the caller must be a member of the owner team.
          *
@@ -7359,6 +7360,8 @@ export interface paths {
          *     Raises:
          *         403: ``missing_permissions``: the caller does not hold every
          *             permission that the steps of the version need.
+         *             ``secret_grant_forbidden``: an HTTP request step declares a
+         *             secret that the caller cannot grant to the workflow.
          *         404: No such workflow or version.
          *         422: ``validation_failed``: the version has issues other than
          *             advisory warnings, a ``run_workflow`` step has a target
@@ -8043,6 +8046,47 @@ export interface paths {
          *             not the agent step that failed the run.
          */
         post: operations["retry_agent_step_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/runs/{run_id}/steps/{node_id}/http": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Step Http
+         * @description Send the request of a running HTTP request step. Engine only.
+         *
+         *     The step's ``secrets`` and ``auth`` come from the run's pinned
+         *     version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``:
+         *     a repeat of the key gets the first response and sends nothing. An
+         *     error has ``detail={'error': <code>, 'retry': <bool>}`` (see
+         *     :data:`HTTP_CALL_ERRORS`).
+         *
+         *     Raises:
+         *         404: No such workflow, run, or step.
+         *         409: The run is not running (``run_not_active``), the step is
+         *             not a running HTTP request step (``step_not_running``),
+         *             ``attempt`` is not its current attempt (``stale_attempt``),
+         *             a call with the key still runs (``call_in_progress``), or
+         *             one did not finish (``outcome_unknown``).
+         *         422: The request is not valid, the project is not in the org,
+         *             the secret is refused (a secret broker error code), or the
+         *             address is not public (``address_not_allowed``).
+         *         502: No whole response (``http_transport_error``,
+         *             ``response_too_large``).
+         *         503: The secret provider is not available.
+         *         504: No response in time (``http_timeout``).
+         */
+        post: operations["run_step_http_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__http_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9099,9 +9143,10 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller has no ``secret_binding:write`` and names an
-         *             agent of a team that the caller is not in
-         *             (``grant_agent_forbidden``) or a binding that is not
-         *             ``grantable`` (``grant_binding_forbidden``).
+         *             agent (``grant_agent_forbidden``) or a workflow
+         *             (``grant_workflow_forbidden``) of a team that the caller is
+         *             not in, or a binding that is not ``grantable``
+         *             (``grant_binding_forbidden``).
          *         422: A binding is not in the organization or is a provider
          *             key binding, or a setup purpose has a delivery mode other
          *             than ``file_descriptor``.
@@ -9124,8 +9169,8 @@ export interface paths {
         put?: never;
         /**
          * Evaluate Grants
-         * @description Say whether the grants allow a request. No provider call, and
-         *     no resolution.
+         * @description Say whether the grants allow a request of an agent or of a
+         *     workflow. No provider call, and no resolution.
          */
         post: operations["evaluate_grants_api_organizations__org_slug__secret_grants_evaluate_post"];
         delete?: never;
@@ -9151,12 +9196,13 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller has no ``secret_binding:write`` and the grant
-         *             names an agent of a team that the caller is not in. Use
+         *             names an agent or a workflow of a team that the caller is
+         *             not in. Use
          *             ``DELETE /{grant_id}/agents/{agent_id}`` to remove only
          *             the caller's agent.
          *         404: No such grant.
          *         409: For a caller without ``secret_binding:write``: the
-         *             grant's agents changed during the request.
+         *             grant's agents or workflows changed during the request.
          */
         delete: operations["delete_grant_api_organizations__org_slug__secret_grants__grant_id__delete"];
         options?: never;
@@ -9167,15 +9213,17 @@ export interface paths {
          *
          *     Raises:
          *         403: The caller has no ``secret_binding:write``, and the grant
-         *             names, before or after the change, an agent of a team that
-         *             the caller is not in, or after the change a binding that
-         *             is not ``grantable``.
+         *             names, before or after the change, an agent or a workflow
+         *             of a team that the caller is not in, or after the change a
+         *             binding that is not ``grantable``.
          *         404: No such grant.
          *         409: For a caller without ``secret_binding:write``: the
-         *             grant's agents or bindings changed during the request.
+         *             grant's agents, workflows, or bindings changed during the
+         *             request.
          *         422: A binding is not in the organization or is a provider
-         *             key binding, or a setup purpose has a delivery mode other
-         *             than ``file_descriptor``.
+         *             key binding, a setup purpose has a delivery mode other
+         *             than ``file_descriptor``, or the change leaves the grant
+         *             with no agent and no workflow.
          */
         patch: operations["update_grant_api_organizations__org_slug__secret_grants__grant_id__patch"];
         trace?: never;
@@ -9192,8 +9240,8 @@ export interface paths {
         post?: never;
         /**
          * Remove Grant Agent
-         * @description Remove one agent from a grant. A grant left with no agent is
-         *     deleted. The other agents of a shared grant keep it.
+         * @description Remove one agent from a grant. A grant left with no agent and no
+         *     workflow is deleted. The other agents of a shared grant keep it.
          *
          *     Raises:
          *         403: The caller has no ``secret_binding:write`` and the agent
@@ -18678,6 +18726,41 @@ export interface components {
              */
             webhook: boolean;
         };
+        /**
+         * HttpStepCall
+         * @description One call of a running HTTP request step: the request that the
+         *     engine rendered, without its secrets.
+         */
+        HttpStepCall: {
+            /** Attempt */
+            attempt: number;
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
+            /** Url */
+            url: string;
+            /**
+             * Headers
+             * @default {}
+             */
+            headers: {
+                [key: string]: string;
+            };
+            /**
+             * Query
+             * @default {}
+             */
+            query: {
+                [key: string]: string;
+            };
+            body?: components["schemas"]["JsonValue"];
+            /** Project Id */
+            project_id?: string | null;
+            /** Time Limit Seconds */
+            time_limit_seconds?: number | null;
+        };
         /** IdentitiesResponse */
         IdentitiesResponse: {
             primary: components["schemas"]["IdentityRecord"] | null;
@@ -19200,6 +19283,7 @@ export interface components {
                 [key: string]: number | string;
             } | null;
         };
+        JsonValue: unknown;
         /**
          * LabelCount
          * @description A node label with its instance count.
@@ -24556,6 +24640,21 @@ export interface components {
             purpose: string;
             /** Delivery Mode */
             delivery_mode: string;
+            /**
+             * Workflow Id
+             * @default
+             */
+            workflow_id: string;
+            /**
+             * Workflow Run Id
+             * @default
+             */
+            workflow_run_id: string;
+            /**
+             * Node Key
+             * @default
+             */
+            node_key: string;
         };
         /** SecretBinding */
         SecretBinding: {
@@ -24642,7 +24741,7 @@ export interface components {
              */
             allowed_fields: string[];
             /** Allowed Delivery Modes */
-            allowed_delivery_modes: ("file_descriptor" | "stdin" | "file" | "environment")[];
+            allowed_delivery_modes: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[];
             /**
              * Allowed Delivery Targets
              * @description When not empty, the only targets allowed. It does not limit file_descriptor delivery. The denylist of unsafe environment names still applies.
@@ -24686,7 +24785,7 @@ export interface components {
             /** Allowed Delivery Targets */
             allowed_delivery_targets?: string[] | null;
             /** Allowed Delivery Modes */
-            allowed_delivery_modes?: ("file_descriptor" | "stdin" | "file" | "environment")[] | null;
+            allowed_delivery_modes?: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[] | null;
             /** Max Ttl Seconds */
             max_ttl_seconds?: number | null;
             /** Enabled */
@@ -24718,7 +24817,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "file_descriptor" | "stdin" | "file" | "environment";
+            mode: "file_descriptor" | "stdin" | "file" | "environment" | "http_header";
             /** Target */
             target?: string | null;
         };
@@ -24733,6 +24832,11 @@ export interface components {
             description: string;
             /** Agent Ids */
             agent_ids: string[];
+            /**
+             * Workflow Ids
+             * @default []
+             */
+            workflow_ids: string[];
             /** Project Ids */
             project_ids: string[];
             /** Binding Ids */
@@ -24765,8 +24869,17 @@ export interface components {
              * @default
              */
             description: string;
-            /** Agent Ids */
+            /**
+             * Agent Ids
+             * @default []
+             */
             agent_ids: string[];
+            /**
+             * Workflow Ids
+             * @description Workflows whose HTTP request steps may use the bindings. A grant names at least one agent or workflow.
+             * @default []
+             */
+            workflow_ids: string[];
             /**
              * Project Ids
              * @description Empty allows any project, and no project.
@@ -24778,7 +24891,7 @@ export interface components {
             /** Purposes */
             purposes: string[];
             /** Delivery Modes */
-            delivery_modes: ("file_descriptor" | "stdin" | "file" | "environment")[];
+            delivery_modes: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[];
             /**
              * Max Ttl Seconds
              * @default 900
@@ -24806,7 +24919,9 @@ export interface components {
         /** SecretGrantEvaluate */
         SecretGrantEvaluate: {
             /** Agent Id */
-            agent_id: string;
+            agent_id?: string | null;
+            /** Workflow Id */
+            workflow_id?: string | null;
             /** Project Ids */
             project_ids?: string[];
             /** Reference */
@@ -24817,7 +24932,7 @@ export interface components {
              * Delivery Mode
              * @enum {string}
              */
-            delivery_mode: "file_descriptor" | "stdin" | "file" | "environment";
+            delivery_mode: "file_descriptor" | "stdin" | "file" | "environment" | "http_header";
             /**
              * Ttl Seconds
              * @default 300
@@ -24832,6 +24947,8 @@ export interface components {
             description?: string | null;
             /** Agent Ids */
             agent_ids?: string[] | null;
+            /** Workflow Ids */
+            workflow_ids?: string[] | null;
             /** Project Ids */
             project_ids?: string[] | null;
             /** Binding Ids */
@@ -24839,7 +24956,7 @@ export interface components {
             /** Purposes */
             purposes?: string[] | null;
             /** Delivery Modes */
-            delivery_modes?: ("file_descriptor" | "stdin" | "file" | "environment")[] | null;
+            delivery_modes?: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[] | null;
             /** Max Ttl Seconds */
             max_ttl_seconds?: number | null;
             /** Enabled */
@@ -27900,6 +28017,11 @@ export interface components {
         };
         /** Workflow */
         Workflow: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /** Slug */
             slug: string;
             /** Name */
@@ -28018,6 +28140,11 @@ export interface components {
         };
         /** WorkflowSummary */
         WorkflowSummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
             /** Slug */
             slug: string;
             /** Name */
@@ -28247,6 +28374,22 @@ export interface components {
             session_open: boolean;
             /** Pull Requests */
             pull_requests?: components["schemas"]["PullRequest"][];
+        };
+        /** Output */
+        imbi__common__workflows__registry__http__Output: {
+            /** Status */
+            status: number;
+            /** Headers */
+            headers: {
+                [key: string]: string;
+            };
+            json?: components["schemas"]["JsonValue"];
+            /** Text */
+            text?: string | null;
+            /** Result */
+            result?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** Output */
         imbi__common__workflows__registry__script__Output: {
@@ -41647,6 +41790,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_step_http_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__http_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                org_slug: string;
+                slug: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HttpStepCall"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["imbi__common__workflows__registry__http__Output"];
+                };
             };
             /** @description Validation Error */
             422: {

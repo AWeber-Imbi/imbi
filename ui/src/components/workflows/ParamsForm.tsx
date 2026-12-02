@@ -34,6 +34,7 @@ import {
   type ParamField,
   TRIGGER_PROJECT,
 } from './schemaFields'
+import { SecretsField } from './SecretsField'
 import { SelectField } from './SelectField'
 import { WorkflowInputsField } from './WorkflowInputsField'
 import { useSourceOptions, useStepChoices } from './workflowQueries'
@@ -375,9 +376,10 @@ function FieldControl({
         <InputsField
           id={id}
           key={id}
+          // Only a script's inputs are Python names, with a limit; a map
+          // such as the headers of an HTTP request takes any names.
+          keywords={field.name === 'inputs' ? 'python' : null}
           label={field.label}
-          // Only a script's inputs have a limit; a map such as the custom
-          // fields of an agent step has none.
           limit={field.name === 'inputs' ? MAX_INPUTS : Infinity}
           onChange={onChange}
           references={references}
@@ -455,6 +457,32 @@ function FieldControl({
           orgSlug={orgSlug}
           references={references}
           value={Array.isArray(value) ? (value as Recipient[]) : []}
+        />
+      )
+    case 'secretAuth':
+      return (
+        <Combobox
+          id={id}
+          onChange={(v) => onChange(v || undefined)}
+          options={[
+            { label: 'None', value: '' },
+            ...Object.keys(isRecord(params.secrets) ? params.secrets : {}).map(
+              (name) => ({ label: name, value: name }),
+            ),
+          ]}
+          placeholder="None"
+          value={stringParam(value)}
+        />
+      )
+    case 'secrets':
+      return (
+        <SecretsField
+          auth={params.auth}
+          id={id}
+          key={id}
+          label={field.label}
+          onChange={onPatch}
+          value={isRecord(value) ? value : {}}
         />
       )
     case 'select':

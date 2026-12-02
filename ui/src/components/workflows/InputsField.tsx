@@ -87,8 +87,9 @@ export function InputsField({
   value,
 }: {
   id: string
-  /** The language that reads the names: a script or a Jinja2 prompt. */
-  keywords?: keyof typeof KEYWORDS
+  /** The language that reads the names: a script or a Jinja2 prompt.
+   * `null` takes any name. */
+  keywords?: keyof typeof KEYWORDS | null
   label: string
   /** The most rows; a generic map has no limit. */
   limit?: number
@@ -124,7 +125,7 @@ export function InputsField({
         const error = nameError(
           row.name,
           names.indexOf(row.name) !== i,
-          KEYWORDS[keywords],
+          keywords && KEYWORDS[keywords],
         )
         return (
           <div className="flex flex-col gap-1" key={row.key}>
@@ -185,13 +186,13 @@ export function InputsField({
 function nameError(
   name: string,
   repeated: boolean,
-  reserved: { message: string; names: Set<string> },
+  reserved: null | { message: string; names: Set<string> },
 ): null | string {
   if (!name) return null
-  if (!NAME.test(name)) {
+  if (reserved && !NAME.test(name)) {
     return 'Use lowercase letters, digits, and _, starting with a letter.'
   }
-  if (reserved.names.has(name)) return reserved.message
+  if (reserved?.names.has(name)) return reserved.message
   if (repeated) return 'Another input has this name.'
   return null
 }

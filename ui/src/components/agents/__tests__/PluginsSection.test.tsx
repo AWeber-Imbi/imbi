@@ -123,6 +123,7 @@ function grant(changes: Partial<SecretGrant>): SecretGrant {
     max_ttl_seconds: 900,
     project_ids: [],
     purposes: [],
+    workflow_ids: [],
     ...changes,
   } as SecretGrant
 }

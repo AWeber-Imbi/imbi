@@ -11,6 +11,7 @@ import {
   listSecretBindings,
   listSecretGrants,
   listSecretResolutions,
+  listWorkflows,
 } from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
@@ -27,6 +28,7 @@ vi.mock('@/api/endpoints', () => ({
   listSecretBindings: vi.fn(),
   listSecretGrants: vi.fn(),
   listSecretResolutions: vi.fn(),
+  listWorkflows: vi.fn(),
   releaseSecretResolution: vi.fn(),
   revokeSecretProviderLease: vi.fn(),
   updateSecretGrant: vi.fn(),
@@ -71,6 +73,9 @@ describe('SecretsManagement', () => {
       { id: 'p-2', name: 'Payments', project_types: [] } as never,
     ])
     vi.mocked(listSecretGrants).mockResolvedValue([])
+    vi.mocked(listWorkflows).mockResolvedValue([
+      { id: 'wf-1', name: 'Label pull requests', slug: 'label-prs' } as never,
+    ])
     vi.mocked(createSecretGrant).mockResolvedValue({} as never)
   })
 
@@ -115,8 +120,65 @@ describe('SecretsManagement', () => {
         max_ttl_seconds: 900,
         project_ids: ['p-2'],
         purposes: ['workspace_checkout', 'github_write'],
+        workflow_ids: [],
       }),
     )
+  })
+
+  it('creates a grant for a workflow, with no agent', async () => {
+    vi.mocked(listSecretBindings).mockResolvedValue([
+      {
+        allowed_delivery_modes: ['environment', 'http_header'],
+        id: 'binding-1',
+        reference: 'secret://production/github/token',
+      } as never,
+    ])
+    renderAt('/agents/secrets/grants')
+    fireEvent.click(await screen.findByRole('button', { name: 'New grant' }))
+    fireEvent.click(
+      await screen.findByLabelText('secret://production/github/token'),
+    )
+    fireEvent.click(screen.getByLabelText('Environment'))
+    expect(screen.getByLabelText('HTTP Header')).toBeChecked()
+    fireEvent.click(screen.getByLabelText('workspace_checkout'))
+    const create = screen.getByRole('button', { name: 'Create grant' })
+    expect(create).toBeDisabled()
+    expect(
+      screen.getByText('Choose at least one agent or workflow.'),
+    ).toBeInTheDocument()
+    fireEvent.click(await screen.findByLabelText('Label pull requests'))
+    expect(screen.getByText('1 workflow')).toBeInTheDocument()
+    fireEvent.click(create)
+    await waitFor(() =>
+      expect(createSecretGrant).toHaveBeenCalledWith('acme', {
+        agent_ids: [],
+        binding_ids: ['binding-1'],
+        delivery_modes: ['http_header'],
+        max_ttl_seconds: 900,
+        project_ids: [],
+        purposes: ['workspace_checkout'],
+        workflow_ids: ['wf-1'],
+      }),
+    )
+  })
+
+  it('shows the workflows of a grant', async () => {
+    vi.mocked(listSecretGrants).mockResolvedValue([
+      {
+        agent_ids: [],
+        binding_ids: ['binding-1'],
+        delivery_modes: ['http_header'],
+        enabled: true,
+        id: 'grant-1',
+        max_ttl_seconds: 900,
+        project_ids: [],
+        purposes: ['github_read'],
+        workflow_ids: ['wf-1'],
+      } as never,
+    ])
+    renderAt('/agents/secrets/grants')
+    expect(await screen.findByText('Label pull requests')).toBeInTheDocument()
+    expect(screen.getByText('HTTP Header')).toBeInTheDocument()
   })
 
   it('shows lease revocation state, never a lease id', async () => {

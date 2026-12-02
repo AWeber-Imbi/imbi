@@ -36,6 +36,7 @@ interface Form {
   max_ttl_seconds: string
   project_ids: string[]
   purposes: string[]
+  workflow_ids: string[]
 }
 
 interface GrantDialogProps {
@@ -50,6 +51,7 @@ interface GrantDialogProps {
   projects: Option[]
   /** Purposes that grants name already, offered next to the setup ones. */
   purposes: string[]
+  workflows: Option[]
 }
 
 interface Option {
@@ -70,6 +72,7 @@ export function GrantDialog({
   original,
   projects,
   purposes,
+  workflows,
 }: GrantDialogProps) {
   const [form, setForm] = useState<Form>(() => ({
     agent_ids: original?.agent_ids ?? [],
@@ -79,6 +82,7 @@ export function GrantDialog({
     max_ttl_seconds: String(original?.max_ttl_seconds ?? 900),
     project_ids: original?.project_ids ?? [],
     purposes: original?.purposes ?? [],
+    workflow_ids: original?.workflow_ids ?? [],
   }))
   const [someProjects, setSomeProjects] = useState(
     !!original?.project_ids.length,
@@ -118,7 +122,7 @@ export function GrantDialog({
   const ttl = Number(form.max_ttl_seconds)
   const projectIds = someProjects ? form.project_ids : []
   const ready =
-    form.agent_ids.length > 0 &&
+    form.agent_ids.length + form.workflow_ids.length > 0 &&
     form.binding_ids.length > 0 &&
     form.purposes.length > 0 &&
     form.delivery_modes.length > 0 &&
@@ -135,6 +139,7 @@ export function GrantDialog({
       max_ttl_seconds: ttl,
       project_ids: projectIds,
       purposes: form.purposes,
+      workflow_ids: form.workflow_ids,
     }
     const description = form.description.trim()
     if (description || original) body.description = description
@@ -173,12 +178,20 @@ export function GrantDialog({
               </div>
             )}
             <TabsContent className="mt-0 space-y-5" value="settings">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
                 <Picker
                   label="Agents"
                   onChange={(ids) => set('agent_ids', ids)}
                   options={agents}
+                  required={false}
                   selected={form.agent_ids}
+                />
+                <Picker
+                  label="Workflows"
+                  onChange={(ids) => set('workflow_ids', ids)}
+                  options={workflows}
+                  required={false}
+                  selected={form.workflow_ids}
                 />
                 <Picker
                   label="Bindings"
@@ -199,7 +212,7 @@ export function GrantDialog({
                 />
               </div>
               <ChipGroup
-                hint="the slug an agent sends with its request"
+                hint="the slug an agent or an HTTP request step sends with its request"
                 label="Purposes"
               >
                 {purposeOptions.map((p) => (
@@ -297,7 +310,7 @@ export function GrantDialog({
             >
               <fieldset className="grid shrink-0 grid-cols-2 gap-2">
                 <legend className="mb-2 text-sm font-medium">
-                  Where agents can use this grant
+                  Where agents and workflows can use this grant
                 </legend>
                 {[
                   [false, 'All projects', 'Including ones added later.'],
@@ -379,12 +392,14 @@ function Picker({
   label,
   onChange,
   options,
+  required = true,
   selected,
   tall = false,
 }: {
   label: string
   onChange: (ids: string[]) => void
   options: Option[]
+  required?: boolean
   selected: string[]
   tall?: boolean
 }) {
@@ -400,7 +415,7 @@ function Picker({
     <fieldset className={cn('min-w-0', tall && 'flex min-h-0 flex-1 flex-col')}>
       <legend className="mb-2 flex w-full justify-between text-sm font-medium">
         <span>
-          {label} <RequiredAsterisk />
+          {label} {required && <RequiredAsterisk />}
         </span>
         <span className="text-tertiary font-normal">
           {selected.length} of {options.length}
@@ -477,13 +492,23 @@ function summary(
   someProjects: boolean,
   ttl: number,
 ): ReactNode {
-  if (!form.agent_ids.length || !chosen.length) return null
+  const holders = (
+    [
+      ['agent', form.agent_ids.length],
+      ['workflow', form.workflow_ids.length],
+    ] as const
+  )
+    .filter(([, count]) => count > 0)
+    .map(([word, count]) => plural(count, word))
+  if (!holders.length) return 'Choose at least one agent or workflow.'
+  if (!chosen.length) return null
+  const single = form.agent_ids.length + form.workflow_ids.length === 1
   return (
     <>
       <strong className="text-primary font-medium">
-        {plural(form.agent_ids.length, 'agent')}
+        {holders.join(' and ')}
       </strong>{' '}
-      {form.agent_ids.length === 1 ? 'gets' : 'get'}{' '}
+      {single ? 'gets' : 'get'}{' '}
       <span className="text-primary font-mono">
         {chosen.map((b) => b.reference).join(', ')}
       </span>

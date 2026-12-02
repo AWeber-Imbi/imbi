@@ -394,7 +394,7 @@ export function BindingDialog({
           <div className="grid grid-cols-[1fr_auto] gap-4">
             {targeted && (
               <Field
-                help="Environment names such as GH_TOKEN, or file names. Empty allows any safe target."
+                help="Environment names such as GH_TOKEN, file names, or hosts such as api.github.com. Empty allows any safe target, except for HTTP header delivery: it goes only to a listed host."
                 htmlFor="binding-targets"
                 label="Allowed delivery targets"
               >

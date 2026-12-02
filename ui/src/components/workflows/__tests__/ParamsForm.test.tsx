@@ -7,7 +7,7 @@ import { fireEvent, render, screen, within } from '@/test/utils'
 
 import { ParamsForm } from '../ParamsForm'
 import { type ParamField, paramFields } from '../schemaFields'
-import { CONDITION, SCRIPT } from './fixtures'
+import { CONDITION, HTTP, SCRIPT } from './fixtures'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
@@ -381,6 +381,116 @@ describe('ParamsForm shownWhen', () => {
     chooseTarget('Repository url')
     expect(onChange.mock.calls[0][0]).toStrictEqual({
       target: 'repository_url',
+    })
+  })
+})
+
+describe('ParamsForm HTTP request', () => {
+  const fields = paramFields(HTTP.params_schema, HTTP.raw_params, 'http')
+  const only = (...names: string[]) =>
+    fields.filter((field) => names.includes(field.name))
+  const GITHUB = {
+    header: 'Authorization',
+    prefix: 'Bearer ',
+    purpose: 'github_read',
+    reference: 'secret://team/github_token',
+  }
+
+  function chooseAuth(label: string) {
+    fireEvent.click(screen.getByRole('combobox', { name: /^Auth/ }))
+    fireEvent.click(screen.getByRole('option', { name: label }))
+  }
+
+  it('adds a secret once it has a name', () => {
+    const { onChange } = renderForm(only('secrets'), {})
+    fireEvent.click(screen.getByRole('button', { name: 'Add secret' }))
+    expect(onChange).toHaveBeenLastCalledWith({ secrets: {} })
+    fireEvent.change(screen.getByLabelText('Secret 1 name'), {
+      target: { value: 'github' },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 reference'), {
+      target: { value: GITHUB.reference },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 purpose'), {
+      target: { value: GITHUB.purpose },
+    })
+    expect(onChange).toHaveBeenLastCalledWith({ secrets: { github: GITHUB } })
+  })
+
+  it('edits the header and prefix of a secret', () => {
+    const { onChange } = renderForm(only('secrets'), {
+      secrets: { github: GITHUB },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 header'), {
+      target: { value: 'X-Api-Key' },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 prefix'), {
+      target: { value: '' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith({
+      secrets: { github: { ...GITHUB, header: 'X-Api-Key', prefix: '' } },
+    })
+  })
+
+  it('flags a bad name, reference, or purpose', () => {
+    renderForm(only('secrets'), { secrets: { github: GITHUB } })
+    fireEvent.change(screen.getByLabelText('Secret 1 name'), {
+      target: { value: 'GitHub' },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 reference'), {
+      target: { value: 'team/github_token' },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 purpose'), {
+      target: { value: 'Read' },
+    })
+    expect(screen.getByLabelText('Secret 1 name')).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+    expect(
+      screen.getByText(/use a secret reference, such as/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/^Purpose: use lowercase/)).toBeInTheDocument()
+  })
+
+  it('picks the auth secret from the secrets, or none', () => {
+    const { onChange } = renderForm(only('secrets', 'auth'), {
+      secrets: { github: GITHUB },
+    })
+    chooseAuth('github')
+    expect(onChange).toHaveBeenLastCalledWith({ auth: 'github' })
+    chooseAuth('None')
+    expect(onChange).toHaveBeenLastCalledWith({ auth: undefined })
+  })
+
+  it('follows a rename of the auth secret and clears it on removal', () => {
+    const { onChange } = renderForm(only('secrets', 'auth'), {
+      auth: 'github',
+      secrets: { github: GITHUB },
+    })
+    fireEvent.change(screen.getByLabelText('Secret 1 name'), {
+      target: { value: 'gh' },
+    })
+    expect(onChange).toHaveBeenLastCalledWith({
+      auth: 'gh',
+      secrets: { gh: GITHUB },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove secret 1' }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      auth: undefined,
+      secrets: {},
+    })
+  })
+
+  it('takes any header name', () => {
+    const { onChange } = renderForm(only('headers'), {})
+    fireEvent.click(screen.getByRole('button', { name: 'Add input' }))
+    fireEvent.change(screen.getByLabelText('Input 1 name'), {
+      target: { value: 'X-GitHub-Api-Version' },
+    })
+    expect(screen.queryByText(/Use lowercase letters/)).toBeNull()
+    expect(onChange).toHaveBeenLastCalledWith({
+      headers: { 'X-GitHub-Api-Version': '' },
     })
   })
 })

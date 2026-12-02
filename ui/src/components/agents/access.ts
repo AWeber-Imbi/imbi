@@ -155,11 +155,12 @@ export function grantFor(
     max_ttl_seconds: Math.min(900, binding.max_ttl_seconds),
     project_ids: [],
     purposes: [purpose],
+    workflow_ids: [],
   }
 }
 
 /**
- * The grant of one agent, one binding, and one mode, for any project:
+ * The grant of one agent alone, one binding, and one mode, for any project:
  * in the agent's grants, the one that a new purpose goes on.
  */
 export function ownGrant(
@@ -170,6 +171,7 @@ export function ownGrant(
   return grants.find(
     (g) =>
       g.agent_ids.length === 1 &&
+      g.workflow_ids.length === 0 &&
       g.binding_ids.length === 1 &&
       g.binding_ids[0] === bindingId &&
       g.delivery_modes.length === 1 &&

@@ -10,6 +10,7 @@ import {
   listAgents,
   listSecretBindings,
   listSecretGrants,
+  listWorkflows,
   updateSecretGrant,
 } from '@/api/endpoints'
 import { AdminTable } from '@/components/ui/admin-table'
@@ -47,6 +48,10 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
     queryFn: ({ signal }) => listAgents(orgSlug, signal),
     queryKey: queryKeys.agents(orgSlug),
   })
+  const workflowsQuery = useQuery({
+    queryFn: ({ signal }) => listWorkflows(orgSlug, signal),
+    queryKey: queryKeys.workflows(orgSlug),
+  })
   const projectsQuery = useQuery({
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
     queryKey: ['projects', orgSlug, 'slim'],
@@ -59,6 +64,9 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
   )
   const agentNames = new Map(
     (agentsQuery.data ?? []).map((a) => [a.id, a.name]),
+  )
+  const workflowNames = new Map(
+    (workflowsQuery.data ?? []).map((w) => [w.id, w.name]),
   )
   const refresh = () => queryClient.invalidateQueries({ queryKey })
 
@@ -115,6 +123,14 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
             key: 'agents',
             render: (row) =>
               row.agent_ids.map((id) => agentNames.get(id) ?? id).join(', '),
+          },
+          {
+            header: 'Workflows',
+            key: 'workflows',
+            render: (row) =>
+              row.workflow_ids
+                .map((id) => workflowNames.get(id) ?? id)
+                .join(', '),
           },
           {
             header: 'Bindings',
@@ -202,6 +218,10 @@ export function GrantsTab({ orgSlug }: { orgSlug: string }) {
             }))
             .sort((a, b) => a.label.localeCompare(b.label))}
           purposes={(grantsQuery.data ?? []).flatMap((g) => g.purposes)}
+          workflows={(workflowsQuery.data ?? []).map((w) => ({
+            label: w.name,
+            value: w.id,
+          }))}
         />
       )}
     </div>
