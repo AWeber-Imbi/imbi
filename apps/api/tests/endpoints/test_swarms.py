@@ -254,6 +254,21 @@ class DefinitionTests(SwarmTestCase):
             assert toml is not None
             self.assertEqual(tomllib.load(toml)['name'], 'Bump')
 
+    async def test_export_without_toml_form(self) -> None:
+        # TOML has no null; the export refuses it with no server error.
+        action = {
+            'name': 'call',
+            'type': 'callable',
+            'callable': 'mod:func',
+            'args': [None],
+        }
+        response = await self.create_swarm(
+            definition={**DEFINITION, 'actions': [action]}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 422, response.text)
+
     async def test_reserved_slugs(self) -> None:
         for slug in ('new', 'runs', 'schema'):
             response = await self.create_swarm(slug=slug)

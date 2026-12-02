@@ -225,13 +225,16 @@ export function stageOf(action: Action): Stage {
 
 /**
  * Move `action` to `stage` and remove the fields that the new stage does
- * not accept: an error handler has no commit, `on_error`, or
- * `ignore_errors`; the other stages have no recovery settings.
+ * not accept: an error handler has no commit (message or trailers),
+ * `on_error`, or `ignore_errors`; the other stages have no recovery settings.
  */
 export function withStage(action: Action, stage: Stage): Action {
   const next: Action = { ...action, stage }
   if (stage === 'on_error') {
     next.committable = false
+    // The API rejects these when `committable` is false.
+    delete next.commit_message
+    delete next.trailers
     delete next.ignore_errors
     delete next.on_error
   } else {

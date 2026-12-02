@@ -104,11 +104,15 @@ export function SwarmEditor({
   const error = [swarm, version, schema, agents, teams].find(
     (q) => q.error && !q.data,
   )?.error
+  // After the form shows, a save can move the swarm to a new draft
+  // version; the form stays mounted while that version loads.
+  const [shown, setShown] = useState(false)
   const loading =
-    (slug !== null && (!s || version.isLoading)) ||
+    (slug !== null && (!s || (version.isLoading && !shown))) ||
     !schema.data ||
     (canReadAgents && !agents.data) ||
     !teams.data
+  if (!loading && !shown) setShown(true)
 
   if (error) {
     return (
@@ -304,7 +308,8 @@ function EditorForm({
         toast.error(`Failed to save: ${extractApiErrorDetail(error)}`)
       }
     },
-    // Edits made while the save runs stay unsaved changes.
+    // Edits made while the save of an existing swarm runs stay unsaved
+    // changes. A new swarm cannot change while it saves.
     onSuccess: (result, submitted) => {
       setErrors([])
       setSaved(submitted)
@@ -348,9 +353,12 @@ function EditorForm({
           <ActionsSection
             actions={definition.actions ?? []}
             errors={placed.actions}
-            onChange={(actions: Action[]) =>
+            onChange={(actions: Action[], shifted?: boolean) => {
               setDefinition({ ...definition, actions })
-            }
+              // An error at an action index no longer points to its action.
+              if (shifted)
+                setErrors((e) => e.filter((x) => !/^actions\.\d/.test(x)))
+            }}
             orgSlug={orgSlug}
             readOnly={readOnly}
             schema={schema}
@@ -508,10 +516,13 @@ function EditorForm({
             </button>
           ))}
         </nav>
-        {/* The actions section disables only its edit controls. */}
+        {/* The actions section disables only its edit controls. A new
+            swarm locks while it saves, because the editor reloads after. */}
         <fieldset
           className="min-w-0"
-          disabled={readOnly && section !== 'actions'}
+          disabled={
+            (readOnly && section !== 'actions') || (!swarm && save.isPending)
+          }
         >
           {section !== 'actions' && (
             <div className="mb-4">

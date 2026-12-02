@@ -684,15 +684,25 @@ async def export_swarm_version(
     org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
 ) -> fastapi.responses.Response:
     """Return the directory of a version as a ``.tar.gz``: its
-    ``workflow.toml`` and its other files, under ``<slug>/``."""
+    ``workflow.toml`` and its other files, under ``<slug>/``.
+
+    Raises:
+        404: The swarm or the version is not found.
+        422: A value of the definition has no TOML form.
+
+    """
     swarm = await _swarm(store, org_id, slug)
     row = await store.version(org_id, swarm['id'], version)
     if row is None:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Version {version} not found'
         )
+    try:
+        toml = validation.to_toml(row['definition'])
+    except (TypeError, ValueError) as err:
+        raise _unprocessable(str(err)) from err
     files = {
-        'workflow.toml': validation.to_toml(row['definition']),
+        'workflow.toml': toml,
         **{f['path']: f['content'] for f in row['files']},
     }
     buffer = io.BytesIO()

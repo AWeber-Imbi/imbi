@@ -47,12 +47,23 @@ describe('editorModel', () => {
 
   it('removes the fields that a stage does not accept', () => {
     const handler = withStage(
-      { ...a('x'), ignore_errors: true, on_error: 'h' },
+      {
+        ...a('x'),
+        commit_message: 'm',
+        ignore_errors: true,
+        on_error: 'h',
+        trailers: { 'Co-Authored-By': 'x' },
+      },
       'on_error',
     )
     expect(handler).toEqual({ ...a('x', 'on_error'), committable: false })
     expect(
       withStage({ ...handler, recovery_behavior: 'retry' }, 'primary'),
     ).toEqual(a('x', 'primary'))
+    const commit = { commit_message: 'm', trailers: { T: 'v' } }
+    expect(withStage({ ...a('x'), ...commit }, 'followup')).toEqual({
+      ...a('x', 'followup'),
+      ...commit,
+    })
   })
 })

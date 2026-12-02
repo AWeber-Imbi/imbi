@@ -48,7 +48,8 @@ export function ActionsSection({
 }: {
   actions: Action[]
   errors: Map<number, string[]>
-  onChange: (actions: Action[]) => void
+  /** `shifted` is true when an action moved to a different index. */
+  onChange: (actions: Action[], shifted?: boolean) => void
   orgSlug: string
   /** Actions can be selected and read, not changed. */
   readOnly?: boolean
@@ -145,7 +146,7 @@ export function ActionsSection({
             model={models.model[action.type]}
             onChange={update}
             onDelete={() => {
-              onChange(replaceAction(actions, selected))
+              onChange(replaceAction(actions, selected), true)
               setSelected(null)
             }}
             onDuplicate={() => {
@@ -159,7 +160,7 @@ export function ActionsSection({
             onMove={(step) => {
               const next = moveAction(actions, selected, step)
               if (next === actions) return
-              onChange(next)
+              onChange(next, true)
               setSelected(next.indexOf(action))
             }}
             orgSlug={orgSlug}
