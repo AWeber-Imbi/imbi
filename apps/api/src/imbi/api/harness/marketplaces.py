@@ -680,6 +680,8 @@ _USERINFO = re.compile(
     re.IGNORECASE,
 )
 
+_SCHEME = re.compile(r'[a-z][a-z0-9+.-]*://', re.IGNORECASE)
+
 
 def _safe_match(match: re.Match[str]) -> str:
     url, tail = match.group(), ''
@@ -688,7 +690,17 @@ def _safe_match(match: re.Match[str]) -> str:
         end = url.rfind("'")
         if end > 0:
             url, tail = url[:end], url[end:]
-    return safe_url(url) + tail
+    # Adjacent URLs with no space between them are one match: make each
+    # one safe. A URL after a ``?`` or ``#`` is in the query or the
+    # fragment, so it is removed with them.
+    starts = [m.start() for m in _SCHEME.finditer(url)][1:]
+    safe: list[str] = []
+    for start, end in zip([0, *starts], [*starts, len(url)], strict=True):
+        piece = url[start:end]
+        safe.append(safe_url(piece))
+        if '?' in piece or '#' in piece:
+            break
+    return ''.join(safe) + tail
 
 
 def safe_text(text: str) -> str:

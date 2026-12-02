@@ -80,28 +80,38 @@ class SwarmWrite(pydantic.BaseModel):
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
-        taken = {p.lower() for p in files} | {'workflow.toml'}
-        for path, content in files.items():
-            pure = pathlib.PurePosixPath(path)
-            if (
-                not pure.parts
-                or '\\' in path
-                or path.startswith('/')
-                or str(pure) != path
-                or any(part in ('.', '..') for part in pure.parts)
-                or path.lower() == 'workflow.toml'
-                or '\x00' in path
-            ):
-                raise ValueError(f'File path {path!r} is not valid')
-            # A file cannot also be a directory of another file.
-            if any(str(parent).lower() in taken for parent in pure.parents):
-                raise ValueError(f'File path {path!r} is under a file')
-            if len(content.encode()) > validation.MAX_FILE_BYTES:
-                raise ValueError(f'File {path!r} is larger than 1 MiB')
-            # PostgreSQL text cannot hold NUL.
-            if '\x00' in content:
-                raise ValueError(f'File {path!r} has a NUL character')
-        return files
+        return _check_files(files)
+
+
+def _check_files(files: dict[str, str]) -> dict[str, str]:
+    """Return ``files`` when Imbi can store and edit them.
+
+    Raises:
+        ValueError: A path or a content is not valid.
+
+    """
+    taken = {p.lower() for p in files} | {'workflow.toml'}
+    for path, content in files.items():
+        pure = pathlib.PurePosixPath(path)
+        if (
+            not pure.parts
+            or '\\' in path
+            or path.startswith('/')
+            or str(pure) != path
+            or any(part in ('.', '..') for part in pure.parts)
+            or path.lower() == 'workflow.toml'
+            or '\x00' in path
+        ):
+            raise ValueError(f'File path {path!r} is not valid')
+        # A file cannot also be a directory of another file.
+        if any(str(parent).lower() in taken for parent in pure.parents):
+            raise ValueError(f'File path {path!r} is under a file')
+        if len(content.encode()) > validation.MAX_FILE_BYTES:
+            raise ValueError(f'File {path!r} is larger than 1 MiB')
+        # PostgreSQL text cannot hold NUL.
+        if '\x00' in content:
+            raise ValueError(f'File {path!r} has a NUL character')
+    return files
 
 
 class SwarmCreate(SwarmWrite):
@@ -785,12 +795,11 @@ async def diff_swarm_version(
     """
     swarm = await _swarm(store, org_id, slug)
     head = await _version_row(store, org_id, swarm, version)
-    number = base or swarm['active_version']
-    old = (
-        await _version_row(store, org_id, swarm, number)
-        if number and number != version
-        else None
+    # An explicit base is compared even when it is the version itself.
+    number = base or (
+        swarm['active_version'] if swarm['active_version'] != version else None
     )
+    old = await _version_row(store, org_id, swarm, number) if number else None
     try:
         return await sources.diff(
             await _readers(db, org_slug, head, old), old, head
@@ -818,7 +827,8 @@ async def duplicate_swarm(
         403: ``owner_team_forbidden``.
         404: No such swarm or version.
         409: The slug is in use in the org.
-        422: The slug is not valid, or ``invalid_definition``.
+        422: The slug is not valid, ``invalid_definition``, or a file
+            of the version has a path or a content that an edit refuses.
         502: ``source_unreadable``: git cannot be read.
 
     """
@@ -832,6 +842,11 @@ async def duplicate_swarm(
         files = await sources.files(await _readers(db, org_slug, row), row)
     except sources.SyncError as err:
         raise source_unreadable(err) from err
+    # A file in git can have a path or a content that an edit refuses.
+    try:
+        _check_files(files)
+    except ValueError as err:
+        raise _unprocessable(str(err)) from err
     definition = await _validated(runners, org_id, row['definition'])
     version = swarms.Version(definition, files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:

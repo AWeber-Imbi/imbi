@@ -183,7 +183,8 @@ async def read(
 
     ``head_sha`` and ``known`` are the result of the last good sync:
     at the same commit nothing is read again, and a directory with the
-    same tree keeps its result.
+    same tree keeps its result. A directory whose slug another swarm
+    used is read again, because that swarm can be gone.
 
     Raises:
         SyncError: The repository, the ref, or ``path`` cannot be read.
@@ -193,7 +194,8 @@ async def read(
     sha = await marketplaces.resolve_ref(
         readers, url, ref, f'ref {ref or "(default branch)"} not found'
     )
-    if sha == head_sha:
+    retry = {d.path for d in known if d.result == 'slug_in_use'}
+    if sha == head_sha and not retry:
         return Snapshot(sha, [d.unchanged() for d in known], {})
     entries = await _tree(readers, url, sha)
     trees = {e.path: e.sha for e in entries if e.type == 'tree'}
@@ -206,7 +208,7 @@ async def read(
     for dir_path, files in sorted(_children(entries, root).items()):
         names = {e.path[len(dir_path) + 1 :] for e in files}
         old = before.get(dir_path)
-        if old and old.tree_sha == trees[dir_path]:
+        if old and old.tree_sha == trees[dir_path] and dir_path not in retry:
             directories.append(old.unchanged())
             continue
         found = SourceDirectory(
@@ -259,8 +261,17 @@ async def sync(
     """Sync a source and record the result on its row.
 
     A failed sync keeps ``head_sha`` and the directories of the last
-    good sync, and sets ``sync_error``.
+    good sync, and sets ``sync_error``. The syncs of one source run one
+    at a time, so that the last sync records both the newest drafts
+    and their commit.
     """
+    async with store.source_lock(source['id']):
+        await _sync(store, ctx, source, author)
+
+
+async def _sync(
+    store: swarm_store.SwarmStore, ctx: Context, source: Row, author: str
+) -> None:
     try:
         snapshot = await read(
             ctx,

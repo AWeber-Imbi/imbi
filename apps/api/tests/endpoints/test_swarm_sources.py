@@ -317,6 +317,18 @@ class SyncTests(SourceTestCase):
         self.assertEqual(found['result'], 'slug_in_use')
         self.assertIn('not of this source', found['errors'][0])
 
+    async def test_a_slug_in_use_is_tried_again(self) -> None:
+        response = await self.create_swarm()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+        # The same commit: the directory is read again.
+        (found,) = (await self.sync())['directories']
+        self.assertEqual(found['result'], 'new')
+        self.assertEqual(found['errors'], [])
+
     async def test_two_directories_with_one_slug_save_nothing(self) -> None:
         self.repo.commit(
             {
@@ -465,6 +477,15 @@ class VersionTests(SourceTestCase):
             body['capabilities'],
             [{'label': 'Runs the shell command make', 'new': True}],
         )
+        # An explicit base that is the version itself shows no change.
+        response = await self.client.get(
+            f'{self.base}/bump/versions/2/diff', params={'base': 2}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body['base_version'], 2)
+        self.assertEqual(body['files'], [])
+        self.assertFalse(any(c['new'] for c in body['capabilities']))
 
     async def test_duplicate_as_editable(self) -> None:
         self.repo.commit(
@@ -488,3 +509,23 @@ class VersionTests(SourceTestCase):
             f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
         )
         self.assertEqual(response.status_code, 409, response.text)
+
+    async def test_duplicate_refuses_a_file_that_an_edit_refuses(
+        self,
+    ) -> None:
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/bump/prompts/a\\b.md': 'Do it.',
+                'swarms/nul/workflow.toml': DEFINITION,
+                'swarms/nul/prompts/a.md': 'Do\x00it.',
+            }
+        )
+        await self.add()
+        for slug in ('bump', 'nul'):
+            with self.subTest(slug=slug):
+                response = await self.client.post(
+                    f'{self.base}/{slug}/duplicate',
+                    json={'slug': f'{slug}-copy'},
+                )
+                self.assertEqual(response.status_code, 422, response.text)

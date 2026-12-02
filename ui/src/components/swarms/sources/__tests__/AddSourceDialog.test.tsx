@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
-import { render, screen, waitFor } from '@/test/utils'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { AddSourceDialog } from '../AddSourceDialog'
 
@@ -30,6 +30,7 @@ describe('AddSourceDialog', () => {
   beforeEach(() => {
     vi.mocked(endpoints.listAgents).mockReset()
     vi.mocked(endpoints.listAgents).mockResolvedValue([])
+    vi.mocked(endpoints.listTeams).mockReset()
     vi.mocked(endpoints.listTeams).mockResolvedValue([])
   })
 
@@ -52,5 +53,17 @@ describe('AddSourceDialog', () => {
       screen.queryByText('This needs the agent:read permission'),
     ).not.toBeInTheDocument()
     await waitFor(() => expect(endpoints.listAgents).toHaveBeenCalled())
+  })
+
+  it('shows a failed lookup and retries it', async () => {
+    auth.permissions = ['swarm_source:write']
+    vi.mocked(endpoints.listTeams).mockRejectedValueOnce(new Error('down'))
+    render(<AddSourceDialog onClose={() => {}} orgSlug="acme" />)
+    expect(await screen.findByText(/Cannot load the teams/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() =>
+      expect(screen.queryByText(/Cannot load the teams/)).toBeNull(),
+    )
+    expect(endpoints.listTeams).toHaveBeenCalledTimes(2)
   })
 })
