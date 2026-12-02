@@ -513,6 +513,8 @@ DESCRIPTIONS: dict[str, str] = {
     'Unset: no proxy.',
     'POD_UID': 'Pod uid, from the Kubernetes downward API. The runner sends '
     'it with each claim; the proxy token holds it.',
+    'SWARM_LOG_LEVEL': 'Log level of the swarm engine process that the '
+    'runner starts. The runner sets it from the `log_level` run option.',
     'IMBI_HARNESS_CLIENT_ID': 'Client ID of the runner service account '
     '(egress sync)',
     'IMBI_HARNESS_CLIENT_SECRET': 'Its client secret',

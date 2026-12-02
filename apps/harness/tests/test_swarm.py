@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import datetime
 import hashlib
+import json
 import pathlib
 import tempfile
 import typing
@@ -15,7 +16,7 @@ import httpx
 
 import imbi.swarm
 from imbi.harness import api, ipc, privilege, redact, runner, swarm, task
-from imbi.swarm import workspace
+from imbi.swarm import models, workspace
 
 from . import test_task
 
@@ -111,6 +112,33 @@ class SelectionTestCase(unittest.TestCase):
         self.assertIn('cut at 192 KiB', output['patch'])
         self.assertEqual(output['diff_stat'], '1 file')
 
+    def test_dry_run_patch_is_cut_by_json_size(self) -> None:
+        # A tab is one byte of UTF-8 but two bytes of JSON.
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': '\t' * (swarm.PATCH_LIMIT - 10),
+            }
+        )
+        size = len(json.dumps(output['patch'], ensure_ascii=False).encode())
+        self.assertLessEqual(size, swarm.PATCH_LIMIT)
+        self.assertIn('cut at 192 KiB', output['patch'])
+
+    def test_dry_run_output_fits_the_api_limit(self) -> None:
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': 'x' * (swarm.PATCH_LIMIT + 10),
+                'diff_stat': ' a | 1 +\n' * 20_000,
+            }
+        )
+        size = len(json.dumps(output, ensure_ascii=False).encode())
+        self.assertLessEqual(size, 256 * 1024)
+        self.assertIn('cut at 16 KiB', output['diff_stat'])
+        self.assertEqual(output['detail'], output['diff_stat'])
+
     def test_default_branch_only_with_no_pull_request(self) -> None:
         branch = 'imbi-automations/x'
         self.assertEqual(
@@ -133,6 +161,7 @@ class SelectionTestCase(unittest.TestCase):
                     'attributes': {
                         'visibility': 'internal',
                         'homepage': '{{ project.links.docs }}',
+                        'description': '{% if x %}a{% else %}b{% endif %}',
                     },
                 },
                 {
@@ -151,6 +180,7 @@ class SelectionTestCase(unittest.TestCase):
                 'visibility': frozenset({'"internal"', '"private"'}),
                 # A template: the key only.
                 'homepage': None,
+                'description': None,
             },
         )
 
@@ -258,6 +288,24 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             'secret-value-123456',
             str(self.subject.recorder.pending[0]['payload']),
         )
+
+    def test_spec_gives_dry_run_and_workspace_to_the_engine(self) -> None:
+        self.subject.ticket = {
+            'kind': 'swarm',
+            'swarm_slug': 'fix-ci',
+            'options': {'dry_run': True},
+        }
+        self.subject.bundle = {'model': {'model_id': 'claude-x'}}
+        home = self.tmp / 'home'
+        spec = self.subject._spec(
+            home, 'http://proxy', 'github.com', {}, None, 'p1', None
+        )
+        configuration = models.Configuration.model_validate(
+            spec['configuration']
+        )
+        self.assertEqual(spec['kind'], 'project')
+        self.assertTrue(configuration.dry_run)
+        self.assertEqual(str(configuration.workspace_dir), str(home / 'tmp'))
 
     def test_github_host_of_the_repository_or_the_binding(self) -> None:
         self.subject.bundle = {'github_host': 'acme.ghe.com'}

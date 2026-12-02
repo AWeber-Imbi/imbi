@@ -21,6 +21,7 @@ vi.mock('@/api/endpoints', async () => {
     ...actual,
     archiveProject: vi.fn(),
     deleteProject: vi.fn(),
+    getTagFormats: vi.fn(),
     listLinkDefinitions: vi.fn(),
     listProjectPlugins: vi.fn(),
     unarchiveProject: vi.fn(),
@@ -121,6 +122,93 @@ describe('ProjectSettingsTab delivery mode', () => {
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith('/delivery_mode', 'disabled')
     })
+  })
+})
+
+describe('ProjectSettingsTab version formats', () => {
+  const typeFormat = { label: 'PT', pattern: 'pt-.*' }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockPatch.mockResolvedValue(undefined)
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([typeFormat])
+    vi.mocked(endpoints.listLinkDefinitions).mockResolvedValue([])
+    vi.mocked(endpoints.listProjectPlugins).mockResolvedValue([])
+  })
+
+  it('shows the inherited formats from the API', async () => {
+    const { findByText } = renderTab()
+    expect(await findByText('pt-.*')).toBeInTheDocument()
+    expect(endpoints.getTagFormats).toHaveBeenCalledWith(
+      'acme',
+      'p1',
+      expect.anything(),
+      true,
+    )
+  })
+
+  it('patches /tag_formats seeded from the inherited set on override', async () => {
+    const { findByText, getByRole } = renderTab()
+    await findByText('pt-.*')
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenCalledWith('/tag_formats', [
+        expect.objectContaining(typeFormat),
+      ])
+    })
+  })
+
+  it('keeps the override draft open when the last format is disabled', async () => {
+    const { findByRole, findByText, getByRole, getByText } = renderTab()
+    await findByText('pt-.*')
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    fireEvent.click(await findByRole('switch', { name: 'Disable PT' }))
+    await waitFor(() => {
+      expect(mockPatch).toHaveBeenLastCalledWith('/tag_formats', [])
+    })
+    // The disabled custom format stays in the draft, and the empty list
+    // it saves inherits.
+    expect(getByRole('switch', { name: 'Enable PT' })).toBeInTheDocument()
+    expect(getByText('Using defaults')).toBeInTheDocument()
+  })
+
+  it('restores the inherited state after a rejected save', async () => {
+    mockPatch.mockRejectedValue(new Error('nope'))
+    const { findByText, getByRole } = renderTab()
+    await findByText('pt-.*')
+    const name = { name: 'Override inherited version formats' }
+    fireEvent.click(getByRole('switch', name))
+    await waitFor(() => {
+      expect(getByRole('switch', name)).not.toBeChecked()
+    })
+  })
+
+  it('does not claim an override that has no enabled format', async () => {
+    vi.mocked(endpoints.getTagFormats).mockResolvedValue([])
+    const { findByText, getByRole, getByText, queryByText } = renderTab()
+    await findByText(/Neither the project types/)
+    fireEvent.click(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    )
+    expect(await findByText(/No format is enabled/)).toBeInTheDocument()
+    expect(getByText('Using defaults')).toBeInTheDocument()
+    expect(queryByText('Overriding defaults')).not.toBeInTheDocument()
+  })
+
+  it('does not claim an empty policy when the lookup fails', async () => {
+    vi.mocked(endpoints.getTagFormats).mockRejectedValue(new Error('down'))
+    const { findByText, getByRole, queryByText } = renderTab()
+    expect(
+      await findByText('The inherited version formats are not available.'),
+    ).toBeInTheDocument()
+    expect(queryByText(/Neither the project types/)).not.toBeInTheDocument()
+    expect(
+      getByRole('switch', { name: 'Override inherited version formats' }),
+    ).toBeDisabled()
   })
 })
 

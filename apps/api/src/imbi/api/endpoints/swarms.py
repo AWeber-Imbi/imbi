@@ -13,6 +13,7 @@ Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
 """
 
+import contextlib
 import datetime
 import decimal
 import pathlib
@@ -84,6 +85,7 @@ class SwarmWrite(pydantic.BaseModel):
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
+        taken = {p.lower() for p in files} | {'workflow.toml'}
         for path, content in files.items():
             pure = pathlib.PurePosixPath(path)
             if (
@@ -93,10 +95,17 @@ class SwarmWrite(pydantic.BaseModel):
                 or str(pure) != path
                 or any(part in ('.', '..') for part in pure.parts)
                 or path.lower() == 'workflow.toml'
+                or '\x00' in path
             ):
                 raise ValueError(f'File path {path!r} is not valid')
+            # A file cannot also be a directory of another file.
+            if any(str(parent).lower() in taken for parent in pure.parents):
+                raise ValueError(f'File path {path!r} is under a file')
             if len(content.encode()) > validation.MAX_FILE_BYTES:
                 raise ValueError(f'File {path!r} is larger than 1 MiB')
+            # PostgreSQL text cannot hold NUL.
+            if '\x00' in content:
+                raise ValueError(f'File {path!r} has a NUL character')
         return files
 
 
@@ -224,8 +233,8 @@ class SwarmRunStart(pydantic.BaseModel):
 class SwarmRun(pydantic.BaseModel):
     id: uuid.UUID
     version: int
-    target: dict[str, typing.Any]
-    options: dict[str, typing.Any]
+    target: SwarmRunTarget
+    options: SwarmRunOptions
     state: typing.Literal[
         'selecting', 'running', 'paused', 'finished', 'cancelled', 'failed'
     ]
@@ -577,7 +586,7 @@ async def save_swarm(
     await _require_owner(db, auth, current['owner_team_id'])
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
-    if not await store.save(org_id, slug, fields, version):
+    if not await store.save(org_id, current, fields, version):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
         )
@@ -608,7 +617,7 @@ async def delete_swarm(
     await _require_owner(db, auth, swarm['owner_team_id'])
     # A swarm with no open run gets no new archive.
     archives = await store.workspace_keys(org_id, swarm['id'])
-    result = await store.delete(org_id, slug)
+    result = await store.delete(org_id, swarm)
     if result == 'missing':
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
@@ -671,7 +680,8 @@ async def activate_swarm(
             default branch and the caller lacks
             ``swarm:push_default_branch``.
         404: No such swarm or version.
-        409: ``not_draft``: the version is not the draft.
+        409: ``not_draft``: the version is not the draft, or a save
+            changed it while the gates ran.
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
@@ -687,9 +697,17 @@ async def activate_swarm(
         raise conflict('not_draft', f'Version {data.version} is not a draft')
     await _check_runnable(db, runners, org_id, swarm, row, auth)
     if not await store.activate(
-        org_id, swarm['id'], data.version, auth.principal_name
+        org_id,
+        swarm['id'],
+        data.version,
+        auth.principal_name,
+        row['updated_at'],
     ):
-        raise conflict('not_draft', f'Version {data.version} is not a draft')
+        raise conflict(
+            'not_draft',
+            f'Version {data.version} is not a draft, or it changed since '
+            'the checks; try again',
+        )
     return await _response(db, org_id, await _swarm(store, org_id, slug))
 
 
@@ -821,6 +839,12 @@ async def start_swarm_run(
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],
+            # The content that passed the gates above: a save of the
+            # draft after this does not reach the run.
+            'snapshot': {
+                'definition': version['definition'],
+                'files': {f['path']: f['content'] for f in version['files']},
+            },
         }
     )
     try:
@@ -842,7 +866,21 @@ async def start_swarm_run(
         if failed is not None:
             await service.publish(failed)
         raise
-    await store.set_planner(run['id'], planner['id'])
+    try:
+        await store.set_planner(run['id'], planner['id'])
+    except BaseException:
+        # No run may wait without its planner, and no planner may run
+        # without its run.
+        failed = await store.set_run_state(
+            run['id'], 'failed', 'planner_not_linked', ('selecting',)
+        )
+        if failed is not None:
+            await service.publish(failed)
+        with contextlib.suppress(Exception):
+            await tasks.set_control(
+                org_id, planner['short_id'], 'cancel', service.ACTOR
+            )
+        raise
     response = await _fresh(store, org_id, run['id'])
     await service.publish(response)
     return response
@@ -962,10 +1000,12 @@ async def cancel_swarm_run(
     _: RunAuth,
 ) -> Row:
     """Cancel the planner and the project runs that are not finished.
+    A repeat on a cancelled run cancels what an earlier cancel left
+    open, for example after an error.
 
     Raises:
         404: No such swarm or run.
-        409: ``run_ended``.
+        409: ``run_ended``: the run finished or failed.
 
     """
     run = (await _swarm_run(store, org_id, slug, run_id))[1]

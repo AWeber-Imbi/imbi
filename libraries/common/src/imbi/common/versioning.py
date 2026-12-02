@@ -23,16 +23,21 @@ import datetime
 import re
 import typing
 
+import re2
+
 __all__ = [
     'CALVER_TAG_PATTERN',
     'CALVER_TAG_RE',
     'COMMITISH_RE',
+    'LEGACY_TAG_PATTERNS',
+    'MAX_TAG_LENGTH',
     'RELEASE_VERSION_RE',
     'SEMVER_RE',
     'SEMVER_TAG_PATTERN',
     'SEMVER_TAG_RE',
     'VersionFormat',
     'calver_scheme_pattern',
+    'compile_tag_pattern',
     'get_version_validator',
     'is_calver_tag',
     'is_commitish',
@@ -77,10 +82,21 @@ SEMVER_TAG_RE: typing.Final[re.Pattern[str]] = re.compile(SEMVER_TAG_PATTERN)
 # must be consistent) with an optional ``.`` or ``-`` suffix such as a
 # same-day build counter (``2026.09.17-0``).  Mirrors the "Calendar
 # versioning" built-in in the UI's version-format editor
-# (``ui/src/lib/versionFormats.ts``); keep the two in step.
+# (``ui/src/lib/versionFormats.ts``); keep the two in step.  It uses an
+# alternation, not a backreference, because RE2 has no backreferences.
 CALVER_TAG_PATTERN: typing.Final[str] = (
-    r'^\d{4}([.-])\d{1,2}\1\d{1,2}(?:[.-]\w+)?$'
+    r'^\d{4}(?:\.\d{1,2}\.\d{1,2}|-\d{1,2}-\d{1,2})(?:[.-]\w+)?$'
 )
+
+# Earlier spellings of a built-in pattern, still stored on organizations
+# and project types, mapped to the current pattern that accepts the same
+# tags.  :class:`imbi.common.models.TagFormat` rewrites them on load.
+LEGACY_TAG_PATTERNS: typing.Final[dict[str, str]] = {
+    r'^\d{4}([.-])\d{1,2}\1\d{1,2}(?:[.-]\w+)?$': CALVER_TAG_PATTERN,
+}
+
+# The longest tag that :func:`matches_tag_formats` will accept.
+MAX_TAG_LENGTH: typing.Final[int] = 128
 CALVER_TAG_RE: typing.Final[re.Pattern[str]] = re.compile(CALVER_TAG_PATTERN)
 
 # Same shape, broken into the parts :func:`next_calver_tag` needs.
@@ -574,6 +590,24 @@ def latest_release_tag(
     )
 
 
+def compile_tag_pattern(pattern: str) -> typing.Any:
+    """Compile a tag-format ``pattern`` with RE2.
+
+    Tag formats come from users, so they are matched with RE2, which runs
+    in linear time and cannot backtrack catastrophically (ReDoS).  RE2
+    has no backreferences or lookaround assertions.  An earlier spelling
+    of a built-in pattern (see :data:`LEGACY_TAG_PATTERNS`) compiles as
+    the current one.
+
+    Raises:
+        re2.error: If RE2 cannot compile ``pattern``.
+
+    """
+    options = re2.Options()
+    options.log_errors = False
+    return re2.compile(LEGACY_TAG_PATTERNS.get(pattern, pattern), options)
+
+
 def matches_tag_formats(
     tag: str,
     patterns: typing.Sequence[str],
@@ -582,8 +616,10 @@ def matches_tag_formats(
 
     *patterns* is the resolved list of regular-expression patterns for
     the project (see ``imbi.common.models.TagFormat``).  Each pattern is
-    matched against the whole *tag* with :func:`re.fullmatch`, so a
-    pattern need not anchor itself with ``^``/``$``.
+    matched against the whole *tag* with RE2 (see
+    :func:`compile_tag_pattern`), so a pattern need not anchor itself
+    with ``^``/``$``.  A tag longer than :data:`MAX_TAG_LENGTH` matches
+    nothing.
 
     An **empty** *patterns* sequence means "no configured policy" and
     matches any tag -- callers that need a stricter default should seed a
@@ -595,10 +631,12 @@ def matches_tag_formats(
     """
     if not patterns:
         return True
+    if len(tag) > MAX_TAG_LENGTH:
+        return False
     for pattern in patterns:
         try:
-            if re.fullmatch(pattern, tag):
+            if compile_tag_pattern(pattern).fullmatch(tag):
                 return True
-        except re.error:
+        except re2.error:
             continue
     return False

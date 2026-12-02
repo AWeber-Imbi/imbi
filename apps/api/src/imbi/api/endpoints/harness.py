@@ -1773,6 +1773,7 @@ async def _renew_api_tokens(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
         renewed[task['short_id']] = ApiToken(token=token, expires_at=expires)
     return renewed
@@ -2399,6 +2400,11 @@ async def create_harness_child_task(
         'short_id': parent['short_id'],
         'agent_id': parent['agent_id'],
     }
+    # The agent API token of the child acts for the same person as the
+    # token of its parent (ADR 0029), so a child has no more access.
+    accountable = _accountable(parent)
+    if accountable is not None:
+        origin['accountable'] = accountable
     new_task = tickets.NewTask(
         organization_id=parent['organization_id'],
         agent_id=agent_id,

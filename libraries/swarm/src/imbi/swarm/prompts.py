@@ -356,6 +356,11 @@ def _parse_pep508_name(dep_string: str) -> str:
     return match.group(1) if match else dep_string
 
 
+def _normalize_name(name: str) -> str:
+    """Return the PEP 503 normalized form of a distribution name."""
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
 def _parse_pep508_version(dep_string: str) -> str:
     """Extract version from PEP 508 dependency string.
 
@@ -392,10 +397,11 @@ def _extract_from_pyproject(path: pathlib.Path, component: str) -> str:
         ValueError: If component not found in any dependency section.
     """
     data = tomllib.loads(path.read_text(encoding='utf-8'))
+    name = _normalize_name(component)
 
     # Check PEP 508 format: project.dependencies
     for dep in data.get('project', {}).get('dependencies', []):
-        if _parse_pep508_name(dep).lower() == component.lower():
+        if _normalize_name(_parse_pep508_name(dep)) == name:
             return _parse_pep508_version(dep)
 
     # Check optional dependencies
@@ -403,7 +409,7 @@ def _extract_from_pyproject(path: pathlib.Path, component: str) -> str:
         data.get('project', {}).get('optional-dependencies', {}).values()
     ):
         for dep in deps:
-            if _parse_pep508_name(dep).lower() == component.lower():
+            if _normalize_name(_parse_pep508_name(dep)) == name:
                 return _parse_pep508_version(dep)
 
     # Check Poetry format: tool.poetry.dependencies

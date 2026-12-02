@@ -17,6 +17,9 @@ slug = "TEXT NOT NULL"
 name = "TEXT NOT NULL"
 description = "TEXT"
 organization = "TEXT"
+# The ID of the organization of the task. Old tasks get it from
+# `scheduler-org-backfill`.
+organization_id = "TEXT"
 enabled = "BOOLEAN NOT NULL DEFAULT TRUE"
 kind = "TEXT NOT NULL"
 trigger = "JSONB NOT NULL"
@@ -53,6 +56,10 @@ columns = ["enabled", "next_run_at"]
 [[tables.indexes]]
 name = "tasks_organization_idx"
 columns = ["organization"]
+
+[[tables.indexes]]
+name = "tasks_organization_id_idx"
+columns = ["organization_id"]
 
 [[tables.indexes]]
 name = "tasks_kind_idx"

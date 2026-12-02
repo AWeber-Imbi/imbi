@@ -1307,6 +1307,26 @@ async def execute_clickhouse_org_backfill(
     return 'succeeded'
 
 
+async def execute_scheduler_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fill ``organization_id`` in on the scheduler tasks and runs."""
+    from imbi.api import scheduler_orgs
+
+    changed = await scheduler_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'scheduler-org-backfill',
+        f'Filled the organization ID in on {changed} scheduler tasks and runs',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
 async def execute_ai_catalog_org_copy(
     db: graph.Graph,
     client: valkey.Valkey,

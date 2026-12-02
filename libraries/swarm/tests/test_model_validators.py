@@ -13,6 +13,7 @@ from imbi.swarm.models.workflow import (
     WorkflowDockerActionCommand,
     WorkflowFileAction,
     WorkflowFileActionCommand,
+    WorkflowTemplateAction,
 )
 
 
@@ -167,3 +168,18 @@ class CommonActionFieldsTestCase(unittest.TestCase):
         )
         with self.assertRaises(pydantic.ValidationError):
             adapter.validate_python('https://example.com/a')
+
+    def test_union_fields_refuse_other_schemes(self) -> None:
+        """The str branch of a ResourceUrl | str union is no bypass."""
+        WorkflowTemplateAction(
+            name='t', source='templates/a.j2', destination='repository:///a'
+        )
+        WorkflowCondition(file_exists='**/*.py')
+        with self.assertRaises(pydantic.ValidationError):
+            WorkflowTemplateAction(
+                name='t', source='https://example.com/a', destination='a'
+            )
+        with self.assertRaises(pydantic.ValidationError):
+            WorkflowCondition(file_exists='https://example.com/a')
+        with self.assertRaises(pydantic.ValidationError):
+            WorkflowCondition(file='ftp://x/a', file_contains='y')

@@ -13,11 +13,20 @@ import logging
 import pathlib
 import shlex
 
-from imbi.swarm import claude, git, mixins, models, prompts
+from imbi.swarm import claude, git, mixins, models, prompts, utils
 
 LOGGER = logging.getLogger(__name__)
 
 BASE_PATH = pathlib.Path(__file__).parent
+
+
+async def _has_uncommitted_changes(repo_dir: pathlib.Path) -> bool:
+    returncode, stdout, stderr = await utils.run_command(
+        ['git', 'status', '--porcelain'], cwd=repo_dir, timeout_seconds=60
+    )
+    if returncode != 0:
+        raise RuntimeError(f'git status failed: {stderr or stdout}')
+    return bool(stdout.strip())
 
 
 def _render_value(context: models.WorkflowContext, value: str) -> str:
@@ -106,11 +115,18 @@ class Committer(mixins.WorkflowLoggerMixin):
         head_before = await git.get_head_commit(repo_dir)
         result = await client.agent_query(prompt)
 
-        if result.message and 'commit failed' in result.message.lower():
-            raise RuntimeError(f'Claude Code commit failed: {result.message}')
-
         # The repository, not the agent message, tells if a commit was made
-        return await git.get_head_commit(repo_dir) != head_before
+        if await git.get_head_commit(repo_dir) != head_before:
+            return True
+        # The prompt asks for "Commit failed: <details>" on a failure
+        message = (result.message or '').strip()
+        if message.lower().startswith('commit failed'):
+            raise RuntimeError(f'Claude Code commit failed: {message}')
+        if await _has_uncommitted_changes(repo_dir):
+            raise RuntimeError(
+                f'Claude Code made no commit and left changes: {message}'
+            )
+        return False
 
     async def _manual_commit(
         self, context: models.WorkflowContext, action: models.WorkflowAction

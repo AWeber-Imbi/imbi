@@ -1,5 +1,6 @@
 """Tests for the v2 Imbi Metadata Cache."""
 
+import asyncio
 import datetime
 import json
 import os
@@ -333,3 +334,53 @@ class ImbiMetadataCacheTestCase(base.AsyncTestCase):
                 await self.cache.refresh_from_cache(cache_file, self.config)
 
             second.get_environments.assert_called_once()
+
+    async def test_refresh_failure_cancels_other_requests(self) -> None:
+        cancelled = asyncio.Event()
+
+        async def pending() -> list[models.ImbiProjectType]:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+            return []
+
+        client = self._mock_client()
+        client.get_environments = mock.AsyncMock(
+            side_effect=RuntimeError('boom')
+        )
+        client.get_project_types = mock.Mock(side_effect=pending)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = pathlib.Path(tmpdir) / 'metadata.json'
+            with (
+                mock.patch.object(
+                    clients.Imbi, 'get_instance', return_value=client
+                ),
+                self.assertRaisesRegex(RuntimeError, 'boom'),
+            ):
+                await self.cache.refresh_from_cache(cache_file, self.config)
+        # The pending request ended before refresh_from_cache returned.
+        self.assertTrue(cancelled.is_set())
+
+    def test_cache_mtime_read_from_open_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = pathlib.Path(tmpdir) / 'metadata.json'
+            cache_file.write_text(
+                imc.CacheData(
+                    org_slug=self.config.imbi.organization
+                ).model_dump_json()
+            )
+            old = (
+                datetime.datetime.now(tz=datetime.UTC)
+                - datetime.timedelta(minutes=imc.CACHE_TTL_MINUTES + 5)
+            ).timestamp()
+            os.utime(cache_file, (old, old))
+            self.cache.cache_file = cache_file
+            # A path stat() after the read must not be the source.
+            with mock.patch.object(
+                pathlib.Path, 'stat', side_effect=AssertionError('stat')
+            ):
+                data = self.cache._load_cache_file()
+        self.assertIsNotNone(data)
+        assert data is not None
+        self.assertEqual(data.last_updated.timestamp(), old)
