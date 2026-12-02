@@ -1434,8 +1434,9 @@ export interface paths {
          * Create Harness Child Ticket
          * @description Make a child ticket (origin ``ticket``) in the chain of a ticket.
          *
-         *     The child agent must be a subagent of the parent's pinned agent
-         *     version. ``agent_id``, when set, names it instead of ``agent_slug``.
+         *     The child agent must be in the subagent tree of the parent's pinned
+         *     agent version: a subagent, or a subagent of a subagent, and so on.
+         *     ``agent_id``, when set, names it instead of ``agent_slug``.
          *     With ``output_fields``, the child must return structured output, as
          *     the agent of a workflow agent step does.
          *
@@ -1448,7 +1449,7 @@ export interface paths {
          *         403: Another chain or another agent, ``delegation_depth`` (the
          *             parent is itself a child ticket: delegation depth is capped
          *             at 2), ``subagent_forbidden`` (the child agent is not in the
-         *             ``subagents`` of the parent's pinned agent version), or
+         *             subagent tree of the parent's pinned agent version), or
          *             ``owner_forbidden`` (the owner of the parent can no longer
          *             make agent tasks in the organization).
          *         404: No such task.
