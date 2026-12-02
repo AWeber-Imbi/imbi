@@ -173,10 +173,9 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('succeeded', run.state)
         self.assertTrue(route.called)
 
-    async def test_a_prefix_match_is_not_a_scope_match(self) -> None:
-        # Without a separator boundary a task scoped to `acme` reaches
-        # `acme-corp` unrewritten — a different organization, with this
-        # task's credential.
+    async def test_a_path_of_another_org_stays_in_the_task_org(self) -> None:
+        # The path is relative to the organization of the task, always: a
+        # path that names a different organization cannot leave it.
         route = self.mock.post(
             f'{API_URL}/organizations/acme/organizations/acme-corp/projects'
         ).mock(return_value=httpx.Response(202))
@@ -190,15 +189,35 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('succeeded', run.state)
         self.assertTrue(route.called)
 
-    async def test_an_exact_scope_match_is_not_rewritten(self) -> None:
-        route = self.mock.post(f'{API_URL}/organizations/acme').mock(
+    async def test_a_templated_path_of_the_task_org_is_not_prefixed_again(
+        self,
+    ) -> None:
+        # A path from before the upgrade can make the prefix with a
+        # template, which the startup migration cannot remove. It calls
+        # the same URL as before the upgrade.
+        route = self.mock.post(f'{API_URL}/organizations/acme/projects').mock(
             return_value=httpx.Response(202)
         )
         task = helpers.build_task(
             organization='acme',
-            target=models.ApiTarget(method='POST', path='/organizations/acme'),
+            target=models.ApiTarget.model_construct(
+                kind='api',
+                method='POST',
+                path="/organizations/{{ 'acme' }}/projects",
+                query={},
+                body=None,
+            ),
         )
         await self.executor.execute(task, FIRED_AT)
+        self.assertTrue(route.called)
+
+    async def test_a_task_of_no_organization_calls_the_root_path(self) -> None:
+        route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(
+            return_value=httpx.Response(202)
+        )
+        await self.executor.execute(
+            helpers.build_task(organization=None), FIRED_AT
+        )
         self.assertTrue(route.called)
 
     async def test_renders_the_body_and_query(self) -> None:
@@ -300,29 +319,16 @@ class ApiTargetTests(ExecutorTestCase):
         )
 
     async def test_sends_the_org_that_the_request_is_in(self) -> None:
-        """The target org wins over the task org, as in the path."""
-        for task, org in (
-            (helpers.build_task(organization='acme'), 'acme'),
-            (
-                helpers.build_task(
-                    organization='acme',
-                    target=models.ApiTarget(
-                        method='POST',
-                        path='/scoring/recompute-all',
-                        organization='other',
-                    ),
-                ),
-                'other',
-            ),
-        ):
-            route = self.mock.post(
-                f'{API_URL}/organizations/{org}/scoring/recompute-all'
-            ).mock(return_value=httpx.Response(202))
-            await self.executor.execute(task, FIRED_AT)
-            self.assertEqual(
-                org,
-                route.calls[-1].request.headers['x-imbi-scheduled-task-org'],
-            )
+        route = self.mock.post(
+            f'{API_URL}/organizations/acme/scoring/recompute-all'
+        ).mock(return_value=httpx.Response(202))
+        await self.executor.execute(
+            helpers.build_task(organization='acme'), FIRED_AT
+        )
+        self.assertEqual(
+            'acme',
+            route.calls[-1].request.headers['x-imbi-scheduled-task-org'],
+        )
 
     async def test_render_failure_makes_no_request(self) -> None:
         route = self.mock.post(f'{API_URL}/scoring/recompute-all').mock(
@@ -800,8 +806,8 @@ class PathTraversalTests(unittest.TestCase):
     """Organization scoping must not be walkable.
 
     `api_request` confines an org-scoped task by prefixing
-    `/organizations/<slug>`, deciding whether the prefix is needed by string
-    comparison before anything normalizes the path. `httpx` resolves `..`
+    `/organizations/<slug>` as a string, before anything normalizes the
+    path. `httpx` resolves `..`
     client-side, so without these checks a dot-segment leaves the prefix
     behind and the request still carries the service-account credential.
     """
@@ -819,10 +825,15 @@ class PathTraversalTests(unittest.TestCase):
     def test_an_ordinary_path_still_resolves_under_the_org(self) -> None:
         self.assertEqual('/organizations/acme/widgets', self._url('/widgets'))
 
-    def test_an_already_scoped_path_is_not_prefixed_twice(self) -> None:
+    def test_a_path_of_the_task_org_is_not_prefixed_again(self) -> None:
+        for path in ('/organizations/acme/widgets', '/organizations/acme'):
+            with self.subTest(path=path):
+                self.assertEqual(path, self._url(path))
+
+    def test_a_path_of_another_org_is_relative_to_the_org(self) -> None:
         self.assertEqual(
-            '/organizations/acme/widgets',
-            self._url('/organizations/acme/widgets'),
+            '/organizations/acme/organizations/acme-corp/widgets',
+            self._url('/organizations/acme-corp/widgets'),
         )
 
     def test_a_cross_org_traversal_is_refused(self) -> None:

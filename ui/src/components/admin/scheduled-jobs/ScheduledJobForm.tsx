@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import type {
   ExecutionPolicy,
@@ -99,6 +100,8 @@ function asSingleUnit<U extends string>(
 const json = (value: unknown) => (value ? JSON.stringify(value, null, 2) : '')
 
 export function ScheduledJobForm({ slug }: { slug: null | string }) {
+  const { isLoading: organizationsLoading, selectedOrganization } =
+    useOrganization()
   const { data: task, error } = useQuery({
     enabled: !!slug,
     queryFn: ({ signal }) => getScheduledTask(slug!, signal),
@@ -106,7 +109,15 @@ export function ScheduledJobForm({ slug }: { slug: null | string }) {
   })
   if (error) return <ErrorBanner error={error} title="Failed to load job" />
   if (slug && !task) return <Sk h={320} w="100%" />
-  return <JobForm key={task?.slug ?? 'new'} task={task ?? null} />
+  // The draft of a new job copies the selected organization once, at mount,
+  // so a switch of organization must mount a new form.
+  if (!slug && organizationsLoading) return <Sk h={320} w="100%" />
+  return (
+    <JobForm
+      key={task?.slug ?? `new:${selectedOrganization?.slug ?? ''}`}
+      task={task ?? null}
+    />
+  )
 }
 
 // A native select, for short fixed lists.
@@ -183,11 +194,16 @@ function Field({
 
 function JobForm({ task }: { task: null | ScheduledTask }) {
   const { goToDetail, goToList } = useAdminNav()
+  const { selectedOrganization } = useOrganization()
   const queryClient = useQueryClient()
   const isSystem = task?.kind === 'system'
   // On edit the draft carries the server-owned fields too; buildTaskPatch
   // sends only the editable ones.
-  const [draft, setDraft] = useState<ScheduledTaskCreate>(task ?? NEW_JOB)
+  // A new job belongs to the selected organization. An edit keeps the
+  // organization of the job: buildTaskPatch does not send it.
+  const [draft, setDraft] = useState<ScheduledTaskCreate>(
+    task ?? { ...NEW_JOB, organization: selectedOrganization?.slug ?? null },
+  )
   const [bodyText, setBodyText] = useState(() =>
     json(
       draft.target.kind === 'api' ? draft.target.body : draft.target.payload,
@@ -245,6 +261,9 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
   const t = draft.trigger
   const target = draft.target
   const exec = draft.execution
+  // The scheduler puts /organizations/<org of the job> in front of an api
+  // path. A system job has no organization and calls the root path.
+  const pathOrg = draft.organization
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -366,42 +385,23 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
             </SegmentedControl>
             {target.kind === 'api' ? (
               <>
-                <div className="flex gap-4">
-                  <Field label="Method">
-                    <Choice
-                      onChange={(method) =>
-                        set({ target: { ...target, method } })
-                      }
-                      options={
-                        [
-                          'GET',
-                          'POST',
-                          'PUT',
-                          'PATCH',
-                          'DELETE',
-                        ] as HttpMethod[]
-                      }
-                      value={target.method}
-                    />
-                  </Field>
-                  <Field label="Organization">
-                    <Input
-                      className="font-mono"
-                      onChange={(e) =>
-                        set({
-                          target: {
-                            ...target,
-                            organization: e.target.value || null,
-                          },
-                        })
-                      }
-                      placeholder="optional"
-                      value={target.organization ?? ''}
-                    />
-                  </Field>
-                </div>
+                <Field label="Method">
+                  <Choice
+                    onChange={(method) =>
+                      set({ target: { ...target, method } })
+                    }
+                    options={
+                      ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as HttpMethod[]
+                    }
+                    value={target.method}
+                  />
+                </Field>
                 <Field
-                  hint="Relative to the Imbi API. With an organization set, /organizations/<slug> is added in front."
+                  hint={
+                    pathOrg
+                      ? `Relative to /organizations/${pathOrg} in the Imbi API.`
+                      : 'Relative to the Imbi API.'
+                  }
                   label="Path"
                 >
                   <Input

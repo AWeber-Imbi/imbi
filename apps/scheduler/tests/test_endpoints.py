@@ -1109,23 +1109,79 @@ class OrganizationScopeTests(EndpointTestCase):
             [row['slug'] for row in response.json()],
         )
 
+    async def test_include_unscoped_adds_the_tasks_of_no_org(self) -> None:
+        await self.given_task(slug='mine')
+        await self.given_task(
+            slug='theirs', organization='elsewhere', organization_id='org-x'
+        )
+        await self.given_task(
+            slug='global', organization=None, organization_id=None
+        )
+        url = '/api/tasks?organization=acme&include_unscoped=true'
+        # A member does not see the tasks of no organization.
+        response = await self.client.get(url)
+        self.assertEqual(['mine'], [row['slug'] for row in response.json()])
+        self.in_scope({}, everything=True)
+        response = await self.client.get(url)
+        self.assertEqual(
+            ['global', 'mine'], [row['slug'] for row in response.json()]
+        )
+
     async def test_create_in_another_organization_is_refused(self) -> None:
-        for body in (
-            task_body(organization='elsewhere'),
-            task_body(
-                organization=None,
-                target={
-                    'kind': 'api',
-                    'method': 'POST',
-                    'path': '/scoring/recompute-all',
-                    'organization': 'elsewhere',
-                },
-            ),
-        ):
-            with self.subTest(body=body):
-                response = await self.client.post('/api/tasks', json=body)
-                self.assertEqual(403, response.status_code)
+        body = task_body(organization='elsewhere')
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(403, response.status_code)
         self.assertIsNone(await self.tasks.get('nightly-recompute'))
+
+    async def test_a_target_organization_is_refused(self) -> None:
+        # Only the task has an organization: the path is relative to it.
+        body = task_body(
+            target={
+                'kind': 'api',
+                'method': 'POST',
+                'path': '/scoring/recompute-all',
+                'organization': 'acme',
+            },
+        )
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(422, response.status_code)
+        self.assertIsNone(await self.tasks.get('nightly-recompute'))
+
+    async def test_an_org_prefixed_path_is_refused(self) -> None:
+        # The path is relative to /organizations/<slug> of the task.
+        api = {'kind': 'api', 'method': 'POST'}
+        for path in (
+            '/organizations/acme/projects',
+            '/organizations',
+            '/organizations?x=1',
+            '/organizations#x',
+        ):
+            with self.subTest(path=path):
+                body = task_body(target={**api, 'path': path})
+                response = await self.client.post('/api/tasks', json=body)
+                self.assertEqual(422, response.status_code)
+                self.assertIn('relative to /organizations/acme', response.text)
+        task = await self.given_task()
+        response = await self.client.patch(
+            f'/api/tasks/{task.slug}',
+            json=[
+                {
+                    'op': 'replace',
+                    'path': '/target/path',
+                    'value': '/organizations/acme/projects',
+                }
+            ],
+        )
+        self.assertEqual(422, response.status_code)
+        # A task with no organization calls the root path, so it can.
+        self.in_scope({}, everything=True)
+        body = task_body(
+            organization=None,
+            slug='rooted',
+            target={**api, 'path': '/organizations/acme/projects'},
+        )
+        response = await self.client.post('/api/tasks', json=body)
+        self.assertEqual(201, response.status_code)
 
     async def test_create_with_no_organization_needs_a_platform_admin(
         self,
@@ -1141,23 +1197,6 @@ class OrganizationScopeTests(EndpointTestCase):
     async def test_create_writes_the_organization_id(self) -> None:
         response = await self.client.post('/api/tasks', json=task_body())
         self.assertEqual('org-acme', response.json()['organization_id'])
-        # The organization of the target comes first, as at fire time.
-        response = await self.client.post(
-            '/api/tasks',
-            json=task_body(
-                slug='by-target',
-                target={
-                    'kind': 'api',
-                    'method': 'POST',
-                    'path': '/scoring/recompute-all',
-                    'organization': 'aweber',
-                },
-            ),
-        )
-        self.assertEqual(201, response.status_code)
-        stored = await self.tasks.get('by-target')
-        assert stored is not None
-        self.assertEqual('org-aweber', stored.organization_id)
 
     async def test_a_patch_that_moves_the_task_needs_membership(
         self,
@@ -1290,6 +1329,39 @@ class PerOrganizationPermissionTests(EndpointTestCase):
         )
         self.assertEqual(403, response.status_code)
         self.assertIn(dependencies.CREATE, response.json()['detail'])
+
+    def test_an_unrestricted_caller_needs_the_permission(self) -> None:
+        # A caller that sees everything still needs CREATE to move a task.
+        auth = permissions.AuthContext(
+            service_account=common_models.ServiceAccount(
+                slug='imbi-workflows', display_name='imbi-workflows'
+            ),
+            auth_method='client_credentials',
+            permissions={dependencies.READ, dependencies.WRITE},
+        )
+        scope = dependencies.Scope(auth, everything=True)
+        self.assertTrue(scope.has(dependencies.WRITE, 'org-x'))
+        self.assertFalse(scope.has(dependencies.CREATE, 'org-x'))
+
+    async def test_a_task_without_read_or_the_permission_is_404(self) -> None:
+        # A member with no permission in the organization of the task
+        # does not learn that the task exists.
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={'org-acme': set(), 'org-aweber': set(ALL_PERMISSIONS)},
+        )
+        task = await self.given_task()
+        response = await self.client.post(f'/api/tasks/{task.slug}/pause')
+        self.assertEqual(404, response.status_code)
+        self.in_scope(
+            MEMBER_ORGS,
+            grants={
+                'org-acme': {dependencies.READ},
+                'org-aweber': set(ALL_PERMISSIONS),
+            },
+        )
+        response = await self.client.post(f'/api/tasks/{task.slug}/pause')
+        self.assertEqual(403, response.status_code)
 
     async def test_a_run_of_a_deleted_task_without_read_is_404(self) -> None:
         # Admin without read in the organization of the run: 404, not 403,
@@ -1467,6 +1539,20 @@ class ScopeTests(helpers.TestCase):
     ) -> None:
         # imbi-workflows sees everything, but not on behalf of a user:
         # then only the organizations of the user (a) count.
+        existing = await self.db.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.slug AS slug',
+            {'slug': permissions.WORKFLOWS_ACCOUNT},
+            ['slug'],
+        )
+        if not existing:
+            # Remove the account only if this test makes it.
+            self.addAsyncCleanup(
+                self.db.execute,
+                'MATCH (s:ServiceAccount {{slug: {slug}}})'
+                ' DETACH DELETE s RETURN 1 AS ok',
+                {'slug': permissions.WORKFLOWS_ACCOUNT},
+                ['ok'],
+            )
         await self.db.execute(
             'MATCH (a:Organization {{id: {a}}})'
             ' MERGE (s:ServiceAccount {{slug: {slug}}})'
