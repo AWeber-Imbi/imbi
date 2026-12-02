@@ -971,17 +971,22 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def _patch_delivery_mode(
-        self, value: object, updated: dict[str, typing.Any] | None = None
+    def _patch_field(
+        self,
+        value: object,
+        updated: dict[str, typing.Any] | None = None,
+        path: str = '/delivery_mode',
+        existing: dict[str, typing.Any] | None = None,
+        before: list[dict[str, typing.Any]] | None = None,
     ) -> typing.Any:
-        existing = self._project_data()
+        existing = existing or self._project_data()
         self.mock_db.execute.side_effect = [
             [{'project': existing, 'outbound_count': 0, 'inbound_count': 0}],
             [{'slug': 'platform'}],
             [{'pt_slug': 'api-service', 'found': True}],
             [
                 {
-                    'project': updated or existing,
+                    'project': updated or self._project_data(),
                     'outbound_count': 0,
                     'inbound_count': 0,
                 }
@@ -997,13 +1002,14 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
             return self.client.patch(
                 f'/organizations/engineering/projects/{PROJECT_ID}',
                 json=[
-                    {'op': 'replace', 'path': '/delivery_mode', 'value': value}
+                    *(before or []),
+                    {'op': 'replace', 'path': path, 'value': value},
                 ],
             )
 
     def test_patch_project_delivery_mode(self) -> None:
         """``delivery_mode`` is a patchable node property."""
-        response = self._patch_delivery_mode(
+        response = self._patch_field(
             'disabled', self._project_data(delivery_mode='disabled')
         )
         self.assertEqual(response.status_code, 200, response.text)
@@ -1019,14 +1025,62 @@ class ProjectEndpointsTestCase(support.SharedAppTestCase):
     def test_patch_project_delivery_mode_defaults(self) -> None:
         """A node written before the property existed reads as
         ``project-type``."""
-        response = self._patch_delivery_mode('project-type')
+        response = self._patch_field('project-type')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['delivery_mode'], 'project-type')
 
     def test_patch_project_delivery_mode_rejects_unknown(self) -> None:
-        response = self._patch_delivery_mode('sometimes')
+        response = self._patch_field('sometimes')
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn('delivery_mode', response.json()['detail'])
+
+    def test_patch_project_tag_formats(self) -> None:
+        """``tag_formats`` is a patchable per-project override."""
+        formats = [{'label': 'CalVer', 'scheme': 'YYYY.0M.MICRO'}]
+        response = self._patch_field(formats, path='/tag_formats')
+        self.assertEqual(response.status_code, 200, response.text)
+        statements = self.mock_db._execute_batch.call_args.args[0]
+        set_statement = next(s for s in statements if 'SET p.' in s.cypher)
+        written = set_statement.params['tag_formats']
+        self.assertEqual(written[0]['label'], 'CalVer')
+        # The pattern is derived from the scheme on write.
+        self.assertTrue(written[0]['pattern'].startswith('^'))
+
+    def test_patch_project_tag_formats_rejects_bad_pattern(self) -> None:
+        response = self._patch_field(
+            [{'label': 'Bad', 'pattern': '('}], path='/tag_formats'
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+
+    def test_patch_project_tested_tag_formats_not_written(self) -> None:
+        """A ``test`` of ``tag_formats`` only reads it, so the edit does
+        not write the value back over a concurrent override."""
+        formats = [{'label': 'A', 'pattern': 'a'}]
+        response = self._patch_field(
+            'Renamed',
+            path='/name',
+            existing=self._project_data(tag_formats=formats),
+            before=[{'op': 'test', 'path': '/tag_formats', 'value': formats}],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        statements = self.mock_db._execute_batch.call_args.args[0]
+        set_statement = next(s for s in statements if 'SET p.' in s.cypher)
+        self.assertNotIn('tag_formats', set_statement.cypher)
+
+    def test_patch_project_untouched_tag_formats_not_written(self) -> None:
+        """An edit that does not touch ``tag_formats`` does not validate
+        or write the stored value, even when it is malformed."""
+        response = self._patch_field(
+            'Renamed',
+            path='/name',
+            existing=self._project_data(
+                tag_formats=[{'label': 'Bad', 'pattern': '('}]
+            ),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        statements = self.mock_db._execute_batch.call_args.args[0]
+        set_statement = next(s for s in statements if 'SET p.' in s.cypher)
+        self.assertNotIn('tag_formats', set_statement.cypher)
 
     def _patch_with_required_facts(
         self,

@@ -38,7 +38,8 @@ const BUILTIN_FORMATS: BuiltinFormat[] = [
     example: '2026.09.17-0',
     label: 'Calendar versioning',
     // Mirrors CALVER_TAG_PATTERN in imbi.common.versioning; keep in step.
-    pattern: '^\\d{4}([.-])\\d{1,2}\\1\\d{1,2}(?:[.-]\\w+)?$',
+    pattern:
+      '^\\d{4}(?:\\.\\d{1,2}\\.\\d{1,2}|-\\d{1,2}-\\d{1,2})(?:[.-]\\w+)?$',
   },
   {
     description: '7 to 40 character hexadecimal commit hash.',
@@ -66,6 +67,8 @@ const LEGACY_BUILTIN_PATTERNS = new Map<string, string>([
     '^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-([0-9A-Za-z-.]+))?(?:\\+([0-9A-Za-z-.]+))?$',
     'Semantic versioning',
   ],
+  // RE2 on the server has no backreferences; this spelling used one.
+  ['^\\d{4}([.-])\\d{1,2}\\1\\d{1,2}(?:[.-]\\w+)?$', 'Calendar versioning'],
 ])
 
 // The earlier Calendar versioning pattern. The current pattern rejects tags
@@ -168,7 +171,7 @@ export function nextRowId(): string {
 export function tagFormatHint(formats: TagFormat[]): string {
   if (formats.length === 0) return 'Use a semver tag, e.g. v6.5.2'
   const examples = formats
-    .map((f) => BUILTIN_BY_PATTERN.get(f.pattern)?.example)
+    .map((f) => builtinForPattern(f.pattern)?.example)
     .filter((e): e is string => !!e)
   const labels = formats.map((f) => f.label).join(' or ')
   return examples.length > 0

@@ -5,6 +5,7 @@ the fixtures of :class:`test_agent_task_harness.HarnessTestCase`: an
 agent ``triage``, its service account, and its ticket ``T-1``.
 """
 
+import asyncio
 import typing
 import unittest
 import uuid
@@ -350,11 +351,22 @@ class DefinitionTests(SwarmTestCase):
             '../a',
             'a/../b',
             'WORKFLOW.TOML',
+            'a\x00b',
+            'workflow.toml/a',
         ):
             with self.subTest(path=path):
                 response = await self.create_swarm(files={path: 'x'})
                 self.assertEqual(response.status_code, 422, response.text)
-        response = await self.create_swarm(files={'prompts/a.md': 'x'})
+        for files in (
+            {'prompts': 'x', 'prompts/a.md': 'x'},
+            {'prompts/a.md': 'a\x00'},
+        ):
+            with self.subTest(files=files):
+                response = await self.create_swarm(files=files)
+                self.assertEqual(response.status_code, 422, response.text)
+        response = await self.create_swarm(
+            files={'prompts/a.md': 'x', 'prompts/b.md': 'y'}
+        )
         self.assertEqual(response.status_code, 201, response.text)
 
     async def test_delete_needs_owner_and_imbi_origin(self) -> None:
@@ -660,6 +672,16 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             {p['state'] for p in project_runs}, {'cancelled'}, project_runs
         )
+        # A repeat on a cancelled run cancels again; an ended run is 409.
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/cancel'
+        )
+        self.assertEqual(response.json()['state'], 'cancelled', response.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'finished' WHERE id = %s",
+                (run['id'],),
+            )
         response = await self.client.post(
             f'{self.base}/bump/runs/{run["id"]}/cancel'
         )
@@ -795,6 +817,334 @@ class LostPodTests(SwarmTestCase):
         self.assertEqual(
             service.project_run_state(lost), 'interrupted', lost['outcome']
         )
+        # The production path: reconcile ends the project run of the
+        # closed ticket. The clean ticket stays queued.
+        await service.reconcile(
+            self.graph, self.swarms, self.store, uuid.UUID(run['id']), self.org
+        )
+        states = {
+            p['short_id']: p['state']
+            for p in await self.project_runs(run['id'])
+        }
+        self.assertEqual(states[written['short_id']], 'interrupted')
+        self.assertEqual(states[clean['short_id']], 'active')
+
+
+class RaceTests(SwarmTestCase):
+    """Each write that a concurrent change can make stale."""
+
+    async def started(self, **options: typing.Any) -> dict[str, typing.Any]:
+        """An active swarm and a run whose planner listed both projects;
+        return the run row of the store."""
+        await self.active_swarm()
+        run = (await self.start(options=options)).json()
+        response = await self.runner(
+            'PUT',
+            'T-2',
+            '/candidates',
+            {'project_ids': [self.project_id, self.project2]},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        row = await self.swarms.run(self.org, uuid.UUID(run['id']))
+        assert row is not None
+        return row
+
+    def selections(self, selected: bool) -> list[swarms.Selection]:
+        return [
+            swarms.Selection(
+                project,
+                project,
+                selected,
+                None if selected else 'filter',
+            )
+            for project in (self.project_id, self.project2)
+        ]
+
+    async def ticket(self, short_id: str | None) -> dict[str, typing.Any]:
+        assert short_id is not None
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        return ticket
+
+    async def test_save_and_delete_bind_to_the_checked_swarm(self) -> None:
+        await self.create_swarm()
+        checked = await self.swarms.get(self.org, 'bump')
+        assert checked is not None
+        # Another request moves the swarm to another team after the read.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.swarms SET owner_team_id = 'other'"
+                ' WHERE id = %s',
+                (checked['id'],),
+            )
+        fields = swarms.Fields('Bump', '', self.team_id, checked['agent_id'])
+        version = swarms.Version(DEFINITION, {}, self.email)
+        self.assertFalse(
+            await self.swarms.save(self.org, checked, fields, version)
+        )
+        self.assertEqual(
+            await self.swarms.delete(self.org, checked), 'missing'
+        )
+        now = await self.swarms.get(self.org, 'bump')
+        assert now is not None
+        self.assertEqual(now['owner_team_id'], 'other')
+
+    async def test_activation_needs_the_checked_content(self) -> None:
+        await self.create_swarm()
+        swarm = await self.swarms.get(self.org, 'bump')
+        assert swarm is not None
+        checked = await self.swarms.version(self.org, swarm['id'], 1)
+        assert checked is not None
+        # A save after the gates read the draft.
+        response = await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': DEFINITION,
+                'files': {'prompts/a.md': 'changed'},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(
+            await self.swarms.activate(
+                self.org, swarm['id'], 1, self.email, checked['updated_at']
+            )
+        )
+        now = await self.swarms.version(self.org, swarm['id'], 1)
+        assert now is not None
+        self.assertEqual(now['state'], 'draft')
+        self.assertEqual(
+            [(f['path'], f['content']) for f in now['files']],
+            [('prompts/a.md', 'changed')],
+        )
+        self.assertTrue(
+            await self.swarms.activate(
+                self.org, swarm['id'], 1, self.email, now['updated_at']
+            )
+        )
+
+    async def test_dry_run_keeps_the_content_it_started_with(self) -> None:
+        await self.create_swarm(files={'prompts/a.md': 'checked'})
+        response = await self.start(options={'dry_run': True}, version=1)
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.put(
+            f'{self.base}/bump',
+            json={
+                'name': 'Bump',
+                'owner_team': self.team_id,
+                'agent': 'triage',
+                'definition': {
+                    'name': 'bump',
+                    'github': {'create_pull_request': False},
+                },
+                'files': {'prompts/a.md': 'changed'},
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = (await self.runner('GET', 'T-2', '')).json()
+        self.assertEqual(body['files'], {'prompts/a.md': 'checked'})
+        self.assertIs(
+            body['definition']['github']['create_pull_request'], True
+        )
+
+    async def test_dispatch_waits_for_a_pause(self) -> None:
+        run = await self.started(concurrency=2)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        async with self.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'paused' WHERE id = %s",
+                (run['id'],),
+            )
+            reserve = asyncio.create_task(self.swarms.dispatch(run, 5))
+            await asyncio.sleep(0.3)
+            self.assertFalse(reserve.done())
+        self.assertEqual(await reserve, [])
+        states = {p['state'] for p in await self.project_runs(str(run['id']))}
+        self.assertEqual(states, {'pending'})
+
+    async def test_cancel_reaches_a_ticket_that_dispatch_makes(self) -> None:
+        run = await self.started(concurrency=2)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        reserved = await self.swarms.dispatch(run, 5)
+        self.assertEqual(len(reserved), 2)
+        # The cancel commits between the reservation and the tickets.
+        await self.swarms.set_run_state(
+            run['id'], 'cancelled', None, ('running',)
+        )
+        await service.dispatch(self.graph, self.swarms, self.store, run)
+        for project_run in await self.project_runs(str(run['id'])):
+            ticket = await self.ticket(project_run['short_id'])
+            self.assertTrue(
+                ticket['status'] == 'closed' or ticket['control'] == 'cancel',
+                ticket,
+            )
+        # A full cancel ends the unlinked project runs, so a ticket made
+        # after it is not linked, and dispatch cancels it.
+        project_run = reserved[0]
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.project_runs SET state = 'active',"
+                ' ticket_id = NULL WHERE id = %s',
+                (project_run['id'],),
+            )
+        ended = await self.swarms.cancel_pending(run['id'])
+        self.assertEqual([p['id'] for p in ended], [project_run['id']])
+        self.assertIsNone(
+            await self.swarms.set_ticket(project_run, uuid.uuid4())
+        )
+
+    async def test_cancel_can_be_sent_again_after_an_error(self) -> None:
+        run = await self.started(concurrency=2)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        await service.dispatch(self.graph, self.swarms, self.store, run)
+        with (
+            mock.patch.object(
+                self.store, 'set_control', side_effect=RuntimeError('down')
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await service.cancel(self.swarms, self.store, run)
+        fresh = await self.swarms.run(self.org, run['id'])
+        assert fresh is not None
+        self.assertEqual(fresh['state'], 'cancelled')
+        self.assertTrue(await self.swarms.open_tickets(fresh))
+        again = await service.cancel(self.swarms, self.store, run)
+        assert again is not None
+        for ticket in await self.swarms.open_tickets(again):
+            self.assertEqual(
+                (await self.ticket(ticket['short_id']))['control'], 'cancel'
+            )
+
+    async def test_a_reversed_selection_removes_pending_work(self) -> None:
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), False)
+        await self.swarms.record_selections(run, self.selections(True), False)
+        self.assertEqual(len(await self.project_runs(str(run['id']))), 2)
+        (started,) = await self.swarms.dispatch(run, 5)
+        await self.swarms.record_selections(run, self.selections(False), True)
+        (kept,) = await self.project_runs(str(run['id']))
+        self.assertEqual(kept['id'], str(started['id']))
+        response = await self.client.get(
+            f'{self.base}/bump/runs/{run["id"]}/selections'
+        )
+        other = ({self.project_id, self.project2} - {kept['project_id']}).pop()
+        self.assertEqual(
+            {s['project_id']: s['selected'] for s in response.json()},
+            {kept['project_id']: True, other: False},
+        )
+
+    async def test_missing_model_pauses_the_planner(self) -> None:
+        run = await self.started()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s",
+                (run['planner_ticket_id'],),
+            )
+        await self.close(
+            'T-2',
+            outcome='failed_external',
+            outcome_reason='model_not_configured',
+        )
+        paused = await self.run_row(str(run['id']))
+        self.assertEqual(
+            (paused['state'], paused['reason']),
+            ('paused', 'model_not_configured'),
+        )
+        response = await self.client.post(
+            f'{self.base}/bump/runs/{run["id"]}/resume'
+        )
+        self.assertEqual(response.json()['state'], 'selecting', response.text)
+        planner = response.json()['planner_ticket_id']
+        self.assertNotEqual(planner, str(run['planner_ticket_id']))
+        self.assertEqual(
+            (await self.ticket('T-3'))['origin']['task_kind'], 'swarm_planner'
+        )
+
+    async def test_a_write_after_a_requeue_is_refused(self) -> None:
+        run = await self.started(concurrency=1)
+        await self.swarms.record_selections(run, self.selections(True), True)
+        await service.dispatch(self.graph, self.swarms, self.store, run)
+        (project_run,) = [
+            p
+            for p in await self.swarms.project_runs(self.org, run['id'])
+            if p['ticket_id']
+        ]
+        ticket = await self.ticket(project_run['short_id'])
+        write = {'kind': 'push', 'target': 'imbi/bump'}
+        # The token's attempt is not the running attempt of the chain.
+        stale = {
+            'chain_id': ticket['chain_id'] or ticket['id'],
+            'attempt': 1,
+            'runner_id': uuid.uuid4(),
+        }
+        self.assertFalse(
+            await self.swarms.record_write(project_run, write, stale)
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET status = 'closed' WHERE id = %s",
+                (ticket['id'],),
+            )
+        self.assertFalse(
+            await self.swarms.record_write(project_run, write, None)
+        )
+        (after,) = [
+            p
+            for p in await self.swarms.project_runs(self.org, run['id'])
+            if p['id'] == project_run['id']
+        ]
+        self.assertIsNone(after['external_write_at'])
+
+
+class MinorRuleTests(SwarmTestCase):
+    async def test_branch_head_matches_its_source(self) -> None:
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        for body, status in (
+            ({'branch': 'b', 'head': 'a' * 40, 'by': 'delete'}, 422),
+            ({'branch': 'b', 'head': None, 'by': 'push'}, 422),
+            ({'branch': 'b', 'head': None, 'by': 'clone'}, 204),
+            ({'branch': 'b', 'head': None, 'by': 'delete'}, 204),
+        ):
+            with self.subTest(body=body):
+                response = await self.runner(
+                    'PUT', short_id, '/branch-heads', body
+                )
+                self.assertEqual(response.status_code, status, response.text)
+
+    async def test_retry_does_not_reopen_a_cancelled_run(self) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        row = await self.swarms.run(self.org, uuid.UUID(run['id']))
+        assert row is not None
+        await self.swarms.set_run_state(
+            row['id'], 'cancelled', None, ('selecting',)
+        )
+        self.assertEqual(await self.swarms.retry_failed(row), 0)
+
+    async def test_each_update_moves_the_row_version(self) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        before = await self.swarms.run(self.org, uuid.UUID(run['id']))
+        assert before is not None
+        stamps = []
+        async with self.pool.connection() as conn, conn.transaction():
+            # NOW() is fixed for the transaction; the version is not.
+            for reason in ('a', 'b'):
+                cur = await conn.execute(
+                    'UPDATE swarms.runs SET reason = %s,'
+                    ' updated_at = NOW() WHERE id = %s RETURNING updated_at',
+                    (reason, before['id']),
+                )
+                row = await cur.fetchone()
+                assert row is not None
+                stamps.append(row[0])
+        self.assertGreater(stamps[0], before['updated_at'])
+        self.assertGreater(stamps[1], stamps[0])
 
 
 class GraphTests(SwarmTestCase):

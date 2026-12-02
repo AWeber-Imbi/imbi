@@ -13,7 +13,7 @@ The purge finds rows by organization ID only, so a new organization
 with the slug of a deleted one keeps its rows. It does not find a row
 with no organization ID (written before the column, or with no
 organization), or a table with no organization column
-(``document_versions``, the release components, ``scheduler_runs``).
+(``document_versions``, the release components).
 In ``score_latest_org_data`` it deletes all rows of each project whose
 latest score is of the organization, also the aggregate states of that
 project for other or empty organization IDs.
@@ -44,6 +44,7 @@ TABLES: tuple[tuple[str, str], ...] = (
     ('secret_audit_events', 'organization_id'),
     ('swarm_runs', 'organization_id'),
     ('swarm_project_runs', 'organization_id'),
+    ('scheduler_runs', 'organization_id'),
     ('document_read_events', 'org_id'),
     ('document_read_sessions', 'org_id'),
 )

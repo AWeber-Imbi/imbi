@@ -148,6 +148,7 @@ class ProjectUpdate(pydantic.BaseModel):
     links: dict[str, pydantic.AnyUrl] | None = None
     identifiers: dict[str, int | str] | None = None
     delivery_mode: models.DeliveryMode | None = None
+    tag_formats: list[models.TagFormat] | None = None
 
 
 # ProjectRelationships now lives in imbi.common.models so the OpenAPI
@@ -3501,6 +3502,11 @@ async def _execute_project_update(
             or 'project-type'
         ),
     }
+    # The patch handler sets ``tag_formats`` only when the patch
+    # touches it. An untouched value stays out of the write, so a
+    # concurrent override is not written back with the stale value.
+    if data.tag_formats is not None:
+        merged['tag_formats'] = data.tag_formats
     # A removed or null-replaced base field takes the model default; a
     # required one then fails validation (#675, #699).
     for name in touched & merged.keys():
@@ -3598,6 +3604,7 @@ async def _execute_project_update(
             'project_types',
             'environments',
             *untouched_missing,
+            *({'tag_formats'} - touched),
         },
     )
     props = serialize_json_fields(props, _PROJECT_JSON_FIELDS)
@@ -3812,14 +3819,34 @@ async def patch_project(
         'links': parsed_links,
         'identifiers': parsed_identifiers,
         'delivery_mode': project_data.get('delivery_mode') or 'project-type',
+        'tag_formats': project_data.get('tag_formats') or [],
         **extras,
     }
 
     before_snapshot = dict(patchable)
     patched = json_patch.apply_patch(patchable, operations)
+    # The fields the patch writes: a ``test`` path and a ``copy`` source
+    # are only read, and a ``move`` source is removed.
+    touched = {
+        path.split('/')[1]
+        for op in operations
+        for path in (
+            op.path if op.op != 'test' else None,
+            op.from_ if op.op == 'move' else None,
+        )
+        if path
+    }
 
+    # Validate ``tag_formats`` only when the patch touches it, so a
+    # malformed stored value does not block an unrelated edit.
     try:
-        update_data = ProjectUpdate(**patched)
+        update_data = ProjectUpdate(
+            **{
+                k: v
+                for k, v in patched.items()
+                if k != 'tag_formats' or 'tag_formats' in touched
+            }
+        )
     except pydantic.ValidationError as e:
         LOGGER.warning('Validation error patching project: %s', e)
         raise fastapi.HTTPException(
@@ -3836,15 +3863,7 @@ async def patch_project(
         current_type_slugs,
         request,
         db,
-        {
-            path.split('/')[1]
-            for op in operations
-            for path in (
-                op.path,
-                op.from_ if op.op in ('move', 'copy') else None,
-            )
-            if path
-        },
+        touched,
     )
     if response.name != project_data.get(
         'name'

@@ -1582,11 +1582,12 @@ export const getAdminSettings = (signal?: AbortSignal) =>
 export const getDashboardStatus = (signal?: AbortSignal) =>
   apiClient.get<DashboardStatus>('/admin/dashboard/status', undefined, signal)
 
-export const getDashboardMetrics = (signal?: AbortSignal) =>
+export const getDashboardMetrics = (org: string, signal?: AbortSignal) =>
   apiClient.get<DashboardMetrics>(
     '/admin/dashboard/metrics',
-    // The browser's zone, so the days are the user's days.
-    { tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    // The browser's zone, so the days are the user's days. The org
+    // scopes the per-environment rollup.
+    { org, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
     signal,
   )
 
@@ -3017,15 +3018,20 @@ export const draftReleaseNotes = (
   )
 }
 
-/** The tag formats a release or promote tag is validated against. */
+/**
+ * The tag formats a release or promote tag is validated against. With
+ * `inherited`, the formats the project falls back to without its own
+ * override.
+ */
 export const getTagFormats = (
   orgSlug: string,
   projectId: string,
   signal?: AbortSignal,
+  inherited = false,
 ): Promise<TagFormat[]> =>
   apiClient.get<TagFormat[]>(
     `${deploymentsBase(orgSlug, projectId)}/tag-formats`,
-    undefined,
+    inherited ? { inherited: true } : undefined,
     signal,
   )
 

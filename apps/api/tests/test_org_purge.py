@@ -23,6 +23,7 @@ _KEY_COLUMN = {
     'commit_drift': 'project_id',
     'tags': 'project_id',
     'maintenance_log': 'project_id',
+    'scheduler_runs': 'task_id',
     'document_read_events': 'org_slug',
     'document_read_sessions': 'org_slug',
 }
@@ -32,6 +33,7 @@ _KEY_COLUMN = {
 _TTL_COLUMN = {
     'maintenance_log': 'occurred_at',
     'email_audit': 'sent_at',
+    'scheduler_runs': 'fired_at',
     'document_read_events': 'session_started_at',
     'document_read_sessions': 'started_at',
 }
