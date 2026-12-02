@@ -431,15 +431,21 @@ class SwarmRun(task.TaskRun):
         """Read the remote heads at the clone and record each one that
         no earlier attempt recorded with a push or a delete. The heads
         of a push or a delete stay the expected heads across attempts.
+        A resume continues the archived workspace, so its clone heads
+        also stay: a push cannot replace a head that moved after that
+        clone.
         """
         token = await self.github_token('swarm_read')
         default, remote_heads = await git.remote_heads(remote, [branch], token)
         project_run: Body = self.ticket.get('project_run') or {}
         recorded: Body = project_run.get('branch_heads') or {}
+        kept = {'push', 'delete'}
+        if project_run.get('mode') == 'resume':
+            kept.add('clone')
         heads: dict[str, str | None] = {}
         for name, head in remote_heads.items():
             earlier: Body = recorded.get(name) or {}
-            if earlier.get('by') in {'push', 'delete'}:
+            if earlier.get('by') in kept:
                 heads[name] = earlier.get('head')
                 continue
             heads[name] = head

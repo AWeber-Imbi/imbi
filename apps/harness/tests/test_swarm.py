@@ -347,6 +347,35 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.log, [f'head main {"d" * 40} clone'])
 
+    async def test_clone_heads_of_a_resume_keep_the_archived_clone(
+        self,
+    ) -> None:
+        self.subject.ticket = {
+            'project_run': {
+                'mode': 'resume',
+                'branch_heads': {
+                    'imbi-automations/x': {'head': 'a' * 40, 'by': 'clone'},
+                },
+            }
+        }
+        git = mock.AsyncMock()
+        git.remote_heads.return_value = (
+            'main',
+            {'imbi-automations/x': 'c' * 40, 'main': 'd' * 40},
+        )
+        with mock.patch.object(
+            self.subject, 'github_token', mock.AsyncMock(return_value='t')
+        ):
+            _, heads = await self.subject._clone_heads(
+                git, 'https://github.com/acme/app', 'imbi-automations/x'
+            )
+        # The archive starts from the clone head, so a head that moved
+        # since that clone is a conflict at the push.
+        self.assertEqual(
+            heads, {'imbi-automations/x': 'a' * 40, 'main': 'd' * 40}
+        )
+        self.assertEqual(self.log, [f'head main {"d" * 40} clone'])
+
     async def test_github_tokens_are_kept_and_renewed(self) -> None:
         expires = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             hours=1
