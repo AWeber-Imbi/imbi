@@ -376,10 +376,11 @@ function FieldControl({
         <InputsField
           id={id}
           key={id}
-          // Only a script's inputs are Python names, with a limit; a map
-          // such as the headers of an HTTP request takes any names.
-          keywords={field.name === 'inputs' ? 'python' : null}
+          // The headers and query of an HTTP request take any names.
+          keywords={field.anyNames ? null : 'python'}
           label={field.label}
+          // Only a script's inputs have a limit; a map such as the custom
+          // fields of an agent step has none.
           limit={field.name === 'inputs' ? MAX_INPUTS : Infinity}
           onChange={onChange}
           references={references}

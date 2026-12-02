@@ -4,6 +4,7 @@ that name workflows, and ``http_header`` delivery."""
 import typing
 import unittest
 import uuid
+from unittest import mock
 
 from apps.api.tests import secret_support
 from apps.api.tests.secret_support import MATERIAL
@@ -21,7 +22,7 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
         self.http_binding = await self.add_binding(
             reference='secret://production/github/http',
             allowed_delivery_modes=['http_header'],
-            allowed_delivery_targets=[HOST],
+            allowed_hosts=[HOST],
         )
         self.workflow_grant = await self.add_workflow_grant(
             [self.http_binding['id']]
@@ -175,9 +176,78 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
             'bindings',
             self.org,
             self.http_binding['id'],
-            {'allowed_delivery_targets': []},
+            {'allowed_hosts': [], 'allowed_delivery_targets': [HOST]},
         )
         await self.denied('delivery_mode_not_allowed', 'target_not_allowed')
+
+    async def test_ttl_is_the_least_of_step_binding_and_grant(self) -> None:
+        await self.store.update(
+            'grants',
+            self.org,
+            self.workflow_grant['id'],
+            {'max_ttl_seconds': 300},
+        )
+        for max_ttl, expected in ((60, 60), (600, 300), (5000, 300)):
+            with self.subTest(max_ttl=max_ttl):
+                async with self.broker.workflow_secret(
+                    self.workflow_context(),
+                    'secret://production/github/http',
+                    'github_read',
+                    HOST,
+                    max_ttl,
+                ) as secret:
+                    self.assertEqual(secret.ttl_seconds, expected)
+
+    async def _json_binding(self) -> None:
+        binding = await self.add_binding(
+            reference='secret://production/github/json',
+            locator={'key': 'json'},
+            credential_class='dynamic',
+            allowed_fields=['token'],
+            allowed_delivery_modes=['http_header'],
+            allowed_hosts=[HOST],
+        )
+        await self.add_workflow_grant([binding['id']])
+
+    async def test_secret_with_fields_needs_one_field(self) -> None:
+        await self._json_binding()
+        with self.assertRaises(providers.BrokerError) as ctx:
+            await self.resolve(reference='secret://production/github/json')
+        self.assertEqual(
+            (ctx.exception.code, ctx.exception.reason),
+            ('secret_field_not_allowed', 'field_required'),
+        )
+        self.assertEqual(
+            [(e.type, e.result) for e in await self.audit_events()][-2:],
+            [
+                ('secret_materialized', 'failed'),
+                ('secret_lease_revoked', 'succeeded'),
+            ],
+        )
+        self.assertEqual(self.fake.leases, set())
+        self.assertEqual(
+            await self.resolve(
+                reference='secret://production/github/json#token'
+            ),
+            MATERIAL.encode(),
+        )
+
+    async def test_provider_failure_is_recorded(self) -> None:
+        with mock.patch.object(
+            self.fake, 'resolve', side_effect=RuntimeError(MATERIAL)
+        ):
+            with self.assertRaises(providers.BrokerError) as ctx:
+                await self.resolve()
+        self.assertEqual(
+            (ctx.exception.code, ctx.exception.reason),
+            ('secret_materialization_failed', 'provider_error'),
+        )
+        event = (await self.audit_events())[-1]
+        self.assertEqual(
+            (event.type, event.result, event.reason),
+            ('secret_materialized', 'failed', 'provider_error'),
+        )
+        self.assertNotIn(MATERIAL, event.model_dump_json())
 
     async def test_binding_must_allow_http_header(self) -> None:
         await self.add_workflow_grant([self.binding['id']])
@@ -203,7 +273,7 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
         await self.add_binding(
             reference='secret://production/github/key',
             allowed_delivery_modes=['http_header'],
-            allowed_delivery_targets=[HOST],
+            allowed_hosts=[HOST],
             provider_key_usage={'host': 'x', 'app_id': '1'},
         )
         await self.denied(
@@ -232,6 +302,40 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
         self.assertEqual(len(self.fake.revoked), 1)
         self.assertEqual(
             (await self.audit_events())[-1].type, 'secret_lease_revoked'
+        )
+
+    async def test_lease_is_revoked_when_the_request_fails(self) -> None:
+        await self.store.update(
+            'bindings',
+            self.org,
+            self.http_binding['id'],
+            {'credential_class': 'dynamic'},
+        )
+        with self.assertRaises(RuntimeError):
+            async with self.broker.workflow_secret(
+                self.workflow_context(),
+                'secret://production/github/http',
+                'github_read',
+                HOST,
+                60,
+            ):
+                raise RuntimeError('request failed')
+        self.assertEqual(self.fake.leases, set())
+        self.assertEqual(len(self.fake.revoked), 1)
+
+    async def test_failed_revocation_is_recorded(self) -> None:
+        await self.store.update(
+            'bindings',
+            self.org,
+            self.http_binding['id'],
+            {'credential_class': 'dynamic'},
+        )
+        self.fake.fail_revoke = True
+        self.assertEqual(await self.resolve(), MATERIAL.encode())
+        event = (await self.audit_events())[-1]
+        self.assertEqual(
+            (event.type, event.result),
+            ('secret_lease_revocation_failed', 'failed'),
         )
 
     async def test_task_resolution_cannot_use_http_header(self) -> None:

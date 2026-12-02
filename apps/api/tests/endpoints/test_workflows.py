@@ -13,7 +13,7 @@ from unittest import mock
 import httpx
 import orjson
 
-from apps.api.tests import support
+from apps.api.tests import secret_support, support
 from imbi.api import models, secret_broker, swarms, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import prompts
@@ -188,9 +188,8 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
         # Activation and delete read the Secret Grants of the workflow.
-        self.secret_store = mock.AsyncMock(
-            spec=secret_broker.store.SecretStore
-        )
+        await secret_broker.initialize()
+        self.secret_store = secret_broker.store.SecretStore(self.pool)
         overrides[secret_broker._inject_store] = lambda: self.secret_store
         # Activation reads the swarm store for a run_swarm step.
         overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
@@ -222,6 +221,7 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             },
             ['ok'],
         )
+        await secret_support.delete_secrets(self.pool, self.org)
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM workflows.workflows WHERE organization_id = %s',
@@ -630,10 +630,29 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
 
     async def test_delete_removes_the_workflow_from_grants(self) -> None:
         body = (await self._create()).json()
+        binding = await secret_support.add_http_binding(
+            self.secret_store, self.org, 'secret://prod/github', grantable=True
+        )
+        grant = await self.secret_store.create(
+            'grants',
+            self.org,
+            {
+                'agent_ids': ['agent-x'],
+                'workflow_ids': [body['id']],
+                'project_ids': [],
+                'binding_ids': [binding['id']],
+                'purposes': ['github_read'],
+                'delivery_modes': ['http_header'],
+                'max_ttl_seconds': 900,
+                'created_by': 'test',
+            },
+        )
         response = await self.client.delete(f'{self.base}/deploy-guard')
         self.assertEqual(response.status_code, 204)
-        self.secret_store.remove_workflow.assert_awaited_once_with(
-            self.org, body['id'], self.email
+        kept = await self.secret_store.get('grants', self.org, grant['id'])
+        assert kept is not None
+        self.assertEqual(
+            (kept['agent_ids'], kept['workflow_ids']), (['agent-x'], [])
         )
 
     async def test_permission_required(self) -> None:
@@ -1936,10 +1955,15 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
-        self.binding: dict[str, typing.Any] | None = {'grantable': False}
-        self.secret_store.binding_by_reference.side_effect = (
-            lambda *_: self.binding
+        self.permissions.add('secret_grant:write')
+
+    async def _binding(self, *, grantable: bool, org: str = '') -> None:
+        org = org or self.org
+        await secret_support.add_http_binding(
+            self.secret_store, org, 'secret://prod/github', grantable=grantable
         )
+        if org != self.org:
+            self.addAsyncCleanup(secret_support.delete_secrets, self.pool, org)
 
     async def _activate(self, *, team_member: bool = True) -> httpx.Response:
         graph_ = {
@@ -1976,32 +2000,55 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
             )
         return await self.client.post(f'{self.base}/fetch/activate')
 
-    async def test_binding_that_is_not_grantable(self) -> None:
-        response = await self._activate()
+    def _assert_forbidden(self, response: httpx.Response) -> None:
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'secret_grant_forbidden'
         )
-        self.secret_store.binding_by_reference.assert_awaited_with(
-            self.org, 'secret://prod/github'
-        )
+
+    async def test_binding_that_is_not_grantable(self) -> None:
+        await self._binding(grantable=False)
+        self._assert_forbidden(await self._activate())
 
     async def test_missing_binding(self) -> None:
-        self.binding = None
-        self.assertEqual((await self._activate()).status_code, 403)
+        self._assert_forbidden(await self._activate())
+
+    async def test_binding_of_another_org_does_not_count(self) -> None:
+        await self._binding(grantable=True, org=self.foreign['org'])
+        self._assert_forbidden(await self._activate())
 
     async def test_grantable_binding_and_owner_team_member(self) -> None:
-        self.binding = {'grantable': True}
+        await self._binding(grantable=True)
         response = await self._activate()
         self.assertEqual(response.status_code, 200, response.text)
 
     async def test_grantable_binding_needs_owner_team(self) -> None:
-        self.binding = {'grantable': True}
-        response = await self._activate(team_member=False)
-        self.assertEqual(response.status_code, 403, response.text)
+        await self._binding(grantable=True)
+        self._assert_forbidden(await self._activate(team_member=False))
 
     async def test_binding_writer(self) -> None:
+        await self._binding(grantable=False)
         self.permissions.add('secret_binding:write')
-        response = await self._activate()
+        response = await self._activate(team_member=False)
         self.assertEqual(response.status_code, 200, response.text)
-        self.secret_store.binding_by_reference.assert_not_awaited()
+
+    async def test_needs_secret_grant_write(self) -> None:
+        await self._binding(grantable=True)
+        self.permissions.discard('secret_grant:write')
+        self._assert_forbidden(await self._activate())
+        self.permissions.add('secret_binding:write')
+        self._assert_forbidden(
+            await self.client.post(f'{self.base}/fetch/activate')
+        )
+
+    async def test_wildcard_is_not_a_permission(self) -> None:
+        await self._binding(grantable=False)
+        self.permissions -= {'secret_grant:write'}
+        self.permissions |= {'*', 'secret_grant:*', 'secret_binding:*'}
+        self._assert_forbidden(await self._activate())
+
+    async def test_admin(self) -> None:
+        self.permissions.clear()
+        self.user.is_admin = True
+        response = await self._activate(team_member=False)
+        self.assertEqual(response.status_code, 200, response.text)

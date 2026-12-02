@@ -23,6 +23,7 @@ from psycopg.types import json as pg_json
 
 from imbi.api.secret_broker import audit, broker
 from imbi.common import relational
+from imbi.common.workflows.registry import http as http_step
 
 SCHEMA = 'secrets'
 
@@ -121,6 +122,17 @@ class SecretStore:
             (organization_id, reference),
         )
         return found[0] if found else None
+
+    async def grantable_references(
+        self, organization_id: str, references: abc.Iterable[str]
+    ) -> set[str]:
+        """The references of ``references`` whose binding is
+        ``grantable``."""
+        found = await self._all(
+            http_step.GRANTABLE_BINDINGS_QUERY,
+            (organization_id, sorted(references)),
+        )
+        return {str(row['reference']) for row in found}
 
     async def binding_granted(self, binding_id: uuid.UUID) -> bool:
         """Whether a grant names the binding."""
@@ -467,6 +479,19 @@ class SecretStore:
         organization, as :meth:`remove_agent`."""
         await self._remove_from_grants(
             organization_id, 'workflow', workflow_id, actor
+        )
+
+    async def remove_workflow_from_grant(
+        self,
+        organization_id: str,
+        grant_id: uuid.UUID,
+        workflow_id: str,
+        actor: str,
+    ) -> bool:
+        """Remove a workflow from one grant, as
+        :meth:`remove_agent_from_grant`."""
+        return await self._remove_from_grants(
+            organization_id, 'workflow', workflow_id, actor, grant_id
         )
 
     async def remove_agent_from_grant(

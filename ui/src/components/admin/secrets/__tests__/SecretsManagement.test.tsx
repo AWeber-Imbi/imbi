@@ -140,7 +140,9 @@ describe('SecretsManagement', () => {
     )
     fireEvent.click(screen.getByLabelText('Environment'))
     expect(screen.getByLabelText('HTTP Header')).toBeChecked()
-    fireEvent.click(screen.getByLabelText('workspace_checkout'))
+    const purpose = screen.getByLabelText('Add a purpose')
+    fireEvent.change(purpose, { target: { value: 'github_read' } })
+    fireEvent.keyDown(purpose, { key: 'Enter' })
     const create = screen.getByRole('button', { name: 'Create grant' })
     expect(create).toBeDisabled()
     expect(
@@ -156,7 +158,7 @@ describe('SecretsManagement', () => {
         delivery_modes: ['http_header'],
         max_ttl_seconds: 900,
         project_ids: [],
-        purposes: ['workspace_checkout'],
+        purposes: ['github_read'],
         workflow_ids: ['wf-1'],
       }),
     )

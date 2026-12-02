@@ -23,7 +23,15 @@ import orjson
 import psycopg
 from psycopg import rows
 
-from imbi.api import harness, model_calls, models, tickets, workflows
+from apps.api.tests import secret_support
+from imbi.api import (
+    harness,
+    model_calls,
+    models,
+    secret_broker,
+    tickets,
+    workflows,
+)
 from imbi.api.auth import permissions
 from imbi.api.endpoints import workflow_runs
 from imbi.api.workflows import sweeper
@@ -5343,25 +5351,87 @@ class HttpStepTestCase(EngineTestCase):
             ['1', '2'],
         )
 
-    async def test_post_does_not_retry_by_default(self) -> None:
-        self.answers = [
+    def _keys(self) -> list[str]:
+        return [
+            r.headers['Idempotency-Key'].rsplit(':', 1)[1] for r in self.calls
+        ]
+
+    async def _run_with(
+        self, *answers: httpx.Response, **params: typing.Any
+    ) -> dict[str, typing.Any]:
+        self.calls.clear()
+        self.answers = list(answers)
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            return await self._drive(await self._fetch(**params))
+
+    async def test_maybe_sent_is_retried_only_for_safe_methods(self) -> None:
+        for method in ('POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'):
+            for status, code in (
+                (504, 'http_timeout'),
+                (502, 'http_transport_error'),
+            ):
+                with self.subTest(method=method, code=code):
+                    run = await self._run_with(
+                        self._error(status, code, retry=True),
+                        self._response(json={}),
+                        method=method,
+                    )
+                    step = run['steps']['fetch']
+                    if method == 'HEAD':
+                        self.assertEqual(step['port'], 0, run)
+                        self.assertEqual(self._keys(), ['1', '2'])
+                    else:
+                        self.assertEqual(step['error'], code, run)
+                        self.assertEqual(len(self.calls), 1)
+
+    async def test_retries_let_a_post_retry(self) -> None:
+        run = await self._run_with(
             self._error(502, 'http_transport_error', retry=True),
             self._response(json={}),
-        ]
-        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
-            run = await self._drive(
-                await self._fetch(method='POST', body={'a': 1})
-            )
-            self.assertEqual(
-                run['steps']['fetch']['error'], 'http_transport_error'
-            )
-            self.assertEqual(len(self.calls), 1)
-            self.calls.clear()
-            run = await self._drive(
-                await self._fetch(retries=1, method='POST', body={'a': 1})
-            )
+            retries=1,
+            method='POST',
+            body={'a': 1},
+        )
         self.assertEqual(run['steps']['fetch']['port'], 0, run)
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self._keys(), ['1', '2'])
+
+    async def test_get_retries_a_timeout(self) -> None:
+        run = await self._run_with(
+            self._error(504, 'http_timeout', retry=True),
+            self._response(json={}),
+        )
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(self._keys(), ['1', '2'])
+
+    async def test_refusal_is_not_retried(self) -> None:
+        run = await self._run_with(
+            self._error(422, 'no_grant', retry=False),
+            self._response(json={}),
+        )
+        step = run['steps']['fetch']
+        self.assertEqual((step['error'], step['port']), ('no_grant', 1))
+        self.assertEqual(run['steps']['passed']['status'], 'skipped')
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_unknown_outcome_is_not_retried(self) -> None:
+        run = await self._run_with(
+            self._error(409, 'outcome_unknown', retry=False),
+            self._response(json={}),
+        )
+        self.assertEqual(run['steps']['fetch']['error'], 'outcome_unknown')
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_lost_response_sends_the_key_again(self) -> None:
+        run = await self._run_with(
+            httpx.Response(502, text='<html>Bad gateway</html>'),
+            self._response(json={}),
+            method='POST',
+        )
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(self._keys(), ['1', '1'])
+        self.assertEqual(
+            [json.loads(r.content)['attempt'] for r in self.calls], [1, 2]
+        )
 
     async def test_call_in_progress_resumes(self) -> None:
         self.answers = [
@@ -5379,27 +5449,27 @@ class HttpStepTestCase(EngineTestCase):
 
 class HttpActivatorTestCase(EngineTestCase):
     """The activator of an HTTP request step with secrets must be able
-    to grant them."""
+    to grant them, by the rule of activation (:func:`http.may_grant`)."""
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
+        self.role = f'role-{uuid.uuid4().hex[:10]}'
         await self.graph.execute(
             """
             MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization)
-            SET u.is_admin = false, m.role = 'nobody'
+            SET u.is_admin = false, m.role = {role}
+            CREATE (:Role {{slug: {role}}})
             RETURN 1 AS ok
             """,
-            {'email': self.email},
+            {'email': self.email, 'role': self.role},
             ['ok'],
         )
-        self.grantable: set[str] = set()
-        patcher = mock.patch.object(
-            store.Store,
-            'grantable_bindings',
-            mock.AsyncMock(side_effect=lambda *_: self.grantable),
+        self.addAsyncCleanup(self._delete_role)
+        await secret_broker.initialize()
+        self.secrets = secret_broker.store.SecretStore(self.pool)
+        self.addAsyncCleanup(
+            secret_support.delete_secrets, self.pool, self.org
         )
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.workflow_id = await self._workflow(
             [
                 _node('start', 'manual'),
@@ -5421,24 +5491,35 @@ class HttpActivatorTestCase(EngineTestCase):
             [_edge('start', 'fetch')],
         )
 
-    async def _started(self) -> dict[str, typing.Any]:
-        return await self._drive(
-            await self._start(self.workflow_id),
-            until=lambda r: r['status'] == 'failed' or bool(r['steps']),
+    async def _delete_role(self) -> None:
+        await self.graph.execute(
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': self.role},
+            ['ok'],
         )
 
-    async def test_binding_that_is_not_grantable(self) -> None:
-        run = await self._started()
-        self.assertEqual(run['error'], 'activator_lacks_permission')
+    async def _hold(self, *names: str) -> None:
+        for name in names:
+            await self.graph.execute(
+                """
+                MATCH (r:Role {{slug: {role}}})
+                MERGE (p:Permission {{name: {name}}})
+                CREATE (r)-[:GRANTS]->(p)
+                RETURN 1 AS ok
+                """,
+                {'role': self.role, 'name': name},
+                ['ok'],
+            )
 
-    async def test_grantable_binding_and_owner_team_member(self) -> None:
-        self.grantable = {'secret://prod/github'}
-        run = await self._started()
-        self.assertIsNone(run['error'], run)
-        self.assertIn('fetch', run['steps'])
+    async def _binding(self, *, grantable: bool, org: str = '') -> None:
+        org = org or self.org
+        await secret_support.add_http_binding(
+            self.secrets, org, 'secret://prod/github', grantable=grantable
+        )
+        if org != self.org:
+            self.addAsyncCleanup(secret_support.delete_secrets, self.pool, org)
 
-    async def test_activator_left_the_owner_team(self) -> None:
-        self.grantable = {'secret://prod/github'}
+    async def _leave_team(self) -> None:
         await self.graph.execute(
             """
             MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)
@@ -5448,8 +5529,68 @@ class HttpActivatorTestCase(EngineTestCase):
             {'email': self.email},
             ['ok'],
         )
+
+    async def _started(self) -> dict[str, typing.Any]:
+        return await self._drive(
+            await self._start(self.workflow_id),
+            until=lambda r: r['status'] == 'failed' or bool(r['steps']),
+        )
+
+    async def _assert_starts(self) -> None:
+        run = await self._started()
+        self.assertIsNone(run['error'], run)
+        self.assertIn('fetch', run['steps'])
+
+    async def _assert_refused(self) -> None:
         run = await self._started()
         self.assertEqual(run['error'], 'activator_lacks_permission')
+
+    async def test_binding_that_is_not_grantable(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=False)
+        await self._assert_refused()
+
+    async def test_grantable_binding_and_owner_team_member(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True)
+        await self._assert_starts()
+
+    async def test_binding_of_another_org_does_not_count(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True, org=f'other-{self.org}')
+        await self._assert_refused()
+
+    async def test_activator_left_the_owner_team(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True)
+        await self._leave_team()
+        await self._assert_refused()
+
+    async def test_binding_writer(self) -> None:
+        await self._hold('secret_grant:write', 'secret_binding:write')
+        await self._binding(grantable=False)
+        await self._leave_team()
+        await self._assert_starts()
+
+    async def test_needs_secret_grant_write(self) -> None:
+        await self._hold('secret_binding:write')
+        await self._binding(grantable=True)
+        await self._assert_refused()
+
+    async def test_wildcard_is_not_a_permission(self) -> None:
+        await self._hold('*', 'secret_grant:*', 'secret_binding:*')
+        await self._binding(grantable=False)
+        await self._assert_refused()
+
+    async def test_admin(self) -> None:
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.is_admin = true'
+            ' RETURN 1 AS ok',
+            {'email': self.email},
+            ['ok'],
+        )
+        await self._leave_team()
+        await self._assert_starts()
 
 
 class AppTestCase(unittest.IsolatedAsyncioTestCase):

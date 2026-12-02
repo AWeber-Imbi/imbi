@@ -21,6 +21,11 @@ export type FieldSource = (typeof FIELD_SOURCES)[number]
 
 export type ParamField =
   | (FieldBase & {
+      /** Any names, such as HTTP header names; else Python names. */
+      anyNames: boolean
+      kind: 'inputs'
+    })
+  | (FieldBase & {
       dependsOn: string[]
       kind: 'choices'
       multiple: boolean
@@ -41,7 +46,6 @@ export type ParamField =
       kind:
         | 'boolean'
         | 'code'
-        | 'inputs'
         | 'json'
         | 'list'
         | 'number'
@@ -176,7 +180,7 @@ export function paramFields(
       (prop.additionalProperties !== undefined || prop.patternProperties) &&
       !prop.properties
     ) {
-      return { ...base, kind: 'inputs' }
+      return { ...base, anyNames: stepType === 'http', kind: 'inputs' }
     }
     if (name === 'inputs' && prop.items) {
       const item = resolve(schema, prop.items)

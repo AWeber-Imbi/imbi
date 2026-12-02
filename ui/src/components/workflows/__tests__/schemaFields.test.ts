@@ -30,7 +30,7 @@ describe('paramFields for the script step', () => {
       },
       type: 'object',
     })
-    expect(field?.kind).toBe('inputs')
+    expect(field).toMatchObject({ anyNames: false, kind: 'inputs' })
   })
 
   it('treats a param as code only when the step type names it raw', () => {
@@ -85,6 +85,13 @@ describe('paramFields for the HTTP request step', () => {
       ['secrets', 'secrets'],
       ['url', 'text'],
     ])
+  })
+
+  it('takes any names for the headers and query', () => {
+    const maps = paramFields(HTTP.params_schema, HTTP.raw_params, 'http')
+      .filter((f) => f.kind === 'inputs')
+      .map((f) => f.kind === 'inputs' && f.anyNames)
+    expect(maps).toEqual([true, true])
   })
 })
 

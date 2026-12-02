@@ -16,18 +16,40 @@ from collections import abc
 
 import pydantic
 
+from imbi.common.auth import permissions as auth_permissions
 from imbi.common.plugins import secrets as plugin_secrets
 from imbi.common.workflows import graph, step_type
 from imbi.common.workflows.registry import agent
 
 Method = typing.Literal['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
-#: The methods that a repeat cannot change anything with. A step with
-#: another method retries only when the node sets ``retries``.
+#: The methods that a repeat cannot change anything with. After a
+#: timeout or a transport error, which may have reached the host, a
+#: step with another method retries only when the node sets
+#: ``retries``.
 SAFE_METHODS = frozenset({'GET', 'HEAD'})
 #: The largest response body, in bytes.
 MAX_RESPONSE_BYTES = 64 * 1024
 #: The ports that a 2xx status and any other status take.
 SUCCEEDED, FAILED = 'Succeeded', 'Failed'
+#: Headers that imbi-api sets itself, by lower case name. A step that
+#: sets one is not valid: ``Host`` would send the secret to another
+#: virtual host than the URL's.
+RESERVED_HEADERS = frozenset(
+    {
+        'host',
+        'content-length',
+        'transfer-encoding',
+        'connection',
+        'accept-encoding',
+    }
+)
+#: The references (without a field) of ``references`` whose binding in
+#: an organization is ``grantable``. Params: organization id, list of
+#: references.
+GRANTABLE_BINDINGS_QUERY: typing.LiteralString = (
+    'SELECT reference FROM secrets.bindings'
+    ' WHERE organization_id = %s AND reference = ANY(%s) AND grantable'
+)
 
 _HEADER_NAME = r'^[!#$%&\'*+.^_`|~0-9A-Za-z-]{1,128}$'
 _TEMPLATE_MARKERS = ('{{', '{%', '{#')
@@ -158,8 +180,15 @@ class Params(pydantic.BaseModel):
             raise ValueError(f'auth names no secret {self.auth!r}')
         if self.body is not None and self.method in SAFE_METHODS:
             raise ValueError(f'a {self.method} request has no body')
+        reserved = sorted(
+            {name.lower() for name in self.headers} & RESERVED_HEADERS
+        )
+        if reserved:
+            raise ValueError(f'imbi-api sets the {reserved[0]} header')
         if self.auth is not None:
             header = self.secrets[self.auth].header.lower()
+            if header in RESERVED_HEADERS:
+                raise ValueError(f'a secret cannot set the {header} header')
             if any(name.lower() == header for name in self.headers):
                 raise ValueError(
                     f'the secret {self.auth!r} sets the {header} header'
@@ -199,6 +228,34 @@ def secret_references(nodes: abc.Iterable[graph.Node]) -> set[str]:
             for s in params.secrets.values()
         }
     return found
+
+
+async def may_grant(
+    references: set[str],
+    *,
+    is_admin: bool,
+    held: abc.Container[str],
+    grantable: abc.Callable[[set[str]], abc.Awaitable[set[str]]],
+    owner_team_member: abc.Callable[[], abc.Awaitable[bool]],
+) -> bool:
+    """Whether a person may give a workflow the secrets of
+    ``references``: the rule at activation and at each run start.
+
+    An admin may. Anyone else needs ``secret_grant:write``, and either
+    ``secret_binding:write`` or, for each binding, ``grantable`` and
+    membership in the workflow's owner team, as a grant writer without
+    ``secret_binding:write`` (#871). ``grantable`` returns the
+    references whose binding is grantable.
+    """
+    if is_admin or not references:
+        return True
+    if not auth_permissions.holds('secret_grant:write', held):
+        return False
+    if auth_permissions.holds('secret_binding:write', held):
+        return True
+    return await grantable(references) == references and (
+        await owner_team_member()
+    )
 
 
 STEP = step_type.StepType(

@@ -7,17 +7,24 @@ step. The rules of every request:
 - The host must resolve to public addresses only (SSRF), unless
   ``IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES`` is on. The connection
   goes to an address from that one lookup.
-- The response body is at most :data:`http.MAX_RESPONSE_BYTES`.
-- Each exact occurrence of the secret in the response headers and body
-  is replaced with :data:`REDACTED`.
+- The response body is at most :data:`http.MAX_RESPONSE_BYTES` as
+  sent; a compressed body is refused.
+- The secret is replaced with :data:`REDACTED` in the response headers
+  and body: as sent, JSON escaped, and percent-encoded, and in each
+  string of a parsed JSON body.
+- A step cannot set a header of :data:`http.RESERVED_HEADERS`, or the
+  header of its secret.
 
-A request with a secret also needs ``https``; the broker checks that
-the binding lists the host.
+A request with a secret also needs ``https`` on port 443; the broker
+checks that the binding lists the host in ``allowed_hosts``.
 """
 
 import asyncio
 import dataclasses
+import json
 import typing
+import urllib.parse
+from collections import abc
 
 import httpx
 import orjson
@@ -55,23 +62,101 @@ def target(url: str, *, secret: bool) -> httpx.URL:
 
     Raises:
         CallError: ``invalid_url``: not an http or https URL with a
-            host. ``https_required``: a request with a secret over
-            http.
+            host, or a URL with a user name or password.
+            ``https_required``: a request with a secret over http, or
+            to a port other than 443.
 
     """
     try:
         parsed = httpx.URL(url)
     except httpx.InvalidURL:
         raise CallError('invalid_url', retry=False) from None
-    if parsed.scheme not in ('http', 'https') or not parsed.host:
+    if (
+        parsed.scheme not in ('http', 'https')
+        or not parsed.host
+        or parsed.userinfo
+    ):
         raise CallError('invalid_url', retry=False)
-    if secret and parsed.scheme != 'https':
+    if secret and (parsed.scheme != 'https' or parsed.port not in (None, 443)):
         raise CallError('https_required', retry=False)
     return parsed
 
 
+def check_headers(
+    rendered: abc.Iterable[str], secret_header: str | None
+) -> None:
+    """Refuse the rendered header names of a step.
+
+    Raises:
+        CallError: ``header_not_allowed``: a header that imbi-api sets
+            (:data:`http.RESERVED_HEADERS`), or the secret's header, in
+            any case.
+
+    """
+    names = {name.lower() for name in rendered}
+    if names & http.RESERVED_HEADERS or (
+        secret_header is not None and secret_header.lower() in names
+    ):
+        raise CallError('header_not_allowed', retry=False)
+
+
+def request_headers(
+    rendered: dict[str, str], secret: tuple[str, str, bytes] | None
+) -> dict[str, str]:
+    """Return the headers to send: ``rendered`` (:func:`check_headers`),
+    and the secret's header set to its prefix and value."""
+    check_headers(rendered, None if secret is None else secret[0])
+    found = dict(rendered) | {'Accept-Encoding': 'identity'}
+    if secret is not None:
+        header, prefix, value = secret
+        found[header] = prefix + value.decode()
+    return found
+
+
+def _forms(secret: bytes) -> list[bytes]:
+    """The forms of ``secret`` to redact in raw text: as sent, JSON
+    escaped, and percent-encoded."""
+    text = secret.decode(errors='replace')
+    escaped = json.dumps(text)[1:-1]
+    return sorted(
+        {
+            secret,
+            orjson.dumps(text)[1:-1],
+            escaped.encode(),
+            escaped.replace('/', '\\/').encode(),
+            urllib.parse.quote(text, safe='').encode(),
+            urllib.parse.quote_plus(text, safe='').encode(),
+        },
+        key=len,
+        reverse=True,
+    )
+
+
 def _redact(value: bytes, secret: bytes | None) -> bytes:
-    return value.replace(secret, REDACTED.encode()) if secret else value
+    if not secret:
+        return value
+    for form in _forms(secret):
+        value = value.replace(form, REDACTED.encode())
+    return value
+
+
+def _redact_json(value: typing.Any, secret: str) -> typing.Any:
+    """Redact ``secret`` in every string key and value of a parsed JSON
+    document, so an escape that the byte pass missed cannot reveal
+    it."""
+    if isinstance(value, str):
+        return value.replace(secret, REDACTED)
+    if isinstance(value, list):
+        return [
+            _redact_json(each, secret)
+            for each in typing.cast(list[object], value)
+        ]
+    if isinstance(value, dict):
+        return {
+            _redact_json(k, secret): _redact_json(v, secret)
+            for k, v in typing.cast(dict[str, typing.Any], value).items()
+        }
+    return value
 
 
 def _is_json(content_type: str) -> bool:
@@ -101,10 +186,15 @@ def _output(
     }
     if _is_json(headers.get('content-type', '')) and b'\\u0000' not in body:
         try:
-            output['json'] = orjson.loads(body)
+            document = orjson.loads(body)
         except orjson.JSONDecodeError:
             pass
         else:
+            output['json'] = (
+                _redact_json(document, secret.decode(errors='replace'))
+                if secret
+                else document
+            )
             return output
     if body:
         output['text'] = body.decode(errors='replace').replace(
@@ -126,17 +216,15 @@ async def send(
     output of the response.
 
     ``secret`` is ``(header, prefix, value)``: the header is set to the
-    prefix and the value. ``transport`` replaces the pinned transport
-    (a test seam).
+    prefix and the value (:func:`request_headers`). ``transport`` replaces the
+    pinned transport (a test seam).
 
     Raises:
-        CallError: The request did not get a whole response.
+        CallError: The request is not valid, or did not get a whole
+            response.
 
     """
-    headers = dict(request.headers)
-    if secret is not None:
-        header, prefix, value = secret
-        headers[header] = prefix + value.decode()
+    sent = request_headers(request.headers, secret)
     body: dict[str, typing.Any] = {}
     if isinstance(request.body, str):
         body['content'] = request.body.encode()
@@ -156,7 +244,7 @@ async def send(
                     client.build_request(
                         request.method,
                         url.copy_merge_params(request.query),
-                        headers=headers,
+                        headers=sent,
                         **body,
                     ),
                     None if secret is None else secret[2],
@@ -165,7 +253,7 @@ async def send(
             raise CallError('address_not_allowed', retry=False) from None
         except (TimeoutError, httpx.TimeoutException):
             raise CallError('http_timeout', retry=True) from None
-        except httpx.LocalProtocolError:
+        except (httpx.LocalProtocolError, UnicodeEncodeError):
             raise CallError('invalid_request', retry=False) from None
         except httpx.TransportError:
             raise CallError('http_transport_error', retry=True) from None
@@ -174,13 +262,18 @@ async def send(
 async def _exchange(
     client: httpx.AsyncClient, request: httpx.Request, secret: bytes | None
 ) -> dict[str, typing.Any]:
+    """Read the response as sent, without decoding: a compressed body
+    could grow past the cap, so one is refused."""
     response = await client.send(request, stream=True)
     try:
-        content = b''
-        async for chunk in response.aiter_bytes():
+        encoding = response.headers.get('content-encoding', 'identity')
+        if encoding.strip().lower() != 'identity':
+            raise CallError('response_encoded', retry=False)
+        content = bytearray()
+        async for chunk in response.aiter_raw():
             content += chunk
             if len(content) > http.MAX_RESPONSE_BYTES:
                 raise CallError('response_too_large', retry=False)
     finally:
         await response.aclose()
-    return _output(response, content, secret)
+    return _output(response, bytes(content), secret)

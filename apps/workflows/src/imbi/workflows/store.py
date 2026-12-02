@@ -19,6 +19,7 @@ from psycopg.types import json as pg_json
 
 from imbi.common import pauses
 from imbi.common.workflows import history, runtime
+from imbi.common.workflows.registry import http
 
 type Pool = psycopg_pool.AsyncConnectionPool[
     psycopg.AsyncConnection[typing.Any]
@@ -188,9 +189,7 @@ class Store:
         organization is ``grantable``."""
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                'SELECT reference FROM secrets.bindings'
-                ' WHERE organization_id = %s AND reference = ANY(%s)'
-                ' AND grantable',
+                http.GRANTABLE_BINDINGS_QUERY,
                 (organization_id, sorted(references)),
             )
             return {str(row[0]) for row in await cur.fetchall()}

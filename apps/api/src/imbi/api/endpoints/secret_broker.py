@@ -37,8 +37,10 @@ from imbi.api.secret_broker import (
     store,
 )
 from imbi.common import graph
+from imbi.common.auth import permissions as auth_permissions
 from imbi.common.plugins import identity as plugin_identity
 from imbi.common.plugins import secrets as plugin_secrets
+from imbi.common.workflows.registry import http as http_step
 
 OrgId = organizations.MemberOrgId
 
@@ -52,6 +54,15 @@ FieldName = typing.Annotated[
 DeliveryTarget = typing.Annotated[
     str, pydantic.StringConstraints(pattern=r'^[A-Za-z0-9_.-]{1,128}$')
 ]
+
+
+def _host_name(value: str) -> str:
+    if broker.HOST_NAME.fullmatch(value) is None:
+        raise ValueError(f'{value!r} is not a lower case host name')
+    return value
+
+
+HostName = typing.Annotated[str, pydantic.AfterValidator(_host_name)]
 Ttl = typing.Annotated[int, pydantic.Field(ge=1, le=broker.MAX_TTL_SECONDS)]
 Name = typing.Annotated[
     str, pydantic.StringConstraints(pattern=r'^[a-z0-9][a-z0-9_-]{0,99}$')
@@ -267,8 +278,13 @@ class SecretBindingCreate(pydantic.BaseModel):
     allowed_delivery_targets: list[DeliveryTarget] = pydantic.Field(
         default=[],
         description='When not empty, the only targets allowed. It does '
-        'not limit file_descriptor delivery. The denylist of unsafe '
-        'environment names still applies.',
+        'not limit file_descriptor or http_header delivery. The denylist '
+        'of unsafe environment names still applies.',
+    )
+    allowed_hosts: list[HostName] = pydantic.Field(
+        default=[],
+        description='The lower case hosts that http_header delivery may '
+        'send the secret to. Empty allows no host.',
     )
     max_ttl_seconds: Ttl = 900
     enabled: bool = True
@@ -287,6 +303,7 @@ class SecretBindingPatch(pydantic.BaseModel):
     locator: dict[str, typing.Any] | None = None
     allowed_fields: list[FieldName] | None = None
     allowed_delivery_targets: list[DeliveryTarget] | None = None
+    allowed_hosts: list[HostName] | None = None
     allowed_delivery_modes: list[DeliveryMode] | None = pydantic.Field(
         default=None, min_length=1
     )
@@ -307,6 +324,7 @@ class SecretBinding(pydantic.BaseModel):
     allowed_fields: list[str]
     allowed_delivery_modes: list[str]
     allowed_delivery_targets: list[str]
+    allowed_hosts: list[str] = []
     max_ttl_seconds: int
     enabled: bool
     description: str
@@ -327,7 +345,7 @@ class SecretBindingValidation(pydantic.BaseModel):
 class SecretGrantCreate(pydantic.BaseModel):
     description: str = ''
     agent_ids: list[Id] = []
-    workflow_ids: list[Id] = pydantic.Field(
+    workflow_ids: list[uuid.UUID] = pydantic.Field(
         default=[],
         description='Workflows whose HTTP request steps may use the '
         'bindings. A grant names at least one agent or workflow.',
@@ -351,7 +369,7 @@ class SecretGrantCreate(pydantic.BaseModel):
 class SecretGrantPatch(pydantic.BaseModel):
     description: str | None = None
     agent_ids: list[Id] | None = None
-    workflow_ids: list[Id] | None = None
+    workflow_ids: list[uuid.UUID] | None = None
     project_ids: list[Id] | None = None
     binding_ids: list[uuid.UUID] | None = pydantic.Field(
         default=None, min_length=1
@@ -368,7 +386,7 @@ class SecretGrant(pydantic.BaseModel):
     id: uuid.UUID
     description: str
     agent_ids: list[str]
-    workflow_ids: list[str] = []
+    workflow_ids: list[uuid.UUID] = []
     project_ids: list[str]
     binding_ids: list[uuid.UUID]
     purposes: list[str]
@@ -383,7 +401,7 @@ class SecretGrant(pydantic.BaseModel):
 class SecretGrantEvaluate(pydantic.BaseModel):
     agent_id: Id | None = None
     #: In place of ``agent_id``: a workflow, for its HTTP request steps.
-    workflow_id: Id | None = None
+    workflow_id: uuid.UUID | None = None
     #: The projects of the task. A grant with project ids must list all.
     project_ids: list[Id] = pydantic.Field(default_factory=list, max_length=50)
     reference: str
@@ -1218,8 +1236,26 @@ def _check_setup_delivery(
         )
 
 
+def _ids(values: abc.Iterable[uuid.UUID]) -> list[str]:
+    return [str(value) for value in values]
+
+
+async def _check_workflows(
+    store: workflows.WorkflowStore, org_id: str, workflow_ids: list[str]
+) -> None:
+    """Raise 422 ``unknown_workflow`` unless each workflow is in the
+    organization."""
+    ids = set(workflow_ids)
+    if ids and len(await store.owner_teams(org_id, ids)) != len(ids):
+        raise _invalid(
+            'A workflow is not in the organization', 'unknown_workflow'
+        )
+
+
 def _writes_bindings(auth: permissions.AuthContext) -> bool:
-    return auth.is_admin or 'secret_binding:write' in auth.permissions
+    return auth.is_admin or auth_permissions.holds(
+        'secret_binding:write', auth.permissions
+    )
 
 
 async def _owns_workflows(
@@ -1282,18 +1318,22 @@ async def may_grant_to_workflow(
     owner_team_id: str,
     references: abc.Iterable[str],
 ) -> bool:
-    """Whether the caller may grant each binding of ``references`` to a
-    workflow of ``owner_team_id``, by the rule of
-    :func:`_scoped_grant_writer`: ``secret_binding:write``, or a
-    ``grantable`` binding and membership in the owner team."""
-    wanted = set(references)
-    if _writes_bindings(auth) or not wanted:
-        return True
-    for reference in wanted:
-        binding = await secrets.binding_by_reference(org_id, reference)
-        if binding is None or not binding['grantable']:
-            return False
-    return await teams.is_member(db, auth, owner_team_id)
+    """Whether the caller may give a workflow of ``owner_team_id`` the
+    bindings of ``references`` (:func:`http_step.may_grant`)."""
+
+    async def grantable(wanted: set[str]) -> set[str]:
+        return await secrets.grantable_references(org_id, wanted)
+
+    async def owner_team_member() -> bool:
+        return await teams.is_member(db, auth, owner_team_id)
+
+    return await http_step.may_grant(
+        set(references),
+        is_admin=auth.is_admin,
+        held=auth.permissions,
+        grantable=grantable,
+        owner_team_member=owner_team_member,
+    )
 
 
 def _grant_gone(scoped: bool) -> fastapi.HTTPException:
@@ -1335,20 +1375,27 @@ async def create_grant(
             (``grant_workflow_forbidden``) of a team that the caller is
             not in, or a binding that is not ``grantable``
             (``grant_binding_forbidden``).
-        422: A binding is not in the organization or is a provider
-            key binding, or a setup purpose has a delivery mode other
-            than ``file_descriptor``.
+        422: A binding or a workflow (``unknown_workflow``) is not in
+            the organization, a binding is a provider key binding, or a
+            setup purpose has a delivery mode other than
+            ``file_descriptor``.
 
     """
     _check_setup_delivery(data.purposes, data.delivery_modes)
+    workflow_ids = _ids(data.workflow_ids)
+    values = data.model_dump() | {
+        'workflow_ids': workflow_ids,
+        'created_by': auth.principal_name,
+    }
+    await _check_workflows(flows, org_id, workflow_ids)
     scoped = await _scoped_grant_writer(
-        db, flows, auth, org_id, data.agent_ids, data.workflow_ids
+        db, flows, auth, org_id, data.agent_ids, workflow_ids
     )
     try:
         row = await secrets.create(
             'grants',
             org_id,
-            data.model_dump() | {'created_by': auth.principal_name},
+            values,
             event=_event('secret_grant_created', auth, 'grant_id'),
             require_grantable=scoped,
         )
@@ -1382,7 +1429,9 @@ async def evaluate_grants(
             data.delivery_mode,
             data.ttl_seconds,
             target,
-            workflow_id=data.workflow_id,
+            workflow_id=None
+            if data.workflow_id is None
+            else str(data.workflow_id),
         )
     except providers.BrokerError as err:
         return {'allowed': False, 'error': err.code, 'reason': err.reason}
@@ -1426,13 +1475,17 @@ async def update_grant(
         409: For a caller without ``secret_binding:write``: the
             grant's agents, workflows, or bindings changed during the
             request.
-        422: A binding is not in the organization or is a provider
-            key binding, a setup purpose has a delivery mode other
-            than ``file_descriptor``, or the change leaves the grant
-            with no agent and no workflow.
+        422: A binding or a workflow (``unknown_workflow``) is not in
+            the organization, a binding is a provider key binding, a
+            setup purpose has a delivery mode other than
+            ``file_descriptor``, or the change leaves the grant with no
+            agent and no workflow (``no_subject``).
 
     """
     changes = data.model_dump(exclude_unset=True, exclude_none=True)
+    if 'workflow_ids' in changes:
+        changes['workflow_ids'] = _ids(changes['workflow_ids'])
+        await _check_workflows(flows, org_id, changes['workflow_ids'])
     current = await get_grant(org_id, grant_id, secrets, auth)
     if not changes:
         return current
@@ -1534,6 +1587,34 @@ async def remove_grant_agent(
     ):
         raise fastapi.HTTPException(
             status_code=404, detail='The grant does not name the agent'
+        )
+
+
+@grants_router.delete('/{grant_id}/workflows/{workflow_id}', status_code=204)
+async def remove_grant_workflow(
+    org_id: OrgId,
+    grant_id: uuid.UUID,
+    workflow_id: uuid.UUID,
+    db: graph.Pool,
+    secrets: secret_broker.Store,
+    flows: workflows.Store,
+    auth: GrantWrite,
+) -> None:
+    """Remove one workflow from a grant. A grant left with no agent and
+    no workflow is deleted.
+
+    Raises:
+        403: The caller has no ``secret_binding:write`` and the
+            workflow is of a team that the caller is not in.
+        404: The grant does not name the workflow.
+
+    """
+    await _scoped_grant_writer(db, flows, auth, org_id, [], [str(workflow_id)])
+    if not await secrets.remove_workflow_from_grant(
+        org_id, grant_id, str(workflow_id), auth.principal_name
+    ):
+        raise fastapi.HTTPException(
+            status_code=404, detail='The grant does not name the workflow'
         )
 
 

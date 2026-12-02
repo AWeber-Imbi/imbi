@@ -1567,8 +1567,9 @@ async def activate_workflow(
         raise autonomous.forbidden(
             'secret_grant_forbidden',
             'An HTTP request step uses a secret that you cannot grant to '
-            'this workflow: it needs secret_binding:write, or a grantable '
-            'binding and membership in the owner team',
+            'this workflow: it needs secret_grant:write, and '
+            'secret_binding:write or a grantable binding and membership '
+            'in the owner team',
         )
     await store.activate(
         org_id,

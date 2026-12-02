@@ -2,6 +2,7 @@
 
 import typing
 import unittest
+from collections import abc
 
 import pydantic
 
@@ -75,6 +76,17 @@ class ParamsTestCase(unittest.TestCase):
                     'headers': {'authorization': 'Bearer x'},
                 },
                 'sets the authorization header',
+            ),
+            ({'headers': {'HOST': 'evil.example.com'}}, 'sets the host'),
+            ({'headers': {'Transfer-Encoding': 'x'}}, 'transfer-encoding'),
+            (
+                {
+                    'secrets': {
+                        'github': SECRETS['github'] | {'header': 'Host'}
+                    },
+                    'auth': 'github',
+                },
+                'cannot set the host header',
             ),
             ({'body': {'a': 1}}, 'GET request has no body'),
             ({'method': 'TRACE'}, 'method'),
@@ -151,7 +163,7 @@ class ValidationTestCase(unittest.TestCase):
             ['unknown_output_field'],
         )
 
-    def test_secrets_are_not_rendered(self) -> None:
+    def test_step_with_a_secret_is_valid(self) -> None:
         params = {
             'url': 'https://x.example.com',
             'secrets': SECRETS,
@@ -165,3 +177,63 @@ class ValidationTestCase(unittest.TestCase):
             '{{ fetch.status }}',
         )
         self.assertIn('invalid_param', [i.code for i in issues])
+
+
+class MayGrantTestCase(unittest.IsolatedAsyncioTestCase):
+    """The rule of activation for the secrets of HTTP request steps."""
+
+    REFERENCES: typing.ClassVar[set[str]] = {'secret://github/reader'}
+
+    async def _may(
+        self,
+        held: abc.Container[str],
+        *,
+        grantable: set[str] | None = None,
+        member: bool = True,
+        is_admin: bool = False,
+        references: set[str] | None = None,
+    ) -> bool:
+        async def grantable_of(wanted: set[str]) -> set[str]:
+            return wanted & (grantable or set())
+
+        async def owner_team_member() -> bool:
+            return member
+
+        return await http.may_grant(
+            self.REFERENCES if references is None else references,
+            is_admin=is_admin,
+            held=held,
+            grantable=grantable_of,
+            owner_team_member=owner_team_member,
+        )
+
+    async def test_admin_and_no_secret_pass(self) -> None:
+        self.assertTrue(await self._may(set(), is_admin=True, member=False))
+        self.assertTrue(await self._may(set(), references=set()))
+
+    async def test_needs_secret_grant_write(self) -> None:
+        self.assertFalse(
+            await self._may(
+                {'secret_binding:write'}, grantable=self.REFERENCES
+            )
+        )
+
+    async def test_binding_writer_needs_no_grantable_binding(self) -> None:
+        self.assertTrue(
+            await self._may(
+                {'secret_grant:write', 'secret_binding:write'}, member=False
+            )
+        )
+
+    async def test_grantable_binding_and_owner_team(self) -> None:
+        held = {'secret_grant:write'}
+        self.assertTrue(await self._may(held, grantable=self.REFERENCES))
+        self.assertFalse(await self._may(held))
+        self.assertFalse(
+            await self._may(held, grantable=self.REFERENCES, member=False)
+        )
+
+    async def test_wildcard_is_not_a_permission(self) -> None:
+        self.assertFalse(
+            await self._may({'*', 'secret_grant:*'}, grantable=self.REFERENCES)
+        )

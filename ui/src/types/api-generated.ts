@@ -8078,11 +8078,12 @@ export interface paths {
          *             ``attempt`` is not its current attempt (``stale_attempt``),
          *             a call with the key still runs (``call_in_progress``), or
          *             one did not finish (``outcome_unknown``).
-         *         422: The request is not valid, the project is not in the org,
-         *             the secret is refused (a secret broker error code), or the
-         *             address is not public (``address_not_allowed``).
+         *         422: The request is not valid (such as ``header_not_allowed``
+         *             or ``invalid_idempotency_key``), the project is not in the
+         *             org, the secret is refused (a secret broker error code), or
+         *             the address is not public (``address_not_allowed``).
          *         502: No whole response (``http_transport_error``,
-         *             ``response_too_large``).
+         *             ``response_too_large``, ``response_encoded``).
          *         503: The secret provider is not available.
          *         504: No response in time (``http_timeout``).
          */
@@ -9147,9 +9148,10 @@ export interface paths {
          *             (``grant_workflow_forbidden``) of a team that the caller is
          *             not in, or a binding that is not ``grantable``
          *             (``grant_binding_forbidden``).
-         *         422: A binding is not in the organization or is a provider
-         *             key binding, or a setup purpose has a delivery mode other
-         *             than ``file_descriptor``.
+         *         422: A binding or a workflow (``unknown_workflow``) is not in
+         *             the organization, a binding is a provider key binding, or a
+         *             setup purpose has a delivery mode other than
+         *             ``file_descriptor``.
          */
         post: operations["create_grant_api_organizations__org_slug__secret_grants__post"];
         delete?: never;
@@ -9220,10 +9222,11 @@ export interface paths {
          *         409: For a caller without ``secret_binding:write``: the
          *             grant's agents, workflows, or bindings changed during the
          *             request.
-         *         422: A binding is not in the organization or is a provider
-         *             key binding, a setup purpose has a delivery mode other
-         *             than ``file_descriptor``, or the change leaves the grant
-         *             with no agent and no workflow.
+         *         422: A binding or a workflow (``unknown_workflow``) is not in
+         *             the organization, a binding is a provider key binding, a
+         *             setup purpose has a delivery mode other than
+         *             ``file_descriptor``, or the change leaves the grant with no
+         *             agent and no workflow (``no_subject``).
          */
         patch: operations["update_grant_api_organizations__org_slug__secret_grants__grant_id__patch"];
         trace?: never;
@@ -9249,6 +9252,32 @@ export interface paths {
          *         404: The grant does not name the agent.
          */
         delete: operations["remove_grant_agent_api_organizations__org_slug__secret_grants__grant_id__agents__agent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/secret-grants/{grant_id}/workflows/{workflow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Grant Workflow
+         * @description Remove one workflow from a grant. A grant left with no agent and
+         *     no workflow is deleted.
+         *
+         *     Raises:
+         *         403: The caller has no ``secret_binding:write`` and the
+         *             workflow is of a team that the caller is not in.
+         *         404: The grant does not name the workflow.
+         */
+        delete: operations["remove_grant_workflow_api_organizations__org_slug__secret_grants__grant_id__workflows__workflow_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -24682,6 +24711,11 @@ export interface components {
             allowed_delivery_modes: string[];
             /** Allowed Delivery Targets */
             allowed_delivery_targets: string[];
+            /**
+             * Allowed Hosts
+             * @default []
+             */
+            allowed_hosts: string[];
             /** Max Ttl Seconds */
             max_ttl_seconds: number;
             /** Enabled */
@@ -24744,10 +24778,16 @@ export interface components {
             allowed_delivery_modes: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[];
             /**
              * Allowed Delivery Targets
-             * @description When not empty, the only targets allowed. It does not limit file_descriptor delivery. The denylist of unsafe environment names still applies.
+             * @description When not empty, the only targets allowed. It does not limit file_descriptor or http_header delivery. The denylist of unsafe environment names still applies.
              * @default []
              */
             allowed_delivery_targets: string[];
+            /**
+             * Allowed Hosts
+             * @description The lower case hosts that http_header delivery may send the secret to. Empty allows no host.
+             * @default []
+             */
+            allowed_hosts: string[];
             /**
              * Max Ttl Seconds
              * @default 900
@@ -24784,6 +24824,8 @@ export interface components {
             allowed_fields?: string[] | null;
             /** Allowed Delivery Targets */
             allowed_delivery_targets?: string[] | null;
+            /** Allowed Hosts */
+            allowed_hosts?: string[] | null;
             /** Allowed Delivery Modes */
             allowed_delivery_modes?: ("file_descriptor" | "stdin" | "file" | "environment" | "http_header")[] | null;
             /** Max Ttl Seconds */
@@ -43734,6 +43776,37 @@ export interface operations {
             path: {
                 grant_id: string;
                 agent_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_grant_workflow_api_organizations__org_slug__secret_grants__grant_id__workflows__workflow_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                grant_id: string;
+                workflow_id: string;
                 org_slug: string;
             };
             cookie?: never;

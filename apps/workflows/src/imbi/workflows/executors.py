@@ -140,6 +140,10 @@ PLUGIN_CALL_POLL_SECONDS = 15
 HTTP_CALL_POLL_SECONDS = 15
 #: The 2xx statuses: an HTTP request step takes ``Succeeded``.
 _HTTP_SUCCESS = range(200, 300)
+#: The errors after which the request may have reached the host: a step
+#: whose method can change something retries them only when the node
+#: sets ``retries``.
+_HTTP_MAYBE_SENT = frozenset({'http_timeout', 'http_transport_error'})
 
 
 class StepError(Exception):
@@ -1064,9 +1068,13 @@ class Executors:
                     + datetime.timedelta(seconds=HTTP_CALL_POLL_SECONDS),
                     state=call.state,
                 )
-            if params.method in http.SAFE_METHODS or call.node.retries:
-                raise
-            raise StepError(e.code, retry=False, detail=e.detail) from e
+            if (
+                e.code in _HTTP_MAYBE_SENT
+                and params.method not in http.SAFE_METHODS
+                and not call.node.retries
+            ):
+                raise StepError(e.code, retry=False, detail=e.detail) from e
+            raise
         output = http.Output.model_validate(found)
         port = 0 if output.status in _HTTP_SUCCESS else 1
         if port == 0 and params.output_fields:

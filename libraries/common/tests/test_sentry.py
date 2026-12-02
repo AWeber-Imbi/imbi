@@ -62,18 +62,24 @@ class ScrubTestCase(unittest.TestCase):
                 event = sentry._scrub(_transaction('http://imbi' + path), {})
                 self.assertNotIn('data', event['request'])
 
-    def test_broker_frames_lose_variables_on_any_route(self) -> None:
-        event = sentry._scrub(
-            _event(
-                'http://imbi/api/organizations/o/secret-resolutions/',
-                module='imbi.api.secret_broker.broker',
-            ),
-            {},
-        )
-        self.assert_no_vars(event)
-        # Not a private route: the body and the query string stay.
-        self.assertIn('data', event['request'])
-        self.assertIn('query_string', event['request'])
+    def test_secret_frames_lose_variables_on_any_route(self) -> None:
+        for module in (
+            'imbi.api.secret_broker.broker',
+            'imbi.api.workflows.http_calls',
+            'imbi.api.endpoints.workflow_runs',
+        ):
+            with self.subTest(module=module):
+                event = sentry._scrub(
+                    _event(
+                        'http://imbi/api/organizations/o/secret-resolutions/',
+                        module=module,
+                    ),
+                    {},
+                )
+                self.assert_no_vars(event)
+                # Not a private route: the body and the query string stay.
+                self.assertIn('data', event['request'])
+                self.assertIn('query_string', event['request'])
 
     def test_other_routes_keep_their_event(self) -> None:
         for path in (

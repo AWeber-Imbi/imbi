@@ -73,10 +73,6 @@ MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{id: {team}}})
 RETURN t.id AS id
 """
 
-#: The permission that grants any binding (``_scoped_grant_writer`` of
-#: imbi-api).
-_BINDING_WRITE = 'secret_binding:write'
-
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
@@ -398,28 +394,39 @@ class Engine:
         )
         if not all(auth_permissions.holds(name, held) for name in required):
             return False
-        return (
-            not references
-            or auth_permissions.holds(_BINDING_WRITE, held)
-            or await self._may_grant(run, owner_team_id, references)
-        )
+        return await self._may_grant(run, owner_team_id, references, held)
 
     async def _may_grant(
-        self, run: store.Row, owner_team_id: str, references: set[str]
+        self,
+        run: store.Row,
+        owner_team_id: str,
+        references: set[str],
+        held: set[str],
     ) -> bool:
-        """Whether every binding of ``references`` is ``grantable`` and
-        the activator is a member of the owner team: the rule by which
-        a person without ``secret_binding:write`` grants a binding to a
-        workflow."""
-        grantable = await self.store.grantable_bindings(
-            run['organization_id'], references
-        )
-        return grantable == references and bool(
-            await self.steps.db.execute(
-                _TEAM_MEMBER_QUERY,
-                {'email': run['activated_by'], 'team': owner_team_id},
-                ['id'],
+        """The activator may still give the workflow the secrets of its
+        HTTP request steps (:func:`http.may_grant`). An admin returned
+        before this."""
+
+        async def grantable(wanted: set[str]) -> set[str]:
+            return await self.store.grantable_bindings(
+                run['organization_id'], wanted
             )
+
+        async def owner_team_member() -> bool:
+            return bool(
+                await self.steps.db.execute(
+                    _TEAM_MEMBER_QUERY,
+                    {'email': run['activated_by'], 'team': owner_team_id},
+                    ['id'],
+                )
+            )
+
+        return await http.may_grant(
+            references,
+            is_admin=False,
+            held=held,
+            grantable=grantable,
+            owner_team_member=owner_team_member,
         )
 
     async def _start(self, run: store.Row, wf_graph: wf.Graph) -> None:

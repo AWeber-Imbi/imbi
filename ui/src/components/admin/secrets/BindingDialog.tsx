@@ -104,6 +104,7 @@ export function BindingDialog({
     allowed_delivery_modes: original?.allowed_delivery_modes ?? [],
     allowed_delivery_targets: original?.allowed_delivery_targets ?? [],
     allowed_fields: original?.allowed_fields ?? [],
+    allowed_hosts: original?.allowed_hosts ?? [],
     app_id: usage?.app_id ?? '',
     // Drop saved ids of deleted bindings: no checkbox can clear them.
     consumers: (usage?.consumers ?? []).filter((id) =>
@@ -195,6 +196,7 @@ export function BindingDialog({
   const targeted = form.allowed_delivery_modes.some((mode) =>
     TARGETED_DELIVERY_MODES.includes(mode),
   )
+  const headerDelivery = form.allowed_delivery_modes.includes('http_header')
   const ready =
     (!!original || (/^[a-z0-9]/.test(form.path) && !!form.provider_id)) &&
     form.allowed_delivery_modes.length > 0 &&
@@ -208,6 +210,7 @@ export function BindingDialog({
       allowed_delivery_modes: form.allowed_delivery_modes,
       allowed_delivery_targets: targeted ? form.allowed_delivery_targets : [],
       allowed_fields: form.allowed_fields,
+      allowed_hosts: headerDelivery ? form.allowed_hosts : [],
       credential_class: form.credential_class,
       description: form.description.trim(),
       grantable: form.grantable,
@@ -391,10 +394,24 @@ export function BindingDialog({
               />
             ))}
           </ChipGroup>
+          {headerDelivery && (
+            <Field
+              help="Lower case hosts such as api.github.com. HTTP header delivery sends the secret only to a listed host."
+              htmlFor="binding-hosts"
+              label="Allowed hosts"
+            >
+              <TagInput
+                id="binding-hosts"
+                onChange={(values) => set('allowed_hosts', values)}
+                placeholder="Add a host, press Enter"
+                values={form.allowed_hosts}
+              />
+            </Field>
+          )}
           <div className="grid grid-cols-[1fr_auto] gap-4">
             {targeted && (
               <Field
-                help="Environment names such as GH_TOKEN, file names, or hosts such as api.github.com. Empty allows any safe target, except for HTTP header delivery: it goes only to a listed host."
+                help="Environment names such as GH_TOKEN, or file names. Empty allows any safe target."
                 htmlFor="binding-targets"
                 label="Allowed delivery targets"
               >

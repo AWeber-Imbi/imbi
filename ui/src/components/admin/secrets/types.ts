@@ -31,7 +31,6 @@ export const DELIVERY_MODES = [
 export const TARGETED_DELIVERY_MODES: readonly string[] = [
   'environment',
   'file',
-  'http_header',
 ]
 
 export const CREDENTIAL_CLASSES = ['static', 'rotated', 'dynamic'] as const

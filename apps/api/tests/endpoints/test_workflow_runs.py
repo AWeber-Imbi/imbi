@@ -16,7 +16,7 @@ import httpx
 from slack_sdk import errors as slack_errors
 from valkey import asyncio as valkey_asyncio
 
-from apps.api.tests import support
+from apps.api.tests import secret_support, support
 from imbi.api import (
     email,
     harness,
@@ -197,9 +197,8 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
         # Activation and delete read the Secret Grants of the workflow.
-        self.secret_store = mock.AsyncMock(
-            spec=secret_broker.store.SecretStore
-        )
+        await secret_broker.initialize()
+        self.secret_store = secret_broker.store.SecretStore(self.pool)
         overrides[secret_broker._inject_store] = lambda: self.secret_store
         # Activation reads the swarm store for a run_swarm step.
         overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
@@ -228,6 +227,7 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
             },
             ['ok'],
         )
+        await secret_support.delete_secrets(self.pool, self.org)
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM workflow_runtime.runs WHERE organization_id = %s',

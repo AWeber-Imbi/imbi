@@ -13,7 +13,7 @@ from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_swarms
 from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore, _node
-from imbi.api import models, workflows
+from imbi.api import models, secret_broker, workflows
 from imbi.api.auth import organizations
 from imbi.api.endpoints import workflow_runs
 from imbi.api.endpoints import workflows as workflows_endpoints
@@ -33,6 +33,10 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         overrides[workflows._inject_store] = lambda: self.workflows
         overrides[workflows.run_store] = lambda: self.runs
         overrides[organizations.member_org_id] = lambda: self.org
+        # Activation reads the bindings of HTTP request step secrets.
+        await secret_broker.initialize()
+        secrets = secret_broker.store.SecretStore(self.pool)
+        overrides[secret_broker._inject_store] = lambda: secrets
         self.addAsyncCleanup(self._drop_workflows)
         self.allowed = True
         patcher = mock.patch.object(

@@ -130,7 +130,9 @@ _HANDLE_PREFIX = 'imh_'
 PURPOSE = re.compile(r'[a-z][a-z0-9_]{0,63}')
 _ENV_NAME = re.compile(r'[A-Z][A-Z0-9_]{0,127}')
 _FILE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
-_HOST_NAME = re.compile(
+#: A lower case host name: an ``http_header`` target and an entry of
+#: ``allowed_hosts``.
+HOST_NAME = re.compile(
     r'(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
     r'(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*'
 )
@@ -205,7 +207,7 @@ def check_delivery(mode: str, target: str | None) -> str | None:
         ok = not target
         target = None
     elif mode == HTTP_HEADER:
-        ok = target is not None and _HOST_NAME.fullmatch(target) is not None
+        ok = target is not None and HOST_NAME.fullmatch(target) is not None
     if not ok:
         raise providers.BrokerError(
             'delivery_mode_not_allowed', 'invalid_target'
@@ -317,6 +319,15 @@ class WorkflowContext:
     node_key: str
     #: The project of the step, or none.
     project_ids: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True)
+class HeaderSecret:
+    """The value of an HTTP request step's secret, and how long it
+    lives."""
+
+    value: bytes = dataclasses.field(repr=False)
+    ttl_seconds: int
 
 
 @dataclasses.dataclass(frozen=True)
@@ -518,11 +529,11 @@ _REVOKE_NOW = (
 
 
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
-    """A binding's target list limits every mode but file_descriptor.
-    ``http_header`` needs its host in the list."""
-    targets: list[str] = binding['allowed_delivery_targets']
+    """A binding's target list limits every mode but file_descriptor
+    and ``http_header``, whose host must be in ``allowed_hosts``."""
     if mode == HTTP_HEADER:
-        return target is not None and target in targets
+        return target is not None and target in binding['allowed_hosts']
+    targets: list[str] = binding['allowed_delivery_targets']
     return (
         mode == 'file_descriptor'
         or target is None
@@ -605,6 +616,31 @@ def filter_fields(
             if k in allowed
         }
     )
+
+
+def _check_header_value(
+    material: providers.Material, field: str | None
+) -> None:
+    """A header gets one string: a ``#field``, or a value that is not a
+    JSON object or array.
+
+    Raises:
+        BrokerError: ``secret_field_not_allowed``: the value has
+            fields, and the reference names none.
+
+    """
+    if field is not None:
+        return
+    try:
+        document = orjson.loads(material.value)
+    except orjson.JSONDecodeError:
+        return
+    if isinstance(document, (dict, list)):
+        raise providers.BrokerError(
+            'secret_field_not_allowed',
+            'field_required',
+            hint='Name one field of the secret: secret://...#<field>',
+        )
 
 
 def _refuse_provider_key(binding: Row) -> None:
@@ -2106,20 +2142,24 @@ class Broker:
         reference: str,
         purpose: str,
         host: str,
-        ttl_seconds: int,
-    ) -> abc.AsyncGenerator[providers.Material]:
+        max_ttl_seconds: int,
+    ) -> abc.AsyncGenerator[HeaderSecret]:
         """Resolve the secret of an HTTP request step for one request
         to ``host``, and revoke its provider lease when it ends.
 
         Exactly one enabled grant that names the workflow must allow
         the binding, the purpose, ``http_header`` delivery, and the
-        project of the step, and the binding must list ``host`` (as
-        :func:`evaluate`). There is no resolution row: the audit events
-        name the workflow, the run, and the node key. A swarm purpose
-        is for a task of a swarm run only.
+        project of the step, and the binding must list ``host`` in
+        ``allowed_hosts`` (as :func:`evaluate`). The secret lives for
+        the least of ``max_ttl_seconds`` and the maximum TTL of the
+        binding and of the grant. There is no resolution row: the
+        audit events name the workflow, the run, and the node key. A
+        swarm purpose is for a task of a swarm run only.
 
         Raises:
-            BrokerError: The request is denied, or the provider failed.
+            BrokerError: The request is denied, the value is not one
+                string (``secret_field_not_allowed``), or the provider
+                failed.
 
         """
         event = audit.Event(
@@ -2149,7 +2189,7 @@ class Broker:
                     parsed,
                     purpose,
                     HTTP_HEADER,
-                    ttl_seconds,
+                    1,
                     host,
                     workflow_id=context.workflow_id,
                 )
@@ -2171,6 +2211,11 @@ class Broker:
                 'grant_id': str(decision.grant['id']),
             }
         )
+        ttl_seconds = min(
+            max_ttl_seconds,
+            decision.binding['max_ttl_seconds'],
+            decision.grant['max_ttl_seconds'],
+        )
         plugin = providers.get(decision.provider['type'])
         config = decision.provider['config']
         try:
@@ -2188,7 +2233,6 @@ class Broker:
                     binding_id=decision.binding['id'],
                 ),
             )
-            filter_fields(material, decision.binding, parsed.field)
         except providers.BrokerError as err:
             await self._record_event(
                 event.model_copy(
@@ -2211,9 +2255,20 @@ class Broker:
             raise providers.BrokerError(
                 'secret_materialization_failed', 'provider_error'
             ) from None
+        try:
+            filter_fields(material, decision.binding, parsed.field)
+            _check_header_value(material, parsed.field)
+        except providers.BrokerError as err:
+            await self._record_event(
+                event.model_copy(
+                    update={'result': 'failed', 'reason': err.reason}
+                )
+            )
+            await self._revoke_lease(plugin, config, material, event)
+            raise
         await self._record_event(event)
         try:
-            yield material
+            yield HeaderSecret(material.value, ttl_seconds)
         finally:
             await self._revoke_lease(plugin, config, material, event)
 

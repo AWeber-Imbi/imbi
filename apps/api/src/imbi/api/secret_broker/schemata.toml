@@ -70,9 +70,11 @@ allowed_fields = "TEXT[] NOT NULL DEFAULT '{}'"
 allowed_delivery_modes = "TEXT[] NOT NULL DEFAULT '{}'"
 # When not empty, the only delivery targets (environment names, file
 # names) a resolution may use. File descriptors are not limited. The
-# denylist still applies. `http_header` delivery needs its host here:
-# an empty list allows no host.
+# denylist still applies.
 allowed_delivery_targets = "TEXT[] NOT NULL DEFAULT '{}'"
+# The hosts that `http_header` delivery may send the secret to. An
+# empty list allows no host.
+allowed_hosts = "TEXT[] NOT NULL DEFAULT '{}'"
 max_ttl_seconds = "INTEGER NOT NULL"
 enabled = "BOOLEAN NOT NULL DEFAULT TRUE"
 description = "TEXT NOT NULL DEFAULT ''"

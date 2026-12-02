@@ -37,6 +37,7 @@ Every route needs the caller to be a member of the organization
 import asyncio
 import datetime
 import logging
+import math
 import re
 import typing
 import uuid
@@ -44,6 +45,7 @@ from collections import abc
 
 import aiohttp
 import fastapi
+import httpx
 import psycopg
 import pydantic
 from slack_sdk import errors as slack_errors
@@ -3199,15 +3201,26 @@ HTTP_CALL_ERRORS: dict[str, tuple[int, bool]] = {
     'http_timeout': (504, True),
     'http_transport_error': (502, True),
     'response_too_large': (502, False),
+    'response_encoded': (502, False),
     'secret_provider_unavailable': (503, True),
+}
+
+
+#: The text of an error code, when the code alone does not say what
+#: to change.
+_HTTP_ERROR_MESSAGES = {
+    'address_not_allowed': 'The host resolves to an address that is not '
+    'public. An operator can allow private addresses with '
+    'IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES=true on imbi-api.',
 }
 
 
 def _http_error(code: str) -> fastapi.HTTPException:
     status, retry = HTTP_CALL_ERRORS.get(code, (422, False))
-    return fastapi.HTTPException(
-        status_code=status, detail={'error': code, 'retry': retry}
-    )
+    detail: dict[str, typing.Any] = {'error': code, 'retry': retry}
+    if code in _HTTP_ERROR_MESSAGES:
+        detail['message'] = _HTTP_ERROR_MESSAGES[code]
+    return fastapi.HTTPException(status_code=status, detail=detail)
 
 
 def _http_repeat(row: dict[str, typing.Any]) -> dict[str, typing.Any]:
@@ -3231,18 +3244,26 @@ async def _http_project(
     pinned: http_step.Params,
     rendered: str | None,
 ) -> tuple[str, ...]:
-    """Return the project of the step: the run's origin project for a
-    pinned :data:`agent_step.TRIGGER_PROJECT`, else the rendered one.
+    """Return the project of the step: none when the pinned version
+    has none, the run's origin project for a pinned
+    :data:`agent_step.TRIGGER_PROJECT`, else the rendered one.
 
     Raises:
         422: ``project_not_found``: the project is not in the org.
+            ``trigger_project_missing``: the run's origin has no
+            project.
 
     """
-    project = (
-        _trigger_project(run)
-        if pinned.project_id == agent_step.TRIGGER_PROJECT
-        else (rendered or '').strip()
-    )
+    if pinned.project_id is None:
+        return ()
+    try:
+        project = (
+            _trigger_project(run)
+            if pinned.project_id == agent_step.TRIGGER_PROJECT
+            else (rendered or '').strip()
+        )
+    except fastapi.HTTPException:
+        raise _http_error('trigger_project_missing') from None
     if not project:
         return ()
     try:
@@ -3292,11 +3313,12 @@ async def run_step_http(
             ``attempt`` is not its current attempt (``stale_attempt``),
             a call with the key still runs (``call_in_progress``), or
             one did not finish (``outcome_unknown``).
-        422: The request is not valid, the project is not in the org,
-            the secret is refused (a secret broker error code), or the
-            address is not public (``address_not_allowed``).
+        422: The request is not valid (such as ``header_not_allowed``
+            or ``invalid_idempotency_key``), the project is not in the
+            org, the secret is refused (a secret broker error code), or
+            the address is not public (``address_not_allowed``).
         502: No whole response (``http_transport_error``,
-            ``response_too_large``).
+            ``response_too_large``, ``response_encoded``).
         503: The secret provider is not available.
         504: No response in time (``http_timeout``).
 
@@ -3317,6 +3339,8 @@ async def run_step_http(
         raise _http_error('step_not_running')
     if step['attempt'] != data.attempt:
         raise _http_error('stale_attempt')
+    if not idempotency_key.startswith(f'{run_id}:{step["node_key"]}:'):
+        raise _http_error('invalid_idempotency_key')
     try:
         pinned = http_step.Params.model_validate(
             await _pinned_params(store, org_id, slug, run, step)
@@ -3326,6 +3350,9 @@ async def run_step_http(
     secret = pinned.secrets[pinned.auth] if pinned.auth else None
     try:
         url = http_calls.target(data.url, secret=secret is not None)
+        http_calls.check_headers(
+            data.headers, None if secret is None else secret.header
+        )
     except http_calls.CallError as error:
         raise _http_error(error.code) from None
     projects = await _http_project(
@@ -3343,49 +3370,80 @@ async def run_step_http(
         HTTP_STALE_AFTER,
     )
     if not new:
+        if (
+            str(row['run_id']) != str(run_id)
+            or row['step_type'] != http_step.STEP.type
+        ):
+            raise _http_error('invalid_idempotency_key')
         return _http_repeat(row)
-    limit = min(
-        HTTP_CALL_TIMEOUT, data.time_limit_seconds or HTTP_CALL_TIMEOUT
-    )
-    request = http_calls.Request(
-        data.method, data.url, data.headers, data.query, data.body
-    )
-    allow_private = api_settings.get_workflow_http().allow_private_addresses
     try:
-        if secret is None:
-            output = await http_calls.send(
-                request, url, timeout=limit, allow_private=allow_private
-            )
-        else:
-            async with broker.workflow_secret(
-                secrets_broker.WorkflowContext(
-                    organization_id=org_id,
-                    workflow_id=str(workflow['id']),
-                    run_id=run_id,
-                    node_key=step['node_key'],
-                    project_ids=projects,
-                ),
-                secret.reference,
-                secret.purpose,
-                url.host,
-                int(HTTP_CALL_TIMEOUT),
-            ) as material:
-                output = await http_calls.send(
-                    request,
-                    url,
-                    timeout=limit,
-                    allow_private=allow_private,
-                    secret=(secret.header, secret.prefix, material.value),
-                )
+        output = await _send_http(
+            broker,
+            secrets_broker.WorkflowContext(
+                organization_id=org_id,
+                workflow_id=str(workflow['id']),
+                run_id=run_id,
+                node_key=step['node_key'],
+                project_ids=projects,
+            ),
+            http_calls.Request(
+                data.method, data.url, data.headers, data.query, data.body
+            ),
+            url,
+            secret,
+            min(
+                HTTP_CALL_TIMEOUT, data.time_limit_seconds or HTTP_CALL_TIMEOUT
+            ),
+        )
     except (http_calls.CallError, secret_providers.BrokerError) as error:
         await calls.finish(row['id'], error=error.code)
         raise _http_error(error.code) from None
-    except Exception:
-        LOGGER.exception('HTTP request step %s failed', node_id)
+    except Exception as error:  # noqa: BLE001 - translated below
+        # The type only: the frame holds the secret.
+        LOGGER.error(
+            'HTTP request step %s failed: %s', node_id, type(error).__name__
+        )
         await calls.finish(row['id'], error='http_transport_error')
         raise _http_error('http_transport_error') from None
     await calls.finish(row['id'], result=output)
     return output
+
+
+async def _send_http(
+    broker: secrets_broker.Broker,
+    context: secrets_broker.WorkflowContext,
+    request: http_calls.Request,
+    url: httpx.URL,
+    secret: http_step.Secret | None,
+    budget: float,
+) -> dict[str, typing.Any]:
+    """Send ``request``, with ``secret`` when the step has one, within
+    ``budget`` seconds in all: the time to resolve the secret counts,
+    and the request also ends with the secret's TTL."""
+    allow_private = api_settings.get_workflow_http().allow_private_addresses
+    if secret is None:
+        return await http_calls.send(
+            request, url, timeout=budget, allow_private=allow_private
+        )
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + budget
+    async with broker.workflow_secret(
+        context,
+        secret.reference,
+        secret.purpose,
+        url.host,
+        max(1, math.ceil(budget)),
+    ) as header_secret:
+        left = min(deadline - loop.time(), header_secret.ttl_seconds)
+        if left <= 0:
+            raise http_calls.CallError('http_timeout', retry=True)
+        return await http_calls.send(
+            request,
+            url,
+            timeout=left,
+            allow_private=allow_private,
+            secret=(secret.header, secret.prefix, header_secret.value),
+        )
 
 
 @workflow_runs_router.post('/{slug}/test-runs', response_model=TestRunResult)

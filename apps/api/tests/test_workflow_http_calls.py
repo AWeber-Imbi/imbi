@@ -1,11 +1,16 @@
 """Tests for the outbound rules of workflow HTTP request steps."""
 
+import asyncio
 import typing
 import unittest
+import urllib.parse
+from collections import abc
+from unittest import mock
 
 import httpx
 
 from imbi.api.workflows import http_calls
+from imbi.common.llm import drivers
 from imbi.common.workflows.registry import http
 
 SECRET = b'ghs_secret-value'
@@ -21,6 +26,25 @@ def _request(**changes: typing.Any) -> http_calls.Request:
     return http_calls.Request(**values)
 
 
+class _Chunks(httpx.AsyncByteStream):
+    def __init__(self, *chunks: bytes) -> None:
+        self._chunks = chunks
+
+    async def __aiter__(self) -> abc.AsyncIterator[bytes]:
+        for chunk in self._chunks:
+            yield chunk
+
+
+def streamed(response: httpx.Response) -> httpx.Response:
+    """``response`` with a body that is not read yet, as a network
+    transport returns it: the step reads the raw stream."""
+    return httpx.Response(
+        response.status_code,
+        headers=response.headers,
+        stream=_Chunks(response.content),
+    )
+
+
 class TargetTestCase(unittest.TestCase):
     def test_lower_cases_the_host(self) -> None:
         self.assertEqual(
@@ -34,12 +58,55 @@ class TargetTestCase(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 'https_required')
         http_calls.target('http://api.example.com/x', secret=False)
 
+    def test_secret_needs_port_443(self) -> None:
+        with self.assertRaises(http_calls.CallError) as ctx:
+            http_calls.target('https://api.example.com:8443/x', secret=True)
+        self.assertEqual(ctx.exception.code, 'https_required')
+        http_calls.target('https://api.example.com:443/x', secret=True)
+        http_calls.target('https://api.example.com:8443/x', secret=False)
+
     def test_invalid_urls(self) -> None:
-        for url in ('ftp://example.com/x', '/relative', 'https://', 'a b'):
+        for url in (
+            'ftp://example.com/x',
+            '/relative',
+            'https://',
+            'a b',
+            'https://user:pass@api.example.com/',
+            'https://user@api.example.com/',
+        ):
             with self.subTest(url=url):
                 with self.assertRaises(http_calls.CallError) as ctx:
                     http_calls.target(url, secret=False)
                 self.assertEqual(ctx.exception.code, 'invalid_url')
+
+
+class HeadersTestCase(unittest.TestCase):
+    def test_reserved_headers_are_refused(self) -> None:
+        for name in (
+            'Host',
+            'content-length',
+            'Transfer-Encoding',
+            'CONNECTION',
+            'Accept-Encoding',
+        ):
+            with self.subTest(name=name):
+                with self.assertRaises(http_calls.CallError) as ctx:
+                    http_calls.request_headers({name: 'x'}, None)
+                self.assertEqual(ctx.exception.code, 'header_not_allowed')
+
+    def test_secret_header_is_refused_in_any_case(self) -> None:
+        with self.assertRaises(http_calls.CallError) as ctx:
+            http_calls.request_headers(
+                {'authorization': 'Bearer other'},
+                ('Authorization', 'Bearer ', SECRET),
+            )
+        self.assertEqual(ctx.exception.code, 'header_not_allowed')
+
+    def test_identity_encoding_is_asked_for(self) -> None:
+        self.assertEqual(
+            http_calls.request_headers({'Accept': 'text/plain'}, None),
+            {'Accept': 'text/plain', 'Accept-Encoding': 'identity'},
+        )
 
 
 class SendTestCase(unittest.IsolatedAsyncioTestCase):
@@ -51,7 +118,9 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
 
     def _handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        return self.response
+        if isinstance(self.response.stream, _Chunks):
+            return self.response
+        return streamed(self.response)
 
     async def _send(
         self,
@@ -79,18 +148,14 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
             )
         )
         self.assertEqual(
-            output,
-            {
-                'status': 200,
-                'headers': {
-                    'content-length': '19',
-                    'content-type': 'application/json',
-                    'x-id': '1',
-                },
-                'json': {'body': 'verbatim'},
-                'text': None,
-            },
+            (output['status'], output['json'], output['text']),
+            (200, {'body': 'verbatim'}, None),
         )
+        self.assertEqual(
+            set(output['headers']),
+            {'content-length', 'content-type', 'x-id'},
+        )
+        self.assertEqual(output['headers']['x-id'], '1')
         sent = self.requests[0]
         self.assertEqual(str(sent.url), 'https://api.example.com/items?page=2')
         self.assertEqual(sent.headers['accept'], 'application/json')
@@ -125,6 +190,62 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
             output['headers']['x-echo'], f'token {http_calls.REDACTED}'
         )
 
+    async def test_escaped_echoes_are_redacted(self) -> None:
+        text = 'ghs/secret"value'
+        for name, echo in (
+            ('quote', 'ghs/secret\\"value'),
+            ('slash', 'ghs\\/secret\\"value'),
+            ('unicode', ''.join(f'\\u{ord(c):04x}' for c in text)),
+        ):
+            with self.subTest(form=name):
+                self.response = httpx.Response(
+                    200,
+                    content=f'{{"t": "{echo}"}}'.encode(),
+                    headers={'Content-Type': 'application/json'},
+                )
+                output = await self._send(
+                    secret=('Authorization', '', text.encode())
+                )
+                self.assertEqual(output['json'], {'t': http_calls.REDACTED})
+
+    async def test_secret_split_across_chunks_is_redacted(self) -> None:
+        self.response = httpx.Response(
+            200,
+            stream=_Chunks(b'{"t": "ghs_sec', b'ret-value"}'),
+            headers={'Content-Type': 'application/json'},
+        )
+        output = await self._send(secret=('Authorization', '', SECRET))
+        self.assertEqual(output['json'], {'t': http_calls.REDACTED})
+
+    async def test_secret_in_a_json_key_is_redacted(self) -> None:
+        self.response = httpx.Response(
+            200, json={SECRET.decode(): 1, 'list': [SECRET.decode()]}
+        )
+        output = await self._send(secret=('Authorization', '', SECRET))
+        self.assertEqual(
+            output['json'],
+            {http_calls.REDACTED: 1, 'list': [http_calls.REDACTED]},
+        )
+
+    async def test_percent_encoded_secret_in_a_header_is_redacted(
+        self,
+    ) -> None:
+        secret = b'ghs secret/+value'
+        for encoded in (
+            urllib.parse.quote(secret.decode(), safe=''),
+            urllib.parse.quote_plus(secret.decode(), safe=''),
+        ):
+            with self.subTest(encoded=encoded):
+                self.response = httpx.Response(
+                    302,
+                    headers={'Location': f'https://x.example/?t={encoded}'},
+                )
+                output = await self._send(secret=('Authorization', '', secret))
+                self.assertEqual(
+                    output['headers']['location'],
+                    f'https://x.example/?t={http_calls.REDACTED}',
+                )
+
     async def test_redirect_is_not_followed(self) -> None:
         self.response = httpx.Response(
             302, headers={'Location': 'https://evil.example.com/'}
@@ -149,10 +270,45 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
         output = await self._send()
         self.assertEqual(len(output['text']), http.MAX_RESPONSE_BYTES)
 
+    async def test_header_that_is_not_ascii_is_refused(self) -> None:
+        with self.assertRaises(http_calls.CallError) as ctx:
+            await self._send(secret=('Authorization', '', 'é'.encode()))
+        self.assertEqual(ctx.exception.code, 'invalid_request')
+        self.assertEqual(self.requests, [])
+
+    async def test_compressed_response_is_refused(self) -> None:
+        self.response = httpx.Response(
+            200, content=b'\x1f\x8b', headers={'Content-Encoding': 'gzip'}
+        )
+        with self.assertRaises(http_calls.CallError) as ctx:
+            await self._send()
+        self.assertEqual(
+            (ctx.exception.code, ctx.exception.retry),
+            ('response_encoded', False),
+        )
+
+    async def test_overall_timeout(self) -> None:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            await asyncio.sleep(5)
+            return self.response
+
+        with self.assertRaises(http_calls.CallError) as ctx:
+            await http_calls.send(
+                _request(),
+                httpx.URL('https://api.example.com/'),
+                timeout=0.01,
+                allow_private=False,
+                transport=httpx.MockTransport(handler),
+            )
+        self.assertEqual(
+            (ctx.exception.code, ctx.exception.retry), ('http_timeout', True)
+        )
+
     async def test_transport_errors(self) -> None:
         for error, code, retry in (
             (httpx.ConnectError('refused'), 'http_transport_error', True),
             (httpx.ReadTimeout('slow'), 'http_timeout', True),
+            (httpx.LocalProtocolError('bad'), 'invalid_request', False),
         ):
 
             def handler(
@@ -174,7 +330,12 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_private_address_is_refused(self) -> None:
-        for url in ('http://127.0.0.1:9/', 'http://10.0.0.1:9/'):
+        for url in (
+            'http://127.0.0.1:9/',
+            'http://10.0.0.1:9/',
+            'http://localhost:9/',
+            'http://[::ffff:127.0.0.1]:9/',
+        ):
             with self.subTest(url=url):
                 with self.assertRaises(http_calls.CallError) as ctx:
                     await http_calls.send(
@@ -189,11 +350,15 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
                 )
 
     async def test_private_address_is_allowed_by_the_setting(self) -> None:
-        with self.assertRaises(http_calls.CallError) as ctx:
-            await http_calls.send(
+        transport = httpx.MockTransport(self._handler)
+        with mock.patch.object(
+            drivers, 'pinned_transport', return_value=transport
+        ) as pinned:
+            output = await http_calls.send(
                 _request(url='http://127.0.0.1:9/'),
                 httpx.URL('http://127.0.0.1:9/'),
                 timeout=5,
                 allow_private=True,
             )
-        self.assertEqual(ctx.exception.code, 'http_transport_error')
+        pinned.assert_called_once_with(allow_private=True)
+        self.assertEqual(output['status'], 200)
