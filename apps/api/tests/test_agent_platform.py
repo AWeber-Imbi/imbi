@@ -385,7 +385,8 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             )
             # A URL that no plugin reads anonymously.
             with self.assertRaisesRegex(
-                marketplaces.SyncError, '^gh: no installation$'
+                marketplaces.SyncError,
+                '^repository read failed via gh: RuntimeError$',
             ):
                 await marketplaces.fetch(
                     readers, 'https://ghe.example.com/a/b'
@@ -798,7 +799,8 @@ class FileReaderTests(unittest.IsolatedAsyncioTestCase):
         self.handler.get_file.side_effect = RuntimeError('no access')
         with self.assertRaisesRegex(
             marketplaces.SyncError,
-            '^cannot read p/.mcp.json: gh1: no access; gh2: no access$',
+            '^cannot read p/.mcp.json: repository read failed via gh1: '
+            'RuntimeError; repository read failed via gh2: RuntimeError$',
         ):
             await self.read('p/.mcp.json')
 
@@ -1863,3 +1865,17 @@ class RenderedPromptTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(prompt)
         self.assertTrue(error)
+
+
+class SafeTextTests(unittest.TestCase):
+    def test_removes_each_credential(self) -> None:
+        cases = {
+            'GET HTTPS://u:p@host/x failed': 'GET HTTPS://host/x failed',
+            'clone git+ssh://tok@host': 'clone git+ssh://host',
+            'https://u:se?cret@host/x?token=t#f': 'https://host/x',
+            'https://host?token=t': 'https://host',
+            'no url here': 'no url here',
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(marketplaces.safe_text(text), expected)

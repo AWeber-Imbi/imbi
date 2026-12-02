@@ -589,8 +589,17 @@ async def read_repository[T](
         except NotImplementedError:
             continue
         except Exception as error:  # noqa: BLE001 - try the next one
-            LOGGER.info('%s cannot read %s: %s', label, url, error)
-            errors.append(f'{label}: {error}')
+            LOGGER.info(
+                '%s cannot read %s: %s',
+                label,
+                safe_url(url),
+                safe_text(str(error)),
+            )
+            # The text of a plugin exception can hold a credential: it is
+            # stored and shown, so give only the class.
+            errors.append(
+                f'repository read failed via {label}: {type(error).__name__}'
+            )
             continue
         if result is None:
             # Another reader can have access to the repository.
@@ -633,16 +642,18 @@ async def _public_handlers(
 
 def safe_url(url: str) -> str:
     """Return ``url`` without the parts that can carry a credential: the
-    user information, the query, and the fragment."""
-    parts = urllib.parse.urlsplit(url)
-    return urllib.parse.urlunsplit(
-        parts._replace(
-            netloc=parts.netloc.rsplit('@', 1)[-1], query='', fragment=''
-        )
-    )
+    user information (to the last ``@`` of the authority), the query,
+    and the fragment."""
+    scheme, sep, rest = url.partition('://')
+    if not sep:
+        scheme, rest = '', url
+    authority, slash, path = rest.partition('/')
+    rest = authority.rpartition('@')[2] + slash + path
+    return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
 
 
-_URL = re.compile(r'https?://[^\s\'"<>]+')
+#: A URL of any scheme, in any case.
+_URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s\'"<>]+', re.IGNORECASE)
 
 
 def safe_text(text: str) -> str:

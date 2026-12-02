@@ -272,7 +272,10 @@ class SyncTests(SourceTestCase):
         await self.add()
         self.repo.fail = True
         source = await self.sync()
-        self.assertIn('GitHub is down', source['sync_error'])
+        self.assertIn(
+            'repository read failed via github: RuntimeError',
+            source['sync_error'],
+        )
         self.assertEqual(source['head_sha'], sha)
         self.assertEqual(len(source['directories']), 1)
 
@@ -282,7 +285,6 @@ class SyncTests(SourceTestCase):
             'GET https://user:secret@github.com/acme?token=t1#x failed'
         )
         source = await self.add()
-        self.assertIn('https://github.com/acme failed', source['sync_error'])
         for leak in ('secret', 'user', 't1'):
             self.assertNotIn(leak, source['sync_error'])
         response = await self.client.post(
