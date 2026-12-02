@@ -148,8 +148,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    jobs (a platform admin, `imbi-scheduler` and `imbi-workflows`, as
    above) see the jobs from before the upgrade. It logs each job that
    has no organization, or the slug of a deleted organization: only
-   these callers see such a job, so give it an organization or make it
-   again. A run that starts before this
+   these callers see such a job. Do not change a system job that
+   intentionally has no organization: an organization changes its API
+   path, and a system job that calls a global route then fails. Give
+   an organization only to a job that must be in an organization, or
+   make that job again in its organization. A run that starts before this
    operation and ends after it, and a run row that Iggy queued before
    it, can arrive with no organization ID. Thus, when each run that
    started before the operation has ended and the ClickHouse sink
