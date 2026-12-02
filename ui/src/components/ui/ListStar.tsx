@@ -41,7 +41,16 @@ interface Toggle {
  * flips `starred` in the cache at once and puts it back if the request
  * fails.
  */
-export function ListStar<K extends string, T extends StarRow<K>>({
+export function ListStar<K extends string, T extends StarRow<K>>(
+  props: ListStarProps<K, T>,
+) {
+  // A new list key mounts a new mutation observer. The old observer
+  // would give its queued toggle the new scope, but the mutation queue
+  // keeps that toggle indexed under the old scope, so it never runs.
+  return <ListStarButton key={JSON.stringify(props.queryKey)} {...props} />
+}
+
+function ListStarButton<K extends string, T extends StarRow<K>>({
   idKey,
   queryKey,
   row,
