@@ -458,9 +458,10 @@ async def upload_swarm_workspace(
     Raises:
         403: The caller is not the service account of the ticket's agent.
         404: No such ticket, or it is not of a swarm run.
-        409: ``task_closed``, ``not_project_run``, or
+        409: ``task_closed``, ``not_project_run``,
             ``workspace_not_kept``: the run option
-            ``keep_workspace_on_failure`` is off.
+            ``keep_workspace_on_failure`` is off, or
+            ``attempt_superseded``: a later attempt of the project exists.
         413: The archive is more than 100 MiB.
 
     """
@@ -504,6 +505,11 @@ async def upload_swarm_workspace(
                 'expires_at': (now + workspaces.RETENTION).isoformat(),
             },
         )
+    except LookupError as error:
+        await workspaces.delete(storage_client, [key])
+        raise conflict(
+            'attempt_superseded', 'A later attempt replaced this attempt'
+        ) from error
     except Exception:
         await workspaces.delete(storage_client, [key])
         raise

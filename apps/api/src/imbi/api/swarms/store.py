@@ -258,23 +258,29 @@ class SwarmStore:
                 (organization_id, swarm['id']),
             )
             keys: list[str] = [row[0] for row in await cur.fetchall()]
-            deleted = await delete_archives(keys)
-            if len(deleted) < len(keys):
+            deleted: list[str] = []
+            # Delete the rows first: a failed statement then stops the
+            # delete before an archive goes. A failed archive delete
+            # rolls back to this savepoint, and the swarm stays.
+            async with conn.transaction():
                 await conn.execute(
-                    'UPDATE swarms.project_runs SET workspace = NULL,'
-                    " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
-                    (deleted,),
+                    'DELETE FROM swarms.runs WHERE organization_id = %s'
+                    ' AND swarm_id = %s',
+                    (organization_id, swarm['id']),
                 )
-                return 'archive_delete_failed'
+                await conn.execute(
+                    'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
+                )
+                deleted = await delete_archives(keys)
+                if len(deleted) == len(keys):
+                    return 'deleted'
+                raise psycopg.Rollback
             await conn.execute(
-                'DELETE FROM swarms.runs WHERE organization_id = %s'
-                ' AND swarm_id = %s',
-                (organization_id, swarm['id']),
+                'UPDATE swarms.project_runs SET workspace = NULL,'
+                " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
+                (deleted,),
             )
-            await conn.execute(
-                'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
-            )
-            return 'deleted'
+            return 'archive_delete_failed'
 
     async def has_open_runs(
         self, organization_id: str, swarm_id: uuid.UUID
@@ -856,6 +862,13 @@ class SwarmStore:
                 (source['run_id'],),
             ):
                 return False
+            # An upload that replaces the archive of ``source`` waits for
+            # this lock, then sees the new attempt and refuses
+            # (:meth:`set_workspace`): it cannot delete the copied key.
+            await conn.execute(
+                'SELECT 1 FROM swarms.project_runs WHERE id = %s FOR UPDATE',
+                (source['id'],),
+            )
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
                 ' run_id, swarm_id, project_id, project_slug, attempt,'
@@ -889,7 +902,13 @@ class SwarmStore:
         """Write the archive manifest of a project run. Return the
         storage key of the manifest that this write replaced. The row
         lock makes sure that two concurrent uploads each get a
-        different replaced key."""
+        different replaced key.
+
+        Raises:
+            LookupError: A later attempt of the project exists. A resume
+                can have copied the current key, so it stays.
+
+        """
         async with self._pool.connection() as conn, conn.transaction():
             found = await _one(
                 conn,
@@ -897,6 +916,17 @@ class SwarmStore:
                 ' WHERE id = %s FOR UPDATE',
                 (project_run_id,),
             )
+            # A statement of its own, after the lock: its snapshot then
+            # has an attempt that committed while this write waited.
+            if await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.project_runs AS p JOIN'
+                ' swarms.project_runs AS n ON n.run_id = p.run_id AND'
+                ' n.project_id = p.project_id AND n.attempt > p.attempt'
+                ' WHERE p.id = %s LIMIT 1',
+                (project_run_id,),
+            ):
+                raise LookupError(f'A later attempt replaced {project_run_id}')
             await conn.execute(
                 'UPDATE swarms.project_runs SET workspace = %s,'
                 ' updated_at = NOW() WHERE id = %s',
@@ -913,12 +943,14 @@ class SwarmStore:
             (limit,),
         )
 
-    async def clear_workspaces(self, project_run_ids: list[uuid.UUID]) -> None:
+    async def clear_workspaces(self, keys: list[str]) -> None:
+        """Clear the manifests of the archives ``keys``. A manifest
+        that an upload replaced has another key, so it stays."""
         async with self._pool.connection() as conn:
             await conn.execute(
                 'UPDATE swarms.project_runs SET workspace = NULL,'
-                ' updated_at = NOW() WHERE id = ANY(%s)',
-                (project_run_ids,),
+                " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
+                (keys,),
             )
 
     async def finish_if_done(self, run_id: uuid.UUID) -> Row | None:

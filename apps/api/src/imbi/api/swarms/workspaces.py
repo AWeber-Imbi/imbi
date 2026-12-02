@@ -66,6 +66,4 @@ async def purge(store: swarm_store.SwarmStore, client: StorageClient) -> None:
     """Delete the expired archives, then their manifests."""
     rows = await store.expired_workspaces()
     deleted = await delete(client, [row['key'] for row in rows])
-    await store.clear_workspaces(
-        [row['id'] for row in rows if row['key'] in deleted]
-    )
+    await store.clear_workspaces(deleted)
