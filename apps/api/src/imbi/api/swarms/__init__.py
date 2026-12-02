@@ -107,6 +107,8 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     from imbi.api.harness import marketplaces
 
     readers: dict[str, marketplaces.Readers | None] = {}
+    # Released after the pass, so that this pass does not claim them again.
+    failed: list[Row] = []
     # One claim at a time: a source that no sync started stays due.
     while (
         row := await store.claim_due_source(SOURCE_SYNC_SECONDS)
@@ -137,15 +139,17 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
                 'source %s: the sync setup failed', row['id'], exc_info=True
             )
             # No sync started: retry at the next pass, not in an hour.
-            await store.release_source(
-                row, SOURCE_SYNC_SECONDS - SOURCE_CHECK_SECONDS
-            )
+            failed.append(row)
             continue
         try:
             # A "Sync now" of the source runs: do not wait for it.
             await sources.sync(store, ctx, row, row['created_by'], wait=False)
         except Exception:  # noqa: BLE001 - the next pass retries
             LOGGER.warning('source %s failed', row['id'], exc_info=True)
+    for row in failed:
+        await store.release_source(
+            row, SOURCE_SYNC_SECONDS - SOURCE_CHECK_SECONDS
+        )
 
 
 @contextlib.asynccontextmanager

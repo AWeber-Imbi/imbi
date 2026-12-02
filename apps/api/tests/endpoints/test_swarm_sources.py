@@ -446,6 +446,32 @@ class SyncTests(SourceTestCase):
         assert after is not None
         self.assertEqual(after['attempted_at'], row['attempted_at'])
 
+    async def test_a_pass_does_not_claim_a_released_source_again(
+        self,
+    ) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_sources SET attempted_at = NULL'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        # A release by the full interval makes the source due at once.
+        with (
+            mock.patch.object(swarms, 'SOURCE_CHECK_SECONDS', 0),
+            mock.patch.object(
+                harness_endpoints,
+                'organization_slugs',
+                side_effect=RuntimeError('the graph is down'),
+            ) as slugs,
+        ):
+            await asyncio.wait_for(
+                swarms._sync_sources(self.graph, self.swarms), 10
+            )
+        ours = [c for c in slugs.call_args_list if c.args[1] == [self.org]]
+        self.assertEqual(len(ours), 1)
+
     async def test_a_lock_waiter_holds_no_connection(self) -> None:
         source_id = uuid.uuid4()
         entered = asyncio.Event()
@@ -842,7 +868,8 @@ class VersionTests(SourceTestCase):
     async def test_diff_shows_a_mode_change(self) -> None:
         files: dict[str, str | bytes] = {
             'swarms/bump/workflow.toml': DEFINITION,
-            'swarms/bump/run.sh': 'make\n',
+            # Binary: a mode-only change shows no content change.
+            'swarms/bump/run.sh': b'\xffmake\n',
         }
         self.repo.commit(files)
         await self.add()

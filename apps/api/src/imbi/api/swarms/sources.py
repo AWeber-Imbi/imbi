@@ -577,6 +577,8 @@ def _lines(data: bytes | None) -> list[str]:
 def _unified(path: str, before: bytes | None, after: bytes | None) -> str:
     """The unified diff of a file, or a line that says the file is
     binary."""
+    if before == after:  # A mode-only change of a binary file.
+        return ''
     try:
         old, new = _lines(before), _lines(after)
     except UnicodeDecodeError:
