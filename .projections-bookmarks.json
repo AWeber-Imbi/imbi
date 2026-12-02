@@ -1,0 +1,10 @@
+{
+  "format": "projections.bookmarks",
+  "version": 0,
+  "bookmarks": [
+    {"id": "pr-1192-swarm-engine", "title": "#1192 Add the imbi-swarm engine library", "projectionId": "workspace-packages", "before": "27b53f647", "after": "17abed3f6"},
+    {"id": "pr-1165-clickhouse-org-id", "title": "#1165 organization_id on ClickHouse tables", "projectionId": "clickhouse-schema", "before": "8cbb54ee1", "after": "e9cc9aeaf"},
+    {"id": "pr-1194-swarm-api", "title": "#1194 Swarms, versions and runs in imbi-api", "projectionId": "api-permissions", "before": "2b0a2f662", "after": "43bb1517c"},
+    {"id": "pr-1202-swarm-sources", "title": "#1202 Swarm sources", "projectionId": "api-permissions", "before": "cf6693ff0", "after": "788dd2ab2"}
+  ]
+}

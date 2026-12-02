@@ -30,7 +30,7 @@ import type {
   Trigger,
 } from '@/types/scheduler'
 
-import { buildTaskPatch, CODE_BLOCK } from './scheduledJobs'
+import { buildTaskPatch, CODE_BLOCK, jobKey, ownOrg } from './scheduledJobs'
 
 // An api target runs as the scheduler's own service account, the only
 // identity the scheduler accepts (settings.Scheduler.sa_slug, default
@@ -99,20 +99,25 @@ function asSingleUnit<U extends string>(
 
 const json = (value: unknown) => (value ? JSON.stringify(value, null, 2) : '')
 
-export function ScheduledJobForm({ slug }: { slug: null | string }) {
+// `job` names the job to edit (`orgSlug` is '' for a system job), or is null
+// for a new job.
+export function ScheduledJobForm({
+  job,
+}: {
+  job: null | { orgSlug: string; slug: string }
+}) {
   const { isLoading: organizationsLoading, selectedOrganization } =
     useOrganization()
-  const orgSlug = selectedOrganization?.slug ?? ''
   const { data: task, error } = useQuery({
-    enabled: !!slug && !!orgSlug,
-    queryFn: ({ signal }) => getScheduledTask(slug!, orgSlug, signal),
-    queryKey: ['scheduler', 'task', orgSlug, slug],
+    enabled: !!job,
+    queryFn: ({ signal }) => getScheduledTask(job!.slug, job!.orgSlug, signal),
+    queryKey: ['scheduler', 'task', job?.orgSlug, job?.slug],
   })
   if (error) return <ErrorBanner error={error} title="Failed to load job" />
-  if (slug && !task) return <Sk h={320} w="100%" />
+  if (job && !task) return <Sk h={320} w="100%" />
   // The draft of a new job copies the selected organization once, at mount,
   // so a switch of organization must mount a new form.
-  if (!slug && organizationsLoading) return <Sk h={320} w="100%" />
+  if (!job && organizationsLoading) return <Sk h={320} w="100%" />
   return (
     <JobForm
       key={task?.id ?? `new:${selectedOrganization?.slug ?? ''}`}
@@ -223,17 +228,13 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
       if (!task) return createScheduledTask(body)
       const operations = buildTaskPatch(task, body)
       return operations.length
-        ? patchScheduledTask(
-            task.slug,
-            selectedOrganization?.slug ?? '',
-            operations,
-          )
+        ? patchScheduledTask(task.slug, ownOrg(task), operations)
         : task
     },
     onSuccess: (saved) => {
       toast.success(task ? 'Saved' : `Created ${saved.slug}`)
       void queryClient.invalidateQueries({ queryKey: ['scheduler'] })
-      goToDetail(saved.slug)
+      goToDetail(jobKey(saved))
     },
   })
 
@@ -276,7 +277,7 @@ function JobForm({ task }: { task: null | ScheduledTask }) {
         createLabel="Create job"
         isEditing={!!task}
         isLoading={save.isPending}
-        onCancel={() => (task ? goToDetail(task.slug) : goToList())}
+        onCancel={() => (task ? goToDetail(jobKey(task)) : goToList())}
         onSave={handleSave}
         subtitle={
           isSystem

@@ -103,6 +103,20 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 [tables.primary_key]
 columns = ["workflow_id", "version"]
 
+# One row per person that starred a workflow. A star is private: the
+# list says only whether the caller starred each workflow.
+[[tables]]
+name = "workflow_stars"
+
+[tables.columns]
+workflow_id = "UUID NOT NULL REFERENCES workflows.workflows (id) ON DELETE CASCADE"
+email = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+# Email first: the list reads the stars of one person.
+[tables.primary_key]
+columns = ["email", "workflow_id"]
+
 # One row per schedule or webhook trigger of the active version: the
 # desired state of the scheduler task or the gateway rule that it needs
 # (ADR 0021, Triggers). Activation and pause write these rows in their

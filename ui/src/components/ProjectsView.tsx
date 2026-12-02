@@ -10,7 +10,7 @@ import {
 
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   ChevronLeft,
@@ -25,12 +25,10 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Star,
   Tag,
   User,
 } from 'lucide-react'
 import { matchSorter } from 'match-sorter'
-import { toast } from 'sonner'
 
 import {
   getProjectsSlim,
@@ -38,13 +36,13 @@ import {
   starProject,
   unstarProject,
 } from '@/api/endpoints'
+import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useAuth } from '@/hooks/useAuth'
 import { useSearchShortcut } from '@/hooks/useSearchShortcut'
 import { useUrlSearchQuery } from '@/hooks/useUrlSearchQuery'
-import { extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { type DeliveryProject, resolveDelivery } from '@/lib/delivery'
 import { computeDriftPairs, driftIsStale } from '@/lib/deployment-drift'
@@ -53,7 +51,6 @@ import { absTime, parseServerTs, relTime } from '@/lib/formatDate'
 import { projectPath } from '@/lib/project-path'
 import { queryKeys } from '@/lib/queryKeys'
 import { storage } from '@/lib/storage'
-import { cn } from '@/lib/utils'
 import type { DeploymentStatus, LatestDeployment } from '@/types'
 
 import { NewProjectDialog } from './NewProjectDialog'
@@ -1709,8 +1706,7 @@ function SortHeader({
   )
 }
 
-// Toggles the caller's star. Optimistic: flips ``starred`` in the cached
-// list at once and puts it back if the request fails.
+// Toggles the caller's star on the cached slim list.
 function StarButton({
   project,
 }: {
@@ -1718,72 +1714,14 @@ function StarButton({
 }) {
   const { selectedOrganization } = useOrganization()
   const orgSlug = selectedOrganization?.slug || ''
-  const queryClient = useQueryClient()
-  const queryKey = queryKeys.projectsSlim(orgSlug)
-  const scopeId = `project-star:${orgSlug}:${project.id}`
-  const setStarred = (starred: boolean) =>
-    queryClient.setQueryData<ProjectListItem[]>(queryKey, (list) =>
-      list?.map((p) => (p.id === project.id ? { ...p, starred } : p)),
-    )
-  const mutation = useMutation({
-    mutationFn: (starred: boolean) =>
-      starred
-        ? starProject(orgSlug, project.id)
-        : unstarProject(orgSlug, project.id),
-    // Flip back only this project: a snapshot restore would also undo
-    // stars toggled on other rows meanwhile.
-    onError: (error, starred) => {
-      setStarred(!starred)
-      toast.error(`Failed to update the star: ${extractApiErrorDetail(error)}`)
-    },
-    onMutate: async (starred) => {
-      // An in-flight list fetch would land after the flip and undo it.
-      await queryClient.cancelQueries({ queryKey })
-      setStarred(starred)
-    },
-    // When the last star toggle in the organization settles, refetch the
-    // list so the cache shows the server state: rollbacks of several
-    // failed toggles, or a fetch that started during a request, can leave
-    // a wrong value. Count all rows, because the shared list response can
-    // undo a flip on a different row that is still pending.
-    // This mutation is still pending here, so a count of 1 means last.
-    onSettled: () => {
-      if (
-        queryClient.isMutating({
-          predicate: (m) =>
-            String(m.options.scope?.id ?? '').startsWith(
-              `project-star:${orgSlug}:`,
-            ),
-        }) === 1
-      ) {
-        void queryClient.invalidateQueries({ queryKey })
-      }
-    },
-    // Rapid toggles run in order, so a slow PUT cannot land after the
-    // DELETE that followed it.
-    scope: { id: scopeId },
-  })
-  const label = `${project.starred ? 'Unstar' : 'Star'} ${project.name}`
   return (
-    <button
-      aria-label={label}
-      aria-pressed={project.starred}
-      className="text-tertiary hover:text-amber-text relative z-10 shrink-0"
-      onClick={(e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        mutation.mutate(!project.starred)
-      }}
-      title={label}
-      type="button"
-    >
-      <Star
-        className={cn(
-          'size-3.5',
-          project.starred && 'text-amber-text fill-current',
-        )}
-      />
-    </button>
+    <ListStar
+      idKey="id"
+      queryKey={queryKeys.projectsSlim(orgSlug)}
+      row={project}
+      star={(id) => starProject(orgSlug, id)}
+      unstar={(id) => unstarProject(orgSlug, id)}
+    />
   )
 }
 

@@ -4028,6 +4028,13 @@ export const patchAgent = (
 export const deleteAgent = (orgSlug: string, slug: string) =>
   apiClient.delete<void>(agentPath(orgSlug, slug))
 
+// Per-user agent stars. Both calls are idempotent and return 204.
+export const starAgent = (orgSlug: string, slug: string) =>
+  apiClient.put<void>(`${agentPath(orgSlug, slug)}/star`)
+
+export const unstarAgent = (orgSlug: string, slug: string) =>
+  apiClient.delete<void>(`${agentPath(orgSlug, slug)}/star`)
+
 /** `start` and `end` are local days (YYYY-MM-DD); both are in the range. */
 export interface AgentUsageParams {
   agent_id?: string
@@ -4596,6 +4603,13 @@ export const activateWorkflow = (
 
 export const deleteWorkflow = (orgSlug: string, slug: string) =>
   apiClient.delete<void>(workflowPath(orgSlug, slug))
+
+// Per-user workflow stars. Both calls are idempotent and return 204.
+export const starWorkflow = (orgSlug: string, slug: string) =>
+  apiClient.put<void>(`${workflowPath(orgSlug, slug)}/star`)
+
+export const unstarWorkflow = (orgSlug: string, slug: string) =>
+  apiClient.delete<void>(`${workflowPath(orgSlug, slug)}/star`)
 
 export const pauseWorkflow = (orgSlug: string, slug: string) =>
   apiClient.post<Workflow>(`${workflowPath(orgSlug, slug)}/pause`, {})

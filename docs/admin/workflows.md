@@ -269,9 +269,16 @@ status starts no run.
 | `agent_id` | Start a run only for the tickets of this agent | None (any agent) |
 | `states` | Start a run only for a change to one of these statuses: `held`, `queued`, `running`, `paused`, `open`, `in_progress`, `needs_review`, `blocked`, `closed`. `created` is the creation of a ticket | None (every change) |
 | `outcomes` | Start a run for a close, or for a ticket that goes to its owner as `needs_review`, only when the agent ended with one of these outcomes. A change to another status ignores this parameter | None (any outcome) |
+| `types` | Start a run only for tickets of one of these types: `bug`, `task`, `feature` | None (every type) |
 
 A new ticket matches `created` and also its first status (usually
 `queued`).
+
+An Agent task step makes `task` tickets. A workflow that acts only on
+tickets that people file as bugs or features can set `types` to `bug`
+and `feature`, so the tickets of other workflows' agents start no run.
+Such a run would also count toward the run limit of those workflows'
+tickets, described below.
 
 A run that a ticket change starts can make tickets with an Agent task
 step, and those tickets change too. Imbi stops such a chain after five
@@ -1928,6 +1935,11 @@ input, and output. Open runs refresh every 2 seconds.
 The workflow list shows **Runs 30d** and **Last run** for each workflow.
 Neither counts `skipped` runs, so a skipped repeat does not hide the
 outcome of the run before it.
+
+Click the star next to a name to star it. Click it again to remove the
+star. Only you see your stars. Starred workflows are at the top of the list in
+each sort order. To show only them, open the filter on the **Name**
+column and select **Starred**.
 
 | Run status | Meaning |
 |---|---|

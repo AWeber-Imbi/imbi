@@ -80,58 +80,6 @@ class Imbi(httpx.AsyncClient):
             LOGGER.warning('Failed to patch project %r: %r', url, detail)
         return response
 
-    async def find_user_by_identity(
-        self, plugin_slug: str, subject: str
-    ) -> str | None:
-        """Look up an Imbi user by external identity subject.
-
-        Args:
-            plugin_slug: Slug of the identity plugin (e.g. `github`).
-            subject: The plugin-specific subject identifier.
-
-        Returns:
-            The user's email — the principal identity used by the
-            Release `created_by` field — or `None` when no active
-            identity connection matches or the lookup fails. Transport
-            errors and malformed JSON responses are also coerced to
-            `None` with a warning log.
-        """
-        try:
-            response = await self.get(
-                '/users/by-identity',
-                params={'plugin_slug': plugin_slug, 'subject': subject},
-            )
-        except httpx.RequestError as exc:
-            LOGGER.warning(
-                'Failed to look up user for plugin=%r subject=%r: %s',
-                plugin_slug,
-                subject,
-                exc,
-            )
-            return None
-        if response.status_code == http.HTTPStatus.NOT_FOUND:
-            return None
-        if response.is_error:
-            LOGGER.warning(
-                'Failed to look up user for plugin=%r subject=%r: %s',
-                plugin_slug,
-                subject,
-                response.text,
-            )
-            return None
-        try:
-            data = response.json()
-        except ValueError:
-            LOGGER.warning(
-                'Failed to decode user lookup response for '
-                'plugin=%r subject=%r',
-                plugin_slug,
-                subject,
-            )
-            return None
-        email = data.get('email') if isinstance(data, dict) else None
-        return str(email) if email else None
-
     async def create_release(
         self,
         org_slug: str,

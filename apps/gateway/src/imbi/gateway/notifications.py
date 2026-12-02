@@ -374,7 +374,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         integration_slug=integration_slug,
         integration_plugin=integration_plugin,
         capabilities=integration_capabilities,
-        edge_identity_slug=sel.get('identity_plugin_slug'),
+        edge_identity_slug=sel.get('identity_integration_slug'),
     )
     user_id = await _resolve_user_id(
         body=body,
@@ -507,7 +507,10 @@ def _identity_candidate_slugs(
     declares an ``identity`` capability and that capability is enabled on
     the Integration. An operator may override this by pinning an explicit
     identity Integration slug on the ``IMPLEMENTED_BY`` edge
-    (``identity_plugin_slug``); the pin is trusted as-is. Returns an
+    (``identity_integration_slug``); the pin is trusted as-is. The
+    lookup resolves the slug in the webhook's organization, or to a
+    login provider Integration with no organization when the
+    organization has no Integration with that slug. Returns an
     empty list when neither applies, so the caller skips the
     ``/users/by-identity`` lookups entirely.
     """

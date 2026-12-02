@@ -1,0 +1,19 @@
+{
+  "id": "clickhouse-schema",
+  "title": "Clickhouse schema",
+  "extractor": {
+    "sources": [
+      ".github/projections/clickhouse-schema/extract.py"
+    ],
+    "command": [
+      "python3",
+      ".github/projections/clickhouse-schema/extract.py"
+    ]
+  },
+  "renderer": "database",
+  "execution": {
+    "scope": [
+      "libraries/common/src/imbi/common/clickhouse"
+    ]
+  }
+}

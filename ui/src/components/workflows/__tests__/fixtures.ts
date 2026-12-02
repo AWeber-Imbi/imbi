@@ -291,6 +291,7 @@ export function workflow(overrides: Partial<Workflow> = {}): Workflow {
     owner_team_name: 'Platform',
     owner_team_slug: 'platform',
     slug: 'deploy-guard',
+    starred: false,
     status: 'draft',
     tags: [],
     trigger_types: ['manual'],

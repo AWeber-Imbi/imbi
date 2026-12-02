@@ -382,6 +382,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/teams/{slug}/members',
         # Workflows: definitions, triggers, runs and their steps (an agent could schedule itself, send email, or post to Slack); validate stays
         'DELETE /organizations/{org_slug}/workflows/{slug}',
+        'DELETE /organizations/{org_slug}/workflows/{slug}/star',
         'POST /organizations/{org_slug}/workflows/',
         'POST /organizations/{org_slug}/workflows/{slug}/activate',
         'POST /organizations/{org_slug}/workflows/{slug}/pause',
@@ -428,6 +429,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         # Runs code in a sandbox inside imbi-api (ADR 0027).
         'POST /organizations/{org_slug}/workflows/script-preview',
         'PUT /organizations/{org_slug}/workflows/{slug}',
+        'PUT /organizations/{org_slug}/workflows/{slug}/star',
         # Global configuration writes: they change every organization (and are also governance). Component and component release status and advisories are global marks by design.
         'DELETE /blueprints/{type}/{slug}',
         'DELETE /organizations/{org_slug}/component-releases/{component_release_id}/advisories/{cve_id}',

@@ -5,11 +5,12 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { startWorkflowRun } from '@/api/endpoints'
+import { startWorkflowRun, starWorkflow, unstarWorkflow } from '@/api/endpoints'
 import { AdminSection } from '@/components/admin/AdminSection'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { TagChips } from '@/components/tags/TagChip'
 import { AdminTable } from '@/components/ui/admin-table'
+import { ListStar } from '@/components/ui/ListStar'
 import { RelativeTime } from '@/components/ui/RelativeTime'
 import {
   headerWithFilter as header,
@@ -22,6 +23,8 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { useServiceAccountAgents } from '@/hooks/useServiceAccountAgents'
 import { useUserDisplayNames } from '@/hooks/useUserDisplayNames'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { queryKeys } from '@/lib/queryKeys'
+import { starredFacet, starredFirst, starredLabel } from '@/lib/stars'
 import { cn } from '@/lib/utils'
 
 import {
@@ -44,13 +47,19 @@ import { LABEL as STATUS_LABEL, StatusBadge } from './WorkflowStatusBadge'
 const FACET_KEYS = [
   'author',
   'last',
+  'starred',
   'status',
   'tag',
   'team',
   'trigger',
 ] as const
 type FacetKey = (typeof FACET_KEYS)[number]
-type SortKey = 'failed' | 'name' | 'runs' | 'tags' | Exclude<FacetKey, 'tag'>
+type SortKey =
+  | 'failed'
+  | 'name'
+  | 'runs'
+  | 'tags'
+  | Exclude<FacetKey, 'starred' | 'tag'>
 
 const OUTCOME_TONE: Record<string, string> = {
   danger: 'text-danger',
@@ -218,11 +227,23 @@ export function WorkflowList({
       <AdminTable
         columns={[
           {
-            header: sortButton('name', 'Name'),
+            header: header(
+              sortButton('name', 'Name'),
+              facet('starred', 'Starred', starredLabel),
+            ),
             key: 'name',
             render: (w) => (
               <div className="flex min-w-0 flex-col">
-                <span className="text-sm font-medium">{w.name}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium">{w.name}</span>
+                  <ListStar
+                    idKey="slug"
+                    queryKey={queryKeys.workflows(orgSlug ?? '')}
+                    row={w}
+                    star={(slug) => starWorkflow(orgSlug!, slug)}
+                    unstar={(slug) => unstarWorkflow(orgSlug!, slug)}
+                  />
+                </div>
                 {w.description && (
                   <span className="text-tertiary max-w-90 truncate text-xs">
                     {w.description}
@@ -339,7 +360,7 @@ export function WorkflowList({
         getRowLabel={(w) => w.name}
         getRowTooltip={(w) => w.description}
         loading={loading}
-        rows={sorted(rows)}
+        rows={starredFirst(sorted(rows))}
       />
       {asking && (
         <StartRunDialog
@@ -357,6 +378,7 @@ export function WorkflowList({
 }
 
 function facetValues(w: WorkflowSummary, key: FacetKey): string[] {
+  if (key === 'starred') return starredFacet(w)
   if (key === 'author') return [w.created_by]
   if (key === 'last') return w.last_run_status ? [w.last_run_status] : []
   if (key === 'status') return [w.status]

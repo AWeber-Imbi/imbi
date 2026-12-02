@@ -20,6 +20,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { Sk } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -35,6 +36,9 @@ import { ScheduledJobForm } from './scheduled-jobs/ScheduledJobForm'
 import {
   isFailing,
   jobDisplayState,
+  jobKey,
+  ownOrg,
+  parseJobKey,
   targetSummary,
   taskPermissions,
   triggerSummary,
@@ -52,17 +56,24 @@ const FILTERS: [Filter, string][] = [
 
 const RECENT_RUNS = 8
 
-// The organization slug that selects exactly `t`: '' for a system job.
-const ownOrg = (t: ScheduledTask) => t.organization ?? ''
-
 // The admin "Scheduled jobs" section. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
-  const { slug, viewMode } = useAdminNav()
-  if (viewMode === 'create') return <ScheduledJobForm slug={null} />
-  if (viewMode === 'edit' && slug) return <ScheduledJobForm slug={slug} />
-  if (viewMode === 'detail' && slug) return <ScheduledJobDetail slug={slug} />
-  return <ScheduledJobsList />
+  const { slug: key, viewMode } = useAdminNav()
+  const { isLoading, selectedOrganization } = useOrganization()
+  if (viewMode === 'create') return <ScheduledJobForm job={null} />
+  if (!key || viewMode === 'list') return <ScheduledJobsList />
+  const { org, slug } = parseJobKey(key)
+  // An old link has no organization: use the selected one.
+  const orgSlug = org ?? selectedOrganization?.slug
+  if (orgSlug === undefined) {
+    return isLoading ? <Sk h={160} w="100%" /> : <ScheduledJobsList />
+  }
+  return viewMode === 'edit' ? (
+    <ScheduledJobForm job={{ orgSlug, slug }} />
+  ) : (
+    <ScheduledJobDetail orgSlug={orgSlug} slug={slug} />
+  )
 }
 
 function ScheduledJobsList() {
@@ -114,9 +125,8 @@ function ScheduledJobsList() {
       toast.error(extractApiErrorDetail(error, 'Could not change the job')),
     onSuccess: (t) => {
       toast.success(t.enabled ? `Resumed ${t.slug}` : `Paused ${t.slug}`)
-      // Refetch, not setQueryData: the detail cache is keyed by the
-      // organization selected when it was read, which can differ from the
-      // job's own organization.
+      // Refetch, not setQueryData: an old link caches the job under the
+      // selected organization, which can differ from the job's own.
       void queryClient.invalidateQueries({ queryKey: ['scheduler', 'task'] })
       return queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] })
     },
@@ -232,7 +242,7 @@ function ScheduledJobsList() {
           },
         ]}
         emptyMessage="No jobs match this filter."
-        getRowHref={(t) => detailPath(t.slug)}
+        getRowHref={(t) => detailPath(jobKey(t))}
         getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
         loading={tasksQuery.isLoading}

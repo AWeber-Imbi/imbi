@@ -55,6 +55,8 @@ LOGGER = logging.getLogger(__name__)
 SERVER = 'imbi_api'
 #: The server part of the tool map key of a relayed tool.
 KEY = 'imbi'
+#: The ``apps/mcp`` request header that picks its tools mode.
+MODE_HEADER = 'X-Imbi-MCP-Mode'
 _IDEMPOTENCY_KEYS = ('Idempotency-Key', 'idempotency_key')
 
 type Body = dict[str, typing.Any]
@@ -111,9 +113,11 @@ class Relay:
         tool_map: Body,
         *,
         stopped: abc.Callable[[], bool] = lambda: False,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.url = url
         self.auth = auth
+        self.headers = headers or {}
         self.mapped = mapped(tool_map)
         self.stopped = stopped
         self.tools: dict[str, _Tool] = {}
@@ -128,6 +132,7 @@ class Relay:
         async with (
             httpx2.AsyncClient(
                 auth=self.auth,
+                headers=self.headers,
                 # Past the call deadline, so that the deadline decides.
                 timeout=httpx2.Timeout(
                     safeguards.CALL_TIMEOUT + 10, connect=10
@@ -169,6 +174,12 @@ class Relay:
                 idempotency_key=next(
                     (k for k in _IDEMPOTENCY_KEYS if k in properties), None
                 ),
+            )
+        if self.mapped and not self.tools:
+            LOGGER.warning(
+                '%s lists none of the %d mapped tools',
+                self.url,
+                len(self.mapped),
             )
         return sorted(self.tools)
 
@@ -288,5 +299,15 @@ def imbi(
     *,
     stopped: abc.Callable[[], bool] = lambda: False,
 ) -> Relay:
-    """The relay to ``apps/mcp``, with the agent API token."""
-    return Relay(url, Bearer(token), tool_map, stopped=stopped)
+    """The relay to ``apps/mcp``, with the agent API token.
+
+    The relay maps and annotates each Imbi tool by name, so it asks for
+    the tools mode rather than the default code mode.
+    """
+    return Relay(
+        url,
+        Bearer(token),
+        tool_map,
+        stopped=stopped,
+        headers={MODE_HEADER: 'tools'},
+    )

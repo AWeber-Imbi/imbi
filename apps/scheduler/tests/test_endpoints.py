@@ -1591,3 +1591,32 @@ class ScopeTests(helpers.TestCase):
         scope = await dependencies.scope(self.db, auth)
         self.assertFalse(scope.everything)
         self.assertEqual({self.a: self.a}, scope.organizations)
+
+    async def test_a_webhook_of_another_organization_is_refused(
+        self,
+    ) -> None:
+        ours, theirs = (f'wh-{uuid.uuid4().hex[:10]}' for _ in range(2))
+        await self.db.execute(
+            'MATCH (a:Organization {{id: {a}}}), (b:Organization {{id: {b}}})'
+            ' CREATE (:Webhook {{id: {ours}}})-[:BELONGS_TO]->(a)'
+            ' CREATE (:Webhook {{id: {theirs}}})-[:BELONGS_TO]->(b)'
+            ' RETURN 1 AS ok',
+            {'a': self.a, 'b': self.b, 'ours': ours, 'theirs': theirs},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (w:Webhook) WHERE w.id IN [{ours}, {theirs}]'
+            ' DETACH DELETE w RETURN 1 AS ok',
+            {'ours': ours, 'theirs': theirs},
+            ['ok'],
+        )
+        scope = await dependencies.scope(self.db, self._auth())
+
+        def target(webhook_id: str) -> models.GatewayTarget:
+            return models.GatewayTarget(webhook_id=webhook_id, payload={})
+
+        self.assertIsNone(await scope.webhook_error(self.a, target(ours)))
+        self.assertIsNotNone(await scope.webhook_error(self.a, target(theirs)))
+        # A task of no organization can deliver to all webhooks.
+        self.assertIsNone(await scope.webhook_error(None, target(theirs)))

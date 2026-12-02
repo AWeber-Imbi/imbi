@@ -955,6 +955,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0f/58/822329b5537fa069605c2210a57b17e4ffba34d447698927662a6be11633/fastmcp-4.2.3-py3-none-any.whl", hash = "sha256:82fde5c1db2a6d865015726b15502a2657205e4549295dc1357fcb7b1c521a4d", size = 8246, upload-time = "2026-11-20T04:17:11.876Z" },
 ]
 
+[package.optional-dependencies]
+code-mode = [
+    { name = "fastmcp-slim", extra = ["code-mode"] },
+]
+
 [[package]]
 name = "fastmcp-slim"
 version = "4.2.3"
@@ -983,6 +988,9 @@ client = [
     { name = "opentelemetry-api" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
     { name = "starlette" },
+]
+code-mode = [
+    { name = "pydantic-monty" },
 ]
 server = [
     { name = "authlib" },
@@ -1359,7 +1367,7 @@ wheels = [
 
 [[package]]
 name = "imbi"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "." }
 dependencies = [
     { name = "imbi-api" },
@@ -1482,7 +1490,7 @@ docs = [
 
 [[package]]
 name = "imbi-api"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/api" }
 dependencies = [
     { name = "aioboto3" },
@@ -1574,7 +1582,7 @@ provides-extras = ["otel", "sentry"]
 
 [[package]]
 name = "imbi-assistant"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/assistant" }
 dependencies = [
     { name = "anthropic" },
@@ -1601,7 +1609,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-common"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "libraries/common" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -1723,7 +1731,7 @@ provides-extras = ["databases", "llm", "mcp", "otel", "posthog", "script", "sent
 
 [[package]]
 name = "imbi-gateway"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/gateway" }
 dependencies = [
     { name = "cel-python" },
@@ -1754,7 +1762,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-harness"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/harness" }
 dependencies = [
     { name = "certifi" },
@@ -1779,10 +1787,10 @@ requires-dist = [
 
 [[package]]
 name = "imbi-mcp"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/mcp" }
 dependencies = [
-    { name = "fastmcp" },
+    { name = "fastmcp", extra = ["code-mode"] },
     { name = "httpx2" },
     { name = "imbi-common", extra = ["mcp"] },
     { name = "pydantic" },
@@ -1792,7 +1800,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastmcp", specifier = ">=4.2.3" },
+    { name = "fastmcp", extras = ["code-mode"], specifier = ">=4.2.3" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "imbi-common", extras = ["mcp"], editable = "libraries/common" },
     { name = "pydantic", specifier = "~=2.12" },
@@ -1802,7 +1810,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-anthropic"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/anthropic" }
 dependencies = [
     { name = "imbi-common" },
@@ -1817,7 +1825,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-aws"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/aws" }
 dependencies = [
     { name = "aioboto3" },
@@ -1836,7 +1844,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-github"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/github" }
 dependencies = [
     { name = "httpx" },
@@ -1855,7 +1863,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-google"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/google" }
 dependencies = [
     { name = "httpx" },
@@ -1872,7 +1880,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-grafana"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/grafana" }
 dependencies = [
     { name = "httpx" },
@@ -1889,7 +1897,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-logzio"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/logzio" }
 dependencies = [
     { name = "httpx" },
@@ -1906,7 +1914,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-oidc"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/oidc" }
 dependencies = [
     { name = "httpx" },
@@ -1923,7 +1931,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-openai"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/openai" }
 dependencies = [
     { name = "imbi-common" },
@@ -1938,7 +1946,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-pagerduty"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/pagerduty" }
 dependencies = [
     { name = "httpx" },
@@ -1955,7 +1963,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-posthog"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/posthog" }
 dependencies = [
     { name = "imbi-common" },
@@ -1970,7 +1978,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-sentry"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/sentry" }
 dependencies = [
     { name = "httpx" },
@@ -1987,7 +1995,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-sonarqube"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "plugins/sonarqube" }
 dependencies = [
     { name = "httpx" },
@@ -2004,7 +2012,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-scheduler"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/scheduler" }
 dependencies = [
     { name = "croniter" },
@@ -2033,7 +2041,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-slackbot"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/slackbot" }
 dependencies = [
     { name = "anthropic" },
@@ -2064,7 +2072,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-swarm"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "libraries/swarm" }
 dependencies = [
     { name = "pydantic" },
@@ -2098,7 +2106,7 @@ provides-extras = ["engine"]
 
 [[package]]
 name = "imbi-workflows"
-version = "2.70.0"
+version = "2.71.0"
 source = { editable = "apps/workflows" }
 dependencies = [
     { name = "fastapi" },

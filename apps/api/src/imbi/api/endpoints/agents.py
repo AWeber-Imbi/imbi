@@ -282,6 +282,8 @@ class AgentResponse(pydantic.BaseModel):
     #: when the agent has no service account yet.
     service_account_slug: str | None = None
     organization: OrganizationRef
+    #: Whether the caller starred the agent. Set only by the list.
+    starred: bool = False
 
 
 class AgentVersionResponse(pydantic.BaseModel):
@@ -352,6 +354,32 @@ _LIST_QUERY: typing.LiteralString = (
     """
     + _AGENT_TAIL
 )
+
+# Per-user stars: ``(:User)-[:STARRED {at}]->(:Agent)``, as for
+# projects. ``WHERE`` matches (not the map form) use the indexes.
+# AGE has no ``ON CREATE SET``; ``coalesce`` keeps the first timestamp.
+_STAR_QUERY: typing.LiteralString = """
+MATCH (me:User),
+      (a:Agent)-[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+WHERE me.email = {principal} AND a.slug = {slug}
+MERGE (me)-[s:STARRED]->(a)
+SET s.at = coalesce(s.at, {now})
+RETURN a.id AS id
+"""
+
+_UNSTAR_QUERY: typing.LiteralString = """
+MATCH (me:User)-[s:STARRED]->(a:Agent)
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+WHERE me.email = {principal} AND a.slug = {slug}
+DELETE s
+"""
+
+_STARRED_QUERY: typing.LiteralString = """
+MATCH (me:User)-[:STARRED]->(a:Agent)
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+WHERE me.email = {principal}
+RETURN a.id AS id
+"""
 
 _SLUG_TAKEN_QUERY: typing.LiteralString = """
 MATCH (a:Agent {{slug: {slug}}})
@@ -1566,20 +1594,74 @@ async def create_agent(
 async def list_agents(
     org_slug: str,
     db: graph.Pool,
-    _auth: typing.Annotated[
+    auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('agent:read')),
     ],
 ) -> list[dict[str, typing.Any]]:
     """List the agents in an organization, by name."""
-    records = await db.execute(_LIST_QUERY, {'org_slug': org_slug}, _COLUMNS)
+    records, starred = await asyncio.gather(
+        db.execute(_LIST_QUERY, {'org_slug': org_slug}, _COLUMNS),
+        db.execute(
+            _STARRED_QUERY,
+            {'org_slug': org_slug, 'principal': auth.principal_name},
+            ['id'],
+        ),
+    )
+    starred_ids = {str(graph.parse_agtype(r['id'])) for r in starred}
     agents = [_parse_row(record) for record in records]
+    for agent in agents:
+        agent['starred'] = str(agent['id']) in starred_ids
     # The org's agents are all here, so no other query is necessary.
     targets = {str(a['id']): a for a in agents}
     for agent in agents:
         _resolve_subagents(agent, targets)
     agents.sort(key=lambda a: str(a.get('name', '')).lower())
     return agents
+
+
+@agents_router.put('/{slug}/star', status_code=204)
+async def star_agent(
+    org_slug: str,
+    slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('agent:read')),
+    ],
+) -> None:
+    """Star the agent as the calling principal. Idempotent."""
+    records = await db.execute(
+        _STAR_QUERY,
+        {
+            'org_slug': org_slug,
+            'slug': slug,
+            'principal': auth.principal_name,
+            'now': datetime.datetime.now(datetime.UTC).isoformat(),
+        },
+        ['id'],
+    )
+    if not records:
+        # Also when the caller is a service account: it has no
+        # ``User`` vertex to hold the star.
+        raise _not_found(slug)
+
+
+@agents_router.delete('/{slug}/star', status_code=204)
+async def unstar_agent(
+    org_slug: str,
+    slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('agent:read')),
+    ],
+) -> None:
+    """Remove the caller's star. Idempotent."""
+    await db.execute(
+        _UNSTAR_QUERY,
+        {'org_slug': org_slug, 'slug': slug, 'principal': auth.principal_name},
+    )
 
 
 @agents_router.get(

@@ -432,6 +432,11 @@ Open an agent from the list. The detail page shows:
 
 The agent list also shows **Runs 30d**, **Cost 30d**, and **Avg / run**.
 
+Click the star next to a name to star it. Click it again to remove the
+star. Only you see your stars. Starred agents are at the top of the list in
+each sort order. To show only them, open the filter on the **Name**
+column and select **Starred**.
+
 ## Base configuration
 
 Open **Agents > Settings > Platform**. Each organization has one base

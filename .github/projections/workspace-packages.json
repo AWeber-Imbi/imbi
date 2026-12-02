@@ -1,0 +1,14 @@
+{
+  "id": "workspace-packages",
+  "title": "Workspace packages",
+  "extractor": {
+    "sources": [
+      ".github/projections/workspace-packages/extract.py"
+    ],
+    "command": [
+      "python3",
+      ".github/projections/workspace-packages/extract.py"
+    ]
+  },
+  "renderer": "dependencies"
+}

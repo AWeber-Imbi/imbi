@@ -208,6 +208,10 @@ class ParamsTestCase(unittest.TestCase):
         with self.assertRaises(pydantic.ValidationError):
             ticket_state_changed.Params.model_validate({'outcomes': ['done']})
 
+    def test_unknown_type_is_refused(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            ticket_state_changed.Params.model_validate({'types': ['story']})
+
 
 class FieldsParamsTestCase(unittest.TestCase):
     def test_to_values_keep_their_type(self) -> None:
@@ -403,6 +407,22 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         await self._trigger(task, from_state='running', to_state='blocked')
         [run] = await self._runs()
         self.assertEqual(run['payload']['to_state'], 'blocked')
+
+    async def test_types_filter(self) -> None:
+        await self._activate(types=['bug', 'feature'])
+        await self._trigger(
+            _task(organization_id=self.org, type='task'),
+            from_state=None,
+            to_state='queued',
+        )
+        self.assertEqual(await self._runs(), [])
+        await self._trigger(
+            _task(organization_id=self.org, short_id='T-8', type='bug'),
+            from_state=None,
+            to_state='queued',
+        )
+        [run] = await self._runs()
+        self.assertEqual(run['payload']['task_id'], 'T-8')
 
     async def test_outcomes_apply_only_to_a_close(self) -> None:
         await self._activate(outcomes=['done_acted'])

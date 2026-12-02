@@ -322,6 +322,7 @@ unset.
 | `IMBI_INTERNAL_API_URL` | str | `http://localhost:8000` | In-cluster origin of imbi-api (`--api-url`) |
 | `IMBI_MCP_PUBLIC_URL` | str | none | Public base URL of the host in front of imbi-mcp, without the `/mcp` path (`--public-url`). OAuth is on only when this and `IMBI_MCP_AUTH_SERVER_URL` are both set. |
 | `IMBI_MCP_AUTH_SERVER_URL` | str | none | Imbi OAuth issuer URL, for example `https://imbi.example.com` (`--auth-server-url`) |
+| `IMBI_MCP_MODE` | str | `code` | The tools of a request that asks for no mode (`--mode`): `code` (search and execute Python) or `tools` (one tool for each operation). A client asks with `?mode=` or the `X-Imbi-MCP-Mode` header. See [MCP Server](../mcp/index.md#code-mode) |
 
 ### imbi-scheduler
 
