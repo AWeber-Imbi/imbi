@@ -19,6 +19,15 @@ import type {
   WorkloadIdentityPut,
 } from '@/components/admin/secrets/types'
 import type {
+  ProjectRun,
+  RunStart,
+  Selection,
+  Swarm,
+  SwarmRun,
+  SwarmVersion,
+  SwarmVersionDetail,
+} from '@/components/swarms/types'
+import type {
   Choice,
   ChoicesRequest,
   OrgRun,
@@ -4157,6 +4166,8 @@ export interface TicketListParams {
   owner?: string[]
   q?: string
   status?: TicketStatus[]
+  /** Also list the tickets of swarm runs (ADR 0029). */
+  swarm_runs?: boolean
   /** Tickets of one of these teams, by slug. */
   team?: string[]
 }
@@ -4909,3 +4920,94 @@ export const listSecretAuditEvents = (
     Object.fromEntries(Object.entries(filter).filter(([, v]) => v && v.length)),
     signal,
   )
+
+// Swarms (org-scoped, ADR 0029). A run of a swarm selects projects and
+// makes one project run for each.
+const swarmPath = (orgSlug: string, slug = '') =>
+  `/organizations/${encodeURIComponent(orgSlug)}/swarms/${encodeURIComponent(slug)}`
+
+const swarmRunPath = (orgSlug: string, slug: string, runId: string) =>
+  `${swarmPath(orgSlug, slug)}/runs/${encodeURIComponent(runId)}`
+
+export const listSwarms = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Swarm[]>(swarmPath(orgSlug), undefined, signal)
+
+export const getSwarm = (orgSlug: string, slug: string, signal?: AbortSignal) =>
+  apiClient.get<Swarm>(swarmPath(orgSlug, slug), undefined, signal)
+
+export const listSwarmVersions = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmVersion[]>(
+    `${swarmPath(orgSlug, slug)}/versions`,
+    undefined,
+    signal,
+  )
+
+export const getSwarmVersion = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmVersionDetail>(
+    `${swarmPath(orgSlug, slug)}/versions/${version}`,
+    undefined,
+    signal,
+  )
+
+export const startSwarmRun = (orgSlug: string, slug: string, body: RunStart) =>
+  apiClient.post<SwarmRun>(`${swarmPath(orgSlug, slug)}/runs`, body)
+
+export const listSwarmRuns = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmRun[]>(
+    `${swarmPath(orgSlug, slug)}/runs`,
+    undefined,
+    signal,
+  )
+
+export const getSwarmRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmRun>(swarmRunPath(orgSlug, slug, runId), undefined, signal)
+
+export const listSwarmRunSelections = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<Selection[]>(
+    `${swarmRunPath(orgSlug, slug, runId)}/selections`,
+    undefined,
+    signal,
+  )
+
+export const listSwarmProjectRuns = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<ProjectRun[]>(
+    `${swarmRunPath(orgSlug, slug, runId)}/project-runs`,
+    undefined,
+    signal,
+  )
+
+/** Pause, resume, cancel, or retry the failed project runs of a run. */
+export const controlSwarmRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  action: 'cancel' | 'pause' | 'resume' | 'retry-failed',
+) => apiClient.post<SwarmRun>(`${swarmRunPath(orgSlug, slug, runId)}/${action}`)

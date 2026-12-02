@@ -25814,6 +25814,8 @@ export interface components {
             };
             /** Files */
             files: components["schemas"]["SwarmFile"][];
+            /** Pushes Default Branch */
+            pushes_default_branch: boolean;
         };
         /** SwarmWrite */
         SwarmWrite: {

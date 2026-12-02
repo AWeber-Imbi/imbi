@@ -22,6 +22,32 @@ import {
   useWorkflowList,
 } from './workflowQueries'
 
+/** A tab of a page view, as a link. */
+export function ViewTab({
+  active,
+  children,
+  to,
+}: {
+  active: boolean
+  children: ReactNode
+  to: string
+}) {
+  return (
+    <Link
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        '-mb-px border-b-2 px-0.5 pb-2.5 text-sm',
+        active
+          ? 'border-amber-border font-medium text-primary'
+          : 'border-transparent text-secondary hover:text-primary',
+      )}
+      to={to}
+    >
+      {children}
+    </Link>
+  )
+}
+
 /**
  * Agents > Workflows. The URL picks the view: `/agents/workflows`
  * (definitions), `/agents/workflows?view=runs` (runs of every
@@ -151,30 +177,5 @@ function EditorPage({
       stepTypes={stepTypes.data}
       workflow={slug === 'new' ? null : workflow.data!}
     />
-  )
-}
-
-function ViewTab({
-  active,
-  children,
-  to,
-}: {
-  active: boolean
-  children: ReactNode
-  to: string
-}) {
-  return (
-    <Link
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        '-mb-px border-b-2 px-0.5 pb-2.5 text-sm',
-        active
-          ? 'border-amber-border font-medium text-primary'
-          : 'border-transparent text-secondary hover:text-primary',
-      )}
-      to={to}
-    >
-      {children}
-    </Link>
   )
 }

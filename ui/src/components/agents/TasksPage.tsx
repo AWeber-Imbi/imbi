@@ -23,6 +23,7 @@ import {
 } from '@tanstack/react-query'
 import {
   Bot,
+  Boxes,
   ChevronRight,
   CircleCheck,
   Clock,
@@ -468,6 +469,7 @@ function TaskInbox({
     owner: nonEmpty(filters.assignees.filter((a) => a !== ME)),
     q,
     status: nonEmpty(filters.states),
+    swarm_runs: filters.swarmRuns || undefined,
     team: nonEmpty(filters.teams),
   }
   const paramsKey = JSON.stringify(params)
@@ -774,6 +776,23 @@ function TaskInbox({
                 variant="outline"
               >
                 <Layers />
+              </Button>
+            </IconTooltip>
+            <IconTooltip label="Show swarm runs">
+              <Button
+                aria-label="Show swarm runs"
+                aria-pressed={filters.swarmRuns}
+                className={cn(
+                  'size-8 shrink-0 border-input',
+                  filters.swarmRuns && 'bg-secondary text-primary',
+                )}
+                onClick={() =>
+                  setFilters({ ...filters, swarmRuns: !filters.swarmRuns })
+                }
+                size="icon"
+                variant="outline"
+              >
+                <Boxes />
               </Button>
             </IconTooltip>
             <IconTooltip label="Waiting on me">
