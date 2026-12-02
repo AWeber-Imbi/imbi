@@ -9,6 +9,7 @@ a device file. The engine makes the ``workflow`` link again.
 
 import io
 import pathlib
+import posixpath
 import tarfile
 
 #: Change this when the layout of the archive or the meaning of
@@ -65,12 +66,36 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
         raise
 
 
+def _check_link(member: tarfile.TarInfo) -> None:
+    """Refuse a link that points into ``workflow`` or out of the directory.
+
+    The ``data`` filter cannot see this: the engine makes the
+    ``workflow`` link after the extract, and that link points out of
+    the working directory. A write through such a link then escapes.
+
+    """
+    if member.issym():
+        target = posixpath.join(
+            posixpath.dirname(member.name), member.linkname
+        )
+    else:
+        target = member.linkname
+    target = posixpath.normpath(target)
+    if (
+        target.split('/', 1)[0] == _WORKFLOW
+        or target == '..'
+        or target.startswith('../')
+    ):
+        raise UnsafeArchiveError(f'{member.name}: a link to {member.linkname}')
+
+
 def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
     """Extract ``archive`` into ``directory``.
 
     Raises:
         UnsafeArchiveError: The archive is too large or has too many
-            members, has a member at ``workflow``, or the ``data`` filter
+            members, has a member at ``workflow`` or a link into
+            ``workflow`` or out of ``directory``, or the ``data`` filter
             refuses a member (a link or a path out of ``directory``, or
             a device file).
 
@@ -85,6 +110,8 @@ def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
         for member in tar:
             if pathlib.PurePosixPath(member.name).parts[:1] == (_WORKFLOW,):
                 raise UnsafeArchiveError(f'{member.name}: a reserved path')
+            if member.issym() or member.islnk():
+                _check_link(member)
             total += member.size
             members.append(member)
             if total > MAX_EXTRACTED_BYTES or len(members) > MAX_MEMBERS:

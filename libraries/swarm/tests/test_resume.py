@@ -83,6 +83,27 @@ class WorkspaceTestCase(unittest.TestCase):
         self.assertEqual(list(self.dest.iterdir()), [])
         self.assertFalse((self.tmp / 'escape').exists())
 
+    def test_extract_refuses_links_into_workflow(self) -> None:
+        for refused, members in (
+            ('x', [_member('x', tarfile.SYMTYPE, 'workflow/foo')]),
+            ('a/b', [_member('a/b', tarfile.SYMTYPE, '../workflow')]),
+            ('h', [_member('h', tarfile.LNKTYPE, 'workflow/x')]),
+            (
+                'y',
+                [
+                    _member('x', tarfile.SYMTYPE, 'y'),
+                    _member('y', tarfile.SYMTYPE, 'workflow'),
+                ],
+            ),
+        ):
+            with self.subTest(refused):
+                _archive(self.archive, *members)
+                with self.assertRaisesRegex(
+                    workspace.UnsafeArchiveError, f'^{refused}: a link'
+                ):
+                    workspace.extract(self.archive, self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
+
     def test_extract_limits(self) -> None:
         _archive(self.archive, _member('a'), _member('b'))
         for name, value in (
