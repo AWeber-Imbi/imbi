@@ -28,6 +28,7 @@
 import asyncio
 import base64
 import binascii
+import collections
 import dataclasses
 import datetime
 import decimal
@@ -501,7 +502,8 @@ class SecretResolutionReleased(pydantic.BaseModel):
 
 _AGENTS_QUERY: typing.LiteralString = """
 MATCH (a:Agent)
-RETURN a.id AS id, a.enabled AS enabled, a.settings AS settings
+RETURN a.id AS id, a.slug AS slug, a.enabled AS enabled,
+       a.settings AS settings, a.subagents AS subagents
 """
 
 _AGENT_QUERY: typing.LiteralString = """
@@ -531,11 +533,6 @@ MATCH (v:AgentVersion {{agent_id: {id}, n: {n}}})
 RETURN v.snapshot AS snapshot
 """
 
-_AGENT_SLUGS_QUERY: typing.LiteralString = """
-MATCH (a:Agent) WHERE a.id IN {ids}
-RETURN a.id AS id, a.slug AS slug
-"""
-
 _ORGS_BY_ID_QUERY: typing.LiteralString = """
 MATCH (o:Organization) WHERE o.id IN {ids}
 RETURN o.id AS id, o.slug AS slug
@@ -553,29 +550,112 @@ def _settings(raw: typing.Any) -> models.AgentSettings:
     return models.AgentSettings.model_validate(raw or {})
 
 
+@dataclasses.dataclass(frozen=True)
+class _AgentNode:
+    """An agent as it is now."""
+
+    slug: str | None
+    enabled: bool
+    settings: models.AgentSettings
+    subagents: list[models.AgentSubagent]
+
+
+async def _agent_nodes(db: graph.Graph) -> dict[str, _AgentNode]:
+    """Every agent now, by id."""
+    # ponytail: one read of all agents per tree walk; walk by level
+    # with a query per level when the agent count grows.
+    return {
+        str(graph.parse_agtype(r['id'])): _AgentNode(
+            slug=graph.parse_agtype(r['slug']),
+            enabled=graph.parse_agtype(r['enabled']) is not False,
+            settings=_settings(graph.parse_agtype(r['settings'])),
+            subagents=agents_api.stored_subagents(
+                graph.parse_agtype(r['subagents'])
+            ),
+        )
+        for r in await db.execute(
+            _AGENTS_QUERY,
+            {},
+            ['id', 'slug', 'enabled', 'settings', 'subagents'],
+        )
+    }
+
+
+def _subagent_tree(
+    root: str,
+    first: list[models.AgentSubagent],
+    nodes: dict[str, _AgentNode],
+) -> list[tuple[models.AgentSubagent, _AgentNode | None]]:
+    """The agents that ``first`` reaches, breadth first, each one time.
+
+    The subagents of a subagent fold into the list: the root agent can
+    delegate to all of them, and the depth cap stays at 2. Below
+    ``first``, the walk reads the current subagents of each agent, as
+    ``create_child_task`` reads the current agent. The walk does not go
+    through an agent that is disabled or gone. Cycles are allowed. A
+    cycle back to ``root`` lists it, but does not walk its current
+    subagents: the caller has the root configuration that it pinned.
+    """
+    seen: set[str] = set()
+    tree: list[tuple[models.AgentSubagent, _AgentNode | None]] = []
+    queue = collections.deque(first)
+    while queue:
+        entry = queue.popleft()
+        if entry.agent_id in seen:
+            continue
+        seen.add(entry.agent_id)
+        node = nodes.get(entry.agent_id)
+        tree.append((entry, node))
+        if node is not None and node.enabled and entry.agent_id != root:
+            queue.extend(node.subagents)
+    return tree
+
+
+def _tree_union(
+    root: str,
+    own: list[str],
+    first: list[models.AgentSubagent],
+    nodes: dict[str, _AgentNode],
+    pick: typing.Callable[[models.AgentSettings], list[str]],
+) -> list[str]:
+    """``own`` and ``pick`` of each enabled agent in the subagent tree,
+    each value one time, in order. ``own`` stands for ``root``, also
+    when a cycle comes back to it."""
+    values = dict.fromkeys(own)
+    for entry, node in _subagent_tree(root, first, nodes):
+        if node is not None and node.enabled and entry.agent_id != root:
+            values.update(dict.fromkeys(pick(node.settings)))
+    return list(values)
+
+
 async def eligible_agents(
     db: graph.Graph,
 ) -> tuple[dict[str, list[str]], dict[str, int]]:
     """Return the enabled agents with their required labels, and the
     ``max_concurrent_tasks`` of those that have one.
 
-    The claim compares the labels with the labels of the runner's pool
-    in its transaction.
+    The labels of an agent include the labels of each enabled agent in
+    its subagent tree: the runner of the chain must also run the child
+    tasks. The claim compares the labels with the labels of the
+    runner's pool in its transaction.
     """
     # ponytail: reads every agent per claim; filter by the pool's
     # organizations in the query when the agent count grows.
+    nodes = await _agent_nodes(db)
     agents: dict[str, list[str]] = {}
     limits: dict[str, int] = {}
-    for record in await db.execute(
-        _AGENTS_QUERY, {}, ['id', 'enabled', 'settings']
-    ):
-        if graph.parse_agtype(record['enabled']) is False:
+    for agent_id, node in nodes.items():
+        if not node.enabled:
             continue
-        settings = _settings(graph.parse_agtype(record['settings']))
-        agent_id = str(graph.parse_agtype(record['id']))
-        agents[agent_id] = settings.required_labels
-        if settings.max_concurrent_tasks is not None:
-            limits[agent_id] = settings.max_concurrent_tasks
+        agents[agent_id] = _tree_union(
+            agent_id,
+            node.settings.required_labels,
+            node.subagents,
+            nodes,
+            lambda s: s.required_labels,
+        )
+        if node.settings.max_concurrent_tasks is not None:
+            limits[agent_id] = node.settings.max_concurrent_tasks
     return agents, limits
 
 
@@ -653,40 +733,25 @@ async def _bundle(
     )
 
 
-async def _subagents(
-    db: graph.Graph, snapshot: dict[str, typing.Any]
+def _subagents(
+    root: str, snapshot: dict[str, typing.Any], nodes: dict[str, _AgentNode]
 ) -> list[BundleSubagent]:
-    """The subagents of a version snapshot, with their slugs."""
-    raw: list[typing.Any] = snapshot.get('subagents') or []
-    entries = [models.AgentSubagent.model_validate(entry) for entry in raw]
-    if not entries:
-        return []
-    records = await db.execute(
-        _AGENT_SLUGS_QUERY,
-        {'ids': [entry.agent_id for entry in entries]},
-        ['id', 'slug'],
-    )
-    slugs = {
-        str(graph.parse_agtype(r['id'])): graph.parse_agtype(r['slug'])
-        for r in records
-    }
+    """The subagent tree of a version snapshot of agent ``root``, with
+    the slugs."""
+    first = agents_api.stored_subagents(snapshot.get('subagents'))
     return [
         BundleSubagent(
             agent_id=entry.agent_id,
-            slug=slugs.get(entry.agent_id),
+            slug=node.slug if node else None,
             instructions=entry.instructions,
         )
-        for entry in entries
+        for entry, node in _subagent_tree(root, first, nodes)
     ]
 
 
-async def _subagent_slugs(
-    db: graph.Graph, snapshot: dict[str, typing.Any]
-) -> str:
-    """The slugs that the subagents of a snapshot have now, for an
-    error message."""
-    slugs = sorted(s.slug for s in await _subagents(db, snapshot) if s.slug)
-    return ', '.join(slugs) or 'none'
+def _subagent_slugs(tree: list[BundleSubagent]) -> str:
+    """The slugs of a subagent tree, for an error message."""
+    return ', '.join(sorted(s.slug for s in tree if s.slug)) or 'none'
 
 
 async def _rendered_prompt(
@@ -831,6 +896,7 @@ async def _identity(
     task: dict[str, typing.Any],
     org_slug: str,
     attempt: int,
+    nodes: dict[str, _AgentNode],
 ) -> IdentityBundle:
     """Return the full identity bundle of a task (plan section 5.4).
 
@@ -894,11 +960,12 @@ async def _identity(
             'repositories': await _repositories(db, store, task, settings),
             'github_host': await _github_host(store, task, settings),
             # Delegation depth is capped at 2: a child ticket cannot
-            # start children, so it gets no subagents.
+            # start children, so it gets no subagents. The root gets
+            # the full subagent tree instead.
             'subagents': (
                 []
                 if task['origin_kind'] in ticket_store.CHILD_ORIGIN_KINDS
-                else await _subagents(db, bundle.snapshot)
+                else _subagents(bundle.agent_id, bundle.snapshot, nodes)
             ),
         }
     )
@@ -1067,8 +1134,11 @@ async def _claim(
     else:
         api_token_error = 'service_account_in_other_organizations'
     org_slug = org_slugs.get(task['organization_id'], '')
+    # One read of the agents for the egress and the subagents of a root.
+    child = task['origin_kind'] in ticket_store.CHILD_ORIGIN_KINDS
+    nodes = await _agent_nodes(db) if pinned or not child else {}
     egress = (
-        await _root_egress(db, store, task, chain)
+        await _root_egress(db, store, task, chain, nodes)
         if pinned
         else [harness_egress.Grant.model_validate(g) for g in chain['egress']]
     )
@@ -1078,7 +1148,7 @@ async def _claim(
         organization_slug=org_slug,
         task=tasks_api.AgentTaskResponse.model_validate(task),
         bundle=await _identity(
-            db, store, secrets, task, org_slug, chain['attempt']
+            db, store, secrets, task, org_slug, chain['attempt'], nodes
         ),
         agent_token=token,
         agent_token_expires_at=expires,
@@ -1149,10 +1219,16 @@ def _proxy_token(
     return token
 
 
-async def _egress_slugs(
-    db: graph.Graph, agent_id: str, version: int
-) -> list[str]:
-    """The egress destinations of a pinned agent version."""
+async def _root_pins(
+    db: graph.Graph,
+    agent_id: str,
+    version: int,
+    nodes: dict[str, _AgentNode],
+) -> tuple[list[str], list[BundleSubagent]]:
+    """The egress destinations and the subagent tree of a pinned agent
+    version. The egress includes that of each enabled agent in the
+    tree: the pod gets them all at the start of the chain, so each
+    child task has its egress."""
     records = await db.execute(
         _VERSION_QUERY, {'id': agent_id, 'n': version}, ['snapshot']
     )
@@ -1162,7 +1238,14 @@ async def _egress_slugs(
     snapshot: dict[str, typing.Any] = (
         json.loads(raw) if isinstance(raw, str) else raw or {}
     )
-    return _settings(snapshot.get('settings')).egress_destinations
+    slugs = _tree_union(
+        agent_id,
+        _settings(snapshot.get('settings')).egress_destinations,
+        agents_api.stored_subagents(snapshot.get('subagents')),
+        nodes,
+        lambda s: s.egress_destinations,
+    )
+    return slugs, _subagents(agent_id, snapshot, nodes)
 
 
 async def _root_egress(
@@ -1170,6 +1253,7 @@ async def _root_egress(
     store: harness.HarnessStore,
     task: dict[str, typing.Any],
     chain: dict[str, typing.Any],
+    nodes: dict[str, _AgentNode],
 ) -> list[harness_egress.Grant]:
     """The egress allowlist of a chain that a runner pinned: the global
     destinations and those of the root task's pinned agent version.
@@ -1177,16 +1261,21 @@ async def _root_egress(
     A destination whose current generation has no policy yet, or that
     is not for the organization, is left out (fail closed), with an
     ``egress.destination_pending`` event on the task. The chain keeps
-    the list for the claims of its child tasks.
+    the list for the claims of its child tasks, and freezes the subagent
+    tree for ``create_child_task``.
     """
     root = task
     if task['id'] != chain['root_ticket_id']:
         root = await store.task_agent(chain['root_ticket_id']) or task
-    slugs = await _egress_slugs(db, root['agent_id'], root['agent_version'])
+    slugs, tree = await _root_pins(
+        db, root['agent_id'], root['agent_version'], nodes
+    )
     grants, pending = harness_egress.grants(
         await store.egress_destinations(), slugs, task['organization_id']
     )
-    await store.set_chain_egress(chain, grants)
+    await store.set_chain_egress(
+        chain, grants, [s.model_dump(mode='json') for s in tree]
+    )
     if pending:
         await store.task_events(
             task,
@@ -2262,6 +2351,66 @@ async def detach_harness_task_project(
     )
 
 
+async def _check_chain_fits(
+    runners: harness.HarnessStore,
+    chain_id: uuid.UUID,
+    settings: models.AgentSettings,
+    agent_slug: str,
+) -> None:
+    """Raise 409 when the runner of the chain does not have a label
+    that the child agent needs (``runner_label_missing``), or its pod
+    does not have an egress destination of the child agent
+    (``egress_destination_missing``)."""
+    labels = await runners.runner_labels(chain_id) or []
+    missing = sorted(set(settings.required_labels) - set(labels))
+    if missing:
+        raise _conflict(
+            'runner_label_missing',
+            f'The runner of the chain does not have the labels '
+            f'{", ".join(missing)} that agent {agent_slug!r} needs',
+        )
+    held = {g['slug'] for g in await runners.chain_egress(chain_id) or []}
+    missing = sorted(set(settings.egress_destinations) - held)
+    if missing:
+        raise _conflict(
+            'egress_destination_missing',
+            f'The pod of the chain does not have the egress destinations '
+            f'{", ".join(missing)} that agent {agent_slug!r} needs',
+        )
+
+
+async def _chain_tree(
+    db: graph.Graph,
+    runners: harness.HarnessStore,
+    parent: dict[str, typing.Any],
+    chain_id: uuid.UUID,
+) -> list[BundleSubagent]:
+    """The subagent tree that the root claim of a running chain froze.
+
+    A running chain that started before the freeze existed reads it
+    now. The token check also refuses a chain that does not run, but
+    the chain can stop after that check.
+
+    Raises:
+        409: ``chain_not_running``.
+
+    """
+    chain = await runners.chain(chain_id)
+    if chain is None or chain['state'] != 'running':
+        raise _conflict(
+            'chain_not_running',
+            f'The chain of task {parent["short_id"]} does not run',
+        )
+    frozen: list[dict[str, typing.Any]] | None = chain['subagents']
+    if frozen is not None:
+        return [BundleSubagent.model_validate(s) for s in frozen]
+    return _subagents(
+        parent['agent_id'],
+        (await _bundle(db, parent)).snapshot,
+        await _agent_nodes(db),
+    )
+
+
 @harness_router.post(
     '/tickets/{short_id}/children',
     status_code=201,
@@ -2285,8 +2434,13 @@ async def create_harness_child_task(
 ) -> dict[str, typing.Any]:
     """Make a child ticket (origin ``ticket``) in the chain of a ticket.
 
-    The child agent must be a subagent of the parent's pinned agent
-    version. ``agent_id``, when set, names it instead of ``agent_slug``.
+    The child agent must be in the subagent tree of the parent's pinned
+    agent version: a subagent, or a subagent of a subagent, and so on.
+    The root claim froze the tree, so a later change to an agent does
+    not change it for the running chain. A chain that started before
+    Imbi froze the tree reads it at each call, so for it a later change
+    to an agent in the tree does change it.
+    ``agent_id``, when set, names it instead of ``agent_slug``.
     With ``output_fields``, the child must return structured output, as
     the agent of a workflow agent step does.
 
@@ -2299,11 +2453,12 @@ async def create_harness_child_task(
         403: Another chain or another agent, ``delegation_depth`` (the
             parent is itself a child ticket: delegation depth is capped
             at 2), ``subagent_forbidden`` (the child agent is not in the
-            ``subagents`` of the parent's pinned agent version), or
+            subagent tree of the parent's pinned agent version), or
             ``owner_forbidden`` (the owner of the parent can no longer
             make agent tasks in the organization).
         404: No such task.
-        409: The parent is closed, the child agent is disabled, or the
+        409: The parent is closed, its chain does not run
+            (``chain_not_running``), the child agent is disabled, or the
             runner of the chain does not have a label that the child
             agent needs (``runner_label_missing``), or the pod of the
             chain does not have an egress destination that the child
@@ -2350,43 +2505,27 @@ async def create_harness_child_task(
     agent: typing.Any = (
         graph.parse_agtype(records[0]['a']) if records else None
     )
-    snapshot = (await _bundle(db, parent)).snapshot
+    chain_id = parent['chain_id'] or parent['id']
+    tree = await _chain_tree(db, runners, parent, chain_id)
     if not isinstance(agent, dict):
         raise _unprocessable(
             f'Agent {data.agent_slug!r} not found; the subagents of this '
-            f'agent are: {await _subagent_slugs(db, snapshot)}'
+            f'agent are: {_subagent_slugs(tree)}'
         )
     agent = typing.cast('dict[str, typing.Any]', agent)
-    subagents: list[dict[str, typing.Any]] = snapshot.get('subagents') or []
-    if str(agent['id']) not in {str(s.get('agent_id')) for s in subagents}:
+    if str(agent['id']) not in {s.agent_id for s in tree}:
         raise autonomous.forbidden(
             'subagent_forbidden',
             f'Agent {data.agent_slug!r} is not a subagent of the pinned '
             f'version of the agent of task {parent["short_id"]}; its '
-            f'subagents are: {await _subagent_slugs(db, snapshot)}',
+            f'subagents are: {_subagent_slugs(tree)}',
         )
     if not agent.get('enabled', True):
         raise _conflict(
             'agent_disabled', f'Agent {data.agent_slug!r} is disabled'
         )
     settings = _settings(agent.get('settings'))
-    chain_id = parent['chain_id'] or parent['id']
-    labels = await runners.runner_labels(chain_id) or []
-    missing = sorted(set(settings.required_labels) - set(labels))
-    if missing:
-        raise _conflict(
-            'runner_label_missing',
-            f'The runner of the chain does not have the labels '
-            f'{", ".join(missing)} that agent {data.agent_slug!r} needs',
-        )
-    held = {g['slug'] for g in await runners.chain_egress(chain_id) or []}
-    missing = sorted(set(settings.egress_destinations) - held)
-    if missing:
-        raise _conflict(
-            'egress_destination_missing',
-            f'The pod of the chain does not have the egress destinations '
-            f'{", ".join(missing)} that agent {data.agent_slug!r} needs',
-        )
+    await _check_chain_fits(runners, chain_id, settings, data.agent_slug)
     budget = tasks_api.task_budget(settings, data.budget)
     agent_id = str(agent['id'])
     service_account_id = await agents_api.ensure_service_account(
@@ -2457,6 +2596,11 @@ async def create_harness_child_task(
     except tickets.TaskClosed as e:
         raise _conflict(
             'task_closed', f'Task {parent["short_id"]} is closed'
+        ) from e
+    except tickets.ChainNotRunning as e:
+        raise _conflict(
+            'chain_not_running',
+            f'The chain of task {parent["short_id"]} does not run',
         ) from e
     if not created:
         response.status_code = 200

@@ -113,6 +113,9 @@ columns = ["state", "lease_expires_at"]
 #
 # `egress` is the egress allowlist that the root claim gave the pod of
 # the chain (slug, generation, cidrs, ports). Child claims get it too.
+# `subagents` is the subagent tree that the root claim froze (agent_id,
+# slug, instructions): a child task must use an agent in it. NULL for a
+# chain that started before the column existed.
 [[tables]]
 name = "chains"
 
@@ -128,6 +131,7 @@ fenced_at = "TIMESTAMP WITH TIME ZONE"
 fencers_ok_at = "TIMESTAMP WITH TIME ZONE"
 fence_error = "TEXT"
 egress = "JSONB NOT NULL DEFAULT '[]'"
+subagents = "JSONB"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
