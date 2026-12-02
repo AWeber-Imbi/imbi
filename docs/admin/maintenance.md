@@ -252,7 +252,8 @@ It needs `admin:dashboard:read`.
 
 | Card | What it shows | Scope |
 |---|---|---|
-| Deployments, Releases, Events, OpsLog Entries, Pull Requests | Counts for the last 7 days, with a daily trend | All the projects that are not archived, in all organizations |
+| Deployments, Releases, Events, OpsLog Entries | Counts for the last 7 days, with a daily trend | All the projects, including archived projects, in all your organizations |
+| Pull Requests | Counts for the last 7 days, with a daily trend | All the projects that are not archived, in all your organizations |
 | Deployments by Environment | Deployments to each environment | The selected organization |
 | Project health | The average score, and the number of projects in each band | The selected organization |
 | Iggy topics | Each Iggy topic and its sink consumer group | The platform |

@@ -924,7 +924,9 @@ export interface paths {
          * @description Return 7-day activity metrics with per-day counts for the tiles.
          *
          *     The days are calendar days in the requester's ``tz``.  The pull
-         *     request series skips drafts and archived projects.
+         *     request series skips drafts and archived projects.  ``org`` limits
+         *     the per-environment rollup to one of the caller's organizations;
+         *     the series always cover all of them.
          */
         get: operations["get_dashboard_metrics_api_admin_dashboard_metrics_get"];
         put?: never;
@@ -28315,6 +28317,7 @@ export interface operations {
     get_dashboard_metrics_api_admin_dashboard_metrics_get: {
         parameters: {
             query?: {
+                org?: string | null;
                 /** @description IANA time zone of the requester; dates use the date in this zone. */
                 tz?: string;
             };

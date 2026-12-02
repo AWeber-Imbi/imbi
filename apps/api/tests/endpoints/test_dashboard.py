@@ -390,16 +390,28 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
         self.assertIn('GROUP BY project_id, version', releases_sql)
 
     def test_metrics_aggregates_and_aligns_daily(self) -> None:
-        today = datetime.datetime.now(datetime.UTC).date().isoformat()
+        now = datetime.datetime.now(datetime.UTC).date()
+        yesterday = (now - datetime.timedelta(days=1)).isoformat()
+        today = now.isoformat()
         # gather() evaluates args in order: deploys, releases, events,
         # ops, prs. The deploys scan carries the env rollup too.
         query = mock.AsyncMock(
             side_effect=[
                 [
-                    {'day': today, 'slug': 'production', 'c': 4},
-                    {'day': today, 'slug': 'staging', 'c': 1},
+                    {
+                        'day': today,
+                        'org_id': 'org-1',
+                        'slug': 'production',
+                        'c': 4,
+                    },
+                    {
+                        'day': yesterday,
+                        'org_id': 'org-1',
+                        'slug': 'staging',
+                        'c': 2,
+                    },
                 ],
-                [{'day': today, 'c': 3}],
+                [{'day': yesterday, 'c': 7}, {'day': today, 'c': 3}],
                 [{'day': today, 'c': 5}],
                 [{'day': today, 'c': 8}],
                 [{'day': today, 'c': 2}],
@@ -409,23 +421,64 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(200, response.status_code, response.text)
         body = response.json()
-        self.assertEqual(5, body['deployments']['total'])
-        self.assertEqual(3, body['releases']['total'])
+        self.assertEqual(6, body['deployments']['total'])
+        self.assertEqual(10, body['releases']['total'])
         self.assertEqual(5, body['events']['total'])
         self.assertEqual(8, body['ops_log']['total'])
         self.assertEqual(2, body['pull_requests']['total'])
-        # Seven daily buckets, today (last) carrying the summed value.
-        self.assertEqual(7, len(body['deployments']['daily']))
-        self.assertEqual(5, body['deployments']['daily'][-1])
-        self.assertEqual(0, body['deployments']['daily'][0])
+        # Seven daily buckets, each row on its own day.
+        self.assertEqual([0, 0, 0, 0, 0, 2, 4], body['deployments']['daily'])
+        self.assertEqual([0, 0, 0, 0, 0, 7, 3], body['releases']['daily'])
         # Environments derived from the same scan, sorted by count desc.
         self.assertEqual(
             [
                 {'slug': 'production', 'count': 4},
-                {'slug': 'staging', 'count': 1},
+                {'slug': 'staging', 'count': 2},
             ],
             body['deployments_by_environment'],
         )
+
+    def test_metrics_environments_are_of_the_selected_org(self) -> None:
+        """The series cover all orgs; the rollup only the org given."""
+        today = datetime.datetime.now(datetime.UTC).date().isoformat()
+        query = mock.AsyncMock(
+            side_effect=[
+                [
+                    {
+                        'day': today,
+                        'org_id': 'org-1',
+                        'slug': 'production',
+                        'c': 5,
+                    },
+                    {
+                        'day': today,
+                        'org_id': 'org-2',
+                        'slug': 'production',
+                        'c': 10,
+                    },
+                ],
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        org_ids = mock.AsyncMock(side_effect=[['org-1', 'org-2'], ['org-1']])
+        with (
+            mock.patch.object(dashboard.clickhouse, 'query', query),
+            mock.patch.object(dashboard, 'caller_org_ids', org_ids),
+        ):
+            response = self.client.get(
+                '/admin/dashboard/metrics', params={'org': 'acme'}
+            )
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual(15, body['deployments']['total'])
+        self.assertEqual(
+            [{'slug': 'production', 'count': 5}],
+            body['deployments_by_environment'],
+        )
+        self.assertEqual(['acme'], org_ids.call_args.kwargs['slugs'])
 
     def test_metrics_pr_series_skips_drafts_and_archived(self) -> None:
         query = mock.AsyncMock(return_value=[])

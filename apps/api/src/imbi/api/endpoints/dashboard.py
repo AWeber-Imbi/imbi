@@ -404,11 +404,14 @@ async def get_dashboard_metrics(
         ),
     ],
     zone: _local_time.LocalZone,
+    org: str | None = None,
 ) -> DashboardMetrics:
     """Return 7-day activity metrics with per-day counts for the tiles.
 
     The days are calendar days in the requester's ``tz``.  The pull
-    request series skips drafts and archived projects.
+    request series skips drafts and archived projects.  ``org`` limits
+    the per-environment rollup to one of the caller's organizations;
+    the series always cover all of them.
     """
     today = datetime.datetime.now(zone).date()
     start_date = today - datetime.timedelta(days=_METRICS_WINDOW_DAYS - 1)
@@ -427,13 +430,14 @@ async def get_dashboard_metrics(
     deploys, releases, events, ops, prs = await asyncio.gather(
         clickhouse.query(
             'SELECT toDate(occurred_at, {tz:String}) AS day,'  # noqa: S608
-            ' environment_slug AS slug, count() AS c'
+            ' organization_id AS org_id, environment_slug AS slug,'
+            ' count() AS c'
             ' FROM operations_log FINAL'
             ' WHERE is_deleted = 0 AND '
             + DEPLOYED_TO_ENVIRONMENT
             + ' AND organization_id IN {org_ids:Array(String)}'
             ' AND occurred_at >= {since:DateTime64(3)}'
-            ' GROUP BY day, environment_slug',
+            ' GROUP BY day, organization_id, environment_slug',
             params,
         ),
         # Each release action (cut, publish on every rollout, blocker
@@ -482,14 +486,22 @@ async def get_dashboard_metrics(
             project_ids=await _active_project_ids(db, params['org_ids']),
         ),
     )
+    # The rows are of the caller's organizations only, so the id of an
+    # ``org`` that the caller is not a member of matches no row.
+    env_org_ids = set(
+        await caller_org_ids(db, auth, slugs=[org])
+        if org
+        else params['org_ids']
+    )
     deploys_by_day: dict[str, int] = {}
     by_env: dict[str, int] = {}
     for row in deploys:
         count = int(row.get('c') or 0)
         day = str(row.get('day'))[:10]
         deploys_by_day[day] = deploys_by_day.get(day, 0) + count
-        slug = str(row['slug'])
-        by_env[slug] = by_env.get(slug, 0) + count
+        if row.get('org_id') in env_org_ids:
+            slug = str(row['slug'])
+            by_env[slug] = by_env.get(slug, 0) + count
     deploys_daily = [deploys_by_day.get(day, 0) for day in days]
     environments = [
         EnvironmentCount(slug=slug, count=count)

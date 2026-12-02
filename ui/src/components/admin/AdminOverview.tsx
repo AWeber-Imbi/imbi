@@ -198,8 +198,8 @@ function titleCase(slug: string): string {
 
 function useOverviewData(orgSlug: string) {
   const metricsQuery = useQuery({
-    queryFn: ({ signal }) => getDashboardMetrics(signal),
-    queryKey: ['admin-overview', 'metrics'],
+    queryFn: ({ signal }) => getDashboardMetrics(orgSlug, signal),
+    queryKey: ['admin-overview', 'metrics', orgSlug],
     staleTime: 60_000,
   })
 
@@ -259,6 +259,11 @@ function useOverviewData(orgSlug: string) {
 
   return {
     deploysByEnv,
+    // The selected org's deployments; the tile total covers all orgs.
+    deploysByEnvTotal: (metrics?.deployments_by_environment ?? []).reduce(
+      (sum, e) => sum + e.count,
+      0,
+    ),
     deploysError: metricsQuery.isError || environmentsQuery.isError,
     deploysLoading: metricsQuery.isLoading || environmentsQuery.isLoading,
     metrics,
@@ -297,6 +302,7 @@ export function AdminOverview() {
   const orgSlug = selectedOrganization?.slug ?? ''
   const {
     deploysByEnv,
+    deploysByEnvTotal,
     deploysError,
     deploysLoading,
     metrics,
@@ -366,7 +372,7 @@ export function AdminOverview() {
               <SectionLabel
                 right={
                   <span className="text-tertiary text-xs">
-                    {nfmt(metrics?.deployments.total ?? 0)} total
+                    {nfmt(deploysByEnvTotal)} total
                   </span>
                 }
               >
@@ -377,7 +383,7 @@ export function AdminOverview() {
                   data={deploysByEnv}
                   isError={deploysError}
                   isLoading={deploysLoading}
-                  total={metrics?.deployments.total ?? 0}
+                  total={deploysByEnvTotal}
                 />
               </Card>
             </div>
