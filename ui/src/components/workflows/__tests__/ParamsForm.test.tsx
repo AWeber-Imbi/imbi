@@ -323,7 +323,6 @@ describe('ParamsForm list', () => {
 })
 
 describe('ParamsForm shownWhen', () => {
-  const TARGETS = ['project_ids', 'repository_url']
   const fields: ParamField[] = [
     {
       default: 'project_ids',
@@ -341,14 +340,7 @@ describe('ParamsForm shownWhen', () => {
       label: 'Repository url',
       name: 'repository_url',
       required: false,
-      shownWhen: [
-        {
-          default: 'project_ids',
-          name: 'target',
-          value: 'repository_url',
-          values: TARGETS,
-        },
-      ],
+      shownWhen: { target: 'repository_url' },
     },
   ]
 

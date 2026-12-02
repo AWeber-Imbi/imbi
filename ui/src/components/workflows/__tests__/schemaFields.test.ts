@@ -306,6 +306,7 @@ describe('paramFields for the condition step', () => {
 
   it('picks the mode with the condition mode control', () => {
     expect(field('mode')).toMatchObject({
+      default: 'boolean',
       kind: 'conditionMode',
       options: [
         { label: 'Boolean', value: 'boolean' },
@@ -336,7 +337,9 @@ describe('paramFields for another step with the same params', () => {
 describe('isShown', () => {
   const fields = paramFields(CONDITION.params_schema, [], 'condition')
   const shown = (params: Record<string, unknown>) =>
-    fields.filter((field) => isShown(field, params)).map((field) => field.name)
+    fields
+      .filter((field) => isShown(field, fields, params))
+      .map((field) => field.name)
 
   it('shows the fields of the mode in the params', () => {
     expect(shown({ mode: 'case' })).toEqual(['mode', 'cases', 'ignore_case'])
@@ -580,14 +583,7 @@ describe('paramFields for the run swarm step', () => {
       name: 'project_ids',
       plugin: undefined,
       required: false,
-      shownWhen: [
-        {
-          default: undefined,
-          name: 'target',
-          value: 'project_ids',
-          values: undefined,
-        },
-      ],
+      shownWhen: { target: 'project_ids' },
       source: 'project',
     })
   })

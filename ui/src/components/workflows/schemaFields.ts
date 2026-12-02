@@ -67,14 +67,7 @@ interface FieldBase {
   name: string
   required: boolean
   /** Shown only while each named param has its value. */
-  shownWhen?: ShownWhen[]
-}
-
-interface ShownWhen {
-  default: unknown
-  name: string
-  value: unknown
-  values?: unknown[]
+  shownWhen?: Record<string, string>
 }
 
 // Parameters that hold the graph node id (or, for environments, the
@@ -99,14 +92,20 @@ const MULTILINE = new Set([
 ])
 const MONO = new Set(['filter'])
 
-/** Whether a field shows for `params`; a missing param, or one outside
- * its enum, counts as its schema default. */
+/** Whether a field with `shownWhen` applies to the current params. A
+ * missing param, or one outside its field's options, counts as the
+ * default of its field. */
 export function isShown(
   field: ParamField,
+  fields: ParamField[],
   params: Record<string, unknown>,
 ): boolean {
-  return (field.shownWhen ?? []).every(
-    (rule) => shownValue(rule, params[rule.name]) === rule.value,
+  return Object.entries(field.shownWhen ?? {}).every(
+    ([name, expected]) =>
+      controllingValue(
+        fields.find((candidate) => candidate.name === name),
+        params[name],
+      ) === expected,
   )
 }
 
@@ -134,8 +133,8 @@ export function paramFields(
       label: humanize(name),
       name,
       required: required.has(name),
-      ...(shownWhen && { shownWhen: shownWhenRules(schema, shownWhen) }),
     }
+    if (shownWhen) base.shownWhen = shownWhen
     const source = prop['x-imbi-source']
     if (isFieldSource(source)) {
       const kind = prop.type === 'array' ? 'sourceList' : 'source'
@@ -180,11 +179,12 @@ export function paramFields(
         options: enumOptions(type.enum ?? []),
       }
     }
+    // A select or the condition mode can decide which other fields show
+    // (`shownWhen`).
+    if (prop.enum && prop.default != null) base.default = prop.default
     const conditionParam = condition && conditionField(schema, prop, base)
     if (conditionParam) return conditionParam
     if (prop.enum) {
-      // A select can decide which other fields show (`shownWhen`).
-      if (prop.default != null) base.default = prop.default
       return { ...base, kind: 'select', options: enumOptions(prop.enum) }
     }
     if (prop.type === 'boolean') return { ...base, kind: 'boolean' }
@@ -263,6 +263,17 @@ function conditionField(
   return null
 }
 
+function controllingValue(
+  controller: ParamField | undefined,
+  value: unknown,
+): unknown {
+  const options = controller && 'options' in controller && controller.options
+  const known =
+    value != null &&
+    (!options || options.some((option) => option.value === value))
+  return known ? value : controller?.default
+}
+
 function countLabel(name: string, count: number): string {
   const label = name.replace(/_/g, ' ')
   return count === 1 ? label.replace(/(?<=ch|sh|x)es$|s$/, '') : label
@@ -307,24 +318,6 @@ function resolve(root: JsonSchema, prop: JsonSchema): JsonSchema {
   }
   const branch = prop.anyOf?.find((s) => s.type !== 'null')
   return branch ? { ...prop, ...branch, anyOf: undefined } : prop
-}
-
-function shownValue(rule: ShownWhen, value: unknown): unknown {
-  const known =
-    value !== undefined &&
-    value !== null &&
-    (rule.values?.includes(value) ?? true)
-  return known ? value : rule.default
-}
-
-function shownWhenRules(
-  schema: JsonSchema,
-  shownWhen: Record<string, unknown>,
-): ShownWhen[] {
-  return Object.entries(shownWhen).map(([name, value]) => {
-    const param = resolve(schema, schema.properties?.[name] ?? {})
-    return { default: param.default, name, value, values: param.enum }
-  })
 }
 
 // A resource id is a literal id or one plain reference, as the API's

@@ -88,7 +88,7 @@ export function ParamsForm({
   return (
     <>
       {fields
-        .filter((field) => isShown(field, params))
+        .filter((field) => isShown(field, fields, params))
         .map((field) => {
           const id = `${idPrefix}-${field.name}`
           // Show the default that `isShown()` applies to a select.
@@ -662,8 +662,10 @@ function paramsPatch(
   // A field that this change hides loses its value, because a hidden
   // value that is not valid (such as a cleared URL) blocks the save.
   for (const field of fields) {
-    const rule = field.shownWhen?.find((shownWhen) => shownWhen.name === name)
-    if (rule && next !== rule.value) patch[field.name] = undefined
+    const expected = field.shownWhen?.[name]
+    if (expected !== undefined && next !== expected) {
+      patch[field.name] = undefined
+    }
   }
   return patch
 }
