@@ -256,19 +256,32 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_patch_sets_only_the_declared_attributes(self) -> None:
         broker = self.broker(
             PROJECT._replace(
-                admin=True, repository_keys=frozenset({'description'})
+                admin=True,
+                repository_attributes={
+                    'visibility': frozenset({'"internal"'}),
+                    'description': None,
+                },
             )
         )
-        status, _, _ = await broker.reply(
-            'PATCH', '/github/repos/acme/app', {}, b'{"description": "x"}'
-        )
-        self.assertEqual(status, 201)
-        for body in (b'{"private": false}', b'[]'):
+        for body in (
+            b'{"visibility": "internal"}',
+            # A templated value: any value of the key.
+            b'{"description": "Owned by ops", "visibility": "internal"}',
+        ):
             status, _, _ = await broker.reply(
                 'PATCH', '/github/repos/acme/app', {}, body
             )
-            self.assertEqual(status, 403)
-        self.assertEqual(len(self.sent), 1)
+            self.assertEqual(status, 201, body)
+        for body in (
+            b'{"visibility": "public"}',
+            b'{"private": false}',
+            b'[]',
+        ):
+            status, _, _ = await broker.reply(
+                'PATCH', '/github/repos/acme/app', {}, body
+            )
+            self.assertEqual(status, 403, body)
+        self.assertEqual(len(self.sent), 2)
 
     async def test_dry_run_answers_202_and_sends_nothing(self) -> None:
         subject = self.broker(PROJECT._replace(dry_run=True))
@@ -383,6 +396,16 @@ def git(*args: str, cwd: pathlib.Path | None = None) -> str:
         capture_output=True,
         text=True,
     ).stdout.strip()
+
+
+class GitOptionsTestCase(unittest.TestCase):
+    def test_the_runner_git_is_https_only(self) -> None:
+        args = swarm_broker.Git({}, pathlib.Path('/tmp'))._git(credential=True)
+        allowed = [a for a in args if a.startswith('protocol.')]
+        self.assertEqual(
+            allowed, ['protocol.allow=never', 'protocol.https.allow=always']
+        )
+        self.assertIn('core.hooksPath=/dev/null', args)
 
 
 class PushTestCase(unittest.IsolatedAsyncioTestCase):
@@ -549,9 +572,8 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_refused_lease_is_a_conflict(self) -> None:
         main = self.remote_head('main')
         with self.assertRaises(swarm_broker.Conflict):
-            await self.git.push(
-                self.url, BRANCH, self.commit, main, None, self.repository
-            )
+            await self.git.prepare(self.repository, self.commit, main)
+            await self.git.push(self.url, BRANCH, self.commit, main, None)
         self.assertEqual(self.remote_head(BRANCH), '')
 
     async def test_dry_run_does_not_push(self) -> None:
@@ -612,6 +634,8 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 409)
         self.assertIn('fast-forward', body['message'])
         self.assertEqual(self.remote_head('main'), main)
+        # Refused before the record: no write.
+        self.assertEqual(self.log, [])
 
     async def test_no_delete_of_the_default_branch(self) -> None:
         self.broker.scope = DEFAULT_PUSH

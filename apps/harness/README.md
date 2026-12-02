@@ -83,7 +83,9 @@ A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
       `create_pull_request = false` also pushes to the default branch,
       only as a fast-forward. No delete of the default branch.
     - A `PATCH` of the repository sets only the attributes that the
-      `update_repository` actions of the definition declare.
+      `update_repository` actions of the definition declare, each to a
+      declared value. A templated value (`{{ ... }}`) is checked by its
+      key only, because the value is known only at run time.
     - Each write goes to `POST .../swarm/external-writes` before the
       broker sends it.
     - A push uses `--force-with-lease` on the head of the clone. A head

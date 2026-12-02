@@ -146,14 +146,29 @@ def push_branches(
     return frozenset({branch}), None
 
 
-def repository_keys(definition: Body) -> frozenset[str]:
-    """The attributes that the ``update_repository`` actions set."""
-    keys: set[str] = set()
+def repository_attributes(
+    definition: Body,
+) -> dict[str, frozenset[str] | None]:
+    """The repository attributes that the ``update_repository`` actions
+    set: each with its declared values (as JSON), merged across the
+    actions. ``None``: a value is a template, so only the key is known
+    before the run."""
+    found: dict[str, set[str] | None] = {}
     for action in _github_actions(definition):
-        if action.get('command') == 'update_repository':
-            attributes: Body = action.get('attributes') or {}
-            keys.update(attributes)
-    return frozenset(keys)
+        if action.get('command') != 'update_repository':
+            continue
+        attributes: Body = action.get('attributes') or {}
+        for key, value in attributes.items():
+            encoded = swarm_broker.json_value(value)
+            values = found.setdefault(key, set())
+            if '{{' in encoded:
+                found[key] = None
+            elif values is not None:
+                values.add(encoded)
+    return {
+        key: None if values is None else frozenset(values)
+        for key, values in found.items()
+    }
 
 
 def selection_rows(selection: Body) -> list[Body]:
@@ -228,7 +243,7 @@ class SwarmRun(task.TaskRun):
         )
         home = self.layout.make_task(str(self.task['id']))
         proxy_url = await self.start_model_proxy()
-        host = str(repository['host']) if repository else 'github.com'
+        host = self._github_host(repository)
         git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
         remote = heads = None
         branches: frozenset[str] = frozenset()
@@ -249,7 +264,7 @@ class SwarmRun(task.TaskRun):
             branches=branches,
             admin=bool(_github_actions(definition)),
             default_branch=default_branch,
-            repository_keys=repository_keys(definition),
+            repository_attributes=repository_attributes(definition),
         )
         async with httpx.AsyncClient(
             timeout=120.0,
@@ -299,6 +314,18 @@ class SwarmRun(task.TaskRun):
                 raise task.Failed('workspace_checkout_refused')
         if not await self.clone(url, dest, None, secret, bare=True):
             raise task.Failed('workspace_checkout_failed')
+
+    def _github_host(self, repository: Body | None) -> str:
+        """The GitHub host: of the task repository, else (the planner)
+        of the agent's GitHub App binding."""
+        host = (
+            repository['host']
+            if repository
+            else self.bundle.get('github_host')
+        )
+        if not host:
+            raise task.Failed('github_app_binding_missing')
+        return str(host)
 
     def _project_id(self) -> str:
         projects: list[Body] = api.items(self.task, 'projects')

@@ -12,8 +12,9 @@ the scope of the task, adds the credential, and sends it:
 - ``PUT`` and ``DELETE /github/repos/{o}/{r}/environments/{name}``, and
   ``PATCH /github/repos/{o}/{r}``: the task repository, only for a
   definition with a ``github`` action, with a ``swarm_admin`` token. A
-  ``PATCH`` sets only the keys that the ``update_repository`` actions of
-  the definition declare.
+  ``PATCH`` sets only the attributes that the ``update_repository``
+  actions of the definition declare, each to a declared value; a
+  templated value is checked by its key only.
 - ``/imbi/api/organizations/{org}/...``: the organization of the task;
   a ``projects/{id}`` route and each write only for the task project;
   the planner reads only. With the agent API token, which acts for the
@@ -50,6 +51,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import types
 import typing
 import urllib.parse
 
@@ -123,6 +125,11 @@ def github_api(host: str) -> str:
     return f'https://{host}/api/v3'
 
 
+def json_value(value: typing.Any) -> str:
+    """A repository attribute value in one form, to compare values."""
+    return json.dumps(value, sort_keys=True, separators=(',', ':'))
+
+
 def _dot_segments(path: str) -> bool:
     """A ``.`` or ``..`` segment, also percent-encoded: a server could
     resolve it to a route outside the scope."""
@@ -148,8 +155,12 @@ class Scope(typing.NamedTuple):
     #: The default branch, when ``branches`` has it: a push must be a
     #: fast-forward, and no delete.
     default_branch: str | None = None
-    #: The keys that a ``PATCH`` of the repository can set.
-    repository_keys: frozenset[str] = frozenset()
+    #: The attributes that a ``PATCH`` of the repository can set, each
+    #: with its declared values (:func:`json_value`). ``None``: the
+    #: definition gives a template, so any value of that key.
+    repository_attributes: abc.Mapping[str, frozenset[str] | None] = (
+        types.MappingProxyType({})
+    )
 
 
 def github_purpose(  # noqa: PLR0911 - one return for each rule
@@ -497,37 +508,46 @@ class Git:
         )
         return code == 0
 
-    async def push(  # noqa: PLR0913
+    async def prepare(
+        self,
+        repository: pathlib.Path,
+        commit: str,
+        expected: str | None,
+        *,
+        fast_forward: bool = False,
+    ) -> None:
+        """Export ``commit`` before its push. With ``fast_forward``,
+        ``commit`` must have ``expected`` in its history.
+
+        Raises:
+            Conflict: It is not a fast-forward.
+            GitError: The export failed.
+
+        """
+        await self.export(repository, commit)
+        if fast_forward and not await self._is_ancestor(
+            await self._repository(), expected, commit
+        ):
+            raise Conflict(f'{commit} is not a fast-forward of {expected}')
+
+    async def push(
         self,
         url: str,
         branch: str,
         commit: str | None,
         expected: str | None,
         token: str | None,
-        repository: pathlib.Path | None = None,
-        *,
-        fast_forward: bool = False,
     ) -> None:
-        """Push ``commit`` of ``repository`` to ``branch``, or delete the
-        branch (``commit`` ``None``), with ``expected`` as the lease
-        (``None``: the branch must not exist). With ``fast_forward``,
-        ``commit`` must have ``expected`` in its history.
+        """Push ``commit`` (exported with :meth:`prepare`) to ``branch``,
+        or delete the branch (``commit`` ``None``), with ``expected`` as
+        the lease (``None``: the branch must not exist).
 
         Raises:
-            Conflict: The remote refused it, or it is not a fast-forward.
+            Conflict: The remote refused it.
             GitError: The push failed for another reason.
 
         """
-        if commit is not None:
-            assert repository is not None  # noqa: S101
-            await self.export(repository, commit)
         dest = await self._repository()
-        if (
-            commit is not None
-            and fast_forward
-            and not await self._is_ancestor(dest, expected, commit)
-        ):
-            raise Conflict(f'{commit} is not a fast-forward of {expected}')
         code, out, err = await self._run(
             [
                 '-C',
@@ -674,7 +694,7 @@ class Broker:
                 'route_not_allowed',
                 f'{method} {path} is not in the scope',
             )
-        if method == 'PATCH' and not self._declared_keys(body):
+        if method == 'PATCH' and not self._declared(body):
             return _refused(
                 403,
                 'attribute_not_allowed',
@@ -700,12 +720,21 @@ class Broker:
             )
         return _response(response)
 
-    def _declared_keys(self, body: bytes) -> bool:
-        """Whether a repository ``PATCH`` sets only declared keys."""
+    def _declared(self, body: bytes) -> bool:
+        """Whether a repository ``PATCH`` sets only declared attributes,
+        each to a declared value. An attribute with a templated value
+        in the definition is checked by its key only."""
         attributes = json.loads(body or b'{}')
-        return isinstance(attributes, dict) and set(
-            typing.cast('Body', attributes)
-        ) <= set(self.scope.repository_keys)
+        if not isinstance(attributes, dict):
+            return False
+        declared = self.scope.repository_attributes
+        for key, value in typing.cast('Body', attributes).items():
+            if key not in declared:
+                return False
+            values = declared[key]
+            if values is not None and json_value(value) not in values:
+                return False
+        return True
 
     async def imbi(
         self,
@@ -813,6 +842,14 @@ class Broker:
             )
         if commit is None and expected is None:
             return _json(200, {'deleted': False})
+        if commit is not None and repository is not None:
+            # Before the record: a refused push leaves no write.
+            await self.git.prepare(
+                pathlib.Path(repository),
+                commit,
+                expected,
+                fast_forward=branch == self.scope.default_branch,
+            )
         await self.owner.record_write(
             'push' if commit else 'branch_delete', branch
         )
@@ -822,8 +859,6 @@ class Broker:
             commit,
             expected,
             token,
-            pathlib.Path(repository) if repository else None,
-            fast_forward=branch == self.scope.default_branch,
         )
         self.heads[branch] = commit
         try:

@@ -121,21 +121,34 @@ class SelectionTestCase(unittest.TestCase):
             (frozenset({branch, 'main'}), 'main'),
         )
 
-    def test_repository_keys_of_the_definition(self) -> None:
+    def test_repository_attributes_of_the_definition(self) -> None:
         definition = {
             'actions': [
                 {
                     'type': 'github',
                     'command': 'update_repository',
-                    'attributes': {'description': 'x', 'homepage': 'y'},
+                    'attributes': {
+                        'visibility': 'internal',
+                        'homepage': '{{ project.links.docs }}',
+                    },
+                },
+                {
+                    'type': 'github',
+                    'command': 'update_repository',
+                    'attributes': {'visibility': 'private', 'homepage': 'x'},
                 },
                 {'type': 'github', 'command': 'sync_environments'},
                 {'type': 'shell', 'attributes': {'private': True}},
             ]
         }
         self.assertEqual(
-            swarm.repository_keys(definition),
-            frozenset({'description', 'homepage'}),
+            swarm.repository_attributes(definition),
+            {
+                # Literal values: merged across the actions.
+                'visibility': frozenset({'"internal"', '"private"'}),
+                # A template: the key only.
+                'homepage': None,
+            },
         )
 
     def test_selection_rows(self) -> None:
@@ -242,6 +255,18 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
             'secret-value-123456',
             str(self.subject.recorder.pending[0]['payload']),
         )
+
+    def test_github_host_of_the_repository_or_the_binding(self) -> None:
+        self.subject.bundle = {'github_host': 'acme.ghe.com'}
+        # The planner has no repository: the host of the binding.
+        self.assertEqual(self.subject._github_host(None), 'acme.ghe.com')
+        self.assertEqual(
+            self.subject._github_host({'host': 'ops.ghe.com'}), 'ops.ghe.com'
+        )
+        self.subject.bundle = {}
+        with self.assertRaises(task.Failed) as raised:
+            self.subject._github_host(None)
+        self.assertEqual(raised.exception.reason, 'github_app_binding_missing')
 
     async def test_clone_heads_keep_the_heads_of_a_push(self) -> None:
         self.subject.ticket = {
