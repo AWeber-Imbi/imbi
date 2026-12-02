@@ -8240,7 +8240,8 @@ export interface paths {
          *             default branch and the caller lacks
          *             ``swarm:push_default_branch``.
          *         404: No such swarm or version.
-         *         409: ``not_draft``: the version is not the draft.
+         *         409: ``not_draft``: the version is not the draft, or a save
+         *             changed it while the gates ran.
          *         422: ``invalid_definition``: the definition is not valid now
          *             (for example a marketplace is no longer allowed), or a plugin
          *             cannot be pinned.
@@ -8411,10 +8412,12 @@ export interface paths {
         /**
          * Cancel Swarm Run
          * @description Cancel the planner and the project runs that are not finished.
+         *     A repeat on a cancelled run cancels what an earlier cancel left
+         *     open, for example after an error.
          *
          *     Raises:
          *         404: No such swarm or run.
-         *         409: ``run_ended``.
+         *         409: ``run_ended``: the run finished or failed.
          */
         post: operations["cancel_swarm_run_api_organizations__org_slug__swarms__slug__runs__run_id__cancel_post"];
         delete?: never;
@@ -11096,7 +11099,10 @@ export interface paths {
          *     Raises:
          *         403: The caller is not the service account of the ticket's agent.
          *         404: No such ticket, or it is not of a swarm run.
-         *         409: ``task_closed`` or ``not_project_run``.
+         *         409: ``task_closed``, ``not_project_run``, or
+         *             ``attempt_not_current``: the chain was requeued after the
+         *             claim of the token (the write is not recorded; do not send
+         *             it).
          */
         post: operations["record_swarm_external_write_api_organizations__org_slug__tickets__short_id__swarm_external_writes_post"];
         delete?: never;
