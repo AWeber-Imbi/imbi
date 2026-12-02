@@ -951,8 +951,17 @@ class SwarmStore:
 
     async def finish_if_done(self, run_id: uuid.UUID) -> Row | None:
         """End a ``running`` run whose selection is done and whose
-        project runs have all ended; return it, or ``None``."""
-        async with self._pool.connection() as conn:
+        project runs have all ended; return it, or ``None``.
+
+        Lock the run row first. Then the ``NOT EXISTS`` check gets a
+        snapshot that includes an attempt that :meth:`add_attempt`
+        added under the same lock. In one statement, the check uses the
+        snapshot from before the wait and misses that attempt."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'SELECT 1 FROM swarms.runs WHERE id = %s FOR UPDATE',
+                (run_id,),
+            )
             return await _one(
                 conn,
                 "UPDATE swarms.runs SET state = 'finished', ended_at = NOW(),"

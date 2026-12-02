@@ -9,6 +9,7 @@ import psycopg
 import pydantic
 from psycopg import sql
 
+from imbi.api import upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -106,6 +107,7 @@ from .tags import tags_router
 from .teams import teams_router
 from .ticket_harness import ticket_harness_router
 from .tickets import ticket_operation_id, tickets_router
+from .uploads import upload_files_router, uploads_router
 from .webhooks import project_services_router, webhooks_router
 from .workflow_runs import workflow_attention_router, workflow_runs_router
 from .workflows import step_types_router, workflows_router
@@ -432,7 +434,19 @@ org_router.include_router(
     org_scores_router,
     prefix='/scores',
 )
+org_router.include_router(
+    uploads_router,
+    prefix='/uploads',
+)
 organizations_router.include_router(org_router)
+# The routes that serve upload files stay out of org_router: the
+# browser loads them as <img> subresources with the access cookie and
+# no Authorization header, which member_org_id does not accept.
+organizations_router.include_router(
+    upload_files_router,
+    prefix='/{org_slug}/uploads',
+    dependencies=[fastapi.Depends(org_auth.cookie_member_org_id)],
+)
 # The document presence router and all of the document analytics
 # router (the read-event heartbeat, GET /analytics, and
 # GET /analytics/readers) stay out of org_router, because the presence
@@ -813,6 +827,7 @@ async def _persist_organization(
             await move_org_prompts(
                 execute, conn, org_id, original_slug, org.slug
             )
+            await upload_orgs.move(execute, org_id, original_slug, org.slug)
         return renamed
 
     with conflict_on_unique_violation(
@@ -855,6 +870,12 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
+    if previous_slugs is not None and props.get('icon'):
+        # upload_orgs.move changed the stored icon to the new slug.
+        org_dict['icon'] = props['icon'].replace(
+            f'/organizations/{original_slug}/uploads/',
+            f'/organizations/{org.slug}/uploads/',
+        )
     if keep_team_id or keep_timezone or keep_swarm:
         # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])

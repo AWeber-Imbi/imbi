@@ -616,7 +616,8 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         # 1st execute = fetch previous_slugs (none yet); 2nd = fetch
         # them again under the lock (a rename to `middle` and back
         # committed since); 3rd = SET; 4th to 6th = the prompt moves
-        # (no workflows); 7th = the count query.
+        # (no workflows); 7th to 10th = the upload moves; 11th = the
+        # count query.
         self.cursor.fetchall.return_value = []
         renamed_org = {
             'id': self.test_org.id,
@@ -635,6 +636,10 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
             [],
             [],
             [],
+            [],
+            [],
+            [],
+            [],
             [
                 {
                     'team_count': 0,
@@ -649,16 +654,27 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         with mock.patch(
             'imbi.api.auth.organizations.forget_member_cache',
             side_effect=lambda _: self.assertEqual(
-                self.mock_db.execute.await_count, 6
+                self.mock_db.execute.await_count, 10
             ),
         ) as forget:
             response = self.client.patch(
                 '/organizations/engineering',
-                json=[{'op': 'replace', 'path': '/slug', 'value': 'eng'}],
+                json=[
+                    {'op': 'replace', 'path': '/slug', 'value': 'eng'},
+                    {
+                        'op': 'replace',
+                        'path': '/icon',
+                        'value': '/organizations/engineering/uploads/U1',
+                    },
+                ],
             )
 
         self.assertEqual(response.status_code, 200)
         forget.assert_awaited_once_with('engineering')
+        # The response has the icon that the upload move stored.
+        self.assertEqual(
+            response.json()['icon'], '/organizations/eng/uploads/U1'
+        )
         # The SET call gets the history read under the lock, with the
         # original slug added.
         set_call = self.mock_db.execute.call_args_list[2]

@@ -6,6 +6,7 @@ import { Loader2, Upload } from 'lucide-react'
 
 import { uploadFile } from '@/api/endpoints'
 import { Button, type ButtonProps } from '@/components/ui/button'
+import { useOptionalOrganization } from '@/contexts/OrganizationContext'
 
 const TYPES = ['image/png', 'image/jpeg', 'image/svg+xml']
 
@@ -13,7 +14,7 @@ export interface ImageUploadProps extends Omit<ButtonProps, 'onError'> {
   maxSizeKB?: number
   onError?: (message: string) => void
   onPendingChange?: (pending: boolean) => void
-  onUpload: (id: string) => void
+  onUpload: (orgSlug: string, id: string) => void
 }
 
 /**
@@ -32,8 +33,11 @@ export function ImageUpload({
   ...props
 }: ImageUploadProps) {
   const input = useRef<HTMLInputElement>(null)
+  // An upload belongs to the selected organization.
+  const orgSlug = useOptionalOrganization()?.selectedOrganization?.slug
   const upload = useMutation({
-    mutationFn: uploadFile,
+    mutationFn: ({ file, slug }: { file: File; slug: string }) =>
+      uploadFile(slug, file),
     onMutate: () => onPendingChange?.(true),
     onSettled: () => onPendingChange?.(false),
   })
@@ -54,15 +58,18 @@ export function ImageUpload({
       )
       return
     }
+    // One slug for the upload and the value: the selection can change
+    // while the upload runs.
+    const slug = orgSlug!
     try {
-      onUpload((await upload.mutateAsync(picked)).id)
+      onUpload(slug, (await upload.mutateAsync({ file: picked, slug })).id)
     } catch {
       onError?.('The upload failed. Try again.')
     }
   }
 
   const trigger = {
-    disabled: disabled || upload.isPending,
+    disabled: disabled || !orgSlug || upload.isPending,
     onClick: () => input.current?.click(),
     title: `PNG, JPG or SVG, up to ${maxSizeKB} KB`,
     type: 'button' as const,

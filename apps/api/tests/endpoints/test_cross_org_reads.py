@@ -19,7 +19,9 @@ from imbi.api import (
     secret_broker,
     tickets,
 )
+from imbi.api.auth import permissions
 from imbi.api.endpoints import plugin_edges
+from imbi.api.storage.dependencies import _get_storage_client
 from imbi.common import graph
 
 STAMP = '2026-10-15T00:00:00+00:00'
@@ -396,7 +398,7 @@ class ConversationBackfillTests(CrossOrgTestCase):
 
 class UserActivityTests(CrossOrgTestCase):
     """The user is in ``org`` and ``other_org``: profile activity shows
-    no row of ``foreign_org``, and no upload (an upload has no org)."""
+    no row of ``foreign_org``, and no upload without an org."""
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -447,6 +449,19 @@ class UserActivityTests(CrossOrgTestCase):
             email=self.email,
             stamp=STAMP,
         )
+        for org, upload in (
+            (self.org, 'upl-own'),
+            (self.foreign_org, 'upl-foreign'),
+        ):
+            await self.node(
+                'CREATE (:Upload {{id: {id}, org_id: {org},'
+                ' filename: "icon.png", uploaded_by: {email},'
+                ' created_at: {stamp}}}) RETURN 1 AS ok',
+                id=upload,
+                org=org,
+                email=self.email,
+                stamp=STAMP,
+            )
         await self.node(
             'MATCH (u:User {{email: {email}}})'
             ' CREATE (u)-[:HAS_IDENTITY]->(:IdentityConnection'
@@ -485,6 +500,8 @@ class UserActivityTests(CrossOrgTestCase):
         self.assertNotIn('rel-foreign', ids)
         self.assertNotIn('conv-foreign', ids)
         self.assertNotIn(f'upl-{self.org}', ids)
+        self.assertIn('upl-own', ids)
+        self.assertNotIn('upl-foreign', ids)
         self.assert_events_scoped()
 
     async def test_contributions(self) -> None:
@@ -496,7 +513,9 @@ class UserActivityTests(CrossOrgTestCase):
         for bucket in response.json()['buckets']:
             for source, count in bucket['by_source'].items():
                 sources[source] = sources.get(source, 0) + count
-        self.assertEqual({'release': 1, 'conversation': 1}, sources)
+        self.assertEqual(
+            {'release': 1, 'upload': 1, 'conversation': 1}, sources
+        )
         self.assert_events_scoped()
 
     async def test_projects_touched(self) -> None:
@@ -504,3 +523,74 @@ class UserActivityTests(CrossOrgTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(1, response.json()['projects_touched'])
         self.assert_events_scoped()
+
+
+class UploadTests(CrossOrgTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions |= {'upload:create', 'upload:delete', 'upload:read'}
+        self.storage = mock.AsyncMock()
+        self.storage.download.return_value = b'png'
+        self.test_app.dependency_overrides[_get_storage_client] = (
+            lambda: self.storage
+        )
+        # The file routes also accept the access cookie.
+        overrides = self.test_app.dependency_overrides
+        overrides[permissions.get_current_user_cookie_fallback] = overrides[
+            permissions.get_current_user
+        ]
+        for target, value in (
+            ('validation.validate_upload', None),
+            ('thumbnails.can_thumbnail', False),
+        ):
+            patcher = mock.patch(
+                f'imbi.api.endpoints.uploads.{target}', return_value=value
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def create(self, org: str) -> httpx.Response:
+        return await self.client.post(
+            f'/organizations/{org}/uploads/',
+            files={'file': ('icon.png', b'png', 'image/png')},
+        )
+
+    async def test_only_the_organization_it_was_made_in(self) -> None:
+        response = await self.create(self.org)
+        self.assertEqual(response.status_code, 201, response.text)
+        upload = str(response.json()['id'])
+        self.made.append(upload)
+        self.assertEqual(
+            self.storage.upload.call_args.args[0],
+            f'organizations/{self.org}/uploads/{upload}/icon.png',
+        )
+        own = f'/organizations/{self.org}/uploads'
+        self.assertEqual((await self.get(f'{own}/{upload}')).status_code, 200)
+        listed = await self.get(f'{own}/')
+        self.assertIn(upload, {u['id'] for u in listed.json()})
+
+        # The user is a member of other_org too: still not found there.
+        other = f'/organizations/{self.other_org}/uploads'
+        for path in (f'{other}/{upload}', f'{other}/{upload}/meta'):
+            response = await self.get(path)
+            self.assertEqual(response.status_code, 404, path)
+        listed = await self.get(f'{other}/')
+        self.assertNotIn(upload, {u['id'] for u in listed.json()})
+        deleted = await self.client.delete(f'{other}/{upload}')
+        self.assertEqual(deleted.status_code, 404, deleted.text)
+        self.storage.delete_many.assert_not_called()
+        deleted = await self.client.delete(f'{own}/{upload}')
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+
+    async def test_not_a_member(self) -> None:
+        response = await self.create(self.foreign_org)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.storage.upload.assert_not_called()
+        foreign = f'/organizations/{self.foreign_org}/uploads'
+        for path in (
+            f'{foreign}/',
+            f'{foreign}/u1',
+            f'{foreign}/u1/thumbnail',
+        ):
+            response = await self.get(path)
+            self.assertEqual(response.status_code, 403, path)

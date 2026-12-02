@@ -1835,21 +1835,33 @@ export const removeTeamMember = (
     `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(slug)}/members/${encodeURIComponent(email)}`,
   )
 
-// Uploads
-export const uploadFile = (file: File): Promise<Upload> => {
+// Uploads (each belongs to one organization)
+/** The value that names an upload, e.g. in an `icon`, without the API base. */
+export const uploadPath = (orgSlug: string, id: string): string =>
+  `/organizations/${encodeURIComponent(orgSlug)}/uploads/${encodeURIComponent(id)}`
+
+export const uploadFile = (orgSlug: string, file: File): Promise<Upload> => {
   const formData = new FormData()
   formData.append('file', file)
-  return apiClient.postFormData<Upload>('/uploads/', formData)
+  return apiClient.postFormData<Upload>(
+    `/organizations/${encodeURIComponent(orgSlug)}/uploads/`,
+    formData,
+  )
 }
 
-export const getUploadUrl = (id: string): string =>
-  apiUrl(`/uploads/${encodeURIComponent(id)}`)
+export const getUploadUrl = (orgSlug: string, id: string): string =>
+  apiUrl(uploadPath(orgSlug, id))
 
-export const getUploadThumbnailUrl = (id: string): string =>
-  apiUrl(`/uploads/${encodeURIComponent(id)}/thumbnail`)
+export const getUploadThumbnailUrl = (orgSlug: string, id: string): string =>
+  apiUrl(`${uploadPath(orgSlug, id)}/thumbnail`)
 
-export const deleteUpload = (id: string) =>
-  apiClient.delete<void>(`/uploads/${encodeURIComponent(id)}`)
+export const deleteUpload = ({
+  id,
+  orgSlug,
+}: {
+  id: string
+  orgSlug: string
+}) => apiClient.delete<void>(uploadPath(orgSlug, id))
 
 // API Keys (routes use the authenticated user, no user prefix)
 export const listApiKeys = async (signal?: AbortSignal): Promise<ApiKey[]> => {

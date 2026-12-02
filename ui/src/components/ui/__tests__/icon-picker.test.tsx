@@ -1,6 +1,7 @@
 import { Bot } from 'lucide-react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { apiUrl } from '@/api/client'
 import { getUploadUrl, uploadFile } from '@/api/endpoints'
 import { AvatarPicker, IconPicker } from '@/components/ui/icon-picker'
 import { iconRegistry } from '@/lib/icon-registry'
@@ -10,6 +11,10 @@ import { fireEvent, render, screen, waitFor } from '@/test/utils'
 vi.mock('@/api/endpoints', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/endpoints')>()),
   uploadFile: vi.fn().mockResolvedValue({ id: 'abc123' }),
+}))
+
+vi.mock('@/contexts/OrganizationContext', () => ({
+  useOptionalOrganization: () => ({ selectedOrganization: { slug: 'acme' } }),
 }))
 
 beforeAll(() => {
@@ -117,8 +122,9 @@ describe('IconPicker', () => {
       },
     })
     await waitFor(() =>
-      expect(onChange).toHaveBeenCalledWith(getUploadUrl('abc123')),
+      expect(onChange).toHaveBeenCalledWith(getUploadUrl('acme', 'abc123')),
     )
+    expect(uploadFile).toHaveBeenCalledWith('acme', expect.any(File))
   })
 
   it('uploads an image from inside the picker', async () => {
@@ -129,7 +135,9 @@ describe('IconPicker', () => {
       },
     })
     await waitFor(() =>
-      expect(onChange).toHaveBeenCalledWith('/uploads/abc123'),
+      expect(onChange).toHaveBeenCalledWith(
+        '/organizations/acme/uploads/abc123',
+      ),
     )
   })
 
@@ -160,6 +168,15 @@ describe('IconPicker', () => {
       'src',
       '/api/uploads/abc123',
     )
+  })
+
+  it('previews an icon upload of the organization as the image', () => {
+    const value = '/organizations/acme/uploads/abc123'
+    render(<IconPicker onChange={vi.fn()} value={value} />)
+    const tile = screen.getByRole('button', {
+      name: 'Icon preview: Uploaded image. Change icon',
+    })
+    expect(tile.querySelector('img')).toHaveAttribute('src', apiUrl(value))
   })
 
   it.each([

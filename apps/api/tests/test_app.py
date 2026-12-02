@@ -119,8 +119,8 @@ class ApiPrefixTestCase(unittest.TestCase):
             paths = {route.path for route in application.routes}
         self.assertIn('/api/status', paths)
         self.assertNotIn('/status', paths)
-        self.assertIn('/api/uploads/', paths)
-        self.assertNotIn('/uploads/', paths)
+        self.assertIn('/api/organizations/{org_slug}/uploads/', paths)
+        self.assertNotIn('/organizations/{org_slug}/uploads/', paths)
         self.assertIn('/openapi.json', paths)
         self.assertIn('/docs', paths)
         self.assertIn('/metrics', paths)
@@ -131,7 +131,7 @@ class ApiPrefixTestCase(unittest.TestCase):
             application = app.create_app()
             paths = {route.path for route in application.routes}
         self.assertIn('/status', paths)
-        self.assertIn('/uploads/', paths)
+        self.assertIn('/organizations/{org_slug}/uploads/', paths)
 
     def test_url_with_trailing_slash_in_path_is_normalized(self) -> None:
         with unittest.mock.patch.dict(

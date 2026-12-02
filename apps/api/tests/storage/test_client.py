@@ -106,6 +106,30 @@ class StorageClientOperationsTestCase(
             Key='test/key',
         )
 
+    async def test_delete_many_batches_by_1000(self) -> None:
+        mock_s3 = mock.AsyncMock()
+        mock_s3.delete_objects.return_value = {}
+        self.client._s3 = mock_s3
+        keys = [f'k{n}' for n in range(1001)]
+
+        await self.client.delete_many(keys)
+
+        self.assertEqual(
+            [
+                len(call.kwargs['Delete']['Objects'])
+                for call in mock_s3.delete_objects.await_args_list
+            ],
+            [1000, 1],
+        )
+
+    async def test_delete_many_raises_on_errors(self) -> None:
+        mock_s3 = mock.AsyncMock()
+        mock_s3.delete_objects.return_value = {'Errors': [{'Key': 'k'}]}
+        self.client._s3 = mock_s3
+
+        with self.assertRaises(RuntimeError):
+            await self.client.delete_many(['k'])
+
     async def test_aclose(self) -> None:
         """Test that aclose resets initialization state."""
         self.client._initialized = True

@@ -654,10 +654,12 @@ class ProjectRoutesUseProjectMemberTestCase(unittest.TestCase):
         """No route under ``/organizations/{org_slug}`` serves a caller
         who is not a member of that organization (org-scope audit
         2026-11-30, item 7). The harness ticket routes use their own
-        check, for runner tokens."""
+        check, for runner tokens; the upload file routes use one that
+        also accepts the access cookie."""
         checks = {
             organizations.member_org_id,
             organizations.cached_member_org_id,
+            organizations.cookie_member_org_id,
             harness_auth.harness_member_org_id,
         }
         missing = []

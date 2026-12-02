@@ -16,7 +16,8 @@ columns = ["organization_id"]
 
 # The deleted projects and documents that still have ClickHouse rows,
 # with the time when the orphan-purge maintenance operation first found
-# them (imbi.api.orphan_purge). `kind` is `project` or `document`.
+# them (imbi.api.orphan_purge). `kind` is `project`, `document`, or
+# `upload`.
 [[tables]]
 name = "orphans"
 

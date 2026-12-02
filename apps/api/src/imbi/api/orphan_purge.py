@@ -14,11 +14,16 @@ projects deleted before this operation existed.
 A row with an empty ``project_id`` or ``document_id`` is not an orphan.
 The ticket, agent usage, and secret audit rows have a ``project_id``
 but belong to a ticket or an organization, so they stay.
+
+The operation also deletes the orphan uploads, with the same grace
+period: an ``Upload`` node that has no organization (``org_id``) and
+that no object value names (see :mod:`imbi.api.upload_orgs`). It
+deletes the S3 objects of the upload, then the node.
 """
 
 import typing
 
-from imbi.api import clickhouse_orgs
+from imbi.api import clickhouse_orgs, models, storage, upload_orgs
 from imbi.common import clickhouse, graph
 
 
@@ -80,7 +85,7 @@ async def purge(db: graph.Graph, grace_days: int) -> int:
     deleted = 0
     for kind in KINDS:
         deleted += await _purge_kind(db, kind, grace_days)
-    return deleted
+    return deleted + await _purge_uploads(db, grace_days)
 
 
 async def _purge_kind(db: graph.Graph, kind: Kind, grace_days: int) -> int:
@@ -126,3 +131,30 @@ async def _delete(db: graph.Graph, kind: Kind, ids: list[str]) -> int:
             table, where, {'ids': ids}
         )
     return deleted
+
+
+async def _unlinked_uploads(db: graph.Graph) -> dict[str, models.Upload]:
+    # ponytail: reads every upload; there are few (icons and avatars).
+    return {u.id: u for u in await db.match(models.Upload) if not u.org_id}
+
+
+async def _purge_uploads(db: graph.Graph, grace_days: int) -> int:
+    used = await upload_orgs.used_ids(db)
+    ids = sorted((await _unlinked_uploads(db)).keys() - used)
+    async with db.pool.connection() as conn:
+        await conn.execute(_FORGET, ('upload', ids))
+        await conn.execute(_RECORD, ('upload', ids))
+        cursor = await conn.execute(_DUE, ('upload', grace_days))
+        due = {str(row[0]) for row in await cursor.fetchall()}
+    if not due:
+        return 0
+    # A second read of the links just before the delete, as in _delete.
+    # ``used`` is from the start of the run.
+    unlinked = await _unlinked_uploads(db)
+    due = due & unlinked.keys() - used
+    if not due:
+        return 0
+    async with storage.storage_hook() as client:
+        return await upload_orgs.delete_uploads(
+            db, client, [unlinked[i] for i in sorted(due)]
+        )

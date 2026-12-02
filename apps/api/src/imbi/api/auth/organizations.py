@@ -5,9 +5,10 @@ mounted at ``/organizations/{org_slug}/...`` are in ``org_router``
 (:mod:`imbi.api.endpoints.organizations`), which has
 :func:`member_org_id` as a router dependency, so that a caller can
 only use the routes of an organization that they are a member of
-(``MEMBER_OF``). Three mounts are outside it and add their own check:
+(``MEMBER_OF``). Some mounts are outside it and add their own check:
 the document presence and document analytics routers use
-:func:`member_org_id` on a direct mount, and the ticket harness router
+:func:`member_org_id` on a direct mount, the upload file router uses
+:func:`cookie_member_org_id`, and the ticket harness router
 uses ``harness_member_org_id`` on a direct mount. A
 caller that is not a member gets ``403 organization_forbidden``, as in
 :mod:`imbi.api.auth.autonomous`. There is no admin bypass.
@@ -125,6 +126,30 @@ async def member_org_id(
     return await check_member(org_slug, db, auth)
 
 
+async def cookie_member_org_id(
+    org_slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.get_current_user_cookie_fallback),
+    ],
+) -> str:
+    """:func:`cached_member_org_id` that also accepts the access cookie.
+
+    Only for the routes that serve upload files, which the browser
+    loads as ``<img>`` subresources without an ``Authorization``
+    header. Use it with ``require_permission(..., allow_cookie=True)``:
+    both then get the same ``AuthContext``, so the permission check
+    sees the permissions that :func:`check_member` narrowed.
+
+    Raises:
+        403: The caller is not a member of the organization.
+        404: No such organization.
+
+    """
+    return await _cached_check_member(org_slug, db, auth)
+
+
 async def cached_member_org_id(
     org_slug: str,
     db: graph.Pool,
@@ -136,15 +161,22 @@ async def cached_member_org_id(
     Valkey for :data:`MEMBER_CACHE_TTL_SECONDS`. A refusal is not kept.
 
     Only for the document heartbeat routes, which a client calls every
-    few seconds (issue #1112). A removed or changed member keeps the old
-    access for the TTL, so use it only on routes that read data or
-    record the caller's own activity.
+    few seconds (issue #1112), and the upload file routes
+    (:func:`cookie_member_org_id`). A removed or changed member keeps
+    the old access for the TTL, so use it only on routes that read data
+    or record the caller's own activity.
 
     Raises:
         403: The caller is not a member of the organization.
         404: No such organization.
 
     """
+    return await _cached_check_member(org_slug, db, auth)
+
+
+async def _cached_check_member(
+    org_slug: str, db: graph.Graph, auth: permissions.AuthContext
+) -> str:
     key = _member_cache_key(org_slug, auth)
     client = None
     if key is not None:

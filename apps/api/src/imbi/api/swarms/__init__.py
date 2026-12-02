@@ -75,9 +75,9 @@ def _graph() -> graph.Graph | None:
 
 
 def _storage() -> StorageClient | None:
-    from imbi.api import lifespans
+    from imbi.api.storage import client
 
-    return lifespans.get_storage()
+    return client.get_storage()
 
 
 class _Hook:
