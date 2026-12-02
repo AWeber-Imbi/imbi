@@ -747,7 +747,7 @@ async def start_run(
     org_slug: str,
     swarm: Row,
     version: Row,
-    data: RunStart,
+    data: SwarmRunStart,
     plugins: list[models.AgentPlugin],
     *,
     started_by: str,

@@ -2853,7 +2853,7 @@ async def _swarm_params(
         ) from error
 
 
-def _run_start(params: run_swarm_step.Params) -> swarms_api.RunStart:
+def _run_start(params: run_swarm_step.Params) -> swarms_api.SwarmRunStart:
     """Return the start of a swarm run from the params of the step.
 
     Raises:
@@ -2868,9 +2868,9 @@ def _run_start(params: run_swarm_step.Params) -> swarms_api.RunStart:
     )
     target = {params.target: value}
     try:
-        return swarms_api.RunStart(
-            target=swarms_api.RunTarget.model_validate(target),
-            options=swarms_api.RunOptions(
+        return swarms_api.SwarmRunStart(
+            target=swarms_api.SwarmRunTarget.model_validate(target),
+            options=swarms_api.SwarmRunOptions(
                 include_archived=params.include_archived,
                 dry_run=params.dry_run,
                 concurrency=params.concurrency,
