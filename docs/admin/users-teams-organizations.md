@@ -66,6 +66,14 @@ user who is a member of many organizations, see
 The `organization:create`, `organization:read`, `organization:update`, and
 `organization:delete` permissions control the organization API.
 
+`GET /organizations/` returns only the organizations of the caller.
+`GET` and `PATCH /organizations/{slug}` and
+`GET /organizations/{slug}/members` require a membership, and use only
+the role of the caller in that organization. `GET /users/` returns only
+the users who share an organization with the caller. A platform
+administrator gets all organizations and all users, and can read and
+change every organization without a membership.
+
 Imbi deletes only an empty organization. It refuses the delete with `409`
 while the organization has teams, agents, integrations, or other items,
 secret providers, an identity source, or workflows. Delete those first.
@@ -110,6 +118,31 @@ it to get:
 
 The archived task events and usage records in ClickHouse stay as the
 audit trail.
+
+### Manage the members of an organization
+
+A member with `organization:members:manage` manages the members of the
+organization on **Admin > Members**. Only the `admin` role has this
+permission. These routes require a membership, also for a platform
+administrator:
+
+| Route | Use |
+|---|---|
+| `POST /organizations/{org_slug}/members` | Add an existing user with a role (`email`, `role_slug`). For a member, this changes the role. |
+| `POST /organizations/{org_slug}/members/invite` | Invite a user (`email`, `display_name`, `role_slug`). Returns `email` and `created`. |
+| `PATCH /organizations/{org_slug}/members/{email}` | Change the role. The body is one JSON Patch `replace` of `/role_slug`. |
+| `DELETE /organizations/{org_slug}/members/{email}` | Remove the membership. |
+
+An invite for a new email creates the user with no password and without
+platform administrator rights. When `IMBI_UI_URL` is set, Imbi sends the
+welcome email with a link to the login page. The user signs in with SSO,
+or a platform administrator sets a password. An invite for an existing
+user only adds the membership.
+
+These routes refuse (`403`) a role with `platform = true` and the roles
+of the internal service accounts (`imbi-scheduler`, `imbi-gateway`,
+`imbi-workflows`, `imbi-assistant`, `imbi-slackbot`). A platform
+administrator uses `/users/{email}/organizations` to give these roles.
 
 ## Users
 

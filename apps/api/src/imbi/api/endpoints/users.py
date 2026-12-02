@@ -349,7 +349,10 @@ async def list_users(
     is_active: bool | None = None,
     is_admin: bool | None = None,
 ) -> list[models.UserResponse]:
-    """Retrieve all users with optional filtering.
+    """Retrieve users with optional filtering.
+
+    A platform operator (``is_admin``) gets all users. Any other caller
+    gets only the users who share an organization with them.
 
     Parameters:
         is_active (bool | None): If provided, filter by active status.
@@ -360,6 +363,17 @@ async def list_users(
             password hashes.
 
     """
+    visible: set[str] | None = None
+    if not auth.is_admin:
+        orgs = await permissions.member_organizations(db, auth)
+        records = await db.execute(
+            'MATCH (u:User)-[:MEMBER_OF]->(o:Organization)'
+            ' WHERE o.slug IN {slugs}'
+            ' RETURN DISTINCT u.email AS email',
+            {'slugs': list(orgs)},
+            ['email'],
+        )
+        visible = {str(graph.parse_agtype(r['email'])) for r in records}
     parameters: dict[str, typing.Any] = {}
     if is_active is not None:
         parameters['is_active'] = is_active
@@ -374,6 +388,8 @@ async def list_users(
 
     users: list[models.UserResponse] = []
     for user in nodes:
+        if visible is not None and user.email not in visible:
+            continue
         users.append(
             models.UserResponse(
                 email=user.email,

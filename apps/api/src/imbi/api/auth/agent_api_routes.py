@@ -372,12 +372,16 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PUT /organizations/{org_slug}/projects/{project_id}/configuration/{key:path}',
         'PUT /organizations/{org_slug}/projects/{project_id}/integrations/',
         # Organizations and membership: organizations, teams and their members
+        'DELETE /organizations/{org_slug}/members/{email}',
         'DELETE /organizations/{org_slug}/teams/{slug}',
         'DELETE /organizations/{org_slug}/teams/{slug}/members/{email}',
         'DELETE /organizations/{slug}',
+        'PATCH /organizations/{org_slug}/members/{email}',
         'PATCH /organizations/{org_slug}/teams/{slug}',
         'PATCH /organizations/{slug}',
         'POST /organizations/',
+        'POST /organizations/{org_slug}/members',
+        'POST /organizations/{org_slug}/members/invite',
         'POST /organizations/{org_slug}/teams/',
         'POST /organizations/{org_slug}/teams/{slug}/members',
         # Workflows: definitions, triggers, runs and their steps (an agent could schedule itself, send email, or post to Slack); validate stays

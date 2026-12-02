@@ -149,6 +149,7 @@ import type {
   Integration,
   IntegrationCreate,
   IntegrationUpdate,
+  InviteResult,
   LatestDeployment,
   LifecyclePreviewResponse,
   LinkDefinition,
@@ -163,6 +164,7 @@ import type {
   MCPServerTestConfig,
   MCPServerTestResult,
   MCPServerUpdate,
+  MemberInvite,
   MfaSetup,
   MfaStatus,
   OperationsLogFilters,
@@ -1679,6 +1681,24 @@ export const listOrganizationMembers = async (
   )
   return Array.isArray(response) ? response : []
 }
+
+const memberPath = (orgSlug: string, email: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/members/${encodeURIComponent(email)}`
+
+export const inviteOrganizationMember = (orgSlug: string, data: MemberInvite) =>
+  apiClient.post<InviteResult>(
+    `/organizations/${encodeURIComponent(orgSlug)}/members/invite`,
+    data,
+  )
+
+export const updateOrganizationMemberRole = (
+  orgSlug: string,
+  email: string,
+  operations: PatchOperation[],
+) => apiClient.patch<void>(memberPath(orgSlug, email), operations)
+
+export const removeOrganizationMember = (orgSlug: string, email: string) =>
+  apiClient.delete<void>(memberPath(orgSlug, email))
 
 // Dynamic blueprint schema extraction from OpenAPI spec
 

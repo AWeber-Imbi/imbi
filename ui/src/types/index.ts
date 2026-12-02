@@ -1353,6 +1353,8 @@ export interface IncidentView {
 }
 
 // Admin local-auth (password login) toggle.
+export type InviteResult = Schemas['InviteResult']
+
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 
 export interface LogEntryResponse {
@@ -1436,6 +1438,8 @@ export type MCPServerTestConfig = Omit<MCPServerCreate, 'name' | 'slug'> & {
 export type MCPServerTestResult = Schemas['MCPServerTestResult']
 
 export type MCPServerUpdate = Schemas['MCPServerUpdate']
+
+export type MemberInvite = Schemas['MemberInvite']
 
 export type MfaSetup = Schemas['MFASetupResponse']
 
