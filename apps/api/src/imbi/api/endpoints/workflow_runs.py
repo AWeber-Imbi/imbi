@@ -2911,7 +2911,7 @@ async def _start_swarm_run(
     workflow: workflows.Row,
     run: workflows.Row,
     step: workflows.Row,
-    swarm_run_id: uuid.UUID,
+    key: str,
 ) -> workflows.Row:
     """Start the swarm run of a ``run_swarm`` step, as the activator of
     the workflow run. The project runs act for the activator of the
@@ -2941,7 +2941,11 @@ async def _start_swarm_run(
             manual.Forbidden.code,
             f'{activator} cannot run swarms in the organization',
         )
-    origin = _child_origin(workflow, run, step['node_id'])
+    # The key lets the sweeper find a swarm run of an earlier attempt.
+    origin: dict[str, typing.Any] = {
+        **_child_origin(workflow, run, step['node_id']),
+        'key': key,
+    }
     if (
         origin['depth'] > ticket_trigger.MAX_DEPTH
         or await runs.lineage_runs(org_id, origin['lineage'])
@@ -2960,7 +2964,7 @@ async def _start_swarm_run(
             runners, org_id, version['definition']
         ),
         started_by=activator,
-        run_id=swarm_run_id,
+        run_id=_swarm_run_id(org_id, key),
         origin=origin,
     )
 
@@ -3032,7 +3036,7 @@ async def step_swarm_run(
                 workflow,
                 run,
                 step,
-                swarm_run_id,
+                key,
             )
         except psycopg.errors.UniqueViolation:
             # A request at the same time inserted the run.

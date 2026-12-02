@@ -16,7 +16,7 @@ from apps.api.tests.endpoints.test_workflow_runs import _node
 from imbi.api import models, workflows
 from imbi.api.auth import organizations
 from imbi.api.endpoints import workflow_runs
-from imbi.api.workflows import ticket_trigger
+from imbi.api.workflows import sweeper, ticket_trigger
 from imbi.common.workflows.registry import run_swarm
 
 
@@ -223,6 +223,31 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         row = await self.swarms.run(self.org, uuid.UUID(swarm_run))
         assert row is not None
         self.assertEqual(row['state'], 'cancelled')
+
+    async def test_sweeper_cancels_the_swarm_run_of_an_ended_step(
+        self,
+    ) -> None:
+        run_id = await self._run({'swarm': 'bump', 'target': 'all_projects'})
+        swarm_run = uuid.UUID((await self._step(run_id)).json()['run_id'])
+
+        async def sweep() -> int:
+            return await sweeper.cancel_orphan_swarm_runs(
+                self.runs, self.swarms, self.store
+            )
+
+        # The step waits: the swarm run stays.
+        self.assertEqual(await sweep(), 0)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.step_runs SET status = 'failed'"
+                " WHERE run_id = %s AND node_id = 'go'",
+                (run_id,),
+            )
+        self.assertEqual(await sweep(), 1)
+        row = await self.swarms.run(self.org, swarm_run)
+        assert row is not None
+        self.assertEqual(row['state'], 'cancelled')
+        self.assertEqual(await sweep(), 0)
 
     async def test_activation_needs_an_active_swarm(self) -> None:
         self.permissions |= {'workflow:write', 'workflow:read'}

@@ -1491,7 +1491,8 @@ there. The limits are those of [Run workflow](#run-workflow).
 
 **Cancellation.** When the step ends before the swarm run ends, Imbi
 cancels the swarm run. This happens when this run is cancelled or passes
-its max run time.
+its max run time. When the engine cannot send the cancel, the workflow
+run sweep of imbi-api cancels the swarm run later.
 
 **Output:** `swarm`, `run_id`, `state`, and the number of projects with
 each result: `succeeded`, `failed`, `skipped`, `conflict`,
