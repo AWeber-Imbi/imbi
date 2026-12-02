@@ -945,6 +945,12 @@ async def _checked(
             labels=params.labels,
             roles=params.roles,
             custom_fields=params.custom_fields,
+            requires=[
+                ticket_routes.TicketRequirement(
+                    short_id=r.ticket, gates=r.gates
+                )
+                for r in params.requires
+            ],
         )
     except pydantic.ValidationError as e:
         raise _unprocessable('invalid_params', str(e)) from e
@@ -957,6 +963,23 @@ async def _checked(
     except fastapi.HTTPException as e:
         raise _unprocessable('project_not_found', str(e.detail)) from e
     return data
+
+
+async def _prerequisites(
+    caller: Caller, data: ticket_routes.AgentTaskCreate
+) -> None:
+    """Refuse a prerequisite that is not a ticket of the org.
+
+    Raises:
+        422: ``prerequisite_not_found``.
+
+    """
+    for r in data.requires:
+        if await caller.tasks.get(caller.org_id, r.short_id.upper()) is None:
+            raise _unprocessable(
+                'prerequisite_not_found',
+                f'The organization has no ticket {r.short_id!r}',
+            )
 
 
 async def create(
@@ -980,9 +1003,9 @@ async def create(
         409: ``task_key_conflict``: a ticket with the key that the
             workflow did not make. ``owner_forbidden``: the owner of an
             agent ticket cannot make agent tickets. ``agent_disabled``.
-        422: See :func:`_checked`, ``team_not_found``, or
-            ``custom_fields_invalid`` (the Ticket blueprints, as the
-            create route checks them).
+        422: See :func:`_checked`, ``prerequisite_not_found``,
+            ``team_not_found``, or ``custom_fields_invalid`` (the Ticket
+            blueprints, as the create route checks them).
 
     """
     found = await caller.tasks.find_by_idempotency_key(
@@ -995,6 +1018,7 @@ async def create(
             )
         owner = params.owner or new.default_owner
         data = await _checked(caller.db, caller.org_slug, params, owner)
+        await _prerequisites(caller, data)
         try:
             found, _ = await ticket_routes.make_task(
                 caller.db,
