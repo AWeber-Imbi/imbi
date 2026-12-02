@@ -78,6 +78,34 @@ class PublicRepositoryTests(unittest.IsolatedAsyncioTestCase):
             f'/anthropics/plugins/{SHA}/my%20plugin/.mcp.json'.encode(),
         )
 
+    @respx.mock
+    async def test_list_tree(self) -> None:
+        route = respx.get(f'{API}/git/trees/{SHA}').respond(
+            json={
+                'tree': [
+                    {'path': 'a', 'type': 'tree', 'sha': 't'},
+                    {
+                        'path': 'a/b.toml',
+                        'type': 'blob',
+                        'sha': 'b',
+                        'size': 3,
+                        'mode': '120000',
+                    },
+                    {'path': 'sub', 'type': 'commit', 'sha': 'c'},
+                ]
+            }
+        )
+        reader = public.PublicRepository('anthropics', 'plugins')
+        entries = await reader.list_tree(None, {}, SHA)
+        self.assertEqual(
+            [(e.path, e.type, e.size, e.mode) for e in entries],
+            [('a', 'tree', None, None), ('a/b.toml', 'blob', 3, '120000')],
+        )
+        self.assertEqual(route.calls.last.request.url.params['recursive'], '1')
+        route.respond(json={'tree': [], 'truncated': True})
+        with self.assertRaisesRegex(ValueError, 'too large'):
+            await reader.list_tree(None, {}, SHA)
+
 
 class WebhookSignatureTests(unittest.TestCase):
     def test_signature_is_the_webhook_secret(self) -> None:

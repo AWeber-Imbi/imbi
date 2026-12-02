@@ -7,8 +7,10 @@ disjoint task sets, and the claiming transaction advances ``next_run_at``
 before committing, so a firing is consumed exactly once. See ADR 0001.
 """
 
+import copy
 import datetime
 import logging
+import types
 import typing
 import uuid
 from collections import abc
@@ -54,6 +56,7 @@ COLUMNS = (
     'name',
     'description',
     'organization',
+    'organization_id',
     'enabled',
     'kind',
     'trigger',
@@ -97,6 +100,21 @@ class Tasks:
         # once per repository, so the parse costs nothing per request.
         self._settings = settings.Scheduler()
         self._schema = schema or self._settings.schema_name
+        #: When set, the reads see only the tasks of these organizations.
+        self.organization_ids: list[str] | None = None
+
+    def scoped(self, organization_ids: abc.Iterable[str]) -> typing.Self:
+        """Return a copy whose reads see only the tasks of
+        `organization_ids`. A task with no organization is not seen."""
+        scoped = copy.copy(self)
+        scoped.organization_ids = list(organization_ids)
+        return scoped
+
+    def _scope(self) -> tuple[sql.Composable, list[typing.Any]]:
+        """Return the condition of :meth:`scoped`, and its parameter."""
+        if self.organization_ids is None:
+            return sql.SQL('TRUE'), []
+        return sql.SQL('organization_id = ANY(%s)'), [self.organization_ids]
 
     @property
     def _table(self) -> sql.Identifier:
@@ -156,15 +174,17 @@ class Tasks:
         self, column: str, value: typing.Any
     ) -> models.Task | None:
         """Return the single task whose `column` equals `value`."""
+        scope, params = self._scope()
         statement = sql.SQL(
-            'SELECT {columns} FROM {table} WHERE {column} = %s'
+            'SELECT {columns} FROM {table} WHERE {column} = %s AND {scope}'
         ).format(
             columns=self._columns(),
             table=self._table,
             column=sql.Identifier(column),
+            scope=scope,
         )
         async with self._pool.connection() as conn:
-            return await self._fetch_one(conn, statement, (value,))
+            return await self._fetch_one(conn, statement, (value, *params))
 
     async def search(
         self,
@@ -173,12 +193,24 @@ class Tasks:
         kind: str | None = None,
         enabled: bool | None = None,
         tag: str | None = None,
+        include_unscoped: bool = False,
     ) -> list[models.Task]:
-        """Return tasks matching every filter supplied."""
-        conditions: list[sql.Composable] = []
-        params: list[typing.Any] = []
+        """Return tasks matching every filter supplied.
+
+        With `include_unscoped`, the `organization` filter also matches
+        the tasks of no organization. The scope still applies, so only a
+        caller that can see those tasks gets them.
+        """
+        scope, params = self._scope()
+        conditions: list[sql.Composable] = [scope]
+        if organization is not None:
+            conditions.append(
+                sql.SQL('(organization = %s OR organization IS NULL)')
+                if include_unscoped
+                else sql.SQL('organization = %s')
+            )
+            params.append(organization)
         for column, value in (
-            ('organization', organization),
             ('kind', kind),
             ('enabled', enabled),
         ):
@@ -210,7 +242,12 @@ class Tasks:
             found = await cursor.fetchall()
         return [_as_task(row) for row in found]
 
-    async def update(self, task: models.Task) -> models.Task | None:
+    async def update(
+        self,
+        task: models.Task,
+        *,
+        organization_id: str | None | types.EllipsisType = ...,
+    ) -> models.Task | None:
         """Replace the stored task with `task`, refreshing `updated_at`.
 
         Raises `UnresolvableIdentity` on the same terms as :meth:`create`.
@@ -219,6 +256,11 @@ class Tasks:
         path. `patch_task` checks this too, but that made the guarantee a
         property of one caller rather than of the store -- so a second caller,
         or a future one, would silently not have it.
+
+        ``organization_id``, when given, must be the organization of the
+        stored task when the statement runs (as in :meth:`set_enabled`),
+        else nothing changes and the return is ``None``. It is not the
+        organization that `task` writes: a patch can move the task.
         """
         reason = identity.unresolvable(task.identity, self._settings)
         if reason is not None:
@@ -230,6 +272,7 @@ class Tasks:
         )
         statement = sql.SQL(
             'UPDATE {table} SET {assignments} WHERE id = %s'
+            ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
             ' RETURNING {columns}'
         ).format(
             table=self._table,
@@ -239,14 +282,33 @@ class Tasks:
         updated = task.model_copy(
             update={'updated_at': datetime.datetime.now(datetime.UTC)}
         )
-        params = [*_as_params(updated)[1:], updated.id]
+        any_org = organization_id is ...
+        params = [
+            *_as_params(updated)[1:],
+            updated.id,
+            any_org,
+            None if any_org else organization_id,
+        ]
         async with self._pool.connection() as conn:
             row = await self._fetch_one(conn, statement, params)
             await self._notify(conn)
         return row
 
-    async def delete(self, slug: str) -> bool:
+    async def delete(
+        self,
+        slug: str,
+        *,
+        organization_id: str | None | types.EllipsisType = ...,
+        task_id: uuid.UUID | None = None,
+    ) -> bool:
         """Delete the task with `slug`, reporting whether it existed.
+
+        ``organization_id``, when given, must be the organization of the
+        task (as in :meth:`set_enabled`), else nothing is deleted and the
+        return is ``False``. The row lock holds a concurrent move until
+        the delete commits. ``task_id``, when given, must be the ID of the
+        task, so a task that was deleted and made again with the same slug
+        is not deleted.
 
         The task's leases go with it. There is no foreign key to cascade —
         the tables are created `IF NOT EXISTS`, so adding one would not reach
@@ -267,11 +329,21 @@ class Tasks:
             conn.transaction(),
             conn.cursor() as cursor,
         ):
+            any_org = organization_id is ...
             await cursor.execute(
-                sql.SQL('SELECT id FROM {table} WHERE slug = %s').format(
-                    table=self._table
+                sql.SQL(
+                    'SELECT id FROM {table} WHERE slug = %s'
+                    ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+                    ' AND (%s OR id = %s)'
+                    ' FOR UPDATE'
+                ).format(table=self._table),
+                (
+                    slug,
+                    any_org,
+                    None if any_org else organization_id,
+                    task_id is None,
+                    task_id,
                 ),
-                (slug,),
             )
             row = await cursor.fetchone()
             if row is None:
@@ -369,12 +441,22 @@ class Tasks:
         return following
 
     async def set_enabled(
-        self, slug: str, *, enabled: bool, updated_by: str | None = None
+        self,
+        slug: str,
+        *,
+        enabled: bool,
+        updated_by: str | None = None,
+        organization_id: str | None | types.EllipsisType = ...,
     ) -> models.Task | None:
         """Enable or disable a task without deleting it.
 
         ``updated_by``, when given, becomes accountable for the task in the
         same statement: whoever lets a task run again answers for it.
+
+        ``organization_id``, when given, must be the organization of the
+        task when the statement runs, else nothing changes and the return
+        is ``None``. Thus a task that moved to a different organization
+        after the caller was authorized does not change.
 
         Enabling also reschedules. A task that has been disabled — by an
         operator or by the engine's skip limit — keeps the ``next_run_at`` it
@@ -385,12 +467,24 @@ class Tasks:
         statement = sql.SQL(
             'UPDATE {table} SET enabled = %s, updated_at = %s,'
             ' updated_by = COALESCE(%s, updated_by)'
-            ' WHERE slug = %s RETURNING {columns}'
+            ' WHERE slug = %s'
+            ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+            ' RETURNING {columns}'
         ).format(table=self._table, columns=self._columns())
         now = datetime.datetime.now(datetime.UTC)
+        any_org = organization_id is ...
         async with self._pool.connection() as conn, conn.transaction():
             row = await self._fetch_one(
-                conn, statement, (enabled, now, updated_by, slug)
+                conn,
+                statement,
+                (
+                    enabled,
+                    now,
+                    updated_by,
+                    slug,
+                    any_org,
+                    None if any_org else organization_id,
+                ),
             )
             if row is not None and enabled:
                 following = row.next_fire_time(now)

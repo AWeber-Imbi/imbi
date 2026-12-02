@@ -156,6 +156,22 @@ export class ApiClient {
     return this.request<T>('GET', url, { params, signal })
   }
 
+  /** GET a file, for example an export, as a Blob. */
+  async getBlob(url: string, signal?: AbortSignal): Promise<Blob> {
+    const response = await withAuthRetry(
+      url,
+      (token) =>
+        fetch(buildUrl(this.baseUrl, url), {
+          credentials: 'include',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          signal,
+        }),
+      signal,
+    )
+    await throwIfError(response)
+    return response.blob()
+  }
+
   async getWithHeaders<T>(
     url: string,
     params?: Record<string, unknown>,
@@ -350,16 +366,7 @@ function buildUrl(
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
-  if (!response.ok) {
-    let errorData: unknown
-    try {
-      errorData = await response.json()
-    } catch {
-      /* no body */
-    }
-    throw new ApiError(response.status, response.statusText, errorData)
-  }
-
+  await throwIfError(response)
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
@@ -398,6 +405,18 @@ function shouldSkipAuth(url: string): boolean {
   // e.g. `/admin/dashboard/status` colliding with `/status`.
   const path = url.split(/[?#]/)[0]
   return SKIP_AUTH_PATHS.includes(path)
+}
+
+/** Throw an ApiError, with the JSON body as its data, if not ok. */
+async function throwIfError(response: Response): Promise<void> {
+  if (response.ok) return
+  let errorData: unknown
+  try {
+    errorData = await response.json()
+  } catch {
+    /* no body */
+  }
+  throw new ApiError(response.status, response.statusText, errorData)
 }
 
 export const apiClient = new ApiClient()

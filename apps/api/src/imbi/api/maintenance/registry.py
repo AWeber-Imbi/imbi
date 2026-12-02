@@ -32,6 +32,7 @@ MaintenanceSlug = typing.Literal[
     'deployment-state-check',
     'deployment-state-backfill',
     'opslog-backfill',
+    'opslog-released-backfill',
     'orphan-release-check',
     'orphan-release-purge',
     'commit-sync',
@@ -41,12 +42,16 @@ MaintenanceSlug = typing.Literal[
     'cve-sync',
     'ai-model-calls-prune',
     'plugin-step-calls-prune',
+    'org-purge',
+    'orphan-purge',
     'mcp-server-org-backfill',
     'prompt-org-backfill',
     'conversation-org-backfill',
     'document-org-backfill',
+    'upload-org-backfill',
     'document-clickhouse-org-backfill',
     'clickhouse-org-backfill',
+    'scheduler-org-backfill',
     'ai-catalog-org-copy',
     'component-governance-org-copy',
     'deployment-array-drop',
@@ -385,6 +390,49 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             items_are_projects=False,
         ),
         OperationDefinition(
+            slug='org-purge',
+            label='Purge Deleted Organizations',
+            description=(
+                'Delete the analytics data (ClickHouse rows, audit rows '
+                'included) of each organization deleted more than '
+                'IMBI_PURGE_GRACE_DAYS days ago (default 30). '
+                'It finds rows by organization ID, so a row with no '
+                'organization ID stays. One exception: it deletes the '
+                'latest scores of each project whose latest score is of '
+                'the organization, also those with another or no '
+                'organization ID. An organization stays due until '
+                'a run finds no rows of it, so rows that arrive late go '
+                'on the next run. A row that arrives after the run that '
+                'finds no rows stays. It also deletes the uploads of the '
+                'organization (files and records). Safe to re-run. The '
+                'scheduler runs this daily at 03:15 UTC.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_org_purge,
+            execute=operations.execute_org_purge,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='orphan-purge',
+            label='Purge Deleted Projects and Documents',
+            description=(
+                'Find the deleted projects and documents that still have '
+                'analytics rows in ClickHouse (project events, pull '
+                'requests, commits, scores, operations log, release '
+                'components; document versions and reads), and delete '
+                'those rows IMBI_PURGE_GRACE_DAYS days '
+                '(default 30) after the first run that found them. Rows '
+                'with no organization ID are included. It also deletes '
+                'each upload that has no organization and that no object '
+                'shows, with the same delay. Safe to re-run. '
+                'The scheduler runs this daily at 03:30 UTC.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_orphan_purge,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
             slug='mcp-server-org-backfill',
             label='Link MCP Servers to an Organization',
             description=(
@@ -447,6 +495,27 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             items_are_projects=False,
         ),
         OperationDefinition(
+            slug='upload-org-backfill',
+            label='Link Uploads to their Organization',
+            description=(
+                'Link each upload that has no organization to the '
+                'organization of the objects that show it (as icon or '
+                'avatar), and change their values to the '
+                '/organizations/<slug>/uploads/<id> path. An upload that '
+                'objects of more than one organization show stays '
+                'without one and is logged, as is an upload whose '
+                'uploader is not a member of that organization. An '
+                'upload that no object '
+                'of an organization shows is logged; orphan-purge '
+                'deletes it when no object shows it. Run it one time '
+                'after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_upload_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
             slug='document-clickhouse-org-backfill',
             label='Backfill Organization IDs to Document Analytics',
             description=(
@@ -465,6 +534,26 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_document_clickhouse_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='opslog-released-backfill',
+            label='Mark Library Release Actions as Released',
+            description=(
+                'Before the upgrade, release actions (cut, publish, '
+                'blocker removal) wrote Deployed entries with no '
+                'environment. For a releasable project (a library) '
+                'they become Released entries. The entries of other '
+                'projects are not changed. Only entries that a release '
+                'action wrote are changed. '
+                'Entries queued before the upgrade can arrive after '
+                'the first run, so make sure the operations_log sink '
+                'consumer has no lag, then run it again. Safe to '
+                're-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_opslog_released_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(
@@ -490,6 +579,28 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_clickhouse_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='scheduler-org-backfill',
+            label='Backfill Organization IDs to Scheduled Jobs',
+            description=(
+                'Fill the organization ID in on the scheduled jobs made '
+                'before jobs recorded it, from the organization slug of '
+                'the job (of its API target first). A user sees only '
+                'the jobs of their organizations, so a job without one '
+                'is shown only to platform admins; each such job is '
+                'logged. Then each run in ClickHouse gets the '
+                'organization ID of its job. Runs of a deleted job are '
+                'not changed. Run it right after imbi-scheduler is '
+                'deployed, before any organization is renamed or an '
+                'organization is made with the old slug of a renamed '
+                'organization (the jobs of that slug go to the new '
+                'organization). Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_scheduler_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

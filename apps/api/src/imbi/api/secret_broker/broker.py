@@ -46,6 +46,7 @@ import psycopg_pool
 from psycopg import rows
 
 from imbi.api.secret_broker import audit, model_key, providers
+from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import log
 from imbi.api.tickets import store as task_store
 from imbi.common import settings
@@ -78,9 +79,16 @@ SETUP_PURPOSES = frozenset(
         'marketplace_fetch',
         'mcp_header',
         'model_inference',
+        # The GitHub tokens of the broker of a swarm task (ADR 0029).
+        'swarm_admin',
+        'swarm_read',
+        'swarm_write',
         'workspace_checkout',
     }
 )
+#: The purposes of the broker of a swarm task: only for a task of a
+#: swarm run (:attr:`ResolutionContext.swarm_task_kind`).
+SWARM_PURPOSES = frozenset({'swarm_admin', 'swarm_read', 'swarm_write'})
 #: The purpose of the credential of an MCP server of the assistant and
 #: the Slack bot (:meth:`Broker.mcp_credential`). No grant uses it.
 MCP_PURPOSE = 'assistant_mcp'
@@ -282,6 +290,9 @@ class ResolutionContext:
     project_ids: tuple[str, ...]
     task_id: uuid.UUID
     runner_id: str
+    #: The ``task_kind`` of a task of a swarm run (``swarm_planner`` or
+    #: ``swarm``); ``None`` for each other task.
+    swarm_task_kind: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -618,6 +629,29 @@ def _check_request(purpose: str, delivery_mode: str, ttl_seconds: int) -> None:
         )
     if ttl_seconds < 1 or ttl_seconds > MAX_TTL_SECONDS:
         raise providers.BrokerError('requested_ttl_too_large')
+
+
+def _check_swarm_purpose(purpose: str, context: ResolutionContext) -> None:
+    """A swarm purpose only for a task of a swarm run. The planner
+    gets ``swarm_read`` only; each other swarm task needs a project, as
+    a GitHub ``swarm_read`` token with no project covers the
+    installation.
+
+    Raises:
+        BrokerError: ``secret_access_denied``.
+
+    """
+    if purpose not in SWARM_PURPOSES:
+        return
+    kind = context.swarm_task_kind
+    if (
+        kind is None
+        or (kind == swarm_service.PLANNER_KIND and purpose != 'swarm_read')
+        or (kind != swarm_service.PLANNER_KIND and not context.project_ids)
+    ):
+        raise providers.BrokerError(
+            'secret_access_denied', 'swarm_purpose_not_allowed'
+        )
 
 
 def _model_key_decision(ai_provider_id: str) -> Decision:
@@ -986,6 +1020,7 @@ class Broker:
             raise providers.BrokerError(
                 'secret_access_denied', 'missing_context'
             )
+        _check_swarm_purpose(request.purpose, context)
         reference = parse_reference(request.reference)
         target = check_delivery(request.delivery_mode, request.delivery_target)
         handle = _new_handle()

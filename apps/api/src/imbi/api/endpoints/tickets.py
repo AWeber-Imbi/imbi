@@ -386,12 +386,16 @@ class AgentTaskOrigin(pydantic.BaseModel):
 
     A ``schedule`` origin also has ``scheduled_task_id``. A ``webhook``
     origin also has ``webhook_id`` and ``delivery_id``. A
-    ``ticket_state_changed`` or ``ticket_commented`` origin is a
-    workflow run that a ticket change or comment started; it also has
+    ``ticket_state_changed``, ``ticket_commented``, or
+    ``ticket_fields_changed`` origin is a workflow run that a ticket
+    change, comment, or custom field change started; it also has
     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
     a finished deployment started; it also has ``deployment_id``. A
     ``workflow`` origin is a workflow run that a ``run_workflow`` step
-    of another run started; it also has ``parent_run_id``.
+    of another run started; it also has ``parent_run_id``. A
+    ``swarm_run`` origin is a swarm run (ADR 0029); it also has
+    ``task_kind`` (``swarm_planner`` or ``swarm``), ``swarm_run_id``,
+    and ``accountable``.
     """
 
     model_config = pydantic.ConfigDict(extra='allow')
@@ -407,9 +411,11 @@ class AgentTaskOrigin(pydantic.BaseModel):
         'ticket',
         'ticket_state_changed',
         'ticket_commented',
+        'ticket_fields_changed',
         'deployment_recorded',
         'service_account',
         'workflow',
+        'swarm_run',
     ]
     #: The email of the person, for a ``human`` origin.
     user: str | None = None
@@ -2052,6 +2058,7 @@ async def list_agent_tasks(
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
+    swarm_runs: bool = False,
     q: str | None = None,
     limit: typing.Annotated[int, fastapi.Query(ge=1, le=100)] = 50,
     cursor: str | None = None,
@@ -2072,6 +2079,9 @@ async def list_agent_tasks(
     the inbox: oldest block first for ``input``, newest close first for
     ``closed``, else newest first; it pages with ``offset``, so a client
     can read any part of it.
+
+    The tickets of swarm runs (origin kind ``swarm_run``) are left out
+    unless ``swarm_runs``.
 
     ``group_by=run`` lists units of work instead of tickets: the
     tickets of one workflow run and their descendants, or a ticket
@@ -2125,6 +2135,7 @@ async def list_agent_tasks(
         labels=label,
         team_ids=team_ids,
         custom_fields=custom,
+        swarm_runs=swarm_runs,
         group=group,
         before=before,
         offset=offset,
@@ -2177,6 +2188,7 @@ async def count_agent_tasks(
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
+    swarm_runs: bool = False,
     q: str | None = None,
     group_by: GroupBy | None = None,
 ) -> dict[str, int]:
@@ -2208,6 +2220,7 @@ async def count_agent_tasks(
         labels=label,
         team_ids=team_ids,
         custom_fields=custom,
+        swarm_runs=swarm_runs,
         group_by=group_by,
     )
 
@@ -2230,6 +2243,7 @@ async def get_agent_task_position(
     team: typing.Annotated[list[str] | None, fastapi.Query()] = None,
     filters: CustomFieldFilters = None,
     mine: bool = False,
+    swarm_runs: bool = False,
     q: str | None = None,
     group_by: GroupBy | None = None,
 ) -> dict[str, typing.Any]:
@@ -2262,6 +2276,7 @@ async def get_agent_task_position(
         labels=label,
         team_ids=team_ids,
         custom_fields=custom,
+        swarm_runs=swarm_runs,
         group_by=group_by,
     )
     if found is None:

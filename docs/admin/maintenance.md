@@ -23,6 +23,8 @@ is the first page that the Admin menu opens.
 | `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
+| `admin:maintenance:org-purge` | Start the org-purge maintenance operation | `admin`, `imbi-scheduler` |
+| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | `admin`, `imbi-scheduler` |
 | `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | `admin` |
@@ -69,12 +71,17 @@ The page has two tabs: **Operations** and **Activity**.
 | **Sync CVE Catalog** | `cve-sync` | Import the CVE List (CVEProject/cvelistV5) into the CVE catalog that advisories read severity and descriptions from. Only records that changed since the last import are written. The first run imports every record and needs about 1.5 GB of temporary disk. The scheduler runs this daily at 01:30 UTC. |
 | **Prune AI Model Calls** | `ai-model-calls-prune` | Delete the records of AI model calls (prompt runs and workflow LLM Call steps) and of decision spend older than 90 days. The scheduler runs this daily at 02:30 UTC. |
 | **Prune Plugin Step Calls** | `plugin-step-calls-prune` | Delete the records of plugin workflow step calls older than 90 days. The records of a workflow run that is still open stay until the run closes. The scheduler runs this daily at 02:45 UTC. |
+| **Purge Deleted Organizations** | `org-purge` | Delete the analytics data (ClickHouse rows, audit rows included) of each organization deleted more than IMBI_PURGE_GRACE_DAYS days ago (default 30). It finds rows by organization ID, so a row with no organization ID stays. One exception: it deletes the latest scores of each project whose latest score is of the organization, also those with another or no organization ID. An organization stays due until a run finds no rows of it, so rows that arrive late go on the next run. A row that arrives after the run that finds no rows stays. It also deletes the uploads of the organization (files and records). Safe to re-run. The scheduler runs this daily at 03:15 UTC. |
+| **Purge Deleted Projects and Documents** | `orphan-purge` | Find the deleted projects and documents that still have analytics rows in ClickHouse (project events, pull requests, commits, scores, operations log, release components; document versions and reads), and delete those rows IMBI_PURGE_GRACE_DAYS days (default 30) after the first run that found them. Rows with no organization ID are included. It also deletes each upload that has no organization and that no object shows, with the same delay. Safe to re-run. The scheduler runs this daily at 03:30 UTC. |
 | **Link MCP Servers to an Organization** | `mcp-server-org-backfill` | Link each MCP server that has no organization (one made before MCP servers had an organization) to the organization, when the install has exactly one. With more than one organization it links none and logs each server. Run it one time after the upgrade. Safe to re-run. |
 | **Link Prompts to their Organization** | `prompt-org-backfill` | Link each agent and workflow prompt that has no organization (one made before prompts had an organization). A prompt named <org>.<rest> goes to that organization; an older agent prompt goes to the organization of the agents that use it. It logs each prompt it cannot place. Run it one time after the upgrade. Safe to re-run. |
 | **Put Assistant Conversations in an Organization** | `conversation-org-backfill` | Put each assistant conversation that has no organization in its owner's organization: the only one, else the first by slug. A conversation of a user in no organization stays without one and is logged. Run it one time after the upgrade. Safe to re-run. |
 | **Link Documents to an Organization** | `document-org-backfill` | Link each document that has no organization to the organization of its project, project type, or user. A document that has no attachment, or whose user is in no or many organizations, stays without one and is logged. Run it one time after the upgrade. Safe to re-run. |
+| **Link Uploads to their Organization** | `upload-org-backfill` | Link each upload that has no organization to the organization of the objects that show it (as icon or avatar), and change their values to the /organizations/<slug>/uploads/<id> path. An upload that objects of more than one organization show stays without one and is logged, as is an upload whose uploader is not a member of that organization. An upload that no object of an organization shows is logged; orphan-purge deletes it when no object shows it. Run it one time after the upgrade. Safe to re-run. |
 | **Backfill Organization IDs to Document Analytics** | `document-clickhouse-org-backfill` | Fill the organization ID in on the document read rows in ClickHouse written before rows recorded it, from their organization slug. Document analytics read rows by organization ID only, so a row without one is not shown. Run it before any organization is renamed: rows of a slug that no organization has now are not changed. Read events queued before the upgrade can arrive after the first run, so make sure the consumers of the document_read_events and document_read_sessions topics have no lag, then run it again. Safe to re-run. |
+| **Mark Library Release Actions as Released** | `opslog-released-backfill` | Before the upgrade, release actions (cut, publish, blocker removal) wrote Deployed entries with no environment. For a releasable project (a library) they become Released entries. The entries of other projects are not changed. Only entries that a release action wrote are changed. Entries queued before the upgrade can arrive after the first run, so make sure the operations_log sink consumer has no lag, then run it again. Safe to re-run. |
 | **Backfill Organization IDs to Project Analytics** | `clickhouse-org-backfill` | Fill the organization ID in on the ClickHouse rows of projects written before rows recorded it: events, pull requests and their reviews, commits, tags, drift verdicts, score history, and the maintenance log. Each row gets the organization that owns its project now. A row of a deleted project, or with no project, is not changed. Then it copies the score history into the latest scores again, and deletes the workflow email audit rows that have no organization: all of them are from before the upgrade. Welcome and password reset email rows are not deleted. Rows queued before the upgrade can arrive after the first run, so make sure the ClickHouse sink consumers have no lag, then run it again. Safe to re-run. |
+| **Backfill Organization IDs to Scheduled Jobs** | `scheduler-org-backfill` | Fill the organization ID in on the scheduled jobs made before jobs recorded it, from the organization slug of the job (of its API target first). A user sees only the jobs of their organizations, so a job without one is shown only to platform admins; each such job is logged. Then each run in ClickHouse gets the organization ID of its job. Runs of a deleted job are not changed. Run it right after imbi-scheduler is deployed, before any organization is renamed or an organization is made with the old slug of a renamed organization (the jobs of that slug go to the new organization). Safe to re-run. |
 | **Copy the AI Model Catalog to Each Organization** | `ai-catalog-org-copy` | Copy each AI provider and model that has no organization (one made before the catalog was per organization) to every organization, then delete it. Only the copies in the organization that IMBI_AI_CATALOG_OWNER_ORG names (or the only organization) keep the stored keys. When such entries exist, it fails if there is more than one organization and IMBI_AI_CATALOG_OWNER_ORG is not set, or if no organization has that slug. With no such entry or no organization, it does nothing. Until it runs, the AI features see an empty catalog. Run it one time right after the upgrade. Safe to re-run. |
 | **Copy Package Governance to Each Organization** | `component-governance-org-copy` | Copy each package mark, note, and advisory that has no organization (one made before they were per organization) to every organization whose projects use that package or version, then remove the old one. Until it runs, no organization sees them. One that no organization uses stays and is logged. Run it one time after the upgrade. Safe to re-run. |
 | **Remove Legacy Deployment Arrays** | `deployment-array-drop` | Remove the legacy deployments array from each release to environment (DEPLOYED_TO) edge. Deployments are Deployment nodes now, and nothing reads the array. It copies no entry to a Deployment node, so an entry that only the array holds is lost. It deletes no edge and no node. Run it one time after the upgrade. Safe to re-run. |
@@ -83,8 +90,10 @@ The page has two tabs: **Operations** and **Activity**.
 
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
-**Prune Plugin Step Calls**, **Close Out Stuck Deployments**, and
-**Classify Recent Commits for Drift** on a schedule, as system jobs
+**Prune Plugin Step Calls**, **Purge Deleted Organizations**, **Purge
+Deleted Projects and Documents**, **Close Out Stuck Deployments**, and
+**Classify Recent Commits for Drift** on a
+schedule, as system jobs
 (see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).
 
@@ -131,6 +140,8 @@ for that one operation. The `imbi-scheduler` role has only
 `admin:maintenance:marketplace-sync`, `admin:maintenance:cve-sync`,
 `admin:maintenance:ai-model-calls-prune`,
 `admin:maintenance:plugin-step-calls-prune`,
+`admin:maintenance:org-purge`,
+`admin:maintenance:orphan-purge`,
 `admin:maintenance:deployment-sweep`, and
 `admin:maintenance:drift-classify`, for its system jobs. To run
 another operation on a schedule, an administrator makes a scheduled job
@@ -244,12 +255,18 @@ It needs `admin:dashboard:read`.
 
 | Card | What it shows | Scope |
 |---|---|---|
-| Releases, Events, OpsLog Entries, Pull Requests | Counts for the last 7 days, with a daily trend | All the projects that are not archived, in all organizations |
-| Releases by Environment | Releases for each environment | The selected organization |
+| Deployments, Releases, Events, OpsLog Entries | Counts for the last 7 days, with a daily trend | All the projects, including archived projects, in all your organizations |
+| Pull Requests | Counts for the last 7 days, with a daily trend | All the projects that are not archived, in all your organizations |
+| Deployments by Environment | Deployments to each environment | The selected organization |
 | Project health | The average score, and the number of projects in each band | The selected organization |
 | Iggy topics | Each Iggy topic and its sink consumer group | The platform |
 | System health | Each datastore and each service | The platform |
 | Resources | Links to the API docs, the REST API, the MCP server, and the webhook gateway | The platform |
+
+A deployment is a `Deployed` operations-log entry that has an
+environment. A release is one version of a releasable project (a
+library), from its `Released` entries, counted on the day of its first
+release action.
 
 The **Project health** bands are:
 

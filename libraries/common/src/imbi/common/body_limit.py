@@ -4,6 +4,8 @@ FastAPI reads and parses the full body before a handler runs, so
 without this limit any route can buffer a body of any size in memory.
 """
 
+import re
+
 import fastapi
 from fastapi import responses
 from starlette import types
@@ -29,8 +31,9 @@ class BodyLimitMiddleware:
     middleware turns that into the response. The body is not buffered
     here.
 
-    ``path_limits`` maps exact paths (no trailing slash) to a limit
-    that replaces ``limit`` for that path.
+    ``path_limits`` maps path patterns (regular expressions that must
+    match the full path, without the trailing slash) to a limit that
+    replaces ``limit`` for those paths.
     """
 
     def __init__(
@@ -41,7 +44,10 @@ class BodyLimitMiddleware:
     ) -> None:
         self.app = app
         self.limit = limit
-        self.path_limits = path_limits or {}
+        self.path_limits = [
+            (re.compile(pattern), value)
+            for pattern, value in (path_limits or {}).items()
+        ]
 
     async def __call__(
         self, scope: types.Scope, receive: types.Receive, send: types.Send
@@ -49,7 +55,15 @@ class BodyLimitMiddleware:
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return
-        limit = self.path_limits.get(scope['path'].rstrip('/'), self.limit)
+        path = scope['path'].rstrip('/')
+        limit = next(
+            (
+                value
+                for pattern, value in self.path_limits
+                if pattern.fullmatch(path)
+            ),
+            self.limit,
+        )
         length = dict(scope['headers']).get(b'content-length')
         if length is not None and length.isdigit() and int(length) > limit:
             exc = _too_large(limit)

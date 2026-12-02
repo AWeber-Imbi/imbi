@@ -20,7 +20,10 @@ import pydantic
 from imbi.api import settings, version
 from imbi.api.auth import permissions
 from imbi.api.endpoints import _local_time
-from imbi.api.endpoints._helpers import caller_org_ids
+from imbi.api.endpoints._helpers import (
+    DEPLOYED_TO_ENVIRONMENT,
+    caller_org_ids,
+)
 from imbi.common import clickhouse, graph, iggy, valkey
 
 LOGGER = logging.getLogger(__name__)
@@ -74,7 +77,7 @@ class MetricSeries(pydantic.BaseModel):
 
 
 class EnvironmentCount(pydantic.BaseModel):
-    """Release count for one environment over the window."""
+    """Deployment count for one environment over the window."""
 
     slug: str
     count: int
@@ -84,11 +87,12 @@ class DashboardMetrics(pydantic.BaseModel):
     """7-day activity metrics with daily breakdowns for the tiles."""
 
     since: datetime.datetime
+    deployments: MetricSeries
     releases: MetricSeries
     events: MetricSeries
     ops_log: MetricSeries
     pull_requests: MetricSeries
-    releases_by_environment: list[EnvironmentCount]
+    deployments_by_environment: list[EnvironmentCount]
 
 
 class IggyTopic(iggy.TopicStatus):
@@ -400,11 +404,14 @@ async def get_dashboard_metrics(
         ),
     ],
     zone: _local_time.LocalZone,
+    org: str | None = None,
 ) -> DashboardMetrics:
     """Return 7-day activity metrics with per-day counts for the tiles.
 
     The days are calendar days in the requester's ``tz``.  The pull
-    request series skips drafts and archived projects.
+    request series skips drafts and archived projects.  ``org`` limits
+    the per-environment rollup to one of the caller's organizations;
+    the series always cover all of them.
     """
     today = datetime.datetime.now(zone).date()
     start_date = today - datetime.timedelta(days=_METRICS_WINDOW_DAYS - 1)
@@ -420,15 +427,36 @@ async def get_dashboard_metrics(
     }
     # One scan of the (FINAL, merge-on-read) deploy rows yields both the
     # per-day series and the per-environment rollup.
-    deploys, events, ops, prs = await asyncio.gather(
+    deploys, releases, events, ops, prs = await asyncio.gather(
         clickhouse.query(
-            'SELECT toDate(occurred_at, {tz:String}) AS day,'
-            ' environment_slug AS slug, count() AS c'
+            'SELECT toDate(occurred_at, {tz:String}) AS day,'  # noqa: S608
+            ' organization_id AS org_id, environment_slug AS slug,'
+            ' count() AS c'
             ' FROM operations_log FINAL'
-            " WHERE is_deleted = 0 AND entry_type = 'Deployed'"
-            ' AND organization_id IN {org_ids:Array(String)}'
+            ' WHERE is_deleted = 0 AND '
+            + DEPLOYED_TO_ENVIRONMENT
+            + ' AND organization_id IN {org_ids:Array(String)}'
             ' AND occurred_at >= {since:DateTime64(3)}'
-            ' GROUP BY day, environment_slug',
+            ' GROUP BY day, organization_id, environment_slug',
+            params,
+        ),
+        # A library writes a 'Released' row for each release action, so
+        # count each (project, version) once, on the day of its first
+        # action. A blocker delete is not a release: any project writes
+        # one.
+        # ponytail: scans all time to find the first action; store a
+        # first-release timestamp if operations_log grows large.
+        clickhouse.query(
+            'SELECT toDate(first, {tz:String}) AS day, count() AS c'
+            ' FROM (SELECT min(occurred_at) AS first'
+            ' FROM operations_log FINAL'
+            " WHERE is_deleted = 0 AND entry_type = 'Released'"
+            " AND JSONExtractString(description, 'action')"
+            " != 'blocker-deleted'"
+            ' AND organization_id IN {org_ids:Array(String)}'
+            ' GROUP BY project_id, version'
+            ' HAVING first >= {since:DateTime64(3)})'
+            ' GROUP BY day',
             params,
         ),
         clickhouse.query(
@@ -460,16 +488,23 @@ async def get_dashboard_metrics(
             project_ids=await _active_project_ids(db, params['org_ids']),
         ),
     )
-    releases_by_day: dict[str, int] = {}
+    # The rows are of the caller's organizations only, so the id of an
+    # ``org`` that the caller is not a member of matches no row.
+    env_org_ids = set(
+        await caller_org_ids(db, auth, slugs=[org])
+        if org
+        else params['org_ids']
+    )
+    deploys_by_day: dict[str, int] = {}
     by_env: dict[str, int] = {}
     for row in deploys:
         count = int(row.get('c') or 0)
         day = str(row.get('day'))[:10]
-        releases_by_day[day] = releases_by_day.get(day, 0) + count
-        slug = row.get('slug')
-        if slug:
-            by_env[str(slug)] = by_env.get(str(slug), 0) + count
-    releases_daily = [releases_by_day.get(day, 0) for day in days]
+        deploys_by_day[day] = deploys_by_day.get(day, 0) + count
+        if row.get('org_id') in env_org_ids:
+            slug = str(row['slug'])
+            by_env[slug] = by_env.get(slug, 0) + count
+    deploys_daily = [deploys_by_day.get(day, 0) for day in days]
     environments = [
         EnvironmentCount(slug=slug, count=count)
         for slug, count in sorted(
@@ -478,9 +513,12 @@ async def get_dashboard_metrics(
     ]
     return DashboardMetrics(
         since=since,
-        releases=MetricSeries(total=sum(releases_daily), daily=releases_daily),
+        deployments=MetricSeries(
+            total=sum(deploys_daily), daily=deploys_daily
+        ),
+        releases=_build_series(releases, days),
         events=_build_series(events, days),
         ops_log=_build_series(ops, days),
         pull_requests=_build_series(prs, days),
-        releases_by_environment=environments,
+        deployments_by_environment=environments,
     )

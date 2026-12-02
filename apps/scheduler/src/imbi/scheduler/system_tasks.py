@@ -80,6 +80,36 @@ SYSTEM_TASKS: tuple[dict[str, typing.Any], ...] = (
         },
     },
     {
+        'slug': 'org-purge',
+        'name': 'Purge deleted organizations',
+        'description': (
+            'Starts the org-purge maintenance operation, which deletes the '
+            'analytics data of each organization deleted more than the '
+            'grace period ago.'
+        ),
+        'trigger': {'kind': 'cron', 'expression': '15 3 * * *'},
+        'target': {
+            'kind': 'api',
+            'method': 'POST',
+            'path': '/maintenance/operations/org-purge/run',
+        },
+    },
+    {
+        'slug': 'orphan-purge',
+        'name': 'Purge deleted projects and documents',
+        'description': (
+            'Starts the orphan-purge maintenance operation, which deletes '
+            'the analytics data of deleted projects and documents after the '
+            'grace period.'
+        ),
+        'trigger': {'kind': 'cron', 'expression': '30 3 * * *'},
+        'target': {
+            'kind': 'api',
+            'method': 'POST',
+            'path': '/maintenance/operations/orphan-purge/run',
+        },
+    },
+    {
         'slug': 'deployment-sweep',
         'name': 'Close out stuck deployments',
         'description': (

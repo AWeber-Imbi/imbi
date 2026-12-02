@@ -59,6 +59,64 @@ it fences and exits.
 
 `helm/imbi-harness` deploys a pool.
 
+## Swarm tasks
+
+A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
+`SwarmRun` (`swarm.py`), not `TaskRun`. The task kind is `swarm_planner`
+(select the projects) or `swarm` (run one project).
+
+1. The runner gets the ticket from `GET .../tickets/{short_id}/swarm`.
+2. For a project run, the runner reads the remote heads, then makes a
+   bare clone of the repository in the executor. It records each head
+   with `PUT .../swarm/branch-heads` (`by: clone`).
+3. The runner starts a broker (`swarm_broker.py`) on
+   `<task dir>/broker.sock`, owned by `agent`.
+4. The executor runs the engine (`python -m imbi.harness.swarm_engine`)
+   as `agent`, as one command with a limit of 24 hours, not 600 s. A
+   stop of the task stops it. The engine clones
+   the mirror, and runs `select` or `run_project` of `imbi-swarm`.
+5. The engine sends each GitHub, Imbi, and git call to the broker. Model
+   calls do not go to the broker: they go to the model proxy of the task
+   (`configuration.model.base_url`). The broker adds the credential, and
+   applies the scope:
+    - The planner only reads.
+    - A project run writes only to its repository and to
+      `imbi-automations/<slug>`. A definition with
+      `create_pull_request = false` also pushes to the default branch,
+      only as a fast-forward. No delete of the default branch.
+    - A `PATCH` of the repository sets only the attributes that the
+      `update_repository` actions of the definition declare, each to a
+      declared value. A templated value (`{{ ... }}`) is checked by its
+      key only, because the value is known only at run time.
+    - Each write goes to `POST .../swarm/external-writes` before the
+      broker sends it.
+    - A push uses `--force-with-lease` on the head of the clone. A head
+      that moved is a conflict (409).
+    - A dry run gets 202 and the header `X-Swarm-Would-Write: true`.
+6. The planner sends the candidates (`PUT .../swarm/candidates`) and the
+   selection (`POST .../swarm/selections`, 500 rows for each call). A
+   project run sets the structured output of the ticket.
+7. With the run option `keep_workspace_on_failure`, the engine writes
+   the workspace of a run that fails in an action to
+   `<task dir>/tmp/kept.tar.gz`, and the runner uploads it with
+   `PUT .../swarm/workspace` (multipart: `archive`, `resume`,
+   `engine_version`, `format`). A refused upload does not change the
+   outcome.
+8. A `resume` attempt downloads the archive with
+   `GET .../swarm/workspace` into `<task dir>/tmp/resume.tar.gz`, as
+   `agent`, as it arrives. The runner refuses an archive of another
+   format (`workspace_format`), of another swarm version
+   (`workspace_swarm_version`), with other pushed or deleted branch heads
+   than the project run (`workspace_branch_heads`), or with another
+   SHA-256 than the manifest (`workspace_checksum`). The engine extracts
+   it (no link or path out of the working directory, no device file) and
+   continues at the failed action. A
+   `rerun_followup` attempt needs no archive: the engine clones the pull
+   request branch from the mirror.
+
+`swarm-packages.txt` lists the extra Python packages for `callable`
+actions. Each line needs a pinned version and a hash.
+
 ## Isolation suite
 
 `isolation/` holds the adversarial tests. They run in a kind cluster against

@@ -762,27 +762,32 @@ async def _resolve_tag_formats(
     db: graph.Graph,
     org_slug: str,
     project_id: str,
+    *,
+    include_project: bool = True,
 ) -> list[common_models.TagFormat]:
     """Resolve the effective release/deploy tag-format policy.
 
-    The project's type(s) override the organization: when any of the
-    project's ``ProjectType`` nodes configure ``tag_formats`` those apply
-    (unioned across types); otherwise the organization's ``tag_formats``
-    apply. When neither configures any, the result is empty -- meaning
-    "no restriction" (see ``versioning.matches_tag_formats``).
+    The most specific level that configures ``tag_formats`` applies:
+    the project itself, then its type(s) (unioned across types), then
+    the organization. When none configures any, the result is empty --
+    meaning "no restriction" (see ``versioning.matches_tag_formats``).
+    A level whose stored formats are all malformed is skipped.  Set
+    ``include_project`` to ``False`` for what the project inherits.
     """
     query: typing.LiteralString = (
         'MATCH (o:Organization {{slug: {org_slug}}})'
-        ' OPTIONAL MATCH (p:Project {{id: {project_id}}})'
-        '-[:TYPE]->(pt:ProjectType)-[:BELONGS_TO]->(o)'
-        ' RETURN o.tag_formats AS org_formats,'
-        ' collect(pt.tag_formats) AS pt_formats'
+        ' OPTIONAL MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o)'
+        ' WHERE p.id = {project_id}'
+        ' OPTIONAL MATCH (p)-[:TYPE]->(pt:ProjectType)-[:BELONGS_TO]->(o)'
+        ' WITH o, p, collect(pt.tag_formats) AS pt_formats'
+        ' RETURN o.tag_formats AS org_formats, pt_formats,'
+        ' p.tag_formats AS project_formats'
     )
     try:
         records = await db.execute(
             query,
             {'org_slug': org_slug, 'project_id': project_id},
-            columns=['org_formats', 'pt_formats'],
+            columns=['org_formats', 'pt_formats', 'project_formats'],
         )
     except Exception:  # noqa: BLE001
         LOGGER.debug('Tag-format lookup failed', exc_info=True)
@@ -790,41 +795,35 @@ async def _resolve_tag_formats(
     if not records:
         return []
 
-    pt_raw = graph.parse_agtype(records[0].get('pt_formats'))
-    pt_entries: list[dict[str, typing.Any]] = []
+    record = records[0]
+    pt_raw = graph.parse_agtype(record.get('pt_formats'))
+    pt_entries: list[object] = []
     if isinstance(pt_raw, list):
         for entry in typing.cast(list[object], pt_raw):
             if isinstance(entry, list):
-                pt_entries.extend(
-                    typing.cast(dict[str, typing.Any], e)
-                    for e in typing.cast(list[object], entry)
-                    if isinstance(e, dict)
-                )
+                pt_entries.extend(typing.cast(list[object], entry))
 
-    # Fall back to the org policy unless the project type produced at
-    # least one *valid* format; a project type whose stored formats are
-    # all malformed must inherit the org gate, not disable enforcement.
-    formats = _validate_tag_formats(pt_entries)
-    if formats:
-        return formats
-
-    org_raw = graph.parse_agtype(records[0].get('org_formats'))
-    org_entries: list[dict[str, typing.Any]] = []
-    if isinstance(org_raw, list):
-        org_entries = [
-            typing.cast(dict[str, typing.Any], e)
-            for e in typing.cast(list[object], org_raw)
-            if isinstance(e, dict)
-        ]
-    return _validate_tag_formats(org_entries)
+    # A level whose stored formats are all malformed must inherit the
+    # next level's gate, not disable enforcement.
+    for raw in (
+        graph.parse_agtype(record.get('project_formats'))
+        if include_project
+        else None,
+        pt_entries,
+        graph.parse_agtype(record.get('org_formats')),
+    ):
+        formats = _validate_tag_formats(raw)
+        if formats:
+            return formats
+    return []
 
 
-def _validate_tag_formats(
-    entries: list[dict[str, typing.Any]],
-) -> list[common_models.TagFormat]:
-    """Validate stored format dicts, dropping (and logging) malformed ones."""
+def _validate_tag_formats(raw: object) -> list[common_models.TagFormat]:
+    """Validate a stored format list, dropping (and logging) bad entries."""
     formats: list[common_models.TagFormat] = []
-    for entry in entries:
+    if not isinstance(raw, list):
+        return formats
+    for entry in typing.cast(list[object], raw):
         try:
             formats.append(common_models.TagFormat.model_validate(entry))
         except pydantic.ValidationError:
@@ -1191,7 +1190,19 @@ async def _record_deployment_audit(
     given. A caller that writes the row after an external change, in
     the request, looks it up first, so a failed lookup stops the request
     before the change.
+
+    A row with no environment records a release action, as a
+    ``Released`` row. For a project that is not a library, a cut or a
+    publish is a step of a deployment, which its ``Deployed`` row
+    records, so it writes no row. A blocker delete always writes one:
+    it erases a record, so the erasure must stay visible.
     """
+    if (
+        not environment_slug
+        and action in ('release', 'publish')
+        and not (await _project_delivery(db, project_id)).releases_only
+    ):
+        return
     if organization_id is None:
         organization_id = await lookup_project_organization_id(db, project_id)
     entry = deployed_operation_log(
@@ -6474,14 +6485,19 @@ async def get_tag_formats(
             permissions.require_permission('project:deployment:read'),
         ),
     ],
+    inherited: bool = False,
 ) -> list[common_models.TagFormat]:
     """The tag formats a release or promote tag is validated against.
 
-    The same cascade the write endpoints enforce (project type, then
-    organization; see :func:`_resolve_tag_formats`), so the UI can
-    validate a tag before submitting it.  Empty means no policy.
+    The same cascade the write endpoints enforce (project, then project
+    type, then organization; see :func:`_resolve_tag_formats`), so the
+    UI can validate a tag before submitting it.  Empty means no policy.
+    With ``inherited``, the project's own override is left out, which
+    gives what the project falls back to without it.
     """
-    return await _resolve_tag_formats(db, org_slug, project_id)
+    return await _resolve_tag_formats(
+        db, org_slug, project_id, include_project=not inherited
+    )
 
 
 @project_deployments_router.post('/draft-release-notes')

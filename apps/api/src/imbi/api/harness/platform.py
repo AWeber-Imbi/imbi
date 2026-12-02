@@ -21,7 +21,7 @@ import pydantic
 
 from imbi.api.harness import store as harness_store
 from imbi.api.secret_broker import broker, model_key, providers
-from imbi.common import models
+from imbi.common import graph, models
 from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 
@@ -52,6 +52,49 @@ _KINDS: dict[str, typing.Literal['anthropic', 'litellm']] = {
     'anthropic': 'anthropic',
     'openai_compatible': 'litellm',
 }
+
+
+async def resolve(
+    db: graph.Graph,
+    organization_id: str,
+    *,
+    model: str | None = None,
+    team_id: str | None = None,
+) -> tuple[llm_resolve.Source, models.AIModel, ModelUpstream]:
+    """Resolve the model that the runner calls, and its upstream:
+    ``model`` (of a prompt version), then the default of the team, then
+    the default of the organization.
+
+    Raises:
+        llm_resolve.ModelUnusable: The first level that names a model
+            names one that cannot be used, the runner cannot call its
+            driver (:func:`upstream`), the base URL of its provider is
+            not a public address (``endpoint_refused``, see
+            :func:`drivers.check_endpoint`), or no level names a model
+            (``not_configured``).
+
+    """
+    resolved = await llm_resolve.resolve_model(
+        db, [organization_id], model=model, team_id=team_id
+    )
+    found = resolved.model
+    if found is None:
+        raise llm_resolve.ModelUnusable(
+            'not_configured',
+            '',
+            'No AI model: set a model on the prompt version, or a default '
+            'model for the team or the organization',
+        )
+    target = upstream(found)
+    try:
+        # The runner sends the model key there. The runner pod can be
+        # without a network policy, so imbi-api checks it (SSRF).
+        await drivers.check_endpoint(found.provider.base_url)
+    except drivers.UnsafeEndpoint as err:
+        raise llm_resolve.ModelUnusable(
+            'endpoint_refused', found.slug, str(err)
+        ) from None
+    return resolved.source, found, target
 
 
 def upstream(model: models.AIModel) -> ModelUpstream:

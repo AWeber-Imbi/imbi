@@ -1,9 +1,12 @@
 """Start the ``ticket_state_changed`` triggers of a ticket that changes,
-and the ``ticket_commented`` triggers of a person's comment on it.
+the ``ticket_commented`` triggers of a person's comment on it, and the
+``ticket_fields_changed`` triggers of a change of its custom fields.
 
 A comment works as a change does, with its own ``comment_outbox`` row
 (the comment filter, :func:`has_comment_bindings`) and its own
-bindings; its runs count in the same depth and lineage.
+bindings; its runs count in the same depth and lineage. A custom field
+change works the same way, with a ``fields_outbox`` row (the fields
+filter, :func:`has_fields_bindings`).
 
 A ticket change hook (:func:`imbi.api.tickets.store.
 register_change_hook`). The transaction that creates a ticket or changes
@@ -45,6 +48,7 @@ from imbi.common import graph as graph_db
 from imbi.common.workflows import graph, validation
 from imbi.common.workflows.registry import (
     ticket_commented,
+    ticket_fields_changed,
     ticket_state_changed,
 )
 
@@ -52,17 +56,21 @@ LOGGER = logging.getLogger(__name__)
 
 KIND = ticket_state_changed.TYPE
 COMMENT_KIND = ticket_commented.TYPE
+FIELDS_KIND = ticket_fields_changed.TYPE
 
 #: The origin kinds of the runs that tickets start. A ticket that an
-#: agent step of such a run makes carries the run origin, so both count
+#: agent step of such a run makes carries the run origin, so each counts
 #: in the depth and the lineage of a chain.
-KINDS = frozenset({KIND, COMMENT_KIND})
+KINDS = frozenset({KIND, COMMENT_KIND, FIELDS_KIND})
 
 #: The origin kinds whose origin records a depth and a lineage: the
 #: runs that tickets start, and the child runs of ``run_workflow``
 #: steps. A ticket that an agent step of a child run makes
-#: carries the child run's origin, so its chain goes on from there.
-CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND}
+#: carries the child run's origin, so its chain goes on from there. The
+#: tickets of a swarm run that a ``run_swarm`` step started carry its
+#: depth and lineage; those of a run that a person started carry none,
+#: so they start a chain at depth 1.
+CHAINED_KINDS = KINDS | {runs_module.CHILD_KIND, task_store.SWARM_RUN_ORIGIN}
 
 #: The most runs in one chain of ticket -> run -> ticket -> run.
 MAX_DEPTH = 5
@@ -112,6 +120,53 @@ async def has_comment_bindings(
     )
     row = await cursor.fetchone()
     return bool(row and row[0])
+
+
+async def has_fields_bindings(
+    conn: task_store.Conn, organization_id: str
+) -> bool:
+    """Return whether the org has an enabled ``ticket_fields_changed``
+    binding of an active workflow: the fields filter of the ticket
+    store (:func:`imbi.api.tickets.store.register_fields_filter`)."""
+    cursor = await conn.execute(
+        'SELECT EXISTS (SELECT 1 FROM workflows.trigger_bindings AS b'
+        ' JOIN workflows.workflows AS w ON w.id = b.workflow_id'
+        # A literal type, so the planner uses the partial index.
+        " WHERE b.type = 'ticket_fields_changed' AND b.organization_id = %s"
+        " AND b.enabled AND NOT b.removed AND w.status = 'active')",
+        (organization_id,),
+    )
+    row = await cursor.fetchone()
+    return bool(row and row[0])
+
+
+def _same(value: typing.Any, wanted: typing.Any) -> bool:
+    """Return whether a field ``value`` is the ``to_values`` entry
+    ``wanted``. ``True`` is not ``1``."""
+    return value == wanted and isinstance(value, bool) == isinstance(
+        wanted, bool
+    )
+
+
+def _field_match(
+    binding: store.Row, row: store.Row
+) -> dict[str, typing.Any] | None:
+    """Return the first change of the ``fields_outbox`` ``row`` that
+    starts a run of ``binding``, else ``None``. ``fields`` names the
+    field and ``to_values`` its new value. A workflow activated after
+    the write does not match, as for changes."""
+    if binding['activated_at'] > row['created_at']:
+        return None
+    params: dict[str, typing.Any] = binding['params']
+    fields: list[str] = params.get('fields') or []
+    to_values: list[typing.Any] = params.get('to_values') or []
+    change: dict[str, typing.Any]
+    for change in row['changes']:
+        if fields and change['field'] not in fields:
+            continue
+        if not to_values or any(_same(change['to'], v) for v in to_values):
+            return change
+    return None
 
 
 def _comment_matches(binding: store.Row, comment: store.Row) -> bool:
@@ -264,7 +319,8 @@ class TaskTrigger:
             return
         changes = await self._tasks.state_changes(task['id'])
         comments = await self._tasks.comments(task['id'])
-        if not changes and not comments:
+        fields = await self._tasks.field_changes(task['id'])
+        if not changes and not comments and not fields:
             return
         root = await self._tasks.chain_root(task)
         depth = _depth(root)
@@ -278,9 +334,10 @@ class TaskTrigger:
             self._warn_capped(task, lineage)
             await self._tasks.triggers_started([c['id'] for c in changes])
             await self._tasks.comments_started([c['id'] for c in comments])
+            await self._tasks.field_changes_started([f['id'] for f in fields])
             return
         bindings = await self._definitions.active_bindings(
-            task['organization_id'], [KIND, COMMENT_KIND]
+            task['organization_id'], [KIND, COMMENT_KIND, FIELDS_KIND]
         )
         chain = _Chain(depth, lineage, capacity)
         started: list[uuid.UUID] = []
@@ -303,6 +360,16 @@ class TaskTrigger:
             ):
                 started.append(comment['id'])
         await self._tasks.comments_started(started)
+        started = []
+        for row in fields:
+            if await self._start_fields(
+                task,
+                row,
+                [b for b in bindings if b['type'] == FIELDS_KIND],
+                chain,
+            ):
+                started.append(row['id'])
+        await self._tasks.field_changes_started(started)
 
     @staticmethod
     def _warn_capped(task: store.Row, lineage: str) -> None:
@@ -382,6 +449,57 @@ class TaskTrigger:
                 or failed
             )
         return not failed
+
+    async def _start_fields(
+        self,
+        task: store.Row,
+        row: store.Row,
+        bindings: list[store.Row],
+        chain: _Chain,
+    ) -> bool:
+        """Start a run for each binding that the ``fields_outbox``
+        ``row`` matches, as :meth:`_start` does for a change. The
+        payload names the first change that matched each binding."""
+        failed = False
+        base: dict[str, typing.Any] | None = None
+        for binding in bindings:
+            change = _field_match(binding, row)
+            if change is None:
+                continue
+            if chain.capacity <= 0:
+                self._warn_capped(task, chain.lineage)
+                break
+            if base is None:
+                base = await self._fields_payload(task, row)
+            payload = {
+                **base,
+                'field': change['field'],
+                'from_value': change['from'],
+                'to_value': change['to'],
+            }
+            failed = (
+                not await self._run(
+                    task, binding, FIELDS_KIND, row['id'], payload, chain
+                )
+                or failed
+            )
+        return not failed
+
+    async def _fields_payload(
+        self, task: store.Row, row: store.Row
+    ) -> dict[str, typing.Any]:
+        person = task['assignee_kind'] == 'person'
+        return {
+            'task_id': task['short_id'],
+            'changes': row['changes'],
+            'status': row['status'],
+            'origin_kind': task['origin_kind'],
+            'owner': task['owner'],
+            'assignee_kind': task['assignee_kind'],
+            'assignee': task['assignee'] if person else None,
+            'description': task['description'],
+            **await tickets.attributes(self._db(), task),
+        }
 
     async def _comment_payload(
         self, task: store.Row, comment: store.Row

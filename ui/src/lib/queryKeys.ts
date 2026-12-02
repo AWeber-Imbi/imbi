@@ -112,6 +112,12 @@ export const queryKeys = {
   releasePeriods: (orgSlug: string) => ['releasePeriods', orgSlug] as const,
   releasePeriodStatus: (orgSlug: string, projectId: string) =>
     ['releasePeriods', orgSlug, 'status', projectId] as const,
+  // Every swarm query of an org is under this prefix: [slug, 'runs', id].
+  swarms: (orgSlug: string, ...rest: (number | string)[]) =>
+    ['swarms', orgSlug, ...rest] as const,
+  // The sources of an org, and one source: [slug].
+  swarmSources: (orgSlug: string, ...rest: string[]) =>
+    ['swarmSources', orgSlug, ...rest] as const,
   tags: (orgSlug: string) => ['tags', orgSlug] as const,
   teams: (orgSlug: string) => ['teams', orgSlug] as const,
   // Without a short id: the prefix for every task of the org.

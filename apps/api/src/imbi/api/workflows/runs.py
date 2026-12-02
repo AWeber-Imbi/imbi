@@ -273,7 +273,8 @@ class RunStore:
 
     async def lineage_runs(self, organization_id: str, lineage: str) -> int:
         """Return how many ``ticket_state_changed``, ``ticket_commented``,
-        and ``workflow`` runs have ``lineage`` in their origin
+        ``ticket_fields_changed``, and ``workflow`` runs have ``lineage``
+        in their origin
         (:mod:`imbi.api.workflows.ticket_trigger`)."""
         async with self._pool.connection() as conn:
             return await _lineage_runs(conn, organization_id, lineage)
@@ -538,6 +539,31 @@ class RunStore:
                 list(runtime.CLOSED),
                 list(walk.TERMINAL),
             ),
+        )
+
+    async def orphan_swarm_runs(self) -> list[store.Row]:
+        """Return the open swarm runs whose ``run_swarm`` step ended.
+
+        As :meth:`orphan_child_runs`: the parent run is closed, the step
+        reached a terminal status, or the swarm run is of an earlier
+        attempt of the step (its ``origin.key`` is not the key of the
+        step now). The step row is optional: the archive of a closed
+        parent run deletes it.
+        """
+        return await self._all(
+            'SELECT r.* FROM swarms.runs AS r'
+            ' JOIN workflow_runtime.runs AS p'
+            " ON p.id = (r.origin->>'parent_run_id')::uuid"
+            ' AND p.organization_id = r.organization_id'
+            ' LEFT JOIN workflow_runtime.step_runs AS s'
+            " ON s.run_id = p.id AND s.node_id = r.origin->>'parent_node_id'"
+            " WHERE r.state IN ('selecting', 'running', 'paused')"
+            ' AND (p.status = ANY(%s) OR (s.run_id IS NOT NULL'
+            ' AND (s.status = ANY(%s)'
+            " OR r.origin->>'key' IS DISTINCT FROM s.run_id::text || ':'"
+            ' || s.node_key || CASE WHEN s.task_attempt > 0'
+            " THEN ':r' || s.task_attempt ELSE '' END)))",
+            (list(runtime.CLOSED), list(walk.TERMINAL)),
         )
 
     async def events_with_seqs(
@@ -805,9 +831,13 @@ async def _lineage_runs(
         " AND organization_id = %s AND origin->>'lineage' = %s"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
+        " WHERE origin_kind = 'ticket_fields_changed'"
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
         " AND organization_id = %s AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 3,
+        (organization_id, lineage) * 4,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 
@@ -913,7 +943,9 @@ async def _reopen(
     The steps that the failure cancelled are ``pending`` again. A
     ``run_workflow`` step among them gets the next ``task_attempt`` and
     loses the child run in its state, so it starts a new child run
-    with a new key instead of the one that the failure cancelled.
+    with a new key instead of the one that the failure cancelled. A
+    ``run_swarm`` step gets the next ``task_attempt`` too, so it starts
+    a new swarm run.
 
     Return the run's ``last_seq`` before the change.
 
@@ -980,7 +1012,8 @@ async def _reopen(
     reopened = await conn.execute(
         "UPDATE workflow_runtime.step_runs SET status = 'pending',"
         ' finished_at = NULL,'
-        " task_attempt = task_attempt + (node_type = 'run_workflow')::int,"
+        ' task_attempt = task_attempt'
+        " + (node_type IN ('run_workflow', 'run_swarm'))::int,"
         " state = CASE WHEN node_type = 'run_workflow'"
         " THEN state - 'run_id' - 'workflow' ELSE state END"
         " WHERE run_id = %s AND status = 'cancelled' RETURNING node_id",

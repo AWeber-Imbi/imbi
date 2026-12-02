@@ -27,12 +27,14 @@ from imbi.common.workflows.registry import (
     model_decision,
     release,
     rollback,
+    run_swarm,
     run_workflow,
     schedule,
     script,
     search_logs,
     slack,
     ticket_commented,
+    ticket_fields_changed,
     ticket_state_changed,
     update_ticket,
     wait,
@@ -48,6 +50,7 @@ STEP_TYPES: dict[str, StepType] = {
         webhook,
         ticket_state_changed,
         ticket_commented,
+        ticket_fields_changed,
         deployment_recorded,
         wait,
         model_decision,
@@ -67,6 +70,7 @@ STEP_TYPES: dict[str, StepType] = {
         search_logs,
         agent,
         run_workflow,
+        run_swarm,
     )
 }
 

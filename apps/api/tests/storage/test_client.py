@@ -80,6 +80,20 @@ class StorageClientOperationsTestCase(
 
         self.assertEqual(result, b'file-data')
 
+    async def test_stream(self) -> None:
+        """Test reading an object from S3 in chunks."""
+        mock_body = mock.AsyncMock()
+        mock_body.read.side_effect = [b'ab', b'c', b'']
+        mock_body.__aenter__.return_value = mock_body
+        mock_s3 = mock.AsyncMock()
+        mock_s3.get_object.return_value = {'Body': mock_body}
+        self.client._s3 = mock_s3
+
+        chunks = [chunk async for chunk in self.client.stream('k', 2)]
+
+        self.assertEqual(chunks, [b'ab', b'c'])
+        mock_body.read.assert_called_with(2)
+
     async def test_delete(self) -> None:
         """Test deleting an object from S3."""
         mock_s3 = mock.AsyncMock()
@@ -91,6 +105,30 @@ class StorageClientOperationsTestCase(
             Bucket=self.client._settings.bucket,
             Key='test/key',
         )
+
+    async def test_delete_many_batches_by_1000(self) -> None:
+        mock_s3 = mock.AsyncMock()
+        mock_s3.delete_objects.return_value = {}
+        self.client._s3 = mock_s3
+        keys = [f'k{n}' for n in range(1001)]
+
+        await self.client.delete_many(keys)
+
+        self.assertEqual(
+            [
+                len(call.kwargs['Delete']['Objects'])
+                for call in mock_s3.delete_objects.await_args_list
+            ],
+            [1000, 1],
+        )
+
+    async def test_delete_many_raises_on_errors(self) -> None:
+        mock_s3 = mock.AsyncMock()
+        mock_s3.delete_objects.return_value = {'Errors': [{'Key': 'k'}]}
+        self.client._s3 = mock_s3
+
+        with self.assertRaises(RuntimeError):
+            await self.client.delete_many(['k'])
 
     async def test_aclose(self) -> None:
         """Test that aclose resets initialization state."""

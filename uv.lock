@@ -40,6 +40,7 @@ members = [
     "imbi-plugin-sonarqube",
     "imbi-scheduler",
     "imbi-slackbot",
+    "imbi-swarm",
     "imbi-workflows",
 ]
 
@@ -1358,7 +1359,7 @@ wheels = [
 
 [[package]]
 name = "imbi"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "." }
 dependencies = [
     { name = "imbi-api" },
@@ -1391,6 +1392,7 @@ dev = [
     { name = "coverage" },
     { name = "httpcore" },
     { name = "imbi-harness" },
+    { name = "imbi-swarm", extra = ["engine"] },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -1450,6 +1452,7 @@ dev = [
     { name = "coverage", extras = ["toml"], specifier = ">=7.13.1" },
     { name = "httpcore" },
     { name = "imbi-harness", editable = "apps/harness" },
+    { name = "imbi-swarm", extras = ["engine"], editable = "libraries/swarm" },
     { name = "mypy", specifier = "~=1.19.1" },
     { name = "pre-commit", specifier = ">=4.5.1" },
     { name = "pytest", specifier = "~=9.0" },
@@ -1479,7 +1482,7 @@ docs = [
 
 [[package]]
 name = "imbi-api"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/api" }
 dependencies = [
     { name = "aioboto3" },
@@ -1493,6 +1496,7 @@ dependencies = [
     { name = "httpx2" },
     { name = "idna" },
     { name = "imbi-common", extra = ["databases", "llm", "mcp", "script", "sentry", "server"] },
+    { name = "imbi-swarm" },
     { name = "jinja2" },
     { name = "jsonpatch" },
     { name = "jsonschema" },
@@ -1508,6 +1512,7 @@ dependencies = [
     { name = "sentry-sdk" },
     { name = "slack-sdk" },
     { name = "slowapi" },
+    { name = "tomli-w" },
     { name = "typer" },
     { name = "uvicorn" },
     { name = "yarl" },
@@ -1538,6 +1543,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "idna", specifier = ">=3.18" },
     { name = "imbi-common", extras = ["databases", "llm", "mcp", "script", "sentry", "server"], editable = "libraries/common" },
+    { name = "imbi-swarm", editable = "libraries/swarm" },
     { name = "jinja2" },
     { name = "jsonpatch", specifier = ">=1.33" },
     { name = "jsonschema", specifier = ">=4.26" },
@@ -1559,6 +1565,7 @@ requires-dist = [
     { name = "sentry-sdk", marker = "extra == 'sentry'" },
     { name = "slack-sdk", specifier = ">=3.43" },
     { name = "slowapi", specifier = "==0.1.9" },
+    { name = "tomli-w", specifier = "~=1.2" },
     { name = "typer" },
     { name = "uvicorn" },
     { name = "yarl" },
@@ -1567,7 +1574,7 @@ provides-extras = ["otel", "sentry"]
 
 [[package]]
 name = "imbi-assistant"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/assistant" }
 dependencies = [
     { name = "anthropic" },
@@ -1594,7 +1601,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-common"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "libraries/common" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -1716,7 +1723,7 @@ provides-extras = ["databases", "llm", "mcp", "otel", "posthog", "script", "sent
 
 [[package]]
 name = "imbi-gateway"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/gateway" }
 dependencies = [
     { name = "cel-python" },
@@ -1747,13 +1754,14 @@ requires-dist = [
 
 [[package]]
 name = "imbi-harness"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/harness" }
 dependencies = [
     { name = "certifi" },
     { name = "claude-agent-sdk" },
     { name = "httpx" },
     { name = "httpx2" },
+    { name = "imbi-swarm", extra = ["engine"] },
     { name = "mcp" },
     { name = "pyjwt" },
 ]
@@ -1764,13 +1772,14 @@ requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.187" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "httpx2", specifier = ">=2.16.2" },
+    { name = "imbi-swarm", extras = ["engine"], editable = "libraries/swarm" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pyjwt", specifier = ">=2.10.1" },
 ]
 
 [[package]]
 name = "imbi-mcp"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/mcp" }
 dependencies = [
     { name = "fastmcp" },
@@ -1793,7 +1802,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-anthropic"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/anthropic" }
 dependencies = [
     { name = "imbi-common" },
@@ -1808,7 +1817,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-aws"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/aws" }
 dependencies = [
     { name = "aioboto3" },
@@ -1827,7 +1836,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-github"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/github" }
 dependencies = [
     { name = "httpx" },
@@ -1846,7 +1855,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-google"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/google" }
 dependencies = [
     { name = "httpx" },
@@ -1863,7 +1872,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-grafana"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/grafana" }
 dependencies = [
     { name = "httpx" },
@@ -1880,7 +1889,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-logzio"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/logzio" }
 dependencies = [
     { name = "httpx" },
@@ -1897,7 +1906,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-oidc"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/oidc" }
 dependencies = [
     { name = "httpx" },
@@ -1914,7 +1923,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-openai"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/openai" }
 dependencies = [
     { name = "imbi-common" },
@@ -1929,7 +1938,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-pagerduty"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/pagerduty" }
 dependencies = [
     { name = "httpx" },
@@ -1946,7 +1955,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-posthog"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/posthog" }
 dependencies = [
     { name = "imbi-common" },
@@ -1961,7 +1970,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-sentry"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/sentry" }
 dependencies = [
     { name = "httpx" },
@@ -1978,7 +1987,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-plugin-sonarqube"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "plugins/sonarqube" }
 dependencies = [
     { name = "httpx" },
@@ -1995,7 +2004,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-scheduler"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/scheduler" }
 dependencies = [
     { name = "croniter" },
@@ -2024,7 +2033,7 @@ requires-dist = [
 
 [[package]]
 name = "imbi-slackbot"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/slackbot" }
 dependencies = [
     { name = "anthropic" },
@@ -2054,8 +2063,42 @@ requires-dist = [
 ]
 
 [[package]]
+name = "imbi-swarm"
+version = "2.70.0"
+source = { editable = "libraries/swarm" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "pytimeparse2" },
+]
+
+[package.optional-dependencies]
+engine = [
+    { name = "anthropic" },
+    { name = "claude-agent-sdk" },
+    { name = "httpx" },
+    { name = "jinja2" },
+    { name = "markdown" },
+    { name = "semver" },
+    { name = "yarl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "anthropic", marker = "extra == 'engine'", specifier = ">=0.115.0" },
+    { name = "claude-agent-sdk", marker = "extra == 'engine'", specifier = ">=0.2.187" },
+    { name = "httpx", marker = "extra == 'engine'", specifier = ">=0.28.1,<1" },
+    { name = "jinja2", marker = "extra == 'engine'", specifier = "~=3.1" },
+    { name = "markdown", marker = "extra == 'engine'" },
+    { name = "pydantic", specifier = ">=2.0" },
+    { name = "pytimeparse2", specifier = ">=1.7.1" },
+    { name = "semver", marker = "extra == 'engine'" },
+    { name = "yarl", marker = "extra == 'engine'" },
+]
+provides-extras = ["engine"]
+
+[[package]]
 name = "imbi-workflows"
-version = "2.69.0"
+version = "2.70.0"
 source = { editable = "apps/workflows" }
 dependencies = [
     { name = "fastapi" },
@@ -3928,6 +3971,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pytimeparse2"
+version = "1.7.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/19/10/cc63fecd69905eb4d300fe71bd580e4a631483e9f53fdcb8c0ad345ce832/pytimeparse2-1.7.1.tar.gz", hash = "sha256:98668cdcba4890e1789e432e8ea0059ccf72402f13f5d52be15bdfaeb3a8b253", size = 10431, upload-time = "2023-05-11T21:40:55.774Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/17/9e/85abf91ef5df452f56498927affdb7128194d15644084f6c6722477c305b/pytimeparse2-1.7.1-py3-none-any.whl", hash = "sha256:a162ea6a7707fd0bb82dd99556efb783935f51885c8bdced0fce3fffe85ab002", size = 6136, upload-time = "2023-05-11T21:40:46.051Z" },
+]
+
+[[package]]
 name = "pywin32"
 version = "312"
 source = { registry = "https://pypi.org/simple" }
@@ -4248,6 +4300,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/1c/03/e834bcd866f2f8a49a85eaff47340affa3bfa391ee9912a952a1faa68c7b/secretstorage-3.5.0.tar.gz", hash = "sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be", size = 19884, upload-time = "2025-11-23T19:02:53.191Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/46/f5af3402b579fd5e11573ce652019a67074317e18c1935cc0b4ba9b35552/secretstorage-3.5.0-py3-none-any.whl", hash = "sha256:0ce65888c0725fcb2c5bc0fdb8e5438eece02c523557ea40ce0703c266248137", size = 15554, upload-time = "2025-11-23T19:02:51.545Z" },
+]
+
+[[package]]
+name = "semver"
+version = "3.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/a0/3d3f51a1304c0e8c93e06a23308f566f2d52d62f92dac903b85ef79dea6f/semver-3.1.2.tar.gz", hash = "sha256:bea193552413194252d33ff26ce0962b76669bd1c6fb17e8e203ac37f072feaf", size = 293659, upload-time = "2026-11-15T17:01:42.931Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ab/60/27e29790ff15ea0a485b8dc200d514328294f956e4abc3d43d88c0b5338d/semver-3.1.2-py3-none-any.whl", hash = "sha256:45d107c3fa880910441dfab9d555046cba2829a25feeadfe4a1566439635c510", size = 19100, upload-time = "2026-11-15T17:01:41.321Z" },
 ]
 
 [[package]]

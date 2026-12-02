@@ -228,7 +228,8 @@ def deployed_operation_log(
     ci_override: bool = False,
     credential: str | None = None,
 ) -> common_models.OperationLog:
-    """Build a ``Deployed`` ``operations_log`` row.
+    """Build a ``Deployed`` ``operations_log`` row, or a ``Released``
+    row when ``environment_slug`` is empty.
 
     Shared by the in-product deploy/promote audit writer and the
     maintenance ops-log backfill so the history pane renders every
@@ -287,7 +288,7 @@ def deployed_operation_log(
         'organization_id': organization_id,
         'project_slug': project_slug,
         'environment_slug': environment_slug,
-        'entry_type': 'Deployed',
+        'entry_type': 'Deployed' if environment_slug else 'Released',
         'description': description,
         'link': safe_run_url,
         'version': version,
@@ -298,6 +299,13 @@ def deployed_operation_log(
         fields['occurred_at'] = occurred_at
     return common_models.OperationLog(**fields)
 
+
+# Only a row with an environment is a deployment. A hand-written
+# 'Deployed' entry, or one from before 'Released' existed, can have no
+# environment.
+DEPLOYED_TO_ENVIRONMENT: typing.LiteralString = (
+    "entry_type = 'Deployed' AND environment_slug != ''"
+)
 
 _ORG_ENVIRONMENTS_QUERY: typing.LiteralString = (
     'MATCH (e:Environment)-[:BELONGS_TO]->'
@@ -332,42 +340,12 @@ async def require_org_environments(
         )
 
 
-_USER_ORGS_QUERY: typing.LiteralString = (
-    'MATCH (:User {{email: {who}}})-[:MEMBER_OF]->(o:Organization) '
-    'RETURN DISTINCT o.slug AS slug'
-)
-_ACCOUNT_ORGS_QUERY: typing.LiteralString = (
-    'MATCH (:ServiceAccount {{slug: {who}}})-[:MEMBER_OF]->'
-    '(o:Organization) RETURN DISTINCT o.slug AS slug'
-)
-
-
 async def caller_org_slugs(
     db: graph.Graph, auth: permissions.AuthContext
 ) -> set[str]:
-    """The slugs of the organizations that the caller is a member of:
-    a user, or a service account. For a scheduler request, only those
-    that the principal accountable for the task is a member of too."""
-    if auth.user is not None:
-        slugs = await _org_slugs_of(db, _USER_ORGS_QUERY, auth.user.email)
-    elif auth.service_account is not None:
-        slugs = await _org_slugs_of(
-            db, _ACCOUNT_ORGS_QUERY, auth.service_account.slug
-        )
-    else:
-        return set()
-    if auth.on_behalf_of is not None:
-        label, _, who = auth.on_behalf_of
-        query = _USER_ORGS_QUERY if label == 'User' else _ACCOUNT_ORGS_QUERY
-        slugs &= await _org_slugs_of(db, query, who)
-    return slugs
-
-
-async def _org_slugs_of(
-    db: graph.Graph, query: typing.LiteralString, who: str
-) -> set[str]:
-    records = await db.execute(query, {'who': who}, ['slug'])
-    return {str(graph.parse_agtype(r['slug'])) for r in records}
+    """The slugs of the organizations that the caller is a member of
+    (see :func:`permissions.member_organizations`)."""
+    return set(await permissions.member_organizations(db, auth))
 
 
 _ORG_IDS_QUERY: typing.LiteralString = (

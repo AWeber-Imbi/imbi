@@ -39,7 +39,6 @@ from .scoring import scoring_router
 from .scoring_policies import scoring_policies_router
 from .service_accounts import service_accounts_router
 from .status import status_router
-from .uploads import uploads_router
 from .users import users_router
 
 prefixed_routers: list[fastapi.APIRouter] = [
@@ -75,7 +74,6 @@ prefixed_routers: list[fastapi.APIRouter] = [
     scoring_router,
     service_accounts_router,
     status_router,
-    uploads_router,
     users_router,
 ]
 

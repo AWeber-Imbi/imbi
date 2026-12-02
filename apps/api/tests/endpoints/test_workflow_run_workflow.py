@@ -458,6 +458,51 @@ class StartChildRunTestCase(EngineRunWorkflowTestCase):
         )
 
 
+class DuplicateChildRunTestCase(EngineRunWorkflowTestCase):
+    """A child run dedupes as a run that a service starts does."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        await self._new_target(
+            [_node('start', 'manual', {'inputs': INPUTS})],
+            {
+                'dedupe_key': '{{ trigger.name }}',
+                'dedupe_window_seconds': 3600,
+            },
+        )
+
+    async def test_repeat_of_the_key_is_skipped(self) -> None:
+        first = await self._start_child()
+        self.assertEqual(first['status'], 'queued')
+        await self._parent_run(
+            {'workflow': self.target, 'inputs': GOOD_INPUTS}
+        )
+        second = await self._start_child()
+        self.assertNotEqual(second['run_id'], first['run_id'])
+        self.assertEqual(second['status'], 'skipped')
+        child = await self._child()
+        assert child is not None
+        self.assertEqual(str(child['duplicate_of']), first['run_id'])
+
+    async def test_other_key_starts(self) -> None:
+        await self._start_child()
+        await self._parent_run(
+            {'workflow': self.target, 'inputs': {**GOOD_INPUTS, 'name': 'db'}}
+        )
+        self.assertEqual((await self._start_child())['status'], 'queued')
+
+    async def test_repeat_of_a_failed_run_starts(self) -> None:
+        first = await self._start_child()
+        await self._sql(
+            "UPDATE workflow_runtime.runs SET status = 'failed' WHERE id = %s",
+            first['run_id'],
+        )
+        await self._parent_run(
+            {'workflow': self.target, 'inputs': GOOD_INPUTS}
+        )
+        self.assertEqual((await self._start_child())['status'], 'queued')
+
+
 class ChildRunRefusalTestCase(EngineRunWorkflowTestCase):
     async def test_missing_target_is_workflow_not_found(self) -> None:
         await self._parent_run({'workflow': 'no-such', 'inputs': {}})

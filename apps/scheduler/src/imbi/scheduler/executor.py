@@ -204,9 +204,8 @@ class Executor:
                     ),
                     'Idempotency-Key': run_id,
                 }
-                organization = task.target.organization or task.organization
-                if organization:
-                    headers['X-Imbi-Scheduled-Task-Org'] = organization
+                if task.organization:
+                    headers['X-Imbi-Scheduled-Task-Org'] = task.organization
                 request = request._replace(headers=headers)
             case models.GatewayTarget():
                 request = render.gateway_request(

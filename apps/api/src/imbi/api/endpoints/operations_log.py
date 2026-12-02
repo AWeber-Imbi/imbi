@@ -28,6 +28,7 @@ import nanoid
 import pydantic
 
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints._helpers import DEPLOYED_TO_ENVIRONMENT
 from imbi.api.endpoints._pagination import (
     build_link_header,
     decode_cursor,
@@ -98,17 +99,7 @@ class OperationLogResponse(pydantic.BaseModel):
     project_id: str
     project_slug: str
     environment_slug: str
-    entry_type: typing.Literal[
-        'Configured',
-        'Decommissioned',
-        'Deployed',
-        'Migrated',
-        'Provisioned',
-        'Restarted',
-        'Rolled Back',
-        'Scaled',
-        'Upgraded',
-    ]
+    entry_type: models.OPSLOG_ENTRY_TYPES
     description: str
     link: str | None = None
     notes: str | None = None
@@ -394,11 +385,12 @@ async def _compute_metrics(
     list query; `filter_params` supplies its placeholders.
     """
     totals_sql: str = (
-        'SELECT '
+        'SELECT '  # noqa: S608
         'count() AS event_count, '
-        "countIf(entry_type = 'Deployed') AS deploys, "
+        f'countIf({DEPLOYED_TO_ENVIRONMENT}) AS deploys, '
         'uniqExact(project_slug) AS projects, '
-        'uniqExact(environment_slug) AS environments, '
+        "uniqExactIf(environment_slug, environment_slug != '')"
+        ' AS environments, '
         'uniqExact(performed_by) AS team_members '
         'FROM operations_log FINAL WHERE '
     ) + filter_sql

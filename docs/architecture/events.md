@@ -88,6 +88,8 @@ run `uv run python scripts/docs_iggy_topics.py` and paste the output.
 | `scheduler_runs` | `scheduler` | `ReplacingMergeTree(_row_version)` | `toDateTime(fired_at) + INTERVAL 90 DAY` |
 | `score_history` | `scoring` | `MergeTree()` | none |
 | `secret_audit_events` | `secrets` | `ReplacingMergeTree()` | none |
+| `swarm_project_runs` | `swarms` | `ReplacingMergeTree(_row_version)` | none |
+| `swarm_runs` | `swarms` | `ReplacingMergeTree(_row_version)` | none |
 | `tags` | `github` | `ReplacingMergeTree(recorded_at)` | none |
 | `ticket_events` | `tickets` | `ReplacingMergeTree()` | none |
 | `workflow_run_events` | `workflows` | `ReplacingMergeTree()` | none |

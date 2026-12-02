@@ -1,5 +1,6 @@
 import logging
 import math
+import re
 import time
 
 import fastapi
@@ -19,6 +20,7 @@ from imbi.api import (
     preferences,
     secret_broker,
     settings,
+    swarms,
     tickets,
     version,
     workflows,
@@ -68,6 +70,7 @@ def create_app() -> fastapi.FastAPI:
             secret_broker.store_lifespan,
             harness.store_lifespan,
             workflows.store_lifespan,
+            swarms.store_lifespan,
             model_calls.store_lifespan,
             ai_proxy.vendor_client_lifespan,
             preferences.schema_lifespan,
@@ -102,7 +105,8 @@ def create_app() -> fastapi.FastAPI:
         body_limit.BodyLimitMiddleware,
         limit=server_config.max_request_body_bytes,
         path_limits={
-            f'{server_config.api_prefix}/uploads': (
+            re.escape(server_config.api_prefix)
+            + '/organizations/[^/]+/uploads': (
                 settings.get_storage_settings().max_file_size + 1024 * 1024
             )
         },

@@ -1,0 +1,563 @@
+"""A task of a swarm run: class selection, the outcome of a project run,
+selection rows, engine events, GitHub tokens, and the clone heads."""
+
+import asyncio
+import contextlib
+import datetime
+import hashlib
+import json
+import pathlib
+import tempfile
+import typing
+import unittest
+from unittest import mock
+
+import httpx
+
+import imbi.swarm
+from imbi.harness import api, ipc, privilege, redact, runner, swarm, task
+from imbi.swarm import models, workspace
+
+from . import test_task
+
+
+def swarm_claim(kind: str = 'swarm') -> dict[str, typing.Any]:
+    claim = test_task.claim(github_app_binding=test_task.BINDING)
+    claim['task']['origin'] = {'kind': 'swarm_run', 'task_kind': kind}
+    claim['api_token'] = 'iat-api'
+    return claim
+
+
+class SelectionTestCase(unittest.TestCase):
+    def test_runner_picks_the_class_from_the_task_kind(self) -> None:
+        subject = runner.Runner(
+            runner.Settings(
+                api_url='http://imbi.test', pool='p', instance='i', model=None
+            ),
+            ('id', 'secret'),
+            pathlib.Path('/nonexistent'),
+        )
+        subject.layout = mock.Mock()
+        for claim, expected in (
+            (swarm_claim(), 'SwarmRun'),
+            (test_task.claim(), 'TaskRun'),
+        ):
+            with (
+                mock.patch.object(swarm, 'SwarmRun') as swarm_run,
+                mock.patch.object(task, 'TaskRun') as task_run,
+                mock.patch('asyncio.create_task'),
+            ):
+                subject._start(claim, build=True)
+            called = 'SwarmRun' if swarm_run.called else 'TaskRun'
+            self.assertEqual(called, expected)
+            self.assertNotEqual(swarm_run.called, task_run.called)
+
+    def test_outcome_of_a_project_run(self) -> None:
+        cases = {
+            'pull_request': (
+                {
+                    'state': 'succeeded',
+                    'outcome': 'pull_request',
+                    'pull_request_url': 'https://github.com/a/b/pull/1',
+                },
+                ('done_acted', None),
+                'succeeded',
+            ),
+            'no_change': (
+                {'state': 'succeeded', 'outcome': 'no_change'},
+                ('done_nothing_to_act_on', None),
+                'succeeded',
+            ),
+            'skipped': (
+                {'state': 'skipped'},
+                ('done_nothing_to_act_on', 'conditions_not_met'),
+                'skipped',
+            ),
+            'conflict': (
+                {'state': 'conflict', 'error': 'moved'},
+                ('failed_external', 'branch_conflict'),
+                'conflict',
+            ),
+            'failed': (
+                {'state': 'failed', 'error': 'boom'},
+                ('failed_external', 'swarm_failed'),
+                'failed',
+            ),
+        }
+        for name, (result, done, state) in cases.items():
+            got, output = swarm.outcome(result)
+            self.assertEqual(got, done, name)
+            self.assertEqual(output['result'], state, name)
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'pull_request',
+                'pull_request_url': 'u',
+            }
+        )
+        self.assertEqual(output['pull_request_url'], 'u')
+        self.assertFalse(output['no_change'])
+        self.assertEqual(swarm.outcome({'state': 'cancelled'})[1], {})
+
+    def test_dry_run_patch_is_cut(self) -> None:
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': 'x' * (swarm.PATCH_LIMIT + 10),
+                'diff_stat': '1 file',
+            }
+        )
+        self.assertLess(len(output['patch']), swarm.PATCH_LIMIT + 100)
+        self.assertIn('cut at 192 KiB', output['patch'])
+        self.assertEqual(output['diff_stat'], '1 file')
+
+    def test_dry_run_patch_is_cut_by_json_size(self) -> None:
+        # A tab is one byte of UTF-8 but two bytes of JSON.
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': '\t' * (swarm.PATCH_LIMIT - 10),
+            }
+        )
+        size = len(json.dumps(output['patch'], ensure_ascii=False).encode())
+        self.assertLessEqual(size, swarm.PATCH_LIMIT)
+        self.assertIn('cut at 192 KiB', output['patch'])
+
+    def test_dry_run_output_fits_the_api_limit(self) -> None:
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': 'x' * (swarm.PATCH_LIMIT + 10),
+                'diff_stat': ' a | 1 +\n' * 20_000,
+            }
+        )
+        size = len(json.dumps(output, ensure_ascii=False).encode())
+        self.assertLessEqual(size, 256 * 1024)
+        self.assertIn('cut at 16 KiB', output['diff_stat'])
+        self.assertEqual(output['detail'], output['diff_stat'])
+
+    def test_default_branch_only_with_no_pull_request(self) -> None:
+        branch = 'imbi-automations/x'
+        self.assertEqual(
+            swarm.push_branches({}, branch, 'main'),
+            (frozenset({branch}), None),
+        )
+        self.assertEqual(
+            swarm.push_branches(
+                {'github': {'create_pull_request': False}}, branch, 'main'
+            ),
+            (frozenset({branch, 'main'}), 'main'),
+        )
+
+    def test_repository_attributes_of_the_definition(self) -> None:
+        definition = {
+            'actions': [
+                {
+                    'type': 'github',
+                    'command': 'update_repository',
+                    'attributes': {
+                        'visibility': 'internal',
+                        'homepage': '{{ project.links.docs }}',
+                        'description': '{% if x %}a{% else %}b{% endif %}',
+                    },
+                },
+                {
+                    'type': 'github',
+                    'command': 'update_repository',
+                    'attributes': {'visibility': 'private', 'homepage': 'x'},
+                },
+                {'type': 'github', 'command': 'sync_environments'},
+                {'type': 'shell', 'attributes': {'private': True}},
+            ]
+        }
+        self.assertEqual(
+            swarm.repository_attributes(definition),
+            {
+                # Literal values: merged across the actions.
+                'visibility': frozenset({'"internal"', '"private"'}),
+                # A template: the key only.
+                'homepage': None,
+                'description': None,
+            },
+        )
+
+    def test_selection_rows(self) -> None:
+        rows = swarm.selection_rows(
+            {
+                'selected': [{'id': 1}],
+                'not_selected': [
+                    {'project': {'id': 2}, 'reason': 'filter', 'detail': None},
+                    {
+                        'project': {'id': 3},
+                        'reason': 'error',
+                        'detail': 'x' * 5000,
+                    },
+                ],
+            }
+        )
+        self.assertEqual(rows[0], {'project_id': '1', 'selected': True})
+        self.assertEqual(
+            rows[1],
+            {
+                'project_id': '2',
+                'selected': False,
+                'reason': 'filter',
+                'detail': None,
+            },
+        )
+        self.assertEqual(len(rows[2]['detail']), 4000)
+
+
+class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = pathlib.Path(tmp.name)
+        patcher = mock.patch.object(
+            privilege, 'effective', return_value=contextlib.nullcontext()
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.call = mock.AsyncMock()
+        patcher = mock.patch.object(ipc, 'call', self.call)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = mock.AsyncMock(spec=api.Api)
+        self.client.http = mock.Mock(base_url=httpx.URL('http://imbi-api'))
+        self.client.create_resolution.side_effect = (
+            lambda _token, body: test_task.created(body['purpose'])
+        )
+        (self.tmp / 'published').mkdir()
+        layout = task.Layout(self.tmp / 'chain', self.tmp / 'published')
+        layout.make()
+        self.redactor = redact.Redactor()
+        self.subject = swarm.SwarmRun(
+            self.client,
+            swarm_claim(),
+            layout,
+            self.redactor,
+            instance='pod',
+            transcripts=self.tmp / 'transcripts',
+        )
+        self.log: list[str] = []
+        self.subject.api = mock.AsyncMock(spec=api.TaskApi)
+        self.subject.api.short_id = 'T-1'
+
+        async def write(kind: str, target: str) -> None:
+            self.log.append(f'write {kind} {target}')
+
+        async def head(branch: str, sha: str | None, by: str) -> None:
+            self.log.append(f'head {branch} {sha} {by}')
+
+        self.subject.api.swarm_external_write.side_effect = write
+        self.subject.api.swarm_branch_head.side_effect = head
+
+    async def test_events_of_the_engine(self) -> None:
+        self.redactor.add('secret-value-123456')
+        recorded: list[str] = []
+        self.subject.recorder.event = lambda kind, payload: recorded.append(  # type: ignore[method-assign]
+            f'{kind} {payload["phase"]}'
+        ) or self.log.append('event')
+        await self.subject.take_events(
+            {
+                'event': {
+                    'kind': 'possible_external_write',
+                    'action': 'run-script',
+                    'data': {'type': 'shell'},
+                },
+                'events': [
+                    {
+                        'type': 'turn',
+                        'payload': {'body': 'secret-value-123456'},
+                    },
+                    {'type': 'outcome.set', 'payload': {}},
+                    'junk',
+                ],
+            }
+        )
+        # The possible write is in imbi-api before the action runs.
+        self.assertEqual(self.log, ['write shell run-script', 'event'])
+        self.assertEqual(
+            recorded, ['phase.changed swarm.possible_external_write']
+        )
+        self.assertEqual(len(self.subject.recorder.pending), 1)
+        self.assertNotIn(
+            'secret-value-123456',
+            str(self.subject.recorder.pending[0]['payload']),
+        )
+
+    def test_spec_gives_dry_run_and_workspace_to_the_engine(self) -> None:
+        self.subject.ticket = {
+            'kind': 'swarm',
+            'swarm_slug': 'fix-ci',
+            'options': {'dry_run': True},
+        }
+        self.subject.bundle = {'model': {'model_id': 'claude-x'}}
+        home = self.tmp / 'home'
+        spec = self.subject._spec(
+            home, 'http://proxy', 'github.com', {}, None, 'p1', None
+        )
+        configuration = models.Configuration.model_validate(
+            spec['configuration']
+        )
+        self.assertEqual(spec['kind'], 'project')
+        self.assertTrue(configuration.dry_run)
+        self.assertEqual(str(configuration.workspace_dir), str(home / 'tmp'))
+
+    def test_github_host_of_the_repository_or_the_binding(self) -> None:
+        self.subject.bundle = {'github_host': 'acme.ghe.com'}
+        # The planner has no repository: the host of the binding.
+        self.assertEqual(self.subject._github_host(None), 'acme.ghe.com')
+        self.assertEqual(
+            self.subject._github_host({'host': 'ops.ghe.com'}), 'ops.ghe.com'
+        )
+        self.subject.bundle = {}
+        with self.assertRaises(task.Failed) as raised:
+            self.subject._github_host(None)
+        self.assertEqual(raised.exception.reason, 'github_app_binding_missing')
+
+    async def test_clone_heads_keep_the_heads_of_a_push(self) -> None:
+        self.subject.ticket = {
+            'project_run': {
+                'branch_heads': {
+                    'imbi-automations/x': {'head': 'a' * 40, 'by': 'push'},
+                    'main': {'head': 'b' * 40, 'by': 'clone'},
+                }
+            }
+        }
+        git = mock.AsyncMock()
+        git.remote_heads.return_value = (
+            'main',
+            {'imbi-automations/x': 'c' * 40, 'main': 'd' * 40},
+        )
+        with mock.patch.object(
+            self.subject, 'github_token', mock.AsyncMock(return_value='t')
+        ):
+            default, heads = await self.subject._clone_heads(
+                git, 'https://github.com/acme/app', 'imbi-automations/x'
+            )
+        self.assertEqual(default, 'main')
+        # A person's change since the push stays a conflict at the next
+        # push; the clone head of main is new for this attempt.
+        self.assertEqual(
+            heads, {'imbi-automations/x': 'a' * 40, 'main': 'd' * 40}
+        )
+        self.assertEqual(self.log, [f'head main {"d" * 40} clone'])
+
+    async def test_clone_heads_of_a_resume_keep_the_archived_clone(
+        self,
+    ) -> None:
+        self.subject.ticket = {
+            'project_run': {
+                'mode': 'resume',
+                'branch_heads': {
+                    'imbi-automations/x': {'head': 'a' * 40, 'by': 'clone'},
+                },
+            }
+        }
+        git = mock.AsyncMock()
+        git.remote_heads.return_value = (
+            'main',
+            {'imbi-automations/x': 'c' * 40, 'main': 'd' * 40},
+        )
+        with mock.patch.object(
+            self.subject, 'github_token', mock.AsyncMock(return_value='t')
+        ):
+            _, heads = await self.subject._clone_heads(
+                git, 'https://github.com/acme/app', 'imbi-automations/x'
+            )
+        # The archive starts from the clone head, so a head that moved
+        # since that clone is a conflict at the push.
+        self.assertEqual(
+            heads, {'imbi-automations/x': 'a' * 40, 'main': 'd' * 40}
+        )
+        self.assertEqual(self.log, [f'head main {"d" * 40} clone'])
+
+    async def test_github_tokens_are_kept_and_renewed(self) -> None:
+        expires = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            hours=1
+        )
+        values = iter(['ghs_one', 'ghs_two'])
+        fetch = mock.AsyncMock(
+            side_effect=lambda *_, **__: {
+                'material': next(values),
+                'expires_at': expires.isoformat(),
+            }
+        )
+        with mock.patch.object(self.subject, 'fetch', fetch):
+            self.assertEqual(
+                await self.subject.github_token('swarm_read'), 'ghs_one'
+            )
+            self.assertEqual(
+                await self.subject.github_token('swarm_read'), 'ghs_one'
+            )
+            # A 401: the broker asks for a new one.
+            self.assertEqual(
+                await self.subject.github_token(
+                    'swarm_read', failed='ghs_one'
+                ),
+                'ghs_two',
+            )
+        # The runner keeps the token: the executor does not release it.
+        fetch.assert_awaited_with(
+            test_task.BINDING, 'swarm_read', 'swarm_read', release=False
+        )
+        # The resolution expires before the GitHub token: renew before.
+        self.assertLess(
+            self.subject.tokens['swarm_read'].credential.expires_at,
+            expires - datetime.timedelta(minutes=50),
+        )
+        for refresher in self.subject.tokens.values():
+            refresher.stop()
+
+    async def test_planner_posts_rows_in_batches(self) -> None:
+        self.subject.ticket = {'kind': 'swarm_planner'}
+        selected = [{'id': n} for n in range(swarm.ROWS_PER_POST + 1)]
+        self.subject.engine_result = {'selection': {'selected': selected}}
+        done = await self.subject._finish({'exit_code': 0})
+        self.assertEqual(done, ('done_acted', None))
+        calls = self.subject.api.swarm_selections.await_args_list
+        self.assertEqual(
+            [(len(c.args[0]), c.kwargs['done']) for c in calls],
+            [(swarm.ROWS_PER_POST, False), (1, True)],
+        )
+        self.subject.api.swarm_selections.reset_mock()
+        self.subject.engine_result = {'selection': {}}
+        await self.subject._finish({'exit_code': 0})
+        self.subject.api.swarm_selections.assert_awaited_once_with(
+            [], done=True
+        )
+
+    async def test_no_result_fails_the_task(self) -> None:
+        self.subject.ticket = {'kind': 'swarm'}
+        done = await self.subject._finish(
+            {'exit_code': 1, 'output': 'Traceback: boom'}
+        )
+        self.assertEqual(done, ('failed_external', 'swarm_engine_failed'))
+        self.assertIn('boom', str(self.subject.recorder.pending))
+
+    async def test_project_run_result_is_the_output(self) -> None:
+        self.subject.ticket = {'kind': 'swarm'}
+        self.subject.engine_result = {
+            'result': {
+                'state': 'succeeded',
+                'outcome': 'pushed',
+                'pushed_commit': 'a',
+            }
+        }
+        done = await self.subject._finish({'exit_code': 0})
+        self.assertEqual(done, ('done_acted', None))
+        self.assertEqual(self.subject.structured_output['pushed_commit'], 'a')
+
+    async def test_resume_downloads_the_archive(self) -> None:
+        path = self.tmp / 'resume.tar.gz'
+        data = b'archive'
+        pushed = {'imbi/bump': {'head': 'a', 'by': 'push'}}
+        manifest = {
+            'format': workspace.FORMAT,
+            'sha256': hashlib.sha256(data).hexdigest(),
+            'swarm_version': 2,
+            'branch_heads': pushed,
+        }
+        self.subject.ticket = {'kind': 'swarm', 'version': 2}
+
+        async def download(out: typing.BinaryIO) -> str:
+            out.write(data)
+            return hashlib.sha256(data).hexdigest()
+
+        self.subject.api.swarm_workspace.side_effect = download
+        # A clone record of a later pod is not a change of the heads.
+        cloned = pushed | {'main': {'head': 'c', 'by': 'clone'}}
+        run = {'archive': manifest, 'branch_heads': cloned}
+        await self.subject._download(run, path)
+        self.assertEqual(path.read_bytes(), data)
+        for bad, reason in (
+            ({'format': workspace.FORMAT + 1}, 'workspace_format'),
+            ({'swarm_version': 1}, 'workspace_swarm_version'),
+            ({'branch_heads': {}}, 'workspace_branch_heads'),
+            ({'sha256': '0' * 64}, 'workspace_checksum'),
+        ):
+            with self.assertRaises(task.Failed) as raised:
+                await self.subject._download(
+                    run | {'archive': manifest | bad}, path
+                )
+            self.assertEqual(raised.exception.reason, reason)
+        self.subject.api.swarm_workspace.side_effect = api.Refused(
+            404, 'workspace_missing'
+        )
+        with self.assertRaises(task.Failed) as raised:
+            await self.subject._download(run, path)
+        self.assertEqual(raised.exception.reason, 'workspace_missing')
+
+    def test_spec_of_a_resume(self) -> None:
+        resume = {'stage': 'primary', 'action_index': 2}
+        self.subject.ticket = {
+            'kind': 'swarm',
+            'swarm_slug': 'bump',
+            'options': {'keep_workspace_on_failure': True},
+            'project_run': {'mode': 'resume', 'resume': resume},
+        }
+        with mock.patch.object(self.subject, 'model_id', return_value='m'):
+            spec = self.subject._spec(
+                self.tmp,
+                'http://proxy',
+                'github.com',
+                {},
+                None,
+                'p',
+                None,
+                self.tmp / 'tmp/resume.tar.gz',
+            )
+        self.assertEqual(spec['resume'], resume)
+        self.assertEqual(spec['archive'], str(self.tmp / 'tmp/resume.tar.gz'))
+        self.assertEqual(
+            spec['keep_workspace'], str(self.tmp / 'tmp/kept.tar.gz')
+        )
+
+    async def test_a_failed_run_keeps_its_workspace(self) -> None:
+        kept = self.tmp / 'kept.tar.gz'
+        kept.write_bytes(b'archive')
+        resume = {'stage': 'primary', 'action_name': 'flaky'}
+        self.subject.ticket = {'kind': 'swarm'}
+        self.subject.engine_spec = {'keep_workspace': str(kept)}
+        self.subject.engine_result = {
+            'result': {'state': 'failed', 'error': 'boom', 'resume': resume}
+        }
+        done = await self.subject._finish({'exit_code': 0})
+        self.assertEqual(done, ('failed_external', 'swarm_failed'))
+        upload = self.subject.api.swarm_workspace_upload
+        upload.assert_awaited_once()
+        archive, *rest = upload.await_args.args
+        self.assertEqual(archive.name, str(kept))
+        self.assertTrue(archive.closed)
+        self.assertEqual(
+            rest, [resume, imbi.swarm.__version__, workspace.FORMAT]
+        )
+        self.assertIn('kept for 7 days', str(self.subject.recorder.pending))
+
+        # A refused or lost upload does not change the outcome.
+        for error in (api.Refused(413, '413'), httpx.ReadTimeout('slow')):
+            with self.subTest(type(error).__name__):
+                self.subject.recorder.pending.clear()
+                upload.side_effect = error
+                done = await self.subject._finish({'exit_code': 0})
+                self.assertEqual(done, ('failed_external', 'swarm_failed'))
+                self.assertIn(
+                    'was not kept', str(self.subject.recorder.pending)
+                )
+
+    async def test_a_closed_task_stops_the_engine(self) -> None:
+        self.subject.loop = asyncio.get_running_loop()
+        self.subject.engine = asyncio.create_task(asyncio.sleep(60))
+        self.subject._state({'control': 'cancel'})
+        self.assertIsNotNone(self.subject.cancel_timer)
+        self.assertFalse(self.subject.engine.cancelled())
+        self.subject._state({'status': 'closed'})
+        await asyncio.sleep(0)
+        self.assertTrue(self.subject.engine.cancelled())
+        self.assertTrue(self.subject.cancelled())
+        assert self.subject.cancel_timer is not None
+        self.subject.cancel_timer.cancel()

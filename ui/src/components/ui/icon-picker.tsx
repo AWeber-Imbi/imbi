@@ -20,7 +20,7 @@ import {
 import { ImageIcon, Loader2, Pencil, X } from 'lucide-react'
 
 import { apiUrl } from '@/api/client'
-import { getUploadUrl } from '@/api/endpoints'
+import { getUploadUrl, uploadPath } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -42,7 +42,12 @@ import {
 } from '@/components/ui/popover'
 import { Separator } from '@/components/ui/separator'
 import type { IconEntry, IconSetMeta } from '@/lib/icon-registry'
-import { getIcon, iconRegistry, useIconRegistryVersion } from '@/lib/icons'
+import {
+  getIcon,
+  iconRegistry,
+  isUploadPath,
+  useIconRegistryVersion,
+} from '@/lib/icons'
 import { cn } from '@/lib/utils'
 
 const COLUMNS = 8
@@ -288,11 +293,7 @@ export function IconPickerTile({
         <img
           alt=""
           className="size-full object-cover"
-          src={
-            state.value.startsWith('/uploads/')
-              ? apiUrl(state.value)
-              : state.value
-          }
+          src={isUploadPath(state.value) ? apiUrl(state.value) : state.value}
         />
       ) : state.value ? (
         <EntityIcon className="size-8" icon={state.value} />
@@ -315,13 +316,13 @@ export function IconPickerTile({
 }
 
 export function IconPickerUpload({
-  toValue = (id) => `/uploads/${id}`,
+  toValue = uploadPath,
   ...props
 }: Omit<
   ImageUploadProps,
   'maxSizeKB' | 'onError' | 'onPendingChange' | 'onUpload'
 > & {
-  toValue?: (id: string) => string
+  toValue?: (orgSlug: string, id: string) => string
 }) {
   const { actions, meta } = useIconPicker()
   return (
@@ -329,7 +330,7 @@ export function IconPickerUpload({
       maxSizeKB={meta.maxSizeKB}
       onError={actions.setError}
       onPendingChange={actions.setUploading}
-      onUpload={(id) => actions.choose(toValue(id))}
+      onUpload={(orgSlug, id) => actions.choose(toValue(orgSlug, id))}
       {...props}
     />
   )

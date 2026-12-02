@@ -466,6 +466,16 @@ TTL toDateTime(fired_at) + INTERVAL 90 DAY;
 """
 enabled = true
 
+# Adds the ID of the organization of the task to a `scheduler_runs` made
+# before the column. A task with no organization writes ''. Old rows get
+# the ID from `scheduler-org-backfill`.
+[scheduler_runs_organization_id]
+query = """
+ALTER TABLE imbi.scheduler_runs {on_cluster}
+ADD COLUMN IF NOT EXISTS organization_id LowCardinality(String) DEFAULT '';
+"""
+enabled = true
+
 [document_read_events]
 query = """
 CREATE TABLE IF NOT EXISTS imbi.document_read_events {on_cluster}(
@@ -899,6 +909,55 @@ CREATE TABLE IF NOT EXISTS imbi.workflow_runs {on_cluster}(
 ) ENGINE = {replicated}ReplacingMergeTree(_row_version)
 PARTITION BY toYYYYMM(run_created_at)
 ORDER BY (organization_id, workflow_id, run_id);
+"""
+enabled = true
+
+# One row per swarm run state (ADR 0029): a run writes a row when it
+# starts, pauses, resumes, and ends. `_row_version` is the time of the
+# change in microseconds, so the latest row is the current state. Read
+# it with `argMax` by `_row_version`, or FINAL. No TTL, as for
+# `workflow_runs`; a later TTL goes on `run_created_at`.
+[swarm_runs]
+query = """
+CREATE TABLE IF NOT EXISTS imbi.swarm_runs {on_cluster}(
+  organization_id  LowCardinality(String),
+  swarm_id         String,
+  run_id           String,
+  version          UInt32,
+  state            LowCardinality(String),
+  reason           String DEFAULT '',
+  started_by       String,
+  dry_run          Bool,
+  target           String,
+  run_created_at   DateTime64(6, 'UTC'),
+  ended_at         Nullable(DateTime64(6, 'UTC')),
+  _row_version     UInt64
+) ENGINE = {replicated}ReplacingMergeTree(_row_version)
+PARTITION BY toYYYYMM(run_created_at)
+ORDER BY (organization_id, swarm_id, run_id);
+"""
+enabled = true
+
+# One row per swarm project run state (ADR 0029): one attempt of one
+# selected project. Read it as `swarm_runs`.
+[swarm_project_runs]
+query = """
+CREATE TABLE IF NOT EXISTS imbi.swarm_project_runs {on_cluster}(
+  organization_id  LowCardinality(String),
+  swarm_id         String,
+  run_id           String,
+  project_run_id   String,
+  project_id       String,
+  attempt          UInt32,
+  state            LowCardinality(String),
+  ticket_id        String DEFAULT '',
+  result           String DEFAULT '',
+  run_created_at   DateTime64(6, 'UTC'),
+  ended_at         Nullable(DateTime64(6, 'UTC')),
+  _row_version     UInt64
+) ENGINE = {replicated}ReplacingMergeTree(_row_version)
+PARTITION BY toYYYYMM(run_created_at)
+ORDER BY (organization_id, run_id, project_id, project_run_id);
 """
 enabled = true
 

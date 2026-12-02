@@ -1,0 +1,252 @@
+# Swarms
+
+A swarm runs one `imbi-automations` definition (a `workflow.toml`
+directory) across many projects. A run selects the projects, and each
+selected project gets one agent ticket. See
+[ADR 0029](../api/adr/0029-automations.md) for the design.
+
+The API, the runner support, and the UI (Agents > Swarms) are ready.
+A runner works the planner and project run tickets of a swarm run.
+
+## How the parts connect
+
+| Part | What it is |
+|---|---|
+| Swarm | A slug, a name, an owner team, an agent, and its versions. It is in one organization |
+| Version | A definition and its other files (`prompts/`, `templates/`). It is a `draft`, `active`, or `retired` |
+| Run | One execution of one version. It has a target, options, and a planner ticket |
+| Selection row | The result of the planner for one project: selected, or the reason it is not |
+| Project run | One attempt for one selected project. It has one ticket |
+
+The agent and the owner team must be in the organization of the swarm.
+Only an admin or a member of the owner team can change, activate, or
+delete a swarm. A sourced swarm is read-only: it cannot be changed or
+deleted in Imbi while its source exists (see [Sources](#sources)).
+
+## Versions
+
+Each save writes the draft. The first save after an activation starts a
+new draft. Activation makes the draft the active version, and the old
+active version becomes `retired`. A version does not change after its
+activation.
+
+An activated version runs shell commands and Python callables as the
+agent in each selected repository. Give `swarm:write` with care.
+
+A version that clones and has `create_pull_request = false` pushes to
+the default branch. To activate it, a person needs
+`swarm:push_default_branch` too.
+
+Limits: 1 MiB for each file, 10 MiB for each version. A file path must
+be relative and normal: no `.` or `..` part, no `//`, no backslash, and
+not `workflow.toml` (in any case).
+
+## Sources
+
+A source is a git repository that holds swarm directories. Each child
+directory of the source `path` with a `workflow.toml` is one swarm. The
+slug of the swarm is the directory name in lower case, with `_` changed
+to `-`. The swarms of a source are owned by the team of the source and
+run as its agent.
+
+Add a source on **Agents > Swarm Sources**, or with
+`POST /organizations/{org}/swarm-sources/`. A person needs
+`swarm_source:write` to add, sync, or remove a source.
+
+!!! warning "A source is trusted"
+
+    A person who can merge to the repository can change what runs in
+    each selected repository, after a person activates the new version.
+    Protect the branch of the source.
+
+Imbi reads the repository through the GitHub integration of the
+organization, as for the plugin marketplaces. A public repository on
+github.com needs no integration.
+
+### Sync
+
+A sync resolves the ref (the default branch when it is empty) to a
+commit, and reads each `workflow.toml` at that commit. A directory
+gets a new draft version when its git tree changed. A draft of an older
+commit that no person activated becomes `retired`. A sync never
+activates a version.
+
+A sync starts when a person adds a source, on **Sync now**
+(`POST .../swarm-sources/{slug}/sync`), and every hour. To test a
+repository before you add it, use **Test**
+(`POST .../swarm-sources/test`): it reads and validates, and saves
+nothing.
+
+| Result | What it means |
+|---|---|
+| `sync_error` | Imbi cannot read the repository, the ref, or the path. The last good commit stays in use |
+| An error on a directory | The definition is not valid (`<file>: <field>: <message>`), a file is too large, or the slug is in use by a swarm that is not of the source |
+| `config.toml: rename it to workflow.toml` | The directory has the old name of the definition file |
+
+The other files of a sourced version stay in git. The runner reads
+them at the commit of the version.
+
+### Activation
+
+`GET .../swarms/{slug}/versions/{version}/diff` compares a version with
+the active version (or `?base=`). It gives the diff of `workflow.toml`
+and of each file that changed, and the list of what the version can do:
+Python callables, shell commands, repository settings changes, plugins,
+and a push to the default branch. Each item that the active version
+does not have is marked `new`. Read the diff, then activate the version
+with `POST .../swarms/{slug}/activate`.
+
+### Duplicate and remove
+
+`POST .../swarms/{slug}/duplicate` copies a version (by default the
+active version) into a new swarm that Imbi owns, with the files read
+from git. Use it to change a sourced swarm in Imbi.
+
+To remove a source does not remove its swarms. They stay read-only,
+and their versions still run from git. After the source is removed, a
+person can delete them.
+
+## Runs
+
+`POST /organizations/{org}/swarms/{slug}/runs` starts a run. The body has
+one target (`project_ids`, `project_type`, `all_projects`, or
+`repository_url`) and the options (`concurrency`, `exit_on_error`,
+`cost_limit`, `dry_run`, `include_archived`, `keep_workspace_on_failure`,
+`log_level`). A dry run can use the draft. Because the draft then runs
+shell commands as the agent, the starter needs the gates of an
+activation too: `swarm:write`, the owner team (or admin), a valid
+definition, and `swarm:push_default_branch` for a version that pushes
+to the default branch. No run can use a retired version.
+
+1. The run starts in `selecting`, with a planner ticket.
+2. The planner sends the candidate projects, then a selection row for
+   each project.
+3. Each selected project gets a project run. A swarm has at most one open
+   project run for each project. A project that has one in another run
+   gets the reason `active_project_run`.
+4. Imbi makes the ticket of a project run when the run and the
+   organization have a free place.
+5. The run is `finished` when the selection is done and each project run
+   has ended.
+
+The starter must be able to read projects, and the planner acts for the
+starter, so it selects only projects that the starter can read. The
+project runs act for the person who activated the version (the starter,
+for a dry run of the draft).
+
+The start pins the enabled plugins of the definition to the synced
+marketplaces of the organization. The claim gives them to the runner
+with the plugins of the agent and the organization.
+
+| Action | Route | Effect |
+|---|---|---|
+| Pause | `POST .../runs/{id}/pause` | No new project run starts. Queued tickets wait |
+| Resume | `POST .../runs/{id}/resume` | Project runs start again |
+| Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run |
+| Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
+| Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
+| Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
+
+## Resume and followup re-run
+
+With the run option `keep_workspace_on_failure`, a project run that
+fails in an action (with no recovery) keeps its workspace. The runner
+uploads it as a gzip tar archive, and Imbi stores it in object storage
+with a manifest on the project run: size, SHA-256, archive format,
+engine version, swarm version, the failed action and stage, the pull
+request, and the branch heads. The archive expires 7 days after the upload, and
+an hourly purge deletes it after that time. A cleanup backlog can delay
+the delete. Imbi also deletes the archive when the swarm is deleted.
+The limit is 100 MiB. A failure
+out of an action (the clone, the primary push, the pull request) keeps
+no archive. When the archive is too large or the upload fails, the
+runner adds a notice to the ticket and the attempt has no archive, so
+**Resume** is not available for it, also with the option on. An archive
+is a stored copy of the repository, with its uncommitted changes: do
+not use the option for a repository that must not be copied.
+
+A swarm delete deletes the archives after the swarm. When an archive
+does not delete, the API logs it and the object stays in storage; use a
+bucket lifecycle rule to remove such objects.
+
+- **Resume** needs the last attempt of the project, in the `failed`
+  state, with an archive that has not expired. The new attempt (mode
+  `resume`) extracts the archive and starts at the failed action, with
+  no condition check. The actions before it do not run again: the
+  variables that they set come from the archive (not from the
+  manifest, which the API returns). A followup
+  commit that the broker did not accept is pushed first. It keeps
+  the recorded branch heads, so a branch that changed since the failure
+  gives `conflict`. An archive of another archive format (a later
+  engine) is refused (`workspace_format`): use "Retry failed". The
+  runner also fails the attempt when the swarm version of the archive
+  is not the version of the run (`workspace_swarm_version`), or when the
+  pushed and deleted branch heads of the archive are not the recorded
+  heads (`workspace_branch_heads`).
+- **Re-run followup** needs the last attempt of the project, ended, with
+  a pull request number in its result, and a version with a followup
+  action. The new attempt (mode `rerun_followup`) clones the pull
+  request branch, reads the pull request, and runs the followup stage.
+  It reads the branch heads again, so it takes the commits that people
+  pushed to the pull request.
+
+The archive keeps the links in the repository. The extraction refuses a
+link or a path out of the working directory, a device file, and an
+archive over the size and file limits. The refusals:
+
+| Code | Action | Cause |
+|---|---|---|
+| `run_not_open` | Both | The run is paused, cancelled, or failed |
+| `project_run_open` | Re-run followup | The attempt has not ended |
+| `not_last_attempt` | Both | The project has a later attempt or an open project run, or the run was cancelled or failed during the request |
+
+An agent token cannot call them.
+
+A run pauses by itself when its cost reaches `cost_limit` (reason
+`cost_limit`), and when a ticket ends with `spend_cap` or
+`model_not_configured`. With `exit_on_error`, a failed project run
+cancels the project runs that are not claimed.
+
+The start refuses a model that the runner cannot call
+(`unsupported_driver`).
+
+## Lost runner pods
+
+The runner records each external write (a push, a pull request) before
+it sends it. It also records the start of each `shell` and `callable`
+action, because such an action can write. It records the head of each
+branch too: at the clone, after a push, and after a delete. The heads
+stay across attempts, and a clone head does not replace a head that a
+push or a delete recorded. When a pod is lost:
+
+- With no recorded write, the ticket goes back to the queue and starts
+  again from a clean clone.
+- With a recorded write or action start, the project run ends as
+  `interrupted`. A person
+  decides. A retry of it can repeat the write.
+
+## Organization settings
+
+The `swarm` field of the organization holds the limits and the commit
+identity. To change it, a person needs `swarm_source:write`.
+
+| Setting | Default |
+|---|---|
+| `max_projects_per_run` | 500 |
+| `max_concurrent_project_runs` | 5 |
+| `max_cost_per_run` | none |
+| `ai_commits` | false |
+| `git_user_name`, `git_user_email` | the CLI defaults |
+| `identifiers`, `links` | the CLI defaults |
+
+## Tickets
+
+The tickets of swarm runs have the origin kind `swarm_run`. The ticket
+list, counts, and position routes leave them out. Send `swarm_runs=true`
+to include them.
+
+## History
+
+The run and project run history goes to the ClickHouse tables
+`swarm_runs` and `swarm_project_runs`. The rows of a deleted
+organization are purged with the other analytics rows.

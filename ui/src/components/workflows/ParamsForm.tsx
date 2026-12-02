@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
@@ -91,7 +91,8 @@ export function ParamsForm({
         .filter((field) => isShown(field, params))
         .map((field) => {
           const id = `${idPrefix}-${field.name}`
-          const value = params[field.name]
+          // Show the default that `isShown()` applies to a select.
+          const value = params[field.name] ?? field.default
           return (
             <FormField
               description={field.description}
@@ -479,6 +480,29 @@ function FieldControl({
           workflowSlug={workflowSlug}
         />
       )
+    case 'sourceList': {
+      const items = Array.isArray(value) ? value.map(String) : []
+      return (
+        <ListField
+          id={id}
+          newItem={() => ''}
+          onChange={onChange}
+          onRemove={(i) => onChange(items.filter((_, j) => j !== i))}
+          renderItem={(item, set, i) => (
+            <SourceField
+              id={`${id}-${i}`}
+              onChange={(next) => set(next ?? '')}
+              optional={false}
+              orgSlug={orgSlug}
+              source={field.source}
+              value={item}
+              webhookProject={webhookProject}
+            />
+          )}
+          value={items}
+        />
+      )
+    }
     case 'text':
       return (
         <TemplateInput
@@ -560,17 +584,29 @@ function JsonField({
   )
 }
 
+/** A list of strings. `renderItem` replaces the text input of an item,
+ * and `newItem` gives the value of an added item. */
 function ListField({
   id,
+  newItem = (count) => `Option ${count + 1}`,
   onChange,
   onRemove,
+  renderItem,
   value,
 }: {
   id: string
+  newItem?: (count: number) => string
   onChange: (value: string[]) => void
   onRemove: (index: number) => void
+  renderItem?: (
+    item: string,
+    set: (next: string) => void,
+    i: number,
+  ) => ReactNode
   value: string[]
 }) {
+  const setter = (i: number) => (next: string) =>
+    onChange(value.map((v, j) => (j === i ? next : v)))
   return (
     <div className="flex flex-col gap-2" id={id}>
       {value.map((item, i) => (
@@ -578,14 +614,18 @@ function ListField({
           <span className="text-tertiary w-5.5 text-center font-mono text-xs">
             {i + 1}
           </span>
-          <Input
-            aria-label={`Item ${i + 1}`}
-            className="h-8.5"
-            onChange={(e) =>
-              onChange(value.map((v, j) => (j === i ? e.target.value : v)))
-            }
-            value={item}
-          />
+          {renderItem ? (
+            <div className="min-w-0 flex-1">
+              {renderItem(item, setter(i), i)}
+            </div>
+          ) : (
+            <Input
+              aria-label={`Item ${i + 1}`}
+              className="h-8.5"
+              onChange={(e) => setter(i)(e.target.value)}
+              value={item}
+            />
+          )}
           <button
             aria-label={`Remove item ${i + 1}`}
             className="text-secondary hover:bg-secondary flex size-7 shrink-0 items-center justify-center rounded-md"
@@ -598,7 +638,7 @@ function ListField({
       ))}
       <button
         className="border-input text-secondary hover:border-amber-border hover:text-primary flex h-8.5 items-center justify-center gap-1.5 rounded-md border border-dashed text-sm"
-        onClick={() => onChange([...value, `Option ${value.length + 1}`])}
+        onClick={() => onChange([...value, newItem(value.length)])}
         type="button"
       >
         <Plus className="size-3.5" />
@@ -615,9 +655,17 @@ function paramsPatch(
   next: unknown,
 ): Record<string, unknown> {
   const trigger = targetTrigger(fields, name)
-  return trigger && next !== previous
-    ? { [name]: next, [trigger.name]: null }
-    : { [name]: next }
+  const patch: Record<string, unknown> =
+    trigger && next !== previous
+      ? { [name]: next, [trigger.name]: null }
+      : { [name]: next }
+  // A field that this change hides loses its value, because a hidden
+  // value that is not valid (such as a cleared URL) blocks the save.
+  for (const field of fields) {
+    const rule = field.shownWhen?.find((shownWhen) => shownWhen.name === name)
+    if (rule && next !== rule.value) patch[field.name] = undefined
+  }
+  return patch
 }
 
 /**

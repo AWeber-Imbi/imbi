@@ -32,6 +32,41 @@ TABLES: tuple[str, ...] = (
 #: 131072 bytes, and an id array of this size is about 50 KB.
 CHUNK = 2000
 
+#: ClickHouse refuses a lightweight delete on these tables, so their
+#: deletes are mutations.
+_NO_LIGHTWEIGHT_DELETE = frozenset({'score_latest_org_data'})
+
+
+async def delete_rows(
+    table: str, where: str, params: dict[str, typing.Any]
+) -> int:
+    """Delete the rows of ``imbi.<table>`` that match ``where``; return
+    the count.
+
+    A lightweight delete (it marks the rows, and merges remove them)
+    where ClickHouse allows one. It waits for every replica. A table
+    with no matching rows gets no delete, so a re-run costs only the
+    count.
+    """
+    rows = await clickhouse.query(
+        f'SELECT count() AS c FROM imbi.{table} WHERE {where}',  # noqa: S608
+        params,
+    )
+    count = int(rows[0]['c']) if rows else 0
+    if count:
+        statement = (
+            f'ALTER TABLE imbi.{table} DELETE'
+            if table in _NO_LIGHTWEIGHT_DELETE
+            else f'DELETE FROM imbi.{table}'  # noqa: S608
+        )
+        await clickhouse.command(
+            f'{statement} WHERE {where} SETTINGS mutations_sync = 2,'
+            ' lightweight_deletes_sync = 2',
+            params,
+        )
+    return count
+
+
 _PROJECTS: typing.LiteralString = (
     'MATCH (p:Project)-[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)'
     ' WHERE o.id IS NOT NULL RETURN p.id AS project_id, o.id AS org_id'
@@ -75,6 +110,21 @@ _FILL = (
     "{key}, {{keys:Array(String)}}, {{values:Array(String)}}, '')"
     ' WHERE ' + _WHERE + ' SETTINGS mutations_sync = 2'
 )
+
+
+_ORG_SLUG_IDS: typing.LiteralString = (
+    'MATCH (o:Organization) WHERE o.id IS NOT NULL'
+    ' RETURN o.slug AS slug, o.id AS id'
+)
+
+
+async def org_slug_ids(db: graph.Graph) -> list[tuple[str, str]]:
+    """Return ``(slug, id)`` of each organization that has an id."""
+    records = await db.execute(_ORG_SLUG_IDS, {}, ['slug', 'id'])
+    return [
+        (str(graph.parse_agtype(r['slug'])), str(graph.parse_agtype(r['id'])))
+        for r in records
+    ]
 
 
 async def fill(

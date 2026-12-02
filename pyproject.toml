@@ -1,6 +1,6 @@
 [project]
 name = "imbi"
-version = "2.69.0"
+version = "2.70.0"
 description = "Imbi is the open-source service catalog that tracks every service's ownership, deployments, and health, and runs the AI agents and workflows that fix them."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -21,26 +21,26 @@ classifiers = [
 ]
 # Meta-distribution: installing `imbi` installs the whole platform.
 dependencies = [
-  "imbi-api==2.69.0",
-  "imbi-assistant==2.69.0",
-  "imbi-common[databases,llm,mcp,otel,posthog,sentry,server]==2.69.0",
-  "imbi-gateway==2.69.0",
-  "imbi-mcp==2.69.0",
-  "imbi-plugin-anthropic==2.69.0",
-  "imbi-plugin-aws==2.69.0",
-  "imbi-plugin-github==2.69.0",
-  "imbi-plugin-google==2.69.0",
-  "imbi-plugin-grafana==2.69.0",
-  "imbi-plugin-logzio==2.69.0",
-  "imbi-plugin-oidc==2.69.0",
-  "imbi-plugin-openai==2.69.0",
-  "imbi-plugin-pagerduty==2.69.0",
-  "imbi-plugin-posthog==2.69.0",
-  "imbi-plugin-sentry==2.69.0",
-  "imbi-plugin-sonarqube==2.69.0",
-  "imbi-scheduler==2.69.0",
-  "imbi-slackbot==2.69.0",
-  "imbi-workflows==2.69.0",
+  "imbi-api==2.70.0",
+  "imbi-assistant==2.70.0",
+  "imbi-common[databases,llm,mcp,otel,posthog,sentry,server]==2.70.0",
+  "imbi-gateway==2.70.0",
+  "imbi-mcp==2.70.0",
+  "imbi-plugin-anthropic==2.70.0",
+  "imbi-plugin-aws==2.70.0",
+  "imbi-plugin-github==2.70.0",
+  "imbi-plugin-google==2.70.0",
+  "imbi-plugin-grafana==2.70.0",
+  "imbi-plugin-logzio==2.70.0",
+  "imbi-plugin-oidc==2.70.0",
+  "imbi-plugin-openai==2.70.0",
+  "imbi-plugin-pagerduty==2.70.0",
+  "imbi-plugin-posthog==2.70.0",
+  "imbi-plugin-sentry==2.70.0",
+  "imbi-plugin-sonarqube==2.70.0",
+  "imbi-scheduler==2.70.0",
+  "imbi-slackbot==2.70.0",
+  "imbi-workflows==2.70.0",
 ]
 
 [dependency-groups]
@@ -54,6 +54,9 @@ dev = [
   # dependency (it ships only as the runner image), so the dev group
   # installs it for typecheck and tests.
   "imbi-harness",
+  # The swarm engine library is not a meta-package dependency either; the
+  # harness and imbi-api will depend on it.
+  "imbi-swarm[engine]",
   "mypy~=1.19.1",
   "pre-commit>=4.5.1",
   "pytest~=9.0",
@@ -158,6 +161,7 @@ reportDeprecated = "warning"
 typeCheckingMode = "strict"
 extraPaths = [
   "libraries/common/src",
+  "libraries/swarm/src",
   "apps/api/src",
   "apps/assistant/src",
   "apps/gateway/src",
@@ -190,6 +194,31 @@ exclude = [
 
 [[tool.pyright.executionEnvironments]]
 root = "libraries/common/tests"
+extraPaths = ["."]
+reportUnnecessaryIsInstance = "none"
+reportTypedDictNotRequiredAccess = "none"
+reportGeneralTypeIssues = "none"
+reportUnusedVariable = "none"
+reportUnusedClass = "none"
+reportIncompatibleMethodOverride = "none"
+reportArgumentType = "none"
+reportAttributeAccessIssue = "none"
+reportCallIssue = "none"
+reportMissingParameterType = "none"
+reportMissingTypeArgument = "none"
+reportMissingTypeStubs = "none"
+reportOptionalMemberAccess = "none"
+reportOptionalSubscript = "none"
+reportPrivateUsage = "none"
+reportUnknownArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnusedFunction = "none"
+
+[[tool.pyright.executionEnvironments]]
+root = "libraries/swarm/tests"
 extraPaths = ["."]
 reportUnnecessaryIsInstance = "none"
 reportTypedDictNotRequiredAccess = "none"
@@ -906,6 +935,7 @@ imbi-api = { workspace = true }
 imbi-assistant = { workspace = true }
 imbi-gateway = { workspace = true }
 imbi-harness = { workspace = true }
+imbi-swarm = { workspace = true }
 imbi-mcp = { workspace = true }
 imbi-scheduler = { workspace = true }
 imbi-slackbot = { workspace = true }

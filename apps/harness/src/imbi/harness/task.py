@@ -140,6 +140,9 @@ SETUP_PURPOSES = frozenset(
         'marketplace_fetch',
         'mcp_header',
         'model_inference',
+        'swarm_admin',
+        'swarm_read',
+        'swarm_write',
         'workspace_checkout',
     }
 )
@@ -368,7 +371,7 @@ class Failed(Exception):
 
 #: The errors of a setup secret's fetch that a renewal retries;
 #: ValueError is a partial JSON reply from the executor.
-_SECRET_ERRORS: tuple[type[Exception], ...] = (
+SECRET_ERRORS: tuple[type[Exception], ...] = (
     Failed,
     httpx.HTTPError,
     ValueError,
@@ -805,7 +808,7 @@ def _source_file(
 ) -> pathlib.Path | None:
     """The JSON file of a source that is one, relative to the plugin."""
     if isinstance(source, str):
-        return path / _relative(source)
+        return path / relative(source)
     return source if isinstance(source, pathlib.Path) else None
 
 
@@ -958,7 +961,7 @@ def _used_variables(config: typing.Any) -> set[str]:
     }
 
 
-def _relative(value: typing.Any) -> pathlib.PurePosixPath:
+def relative(value: typing.Any) -> pathlib.PurePosixPath:
     """A plugin path in a marketplace: relative, with no ``..``."""
     path = pathlib.PurePosixPath(str(value or '.'))
     if path.is_absolute() or '..' in path.parts:
@@ -1038,7 +1041,7 @@ class TaskRun:
         #: The model credential that the proxy sends. A refresh
         #: replaces it (WIF plan 4.7).
         self.key = credential.Refresher(
-            self.model_key, 'Model key', self.api.short_id, _SECRET_ERRORS
+            self.model_key, 'Model key', self.api.short_id, SECRET_ERRORS
         )
         #: Runs a child task of the chain and returns its summary.
         self.children = children
@@ -1133,20 +1136,7 @@ class TaskRun:
         self.history = await self.read_history()
         heartbeat = asyncio.create_task(self._heartbeat())
         try:
-            result = await self._work()
-            self.structured_output = structured_output(result)
-            done = require_output(
-                outcome(result, self.reported),
-                self.task,
-                self.structured_output,
-            )
-            if done == ('failed_external', NO_OUTCOME) and not self.handed_off:
-                LOGGER.warning(
-                    'Task %s ended without report_outcome (mutating tool '
-                    'calls: %s)',
-                    self.api.short_id,
-                    self.recorder.mutated,
-                )
+            done = await self._outcome()
         except Failed as err:
             done = ('failed_external', err.reason)
         except Exception as err:
@@ -1172,6 +1162,24 @@ class TaskRun:
         await self._end(*done)
         return self.summary()
 
+    async def _outcome(self) -> tuple[str, str | None]:
+        """Do the work of the task and return its outcome."""
+        result = await self._work()
+        self.structured_output = structured_output(result)
+        done = require_output(
+            outcome(result, self.reported),
+            self.task,
+            self.structured_output,
+        )
+        if done == ('failed_external', NO_OUTCOME) and not self.handed_off:
+            LOGGER.warning(
+                'Task %s ended without report_outcome (mutating tool '
+                'calls: %s)',
+                self.api.short_id,
+                self.recorder.mutated,
+            )
+        return done
+
     async def _work(self) -> sdk.ResultMessage | None:
         if error := self.bundle.get('prompt_error'):
             # Without its prompt the agent runs on the task description
@@ -1193,6 +1201,16 @@ class TaskRun:
             await self.load_plugins()
         self.cwd = self._cwd()
         self.layout.make_task(str(self.task['id']))
+        url = await self.start_model_proxy()
+        await self.start_relay()
+        await self.start_plugin_relays()
+        self.write_config()
+        self.note_dropped_settings()
+        return await self.run_sdk(url)
+
+    async def start_model_proxy(self) -> str:
+        """Get the model key and start the task's model proxy. Return
+        its base URL."""
         upstream: Body = self.config.get('model_upstream') or {}
         base_url = str(upstream.get('base_url') or ANTHROPIC_API)
         # imbi-api allows http:// only for a provider with
@@ -1203,7 +1221,7 @@ class TaskRun:
         ).scheme != 'https' and not upstream.get('allow_insecure_http'):
             raise Failed('model_upstream_insecure')
         await self.key.start()
-        url = proxy.start(
+        return proxy.start(
             base_url,
             lambda: self.key.credential,
             litellm=upstream.get('kind') == 'litellm',
@@ -1213,11 +1231,6 @@ class TaskRun:
             # imbi-api sends it from IMBI_AI_ALLOW_PRIVATE_ENDPOINTS.
             allow_private=bool(upstream.get('allow_private_endpoints')),
         )
-        await self.start_relay()
-        await self.start_plugin_relays()
-        self.write_config()
-        self.note_dropped_settings()
-        return await self.run_sdk(url)
 
     async def abandon(self, reason: str) -> None:
         """Close the session of a task that this runner cannot finish.
@@ -1440,7 +1453,7 @@ class TaskRun:
         )
 
     async def secret(
-        self, reference: str, purpose: str, name: str
+        self, reference: str, purpose: str, name: str, *, release: bool = True
     ) -> proxy.Credential:
         """A setup secret that the runner holds in memory: the model key
         or an MCP header secret.
@@ -1454,7 +1467,7 @@ class TaskRun:
             Failed: as :meth:`fetch`.
 
         """
-        reply = await self.fetch(reference, purpose, name)
+        reply = await self.fetch(reference, purpose, name, release=release)
         expires_at = reply.get('expires_at')
         return proxy.Credential(
             str(reply['material']),
@@ -1481,10 +1494,13 @@ class TaskRun:
         """
         return str((await self.fetch(reference, purpose, name))['material'])
 
-    async def fetch(self, reference: str, purpose: str, name: str) -> Body:
+    async def fetch(
+        self, reference: str, purpose: str, name: str, *, release: bool = True
+    ) -> Body:
         """The executor reply for a setup secret: ``material``, and
         ``expires_at`` for a dynamic credential. The material goes to
-        the redactor.
+        the redactor. ``release=False`` keeps the resolution for a token
+        whose release revokes it (a GitHub token).
 
         Raises:
             Failed: ``<name>_refused``, ``executor_unavailable``, or
@@ -1496,7 +1512,12 @@ class TaskRun:
             raise Failed(f'{name}_refused')
         try:
             reply = await ipc.call(
-                {'op': 'fetch', 'context': self.context, 'secret': secret}
+                {
+                    'op': 'fetch',
+                    'context': self.context,
+                    'secret': secret,
+                    'release': release,
+                }
             )
         except OSError as err:
             raise Failed('executor_unavailable') from err
@@ -1599,7 +1620,7 @@ class TaskRun:
             path = self._manifest(
                 str(plugin['plugin']),
                 dest,
-                dest / _relative(plugin.get('path')),
+                dest / relative(plugin.get('path')),
             )
             name = f'{dest.name}-{len(self.plugins)}'
             path = _publish(path, self.layout.published / name)
@@ -1747,7 +1768,7 @@ class TaskRun:
             raise Failed('marketplace_fetch_failed')
         LOGGER.info('Marketplace %s: cloned anonymously', url)
 
-    async def clone(
+    async def clone(  # noqa: PLR0913
         self,
         url: str,
         dest: pathlib.Path,
@@ -1755,6 +1776,7 @@ class TaskRun:
         secret: Body | None,
         *,
         push_helper: bool = False,
+        bare: bool = False,
     ) -> bool:
         """Clone in the executor, as ``agent``."""
         request: Body = {
@@ -1769,6 +1791,8 @@ class TaskRun:
             request['secret'] = secret
         if push_helper:
             request['push_helper'] = True
+        if bare:
+            request['bare'] = True
         try:
             reply = await ipc.call(request)
         except OSError as err:
@@ -1936,7 +1960,7 @@ class TaskRun:
                 ),
                 f'MCP header secret {reference}',
                 self.api.short_id,
-                _SECRET_ERRORS,
+                SECRET_ERRORS,
             )
             for reference in sorted(set(mapped.values()))
         }

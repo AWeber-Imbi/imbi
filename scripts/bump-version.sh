@@ -224,7 +224,7 @@ case "${1-}" in
   *)
     # Anchored, and one-or-more digits per component: a `case` glob cannot
     # express either, so `[0-9]*.[0-9]*.[0-9]*` happily accepted `1.2.3.4`
-    # and `1x.2.3` and let bump() rewrite all 22 pyprojects before `npm
+    # and `1x.2.3` and let bump() rewrite all 23 pyprojects before `npm
     # version` or `uv lock` rejected the value.
     if ! [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
       die "not a semantic version: $1"

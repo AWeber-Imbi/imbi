@@ -193,66 +193,52 @@ export function Navigation({ currentView }: NavigationProps) {
           <div className="flex items-center gap-3">
             <TopBarSearch />
             {/* Organization Selector */}
-            {organizations.length > 0 &&
-              selectedOrganization &&
-              (organizations.length === 1 ? (
-                <Button
-                  className="border-tertiary bg-primary text-primary pointer-events-none max-w-50 cursor-default gap-2"
-                  size="sm"
-                  variant="outline"
-                >
-                  <OrgIcon
-                    className="size-4 shrink-0 rounded object-cover"
-                    org={selectedOrganization}
-                  />
-                  <span className="truncate">{selectedOrganization.name}</span>
-                </Button>
-              ) : (
-                <DropdownMenu modal={false}>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      className="border-tertiary bg-primary text-primary hover:bg-secondary max-w-50 gap-2"
-                      size="sm"
-                      variant="outline"
+            {organizations.length > 1 && selectedOrganization && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    className="border-tertiary bg-primary text-primary hover:bg-secondary max-w-50 gap-2"
+                    size="sm"
+                    variant="outline"
+                  >
+                    <OrgIcon
+                      className="size-4 shrink-0 rounded object-cover"
+                      org={selectedOrganization}
+                    />
+                    <span className="truncate">
+                      {selectedOrganization.name}
+                    </span>
+                    <ChevronDown className="size-3 shrink-0" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-56">
+                  {organizations.map((org) => (
+                    <DropdownMenuItem
+                      className={
+                        selectedOrganization.slug === org.slug
+                          ? 'font-medium'
+                          : ''
+                      }
+                      key={org.slug}
+                      onClick={() => setSelectedOrganization(org)}
                     >
-                      <OrgIcon
-                        className="size-4 shrink-0 rounded object-cover"
-                        org={selectedOrganization}
-                      />
-                      <span className="truncate">
-                        {selectedOrganization.name}
-                      </span>
-                      <ChevronDown className="size-3 shrink-0" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    {organizations.map((org) => (
-                      <DropdownMenuItem
-                        className={
-                          selectedOrganization.slug === org.slug
-                            ? 'font-medium'
-                            : ''
-                        }
-                        key={org.slug}
-                        onClick={() => setSelectedOrganization(org)}
-                      >
-                        <div className="flex items-center gap-2">
-                          <OrgIcon
-                            className="size-4 shrink-0 rounded object-cover"
-                            org={org}
-                          />
-                          <div className="flex flex-col">
-                            <span>{org.name}</span>
-                            <span className="text-muted-foreground text-xs">
-                              {org.slug}
-                            </span>
-                          </div>
+                      <div className="flex items-center gap-2">
+                        <OrgIcon
+                          className="size-4 shrink-0 rounded object-cover"
+                          org={org}
+                        />
+                        <div className="flex flex-col">
+                          <span>{org.name}</span>
+                          <span className="text-muted-foreground text-xs">
+                            {org.slug}
+                          </span>
                         </div>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ))}
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
 
             {/* Quick Actions Dropdown */}
             <DropdownMenu modal={false}>

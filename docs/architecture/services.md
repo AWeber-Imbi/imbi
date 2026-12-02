@@ -48,7 +48,6 @@ in this order, so a more specific route comes before a general one:
 | `/.well-known/oauth-protected-resource*` | imbi-mcp | kept |
 | `/.well-known/oauth-authorization-server*` | imbi-api | kept |
 | `/openapi.json` | imbi-api | kept |
-| `/uploads/*` | imbi-api | kept |
 | `*.map` | UI source maps, only when `SERVE_SOURCE_MAPS` is `true`. Otherwise 404 | |
 | everything else | UI static files, with `index.html` as the fallback | |
 

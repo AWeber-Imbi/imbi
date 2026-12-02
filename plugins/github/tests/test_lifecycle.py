@@ -858,6 +858,35 @@ class CreateTestCase(unittest.IsolatedAsyncioTestCase):
     """``on_project_created`` provisions the repo and writes the link."""
 
     @respx.mock
+    async def test_create_omits_homepage_when_disabled(self) -> None:
+        respx.get('https://api.github.com/repos/octo/demo').mock(
+            return_value=httpx.Response(404, json={'message': 'Not Found'})
+        )
+        create_route = respx.post(
+            'https://api.github.com/orgs/octo/repos'
+        ).mock(
+            return_value=httpx.Response(
+                201,
+                json={
+                    'name': 'demo',
+                    'html_url': 'https://github.com/octo/demo',
+                    'owner': {'login': 'octo'},
+                },
+            )
+        )
+        ctx = _ctx(
+            options={'create_org': 'octo'},
+            project_links={},
+            project_ui_url='https://imbi.example.com/projects/p',
+            connection={'flavor': 'github', 'set_homepage': False},
+        )
+        result = await GitHubLifecycle().on_project_created(ctx, _CREDS)
+
+        self.assertEqual(result.status, 'ok')
+        body = json.loads(create_route.calls.last.request.read())
+        self.assertNotIn('homepage', body)
+
+    @respx.mock
     async def test_create_happy_path_uses_org_mapping(self) -> None:
         # Project-type mapping wins over ``create_org``; the repo is
         # created at the mapped org and the link writeback carries the
@@ -1241,6 +1270,8 @@ class UpdateTestCase(unittest.IsolatedAsyncioTestCase):
         # ``project_description`` / ``project_ui_url`` unpopulated.  An
         # unknown value must be absent from the PATCH body -- sending
         # ``""`` would wipe whatever the repo had (issue #254, defect 4).
+        # The ``set_homepage: false`` integration option also omits the
+        # homepage, even when the Imbi page URL is known.
         respx.get('https://api.github.com/repos/octo/demo').mock(
             return_value=httpx.Response(
                 200,
@@ -1260,13 +1291,21 @@ class UpdateTestCase(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-        ctx = _ctx(project_description=None, project_ui_url=None)
-        plugin = GitHubLifecycle()
-        result = await plugin.on_project_updated(ctx, _CREDS)
-
-        self.assertEqual(result.status, 'ok')
-        body = json.loads(patch_route.calls.last.request.read())
-        self.assertEqual(body, {'name': 'demo'})
+        contexts = {
+            'unknown': _ctx(project_description=None, project_ui_url=None),
+            'disabled': _ctx(
+                project_ui_url='https://imbi.example.com/projects/p',
+                connection={'flavor': 'github', 'set_homepage': False},
+            ),
+        }
+        for case, ctx in contexts.items():
+            with self.subTest(case=case):
+                result = await GitHubLifecycle().on_project_updated(
+                    ctx, _CREDS
+                )
+                self.assertEqual(result.status, 'ok')
+                body = json.loads(patch_route.calls.last.request.read())
+                self.assertEqual(body, {'name': 'demo'})
 
     @respx.mock
     async def test_update_sends_empty_description_when_cleared(self) -> None:

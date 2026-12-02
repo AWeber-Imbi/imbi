@@ -9,6 +9,8 @@ const FIELD_SOURCES = [
   'integration',
   'model',
   'project',
+  'project_type',
+  'swarm',
   'team',
   'webhook',
   'workflow',
@@ -26,7 +28,11 @@ export type ParamField =
       step: string
     })
   | (FieldBase & { kind: 'multiline'; mono: boolean })
-  | (FieldBase & { kind: 'source'; plugin?: string; source: FieldSource })
+  | (FieldBase & {
+      kind: 'source' | 'sourceList'
+      plugin?: string
+      source: FieldSource
+    })
   | (FieldBase & {
       kind: 'workflowInputs' | 'workflowTrigger'
       target: string
@@ -55,6 +61,7 @@ export type ParamField =
     })
 
 interface FieldBase {
+  default?: unknown
   description?: string
   label: string
   name: string
@@ -131,7 +138,8 @@ export function paramFields(
     }
     const source = prop['x-imbi-source']
     if (isFieldSource(source)) {
-      return { ...base, kind: 'source', plugin: prop['x-imbi-plugin'], source }
+      const kind = prop.type === 'array' ? 'sourceList' : 'source'
+      return { ...base, kind, plugin: prop['x-imbi-plugin'], source }
     }
     const target = prop['x-imbi-manual-inputs']
     if (target) return { ...base, kind: 'workflowInputs', target }
@@ -175,6 +183,8 @@ export function paramFields(
     const conditionParam = condition && conditionField(schema, prop, base)
     if (conditionParam) return conditionParam
     if (prop.enum) {
+      // A select can decide which other fields show (`shownWhen`).
+      if (prop.default != null) base.default = prop.default
       return { ...base, kind: 'select', options: enumOptions(prop.enum) }
     }
     if (prop.type === 'boolean') return { ...base, kind: 'boolean' }

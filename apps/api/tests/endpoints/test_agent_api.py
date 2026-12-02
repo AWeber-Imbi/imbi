@@ -335,7 +335,6 @@ class RouteTests(AgentApiTestCase):
             'organizations': ('GET', '/organizations/'),
             'events by id': ('GET', '/events/e1'),
             'operations log edits': ('PATCH', f'{org}/operations-log/x'),
-            'uploads': ('GET', '/uploads/u1'),
             'blueprint writes': ('POST', '/blueprints/'),
             'rescore': ('POST', '/scoring/rescore'),
             'admin reads': ('GET', '/admin/graph/schema'),
@@ -380,6 +379,38 @@ class RouteTests(AgentApiTestCase):
             'GET', f'/organizations/{self.org}/projects/', token=expired
         )
         self.assertEqual(response.status_code, 401, response.text)
+
+    async def test_accountable_claim_narrows_the_token(self) -> None:
+        """A swarm ticket's token acts for its accountable person: a
+        person who does not exist leaves it with nothing (ADR 0029)."""
+        gone = f'gone-{self.org}@example.com'
+        grant = tokens.AgentGrant(
+            chain_id=uuid.UUID(self.claimed['chain_id']),
+            attempt=1,
+            runner_id=uuid.UUID(self.runner['runner_id']),
+            organization_id=jwt.decode(
+                self.api_token, options={'verify_signature': False}
+            )['org'],
+        )
+        narrowed, _ = tokens.mint_agent_api_token(
+            self.account.slug,
+            grant,
+            organization_slug=self.org,
+            agent_id=self.agent_id,
+            task_id=self.claimed['task']['id'],
+            lease_seconds=600,
+            accountable=gone,
+        )
+        claims = jwt.decode(narrowed, options={'verify_signature': False})
+        self.assertEqual(claims['accountable'], gone)
+        self.assertNotIn(
+            'accountable',
+            jwt.decode(self.api_token, options={'verify_signature': False}),
+        )
+        response = await self.call(
+            'GET', f'/organizations/{self.org}/projects/', token=narrowed
+        )
+        self.assertEqual(response.status_code, 403, response.text)
 
     async def test_harness_agent_token_is_not_an_api_token(self) -> None:
         response = await self.call(

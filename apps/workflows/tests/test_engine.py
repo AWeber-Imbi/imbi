@@ -118,6 +118,10 @@ class FakeApi:
         self.run_workflow: (
             abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
         ) = None
+        #: Takes the run swarm calls when set.
+        self.run_swarm: (
+            abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
+        ) = None
         #: Takes the prompt run calls when set.
         self.llm_call: (
             abc.Callable[
@@ -180,6 +184,8 @@ class FakeApi:
             return self.agent
         if '/run-workflow' in path:
             return self.run_workflow
+        if '/swarm-run' in path:
+            return self.run_swarm
         if path.endswith('/prompts/run'):
             return self.llm_call
         if '/workflow-steps/' in path:
@@ -3862,6 +3868,9 @@ class RunWorkflowStepTestCase(EngineTestCase):
         self.creates: list[str] = []
         #: The node ids of the cancel calls.
         self.cancels: list[str] = []
+        #: Whether the route writes the child run ``skipped``, as a
+        #: duplicate.
+        self.duplicate = False
         self.api.run_workflow = self._route
 
     async def _route(self, request: httpx.Request) -> httpx.Response:
@@ -3892,6 +3901,9 @@ class RunWorkflowStepTestCase(EngineTestCase):
                 activated_by=self.email,
             )
         )
+        if self.duplicate:
+            await self._close_child(str(child['id']), 'skipped')
+            child = {**child, 'status': 'skipped'}
         if self.lost:
             return httpx.Response(self.lost.pop(0), json={})
         return httpx.Response(
@@ -4003,6 +4015,29 @@ class RunWorkflowStepTestCase(EngineTestCase):
             (go['status'], go['attempt'], go['output']['status']),
             ('succeeded', 2, 'queued'),
         )
+
+    async def test_no_wait_outputs_skipped_for_a_duplicate(self) -> None:
+        self.duplicate = True
+        run = await self._drive(
+            await self._start(await self._parent(wait=False))
+        )
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['port'], go['output']['status']),
+            ('succeeded', 0, 'skipped'),
+        )
+
+    async def test_skipped_duplicate_takes_succeeded(self) -> None:
+        self.duplicate = True
+        run = await self._drive(await self._start(await self._parent()))
+        self.assertEqual(run['status'], 'succeeded', run)
+        go = run['steps']['go']
+        self.assertEqual(
+            (go['status'], go['port'], go['output']['status']),
+            ('succeeded', 0, 'skipped'),
+        )
+        self.assertEqual(run['steps']['bad']['status'], 'skipped')
+        self.assertEqual(self.cancels, [])
 
     async def test_parent_does_not_cancel_a_child_it_does_not_wait_on(
         self,
@@ -5395,6 +5430,95 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class RunSwarmStepTestCase(EngineTestCase):
+    """The run swarm step, with a fake of imbi-api's swarm run route.
+
+    Each call of the route answers with the next of ``self.answers``;
+    the last one repeats.
+    """
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.config.agent_poll_seconds = 1
+        self.answers: list[tuple[str, dict[str, int]]] = []
+        self.paths: list[str] = []
+        self.api.run_swarm = self._route
+
+    async def _route(self, request: httpx.Request) -> httpx.Response:
+        self.paths.append(request.url.path)
+        found = self.answers
+        state, counts = found.pop(0) if len(found) > 1 else found[0]
+        return httpx.Response(
+            200,
+            json={
+                'swarm': 'bump',
+                'run_id': '00000000-0000-0000-0000-000000000001',
+                'state': state,
+                'counts': counts,
+            },
+        )
+
+    async def _parent(self) -> uuid.UUID:
+        return await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'go',
+                    'run_swarm',
+                    {'swarm': 'bump', 'target': 'all_projects'},
+                ),
+                _node('ok', 'wait', {'duration': '1s'}),
+                _node('bad', 'wait', {'duration': '1s'}),
+            ],
+            [
+                _edge('start', 'go'),
+                _edge('go', 'ok', 0),
+                _edge('go', 'bad', 1),
+            ],
+        )
+
+    async def test_waits_for_the_run_and_outputs_the_counts(self) -> None:
+        self.answers = [
+            ('selecting', {}),
+            ('running', {'active': 1, 'succeeded': 1}),
+            ('finished', {'succeeded': 2, 'skipped': 1}),
+        ]
+        run = await self._drive(await self._start(await self._parent()))
+        self.assertEqual(run['status'], 'succeeded', run)
+        go = run['steps']['go']
+        self.assertEqual((go['status'], go['port']), ('succeeded', 0))
+        self.assertEqual(
+            go['output'],
+            {
+                'swarm': 'bump',
+                'run_id': '00000000-0000-0000-0000-000000000001',
+                'state': 'finished',
+                'succeeded': 2,
+                'failed': 0,
+                'skipped': 1,
+                'conflict': 0,
+                'interrupted': 0,
+                'cancelled': 0,
+            },
+        )
+        self.assertEqual(len(self.paths), 3)
+        self.assertTrue(self.paths[0].endswith('/steps/go/swarm-run'))
+
+    async def test_failed_project_run_takes_failed(self) -> None:
+        for state, counts in (
+            ('finished', {'succeeded': 2, 'conflict': 1}),
+            ('cancelled', {'succeeded': 2}),
+        ):
+            with self.subTest(state=state, counts=counts):
+                self.answers = [(state, counts)]
+                run = await self._drive(
+                    await self._start(await self._parent())
+                )
+                go = run['steps']['go']
+                self.assertEqual(go['port'], 1)
+                self.assertEqual(run['steps']['ok']['status'], 'skipped')
+
+
 class CancelStepWorkTestCase(unittest.IsolatedAsyncioTestCase):
     """Which agent steps get the cancel of their tickets, and which run
     workflow steps get the cancel of their child run."""
@@ -5420,6 +5544,8 @@ class CancelStepWorkTestCase(unittest.IsolatedAsyncioTestCase):
                 {'workflow': 'fix', 'wait': False},
             ),
             ('waited', 'run_workflow', 'succeeded', {'workflow': 'fix'}),
+            ('swarms', 'run_swarm', 'running', {'swarm': 'bump'}),
+            ('swarmed', 'run_swarm', 'succeeded', {'swarm': 'bump'}),
         )
     }
 
@@ -5457,3 +5583,5 @@ class CancelStepWorkTestCase(unittest.IsolatedAsyncioTestCase):
                     self.run, self.STEPS, 'wf', every=every
                 )
                 self.assertEqual(self._cancelled_children(), ['waits'])
+                calls = self.engine.steps.cancel_swarm_run.await_args_list
+                self.assertEqual([c.args[3] for c in calls], ['swarms'])

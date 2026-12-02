@@ -18,10 +18,12 @@ a convention only.
 
 import asyncio
 import datetime
+import functools
 import hashlib
 import json
 import logging
 import re
+import time
 import typing
 import uuid
 
@@ -42,7 +44,13 @@ from imbi.common import patch as json_patch
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.auth.encryption import decrypt_config_value
 from imbi.common.graph import cypher as graph_cypher
-from imbi.common.llm import drivers, generate, spend, typesafe
+from imbi.common.llm import (
+    drivers,
+    generate,
+    observability,
+    spend,
+    typesafe,
+)
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -2126,11 +2134,13 @@ async def _run_generative(
         project_id=provider.project_id,
         timeout=CALL_TIMEOUT,
     )
+    context = _key_context(idempotency_key)
+    messages = [m.model_dump() for m in rendered.messages]
     row, new = await calls.start(
         {
             'organization_id': org_id,
             'principal': auth.principal_name,
-            **_key_context(idempotency_key),
+            **context,
             'idempotency_key': idempotency_key,
             'prompt_ref': ref,
             'prompt_version': version.n if data.ref is not None else None,
@@ -2140,13 +2150,27 @@ async def _run_generative(
             'ai_model_id': model.id,
             'driver': provider.driver,
             'system': rendered.system,
-            'messages': [m.model_dump() for m in rendered.messages],
+            'messages': messages,
             'output_schema': agent.output_schema(data.output_fields),
         },
         STALE_AFTER,
     )
     if not new:
         return _repeat(row)
+    # One trace per call; the session is the workflow run, and a
+    # preview has no session.
+    observe = functools.partial(
+        observability.capture_generation,
+        auth.principal_name,
+        str(row['id']),
+        context['run_id'],
+        span_name=ref,
+        provider=provider.driver,
+        model=model_id,
+        system=rendered.system,
+        messages=messages,
+    )
+    started = time.monotonic()
     dispatched = asyncio.Event()
     try:
         async with asyncio.timeout(CALL_DEADLINE):
@@ -2162,10 +2186,13 @@ async def _run_generative(
             else 'credentials_unavailable'
         )
         await calls.finish(row['id'], 'failed', error=code)
+        observe(latency=time.monotonic() - started, error=code)
         raise _call_error(code) from None
     except generate.GenerateError as e:
         await calls.finish(row['id'], 'failed', error=e.code)
+        observe(latency=time.monotonic() - started, error=e.code)
         raise _call_error(e.code) from None
+    latency = time.monotonic() - started
     usage = dict(answer.usage)
     cost = spend.call_cost(model, usage)
     await calls.finish(
@@ -2176,6 +2203,15 @@ async def _run_generative(
         usage=usage,
         cost_usd=cost,
         provider_request_id=answer.request_id,
+    )
+    observe(
+        latency=latency,
+        text=answer.text,
+        result=answer.result,
+        input_tokens=answer.usage['input_tokens'],
+        output_tokens=answer.usage['output_tokens'],
+        cache_read_tokens=answer.usage.get('cache_read_tokens'),
+        cost_usd=None if cost is None else float(cost),
     )
     LOGGER.info(
         'Ran generative prompt %s with %s for %s',

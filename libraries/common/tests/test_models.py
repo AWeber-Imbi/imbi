@@ -6,7 +6,7 @@ import unittest
 
 import pydantic
 
-from imbi.common import models
+from imbi.common import models, versioning
 
 
 class BlueprintModelTestCase(unittest.TestCase):
@@ -401,6 +401,19 @@ class TagFormatModelTestCase(unittest.TestCase):
     def test_invalid_pattern_rejected(self) -> None:
         with self.assertRaises(pydantic.ValidationError):
             models.TagFormat(label='Bad', pattern='(')
+
+    def test_pattern_re2_cannot_run_rejected(self) -> None:
+        for pattern in (r'(?=v)v\d+', r'(a)\1'):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(pydantic.ValidationError):
+                    models.TagFormat(label='Bad', pattern=pattern)
+
+    def test_legacy_calver_pattern_rewritten(self) -> None:
+        fmt = models.TagFormat(
+            label='CalVer',
+            pattern=r'^\d{4}([.-])\d{1,2}\1\d{1,2}(?:[.-]\w+)?$',
+        )
+        self.assertEqual(fmt.pattern, versioning.CALVER_TAG_PATTERN)
 
     def test_frozen(self) -> None:
         fmt = models.TagFormat(label='Semver', pattern=r'\d+')
@@ -1283,7 +1296,7 @@ class OperationLogTestCase(unittest.TestCase):
             self._make(entry_type='NotAType')
 
     def test_all_valid_entry_types(self) -> None:
-        for entry_type in typing.get_args(models._OPSLOG_ENTRY_TYPES):
+        for entry_type in typing.get_args(models.OPSLOG_ENTRY_TYPES):
             with self.subTest(entry_type=entry_type):
                 entry = self._make(entry_type=entry_type)
                 self.assertEqual(entry.entry_type, entry_type)

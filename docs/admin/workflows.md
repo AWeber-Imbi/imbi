@@ -143,6 +143,7 @@ with one output port has no port name.
 | `webhook` | Webhook | Triggers | One |
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
 | `ticket_commented` | Ticket commented | Triggers | One |
+| `ticket_fields_changed` | Ticket fields changed | Triggers | One |
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
@@ -162,6 +163,7 @@ with one output port has no port name.
 | `search_logs` | Search logs | Actions | One |
 | `agent` | Agent task | Actions | `Succeeded`, `Failed` |
 | `run_workflow` | Run workflow | Actions | `Succeeded`, `Failed` |
+| `run_swarm` | Run swarm | Actions | `Succeeded`, `Failed` |
 
 Each step that is not a trigger has a default timeout and a default retry
 count:
@@ -184,6 +186,7 @@ count:
 | `search_logs` | 5 minutes | 2 |
 | `agent` | None. The max run time limits it | 2 |
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
+| `run_swarm` | None. The max run time limits it | 2 |
 
 A retry waits 5 seconds, then 10, doubling each time. When the step got no
 response from imbi-api at all, such as a refused connection while imbi-api
@@ -351,6 +354,69 @@ and `custom_fields`.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a comment started.
+
+### Ticket fields changed
+
+Starts a run when a write changes the [custom
+fields](tickets.md#custom-fields) of a ticket, such as the `stage`
+field. A person in the UI, an API caller, a Slack form, and an [Update
+ticket](#update-ticket) or [Create ticket](#create-ticket) step all
+start it. A write that leaves every custom field at its value starts no
+run. Labels, roles, the due date, the type, and the team are not custom
+fields and start no run.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `fields` | Start a run only when one of these custom fields changed, for example `["stage"]` | None (any custom field) |
+| `to_values` | Start a run only when one of those fields changed to one of these values, for example `["implementing"]`. `null` matches a field that was cleared. A value matches by type: `"3"` does not match `3`, and `true` does not match `1`. The editor takes text values; send numbers, `true`, `false`, and `null` in the workflow JSON | None (any value) |
+
+One write starts one run of each trigger that it matches, also when it
+changes several fields. A ticket made with custom fields counts as a
+change of each field from `null`, so a ticket that a person or a
+`create_ticket` step makes in stage `analysis` matches `to_values:
+["analysis"]`.
+
+Runs that field changes start count in the same chain limits as `Ticket
+state changed` runs: five levels, and 25 runs for the tickets of one
+first ticket. A workflow that triggers on a field and sets that field
+on the same ticket starts a run for each change, until the ticket's
+runs reach 25. Use `stage_from` on the Update ticket step, or `to_values`
+on the trigger, so that a run does not move the ticket back to a value
+that starts it again.
+
+During a rolling deploy, a field change that a pod of the previous
+release writes starts no run.
+
+**Output:** the changes and the attributes of the ticket. Use
+`{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket, for example `T-12` |
+| `changes` | Every custom field that the write changed, by field name, as `{field, from, to}`. `from` is `null` for a field that had no value, and `to` is `null` for a field that was cleared |
+| `field` | The name of the first change that matched `fields` and `to_values` |
+| `from_value` | The value of `field` before the write |
+| `to_value` | The value of `field` after the write |
+| `status` | The status of the ticket at the write |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `description` | The description of the ticket |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
+`cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
+and `custom_fields`. `custom_fields` holds the values when the run
+starts, which a later write can have changed; `changes` holds the values
+of the write.
+
+To start one run per ticket at a time, set the concurrency key to
+`{{ trigger.task_id }}`. To skip a repeat of the same move, set the
+dedupe key to `{{ trigger.task_id }}:{{ trigger.to_value }}`.
+
+A person who cannot read tickets sees only `task_id` and `status` of a
+run that a field change started.
 
 ### Deployment recorded
 
@@ -980,8 +1046,9 @@ Changes a ticket: its stage, labels, roles, or due date. It can also
 comment on the ticket, reopen it, and hand it to someone. Each change
 goes through the same ticket writes that people use, with the workflow
 service account as the actor, so the ticket activity shows each one,
-and a change of status starts `Ticket state changed` runs. A comment of a
-workflow starts no `Ticket commented` run, and an agent does not read it:
+a change of status starts `Ticket state changed` runs, and a change of
+the stage starts [Ticket fields changed](#ticket-fields-changed) runs.
+A comment of a workflow starts no `Ticket commented` run, and an agent does not read it:
 give an agent context in `hand_off.note` instead.
 
 | Parameter | What to enter |
@@ -1089,7 +1156,8 @@ outlives the run.
 The ticket keeps the origin of the run, so a ticket of a webhook run is
 untrusted text for an agent, as the tickets of its agent steps are, and
 a ticket of a [Ticket state changed](#ticket-state-changed) run counts
-in the depth of its chain. It is not the task of a step:
+in the depth of its chain. A ticket made with `custom_fields` starts
+[Ticket fields changed](#ticket-fields-changed) runs. It is not the task of a step:
 
 - The run does not cancel or close it when it ends, and the workflow
   sweep does not cancel it.
@@ -1372,8 +1440,9 @@ has no value, so it also fails the step with `invalid_inputs`. In a
 value with other text, a reference to a skipped step is empty text.
 
 With `wait`, the step waits for the child run to close. It takes
-`Succeeded` when the child run closes `succeeded`. It takes `Failed` when
-the child run closes `failed`, `cancelled`, or `timed_out`. The step
+`Succeeded` when the child run closes `succeeded`, or is `skipped` as a
+duplicate. It takes `Failed` when the child run closes `failed`,
+`cancelled`, or `timed_out`. The step
 timeout covers the whole wait, also the time that the child run waits for
 a concurrency slot of its workflow. For a long child workflow, set a
 longer `timeout_seconds` on the node through the API. The max run time of
@@ -1382,6 +1451,15 @@ concurrency slot.
 
 Without `wait`, the step takes `Succeeded` as soon as the child run
 exists, and the parent run goes on.
+
+**Dedupe.** The child run dedupes as a webhook run does. When the target
+has a dedupe key and an earlier run of the target made the same key
+within the window, Imbi records the child run as `skipped`, with a link
+to the earlier run (see [Dedupe](#dedupe)). The earlier run did the work,
+or is still doing it, so the step takes `Succeeded`, with or without
+`wait`. A step in the body of a [For each](#for-each) step can start one run of a
+workflow for each item, and its dedupe key skips the items that an
+earlier run already worked on.
 
 When the step cannot create the child run, it fails. It takes `Failed`
 when that port has a connection. The step does not retry these errors:
@@ -1435,8 +1513,86 @@ out. Imbi never cancels a child run that the step started without `wait`.
 
 **Output:** `workflow`, `run_id`, and `status`. With `wait`, `status` is
 the status that the child run closed with. Without `wait`, it is
-`queued`, even when a retry finds that the child run has moved on. The
+`skipped` for a duplicate. Otherwise it is `queued`, even when a retry
+finds that the child run has moved on. The
 step does not return the outputs of the steps of the child run.
+
+### Run swarm
+
+Starts a run of a swarm (ADR 0029) and waits for the run to end. Use it
+to start a swarm from a schedule, a webhook, or a ticket change.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `swarm` | The slug of a swarm of this organization that has an active version | Required |
+| `target` | `project_ids`, `project_type`, `all_projects`, or `repository_url` | `project_ids` |
+| `project_ids` | The projects, for the `project_ids` target. An item can be `{{ trigger.project }}` | None |
+| `project_type` | The slug of a project type, for the `project_type` target | None |
+| `repository_url` | The URL of one repository, for the `repository_url` target | None |
+| `dry_run` | Report what would change. Nothing is pushed | `false` |
+| `concurrency` | Project runs at one time, 1 to 100 | `1` |
+| `exit_on_error` | Cancel the project runs that are not started when one fails | `false` |
+| `cost_limit` | USD. Reaching it pauses the swarm run | The organization limit |
+| `include_archived` | Include archived projects | `false` |
+
+The inspector shows only the field of the target that you choose. The
+filter of the swarm applies to a project type and to all projects. In a
+workflow whose triggers are all webhooks, an item of `project_ids` can be
+**Detected from webhook** (`{{ trigger.project }}`): the project that the
+webhook delivery matched. Imbi reads it from the origin of the run, not
+from the payload.
+
+The run always uses the active version of the swarm. The step takes
+`Succeeded` when the swarm run is `finished` and no project run is
+`failed`, `conflict`, or `interrupted`. It takes `Failed` when a project
+run has one of these results, or when the swarm run is `cancelled` or
+`failed`. A paused swarm run is not ended: the step waits until a person
+resumes or cancels it. The step asks imbi-api for the state of the swarm
+run each `IMBI_WORKFLOWS_AGENT_POLL_SECONDS` (default 30 seconds).
+
+When the step cannot start the swarm run, it fails. It takes `Failed`
+when that port has a connection. The step does not retry these errors:
+
+| Error | Cause |
+|---|---|
+| `swarm_not_found` | The organization has no swarm with the slug |
+| `swarm_not_active` | The swarm has no active version |
+| `invalid_inputs` | The field of the target is empty, or a value is not valid |
+| `trigger_project_missing` | `{{ trigger.project }}` is in `project_ids`, and the run has no project |
+| `forbidden` | The activator of this workflow does not hold `swarm:run` and `project:read` |
+| `lineage_limit_reached` | The depth or the lineage limit is reached |
+
+The start of a swarm run can also fail with the errors of
+`POST /organizations/{org_slug}/swarms/{slug}/runs`, such as
+`cost_limit_too_high` or `too_many_projects`.
+
+An automatic retry of the step never starts a second swarm run. You cannot
+retry a failed swarm step directly. When **Retry step** retries a failed
+agent step, a swarm step that the failure cancelled starts a new swarm run
+when the run goes on.
+
+**Authorization.** The swarm run is started as the person who activated
+this workflow. The planner of the swarm run acts for that person, and the
+project runs act for the person who activated the swarm version, as for a
+run that a person starts. To activate a workflow with this step, you need
+`swarm:run` and `project:read`. When the step runs, Imbi checks these
+permissions of the activator again. Activation refuses (`422`) a step
+whose swarm does not exist or has no active version.
+
+**Depth and lineage.** The swarm run counts as one run of the lineage
+depth of this run. The tickets of the swarm run carry the depth and the
+lineage, so a ticket trigger that a project run starts counts on from
+there. The limits are those of [Run workflow](#run-workflow).
+
+**Cancellation.** When the step ends before the swarm run ends, Imbi
+cancels the swarm run. This happens when this run is cancelled or passes
+its max run time. When the engine cannot send the cancel, the workflow
+run sweep of imbi-api cancels the swarm run later.
+
+**Output:** `swarm`, `run_id`, `state`, and the number of projects with
+each result: `succeeded`, `failed`, `skipped`, `conflict`,
+`interrupted`, and `cancelled`. On the page of this run, the step links
+to the swarm run and shows the counts.
 
 ## References
 
@@ -1554,8 +1710,9 @@ Set **Dedupe key** to a [key template](#key-templates) that names the
 thing a run works on. Set **Dedupe window (days)** to how long a key
 skips a repeat. Leave the window empty to skip repeats forever.
 
-When a **Webhook** or **Ticket state changed** trigger starts a run, Imbi
-fills the key from the payload. If a run of the same workflow with the
+When a **Webhook** or **Ticket state changed** trigger starts a run, or a
+[Run workflow](#run-workflow) step starts one, Imbi fills the key from the
+payload. If a run of the same workflow with the
 same key was made within the window, Imbi does not start the new run. It
 records it as `skipped`, with a link to the earlier run.
 
@@ -1601,8 +1758,8 @@ More rules:
 - Dedupe works with any **Concurrency** mode.
 - You cannot use a dedupe key with a **Schedule** trigger.
 - A **Manual run** trigger does not have to declare the inputs that the
-  key uses. A manual run is never skipped, and one without a value for
-  the key stores no key.
+  key uses. A manual run that a person starts is never skipped, and one
+  without a value for the key stores no key.
 - A window without a key is an error.
 
 ## Validation
@@ -1672,6 +1829,7 @@ only. The permissions that steps need:
 | Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
 | Run workflow | `workflow:run` |
+| Run swarm | `swarm:run`, `project:read` |
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |
 | Assign ticket to role | `ticket:manage` |
@@ -1784,7 +1942,8 @@ Open the run and click **Cancel run**. The engine stops the run before its
 next step. Steps that did not finish become `cancelled`. Imbi cancels the
 task of an agent step and the open child tickets under it that an agent
 holds; a child ticket that a person holds stays open. Imbi cancels a run
-that a Run workflow step waits on. Imbi does not stop a deployment that
+that a Run workflow step waits on, and the swarm run of a Run swarm
+step. Imbi does not stop a deployment that
 already started.
 
 To cancel, you need `workflow:run` and the same `who` as the trigger that

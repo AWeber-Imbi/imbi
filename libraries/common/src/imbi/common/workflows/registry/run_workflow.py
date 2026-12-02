@@ -2,8 +2,9 @@
 
 The step starts a child run of the target's active version, with
 ``inputs`` as the trigger payload. With ``wait``, it takes
-``Succeeded`` when the child run closes :data:`SUCCEEDED`, else
-``Failed``; without it, ``Succeeded`` once the child run exists.
+``Succeeded`` when the child run closes :data:`SUCCEEDED` or is
+:data:`SKIPPED` as a duplicate, else ``Failed``; without it,
+``Succeeded`` once the child run exists.
 """
 
 import typing
@@ -15,6 +16,9 @@ from imbi.common.workflows import graph, step_type
 SLUG_PATTERN = r'^[a-z0-9]+(-[a-z0-9]+)*$'
 
 SUCCEEDED = 'succeeded'
+#: The status of a child run that repeats the dedupe key of an
+#: earlier run of the target. That run did the work, or is doing it.
+SKIPPED = 'skipped'
 
 InputName = typing.Annotated[
     str, pydantic.StringConstraints(pattern=graph.KEY_PATTERN)
@@ -44,7 +48,7 @@ class Params(pydantic.BaseModel):
     wait: pydantic.StrictBool = pydantic.Field(
         default=True,
         description='Wait for the run to close, and take Failed when it '
-        'does not succeed.',
+        'fails, is cancelled, or times out.',
     )
 
 

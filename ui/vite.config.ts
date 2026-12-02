@@ -239,7 +239,6 @@ export default defineConfig(({ mode }) => {
           rewrite: (path) => path.replace(/^\/api/, ''),
           target,
         },
-        '/uploads': { changeOrigin: true, target },
       },
     },
   }

@@ -43,7 +43,8 @@ Use 2.41.0 or later for a new install.
 
 imbi-api applies the PostgreSQL graph schema and the relational schemas
 (`tickets`, `workflows`, `workflow_runtime`, `secrets`, `harness`,
-`ai_runtime`, `preferences`) at startup. You do not run a command for them.
+`ai_runtime`, `preferences`, `swarms`) at startup. You do not run a
+command for them.
 
 ### Where to run the commands
 
@@ -73,6 +74,236 @@ To restart iggy-connect:
 
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
+
+## Unreleased
+
+1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and
+   runs in the new `swarms` relational schema. imbi-api creates the
+   schema, and the new `tickets.tickets.external_write_at` column, at
+   startup. After you deploy imbi-api:
+    1. Run `imbi-api setup-permissions`. It adds `swarm:read`,
+       `swarm:write`, `swarm:run`, `swarm:push_default_branch`, and
+       `swarm_source:write`. The `developer` role gets `swarm:read`,
+       `swarm:write`, and `swarm:run`; the `default` and `readonly`
+       roles get `swarm:read`; `admin` gets all five. `swarm:write`
+       lets a person activate a version that runs shell commands as the
+       agent in each selected repository, so give it with care.
+    2. Run `imbi-api setup-clickhouse`. It adds the `swarm_runs` and
+       `swarm_project_runs` tables.
+    3. Restart iggy-connect (step 6 of the upgrade procedure). The new
+       Iggy streams are `swarm_runs` and `swarm_project_runs`.
+
+   A change to the swarm settings of an organization (`swarm` on the
+   organization) needs `swarm_source:write`. The ticket list, counts,
+   and position routes leave out the tickets of swarm runs unless the
+   request has `swarm_runs=true`.
+2. Swarms (ADR 0029, phase P3): runners now run swarm tickets. Deploy
+   imbi-harness and imbi-api together: an older runner does not know a
+   swarm ticket, and the new runner needs the swarm routes of imbi-api.
+   Before the first swarm run:
+    1. Give the GitHub App of the agent of each swarm these repository
+       permissions, and accept them on each installation: **Contents**
+       write, **Pull requests** write, **Workflows** write,
+       **Administration** write, **Actions** read, **Checks** read.
+       A swarm that has no `github` action does not need
+       **Administration**.
+    2. Add a grant to the agent's `github_app` binding with the
+       purposes `swarm_read`, `swarm_write`, and `swarm_admin`, and the
+       delivery mode `file_descriptor`. See
+       [Swarm tasks](agent-runners.md#swarm-tasks).
+3. The `run_swarm` workflow step (Swarm phase P8). Deploy imbi-api
+   and imbi-workflows together, imbi-api first: the engine calls the new
+   `.../steps/{node_id}/swarm-run` route of imbi-api. imbi-api adds the
+   `swarms.runs.origin` column at startup.
+4. Swarms (ADR 0029, phase P7): "Resume" and "Re-run followup" of a
+   project run. imbi-api adds the columns `mode`, `resume_from`, and
+   `workspace` to `swarms.project_runs` at startup. With the run option
+   `keep_workspace_on_failure`, a failed project run tries to store its
+   workspace archive (up to 100 MiB) in the object storage bucket of
+   imbi-api, under `swarms/<organization>/workspaces/`, for 7 days. This
+   is best effort: if the upload fails, the run records a notice and
+   stays failed with no archive, so "Resume" is not available for it. If the
+   delete of an archive that a new upload replaced fails, imbi-api logs
+   it and the object stays; add a lifecycle rule on that prefix (8 days
+   or more) to remove such objects.
+   `PUT .../tickets/{short_id}/swarm/workspace` gets a multipart body:
+   the archive (up to 100 MiB) and some small form fields. Only a proxy
+   that limits the body size, such as nginx with
+   `client_max_body_size`, needs a change: set it to 101 MiB or more, so
+   that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
+   imbi-harness and imbi-api together.
+
+2. Release actions (cut, publish, blocker removal) of a releasable
+   project (a library) now write **Released** operations-log entries.
+   A deployable project (a service) gets no entry for a cut or a
+   publish: its **Deployed** entry records the deployment. A blocker
+   removal writes a **Released** entry for every project. Before, all
+   of them wrote
+   **Deployed** entries with no environment. After you deploy
+   imbi-api, run **Mark Library Release Actions as Released**
+   (`opslog-released-backfill`) one time from **Admin > Global Admin >
+   Maintenance**. It changes the old entries of libraries to
+   **Released**. The old entries of services are not changed. Here, a
+   library is a project that releases and does not deploy, as its
+   resolved delivery mode tells. A project's own delivery mode wins
+   over its project type: a library-type project set to deploy is a
+   service, and a service-type project set to release only is a
+   library. Entries
+   queued before the upgrade can arrive after the first run, so make
+   sure the `operations_log` sink consumer has no lag, then run it
+   again. Until it runs, the **Releases** tile on the admin overview
+   counts only the releases cut after the upgrade.
+
+3. Uploads (icons and avatars) now belong to one organization.
+   **Breaking API change:** the upload routes move from `/uploads` to
+   `/organizations/{org_slug}/uploads` (create, list, file, `meta`,
+   `thumbnail`, delete). The old `/uploads` paths return 404. The
+   `upload:*` permissions are checked in the organization in the path,
+   and an upload of another organization is not found (404). A client
+   of the old routes must use the new ones. New files go to S3 keys
+   that start with `organizations/<org_id>/uploads/`. Existing files
+   keep their keys; no S3 object is copied.
+
+   Deploy imbi-api and the UI together. Right after the deploy, run
+   **Link Uploads to their Organization** (`upload-org-backfill`) one
+   time from **Admin > Global Admin > Maintenance**. Until it runs, the
+   icons and avatars uploaded before the upgrade do not show: their
+   stored `/uploads/<id>` values point to the removed routes. Caddy
+   (and the Vite dev server) no longer send `/uploads/*` to imbi-api. For each upload it
+   finds the objects that show it (an `icon`, or the `avatar_url` of a
+   service account), links the upload to their organization, and
+   changes their value from `/uploads/<id>` to
+   `/organizations/<slug>/uploads/<id>`. It logs, and does not change:
+
+    - an upload that objects of more than one organization show (a
+      service account in more than one organization counts as each of
+      them). Upload the image again in each organization.
+    - an upload whose uploader is not a member of the organization of
+      the objects that show it. Before this release any user could set
+      an icon to the upload of another organization, so the backfill
+      does not trust the objects alone. Decide who owns such an upload,
+      or upload the image again in that organization. When the uploader
+      no longer exists, the backfill cannot check this: it links the
+      upload and logs that it did not check.
+    - an upload that no object of an organization shows. The
+      `orphan-purge` operation deletes such an upload (its node and S3
+      objects) `IMBI_PURGE_GRACE_DAYS` days after it first finds it,
+      if no object shows it then.
+
+   The `org-purge` operation now also deletes the uploads (nodes and
+   S3 objects) of a deleted organization. The profile activity of a
+   user shows uploads again, only those of the caller's
+   organizations.
+
+## 2.70.0
+
+1. The analytics data of a deleted organization (its ClickHouse rows,
+   the `operations_log`, `email_audit`, and `secret_audit_events`
+   audit rows included) is now deleted
+   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
+   organization delete, by the new **Purge Deleted Organizations**
+   (`org-purge`) maintenance operation. Run `imbi-api
+   setup-permissions` after you deploy imbi-api: it adds the
+   `admin:maintenance:org-purge` permission and gives it to the
+   `imbi-scheduler` role. The new `org-purge` system task of
+   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
+   also purges each organization deleted before this release more
+   than the grace period ago. The purge finds rows by organization ID
+   only. It does not delete a row with no organization ID, so run
+   **Backfill Organization IDs to Project Analytics**
+   (`clickhouse-org-backfill`, 2.69.0 step 4) and **Backfill
+   Organization IDs to Document Analytics**
+   (`document-clickhouse-org-backfill`) before you delete an
+   organization. `organizations.deleted` gets the `purged_at` column at
+   the start of imbi-api.
+2. The analytics data of deleted projects and documents is now deleted
+   too, by the new **Purge Deleted Projects and Documents**
+   (`orphan-purge`) maintenance operation. It deletes the project rows
+   (events, pull requests and their reviews, commits, commit drift,
+   tags, scores, operations log, maintenance log, release components)
+   and the document rows (versions and reads) of each project or
+   document that the graph does not have,
+   `IMBI_PURGE_GRACE_DAYS` days after the first run that
+   found it. It also deletes rows with no organization ID, so it
+   reaches the rows that step 1 does not. The `setup-permissions` run
+   of step 1 also adds `admin:maintenance:orphan-purge` to the
+   `imbi-scheduler` role, and the new `orphan-purge` system task runs
+   the operation daily at 03:30 UTC. So the rows of the projects and
+   documents deleted before this release go about
+   `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
+   rows that have the ID of an organization deleted more than that
+   many days ago can go sooner, on the first `org-purge` run. The
+   `organizations.orphans` table is created at the start of imbi-api.
+3. Scheduled jobs are now per organization. A caller sees and changes
+   only the jobs of the organizations that they are a member of, and
+   must give the organization of the job when they make a job. The
+   path of an API job of an organization is now always relative to
+   `/organizations/<slug>`: imbi-scheduler adds that prefix. Only a job
+   with no organization (a system job) calls the path from the root of
+   the API. An API target has no `organization` field now: a create
+   that sends one gets a `422`. Deploy imbi-workflows with
+   imbi-scheduler: an older imbi-workflows sends that field and cannot
+   make the job of a new schedule trigger. The `scheduled_task:*` permissions count only in
+   the organization of the role that gives them. A token bound to one
+   organization works only in that organization. Only a platform
+   admin, `imbi-scheduler` and `imbi-workflows` see all jobs, also the
+   jobs with no organization (the system tasks), when the token is not
+   bound to an organization and the request is not on behalf of a
+   different principal. **Before you deploy**,
+   run `imbi-api setup-clickhouse`. It adds the `organization_id`
+   column to `scheduler_runs`. At startup, before it fires a job,
+   imbi-scheduler adds the `organization_id` column to its `tasks`
+   table, moves the organization of each API target to its job (the
+   organization of the target wins, as before), and removes
+   `/organizations/<slug>` of the job from the front of its path. Right
+   after you deploy imbi-scheduler, run **Backfill Organization IDs to
+   Scheduled Jobs** (`scheduler-org-backfill`). It fills in
+   `organization_id` on each job from the organization slug of the
+   job, and then on its runs in `scheduler_runs`. It logs each job of
+   an organization whose path does not match an imbi-api route under
+   `/organizations/<slug>` (for example a global route), and does not
+   change it: such a job fails when it runs, so change its path or make
+   it again. It checks only a path that has no template (no `{{` or
+   `{%`): examine each templated path of a job of an organization
+   yourself. Until the backfill runs, only the callers that see all
+   jobs (a platform admin, `imbi-scheduler` and `imbi-workflows`, as
+   above) see the jobs from before the upgrade. It logs each job that
+   has no organization, or the slug of a deleted organization: only
+   these callers see such a job. Do not change a system job that
+   intentionally has no organization: an organization changes its API
+   path, and a system job that calls a global route then fails. Give
+   an organization only to a job that must be in an organization, or
+   make that job again in its organization. A run that starts before this
+   operation and ends after it, and a run row that Iggy queued before
+   it, can arrive with no organization ID. Thus, when each run that
+   started before the operation has ended and the ClickHouse sink
+   consumer of `scheduler_runs` has no lag, run the operation again.
+   The second run gives each of these runs the organization that its
+   job has at that time. Thus, from the deployment until the second
+   run of the operation is complete, do not move a job to a different
+   organization, or its runs from before the move go to the new
+   organization. Also, do not rename an organization in this period.
+   The operation finds the organization of a job by the slug that the
+   job keeps, and a rename does not change that slug, so the job keeps
+   no organization. For the same reason, do not make an organization
+   with the old slug of a renamed organization in this period: the
+   operation gives the jobs that keep that slug to the new
+   organization. Before you run the operation the first time, find
+   each job whose slug is the old slug of a renamed organization and
+   that a different organization now has. Such a job already runs in
+   that different organization, because imbi-scheduler sends the slug
+   of the job. Delete the job, then make it again in its organization.
+   Do not change the slug of the job: the operation then gives the runs
+   that the job made in the different organization to its organization.
+   The `org-purge` operation of step
+   1 now also deletes the `scheduler_runs` rows of a deleted
+   organization. It finds the rows only by organization ID. The
+   operation does not change the runs of a job that was deleted before
+   it ran, or of a job that it logged with no organization, so these
+   runs keep no organization ID and `org-purge` does not delete them.
+   Only the callers that see all jobs see these runs, and ClickHouse
+   deletes them 90 days after they fired. To delete them before then,
+   delete their rows from `scheduler_runs` in ClickHouse by `task_id`.
 
 ## 2.69.0
 

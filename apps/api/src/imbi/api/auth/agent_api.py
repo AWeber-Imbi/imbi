@@ -75,6 +75,8 @@ REFUSED_MODULES = frozenset(
         'imbi.api.endpoints.sa_api_keys',
         'imbi.api.endpoints.secret_broker',
         'imbi.api.endpoints.service_accounts',
+        # The runner routes of swarm tickets take the agent token.
+        'imbi.api.endpoints.swarm_harness',
         'imbi.api.identity.endpoints',
     }
 )

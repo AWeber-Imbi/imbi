@@ -188,7 +188,7 @@ unset.
 | `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
 | `POSTHOG_ERROR_TRACKING` | str | none | `false` stops sending exceptions to PostHog. Default: `true`. |
 | `POSTHOG_MCP_ANALYTICS` | str | none | `true` sends a `$mcp_tool_call` event for each MCP tool call, with the agent intent but without arguments or results |
-| `POSTHOG_AI_OBSERVABILITY` | str | none | `true` sends a `$ai_generation` event for each assistant and Slack bot LLM call |
+| `POSTHOG_AI_OBSERVABILITY` | str | none | `true` sends a `$ai_generation` event for each assistant, Slack bot, and generative prompt run LLM call |
 | `POSTHOG_API_KEY` | str | none | PostHog project key. Unset: PostHog is off. |
 | `IMBI_PROMPT_RENDER_INPROCESS` | str | `''` | `true` renders in the service process. For debugging only: it removes the isolation. |
 | `IMBI_PROMPT_WORKERS` | int | `2` | Prompt render worker processes per service process |
@@ -268,6 +268,7 @@ unset.
 | `IMBI_HARNESS_EGRESS_PROXY_SECRET` | SecretStr | `''` | HS256 key that signs the proxy token of a runner claim. The egress proxy has the same key. Unset: no claim gets a proxy token, so host name egress destinations do not work. See [Agent runners](../deployment/agent-runners.md#host-name-destinations). |
 | `IMBI_DRIFT_CLASSIFIER_MODEL` | str | `''` | Slug or id of the TypeSafe decision model the drift classifier asks. Unset: the classifier is off. See [Drift](../user-guide/drift.md). |
 | `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` | float | `0.9` | Lowest probability of an `ecosystem` answer that clears a commit of drift |
+| `IMBI_PURGE_GRACE_DAYS` | int | `30` | Days that the analytics data of a deleted organization stays before the `org-purge` maintenance operation deletes it. The `orphan-purge` operation uses the same days for deleted projects and documents, from the first run that finds them. See [Maintenance](../admin/maintenance.md). |
 | `IMBI_GATEWAY_API_TOKEN` | str | none | `imbi-api setup` and `setup-service-accounts` store this value as the API key of the `imbi-gateway` service account. Unset, they generate one and print it. |
 | `IMBI_SCHEDULER_SA_CLIENT_ID` | str | none | `setup` stores this pair as the client credential of the `imbi-scheduler` service account. Unset, it generates a pair and prints it. |
 | `IMBI_SCHEDULER_SA_CLIENT_SECRET` | str | none | See `IMBI_SCHEDULER_SA_CLIENT_ID`. |
@@ -401,6 +402,7 @@ unset.
 | `IMBI_HARNESS_MCP_URL` | str | none | imbi-mcp URL that agents use |
 | `IMBI_HARNESS_EGRESS_PROXY_URL` | str | none | `http://host:port` of the egress proxy. Set: the agent CLI, `run_with_secret`, and `git clone` use the proxy for HTTPS, and the MCP client uses it for host name destinations. Unset: no proxy. |
 | `POD_UID` | str | none | Pod uid, from the Kubernetes downward API. The runner sends it with each claim; the proxy token holds it. |
+| `SWARM_LOG_LEVEL` | str | `INFO` | Log level of the swarm engine process that the runner starts. The runner sets it from the `log_level` run option. |
 
 ### Container (entrypoint, Caddy, UI)
 

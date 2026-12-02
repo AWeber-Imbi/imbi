@@ -3,6 +3,7 @@ import { useCallback } from 'react'
 import { useMutation } from '@tanstack/react-query'
 
 import { deleteUpload } from '@/api/endpoints'
+import { parseUploadPath } from '@/lib/icons'
 
 /**
  * Returns a setter that cleans up any previously uploaded file before
@@ -23,15 +24,10 @@ export function useIconWithCleanup(
       // with a different non-empty value (e.g. switching to a Simple Icon),
       // delete the old upload from the server. Skip cleanup when newValue
       // is empty: the form may still be cancelled, which keeps the upload.
-      if (
-        currentIcon &&
-        currentIcon.startsWith('/uploads/') &&
-        newValue !== currentIcon &&
-        newValue !== ''
-      ) {
-        const match = currentIcon.match(/\/uploads\/(.+)$/)
-        if (match) {
-          mutateDeleteUpload(match[1], {
+      if (currentIcon && newValue !== currentIcon && newValue !== '') {
+        const upload = parseUploadPath(currentIcon)
+        if (upload) {
+          mutateDeleteUpload(upload, {
             onError: () => {
               // Best-effort cleanup; ignore errors
             },

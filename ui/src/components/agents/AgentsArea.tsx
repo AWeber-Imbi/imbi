@@ -5,6 +5,8 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { AgentRunners } from '@/components/admin/AgentRunners'
 import { EgressDestinationManagement } from '@/components/admin/EgressDestinationManagement'
 import { SecretsManagement } from '@/components/admin/secrets/SecretsManagement'
+import { SwarmSourcesPage } from '@/components/swarms/sources/SwarmSourcesPage'
+import { SwarmsManagement } from '@/components/swarms/SwarmsManagement'
 import { WorkflowsManagement } from '@/components/workflows/WorkflowsManagement'
 
 import { AgentsManagement } from './AgentsManagement'
@@ -33,6 +35,8 @@ const PAGES: Record<AgentsSection, ReactNode> = {
       <SecretsManagement />
     </div>
   ),
+  'swarm-sources': <SwarmSourcesPage />,
+  swarms: <SwarmsManagement />,
   workflows: <WorkflowsManagement />,
 }
 

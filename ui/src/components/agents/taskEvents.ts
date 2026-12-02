@@ -1,7 +1,9 @@
 import {
+  Boxes,
   CircleCheck,
   CornerDownRight,
   MessageSquare,
+  PencilLine,
   Play,
   Rocket,
   Timer,
@@ -98,10 +100,12 @@ export const TRIGGERS = {
   human: { icon: Play, label: 'Manual' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
+  swarm_run: { icon: Boxes, label: 'Swarm run' },
   task: { icon: CornerDownRight, label: 'Delegation' },
   // The ADR 0028 name of `task`.
   ticket: { icon: CornerDownRight, label: 'Delegation' },
   ticket_commented: { icon: MessageSquare, label: 'Ticket commented' },
+  ticket_fields_changed: { icon: PencilLine, label: 'Ticket fields changed' },
   ticket_state_changed: { icon: CircleCheck, label: 'Ticket state changed' },
   webhook: { icon: Webhook, label: 'Webhook' },
   workflow: { icon: Workflow, label: 'Workflow' },

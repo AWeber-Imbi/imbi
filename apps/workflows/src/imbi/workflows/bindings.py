@@ -15,10 +15,11 @@ leaves nothing half made: the next pass tries again.
   the Webhook that the trigger names. A pause keeps it, because the run
   endpoint refuses a paused workflow with ``409`` and the gateway records
   that delivery as no effect.
-- A ``ticket_state_changed``, ``ticket_commented``, or
-  ``deployment_recorded`` binding has nothing to write: imbi-api reads
-  the binding itself when a ticket changes, a person comments on it, or
-  a deployment finishes. It is marked ``synced``.
+- A ``ticket_state_changed``, ``ticket_commented``,
+  ``ticket_fields_changed``, or ``deployment_recorded`` binding has
+  nothing to write: imbi-api reads the binding itself when a ticket
+  changes, a person comments on it, its custom fields change, or a
+  deployment finishes. It is marked ``synced``.
 
 A pass that leaves a binding ``failed`` schedules the next one early,
 after each of ``RETRY_DELAYS`` in turn. Once they run out, passes go back
@@ -40,6 +41,7 @@ from imbi.common.graph import cypher
 from imbi.common.workflows.registry import (
     deployment_recorded,
     ticket_commented,
+    ticket_fields_changed,
     ticket_state_changed,
 )
 from imbi.workflows import executors, settings, store
@@ -187,6 +189,7 @@ class Reconciler:
                 elif binding['type'] in (
                     ticket_state_changed.TYPE,
                     ticket_commented.TYPE,
+                    ticket_fields_changed.TYPE,
                     deployment_recorded.TYPE,
                 ):
                     target_id = None
@@ -311,7 +314,6 @@ class Reconciler:
                     'trigger': binding['node_id'],
                     'payload': {'fired_at': '{{ run.fired_at }}'},
                 },
-                'organization': None,
             },
         }
 

@@ -9,6 +9,7 @@ import psycopg
 import pydantic
 from psycopg import sql
 
+from imbi.api import upload_orgs
 from imbi.api.auth import organizations as org_auth
 from imbi.api.auth import permissions
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
@@ -99,10 +100,14 @@ from .secret_broker import (
 from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
+from .swarm_harness import swarm_harness_router
+from .swarm_sources import swarm_sources_router
+from .swarms import swarms_router
 from .tags import tags_router
 from .teams import teams_router
 from .ticket_harness import ticket_harness_router
 from .tickets import ticket_operation_id, tickets_router
+from .uploads import upload_files_router, uploads_router
 from .webhooks import project_services_router, webhooks_router
 from .workflow_runs import workflow_attention_router, workflow_runs_router
 from .workflows import step_types_router, workflows_router
@@ -318,6 +323,14 @@ org_router.include_router(
     prefix='/workflow-runs',
 )
 org_router.include_router(
+    swarms_router,
+    prefix='/swarms',
+)
+org_router.include_router(
+    swarm_sources_router,
+    prefix='/swarm-sources',
+)
+org_router.include_router(
     secret_providers_router,
     prefix='/secret-providers',
 )
@@ -421,7 +434,19 @@ org_router.include_router(
     org_scores_router,
     prefix='/scores',
 )
+org_router.include_router(
+    uploads_router,
+    prefix='/uploads',
+)
 organizations_router.include_router(org_router)
+# The routes that serve upload files stay out of org_router: the
+# browser loads them as <img> subresources with the access cookie and
+# no Authorization header, which member_org_id does not accept.
+organizations_router.include_router(
+    upload_files_router,
+    prefix='/{org_slug}/uploads',
+    dependencies=[fastapi.Depends(org_auth.cookie_member_org_id)],
+)
 # The document presence router and all of the document analytics
 # router (the read-event heartbeat, GET /analytics, and
 # GET /analytics/readers) stay out of org_router, because the presence
@@ -446,6 +471,13 @@ organizations_router.include_router(
     prefix='/{org_slug}/tickets',
     dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
     generate_unique_id_function=ticket_operation_id,
+)
+# The runner routes of swarm tickets (ADR 0029), with the dependency of
+# the harness routes above.
+organizations_router.include_router(
+    swarm_harness_router,
+    prefix='/{org_slug}/tickets',
+    dependencies=[fastapi.Depends(harness_auth.harness_member_org_id)],
 )
 
 
@@ -486,10 +518,21 @@ async def create_organization(
         The created organization.
 
     Raises:
+        403: The ``swarm`` settings are not the defaults and the caller
+            lacks ``swarm_source:write``.
         409: Organization with slug already exists.
 
     """
     _check_slack_team_id(auth, None, org.slack_team_id)
+    if org.swarm != models.SwarmSettings() and not (
+        auth.is_admin
+        or permissions.holds('swarm_source:write', auth.permissions)
+    ):
+        # The same gate as a PATCH of the swarm settings.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Setting the swarm settings requires swarm_source:write',
+        )
     now = datetime.datetime.now(datetime.UTC)
     org.created_at = now
     org.updated_at = now
@@ -673,6 +716,7 @@ async def _persist_organization(
     *,
     keep_team_id: bool,
     keep_timezone: bool = False,
+    keep_swarm: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -689,6 +733,8 @@ async def _persist_organization(
         keep_timezone: Keep the stored ``timezone``. Set when the patch
             does not change it, so a write from an older read cannot
             restore a time zone that another request changed.
+        keep_swarm: Keep the stored ``swarm`` settings, as
+            ``keep_timezone`` does.
 
     Returns:
         Organization dict with relationship counts.
@@ -718,6 +764,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -734,6 +782,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -749,9 +799,11 @@ async def _persist_organization(
         'description': props.get('description'),
         'icon': props.get('icon'),
         'tag_formats': props.get('tag_formats', []),
+        'swarm': props['swarm'],
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
         'keep_timezone': keep_timezone,
+        'keep_swarm': keep_swarm,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -775,6 +827,7 @@ async def _persist_organization(
             await move_org_prompts(
                 execute, conn, org_id, original_slug, org.slug
             )
+            await upload_orgs.move(execute, org_id, original_slug, org.slug)
         return renamed
 
     with conflict_on_unique_violation(
@@ -817,7 +870,13 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
-    if keep_team_id or keep_timezone:
+    if previous_slugs is not None and props.get('icon'):
+        # upload_orgs.move changed the stored icon to the new slug.
+        org_dict['icon'] = props['icon'].replace(
+            f'/organizations/{original_slug}/uploads/',
+            f'/organizations/{org.slug}/uploads/',
+        )
+    if keep_team_id or keep_timezone or keep_swarm:
         # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])
         if isinstance(stored, dict):
@@ -826,6 +885,8 @@ async def _persist_organization(
                 org_dict['slack_team_id'] = node.get('slack_team_id')
             if keep_timezone:
                 org_dict['timezone'] = node.get('timezone') or 'UTC'
+            if keep_swarm:
+                org_dict['swarm'] = node.get('swarm') or org_dict['swarm']
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -872,7 +933,9 @@ async def patch_organization(
         400: Invalid patch, read-only path, or validation error.
         403: The caller is not an install admin and the patch changes
             ``slack_team_id``, or the caller lacks
-            ``release_period:write`` and the patch changes ``timezone``.
+            ``release_period:write`` and the patch changes ``timezone``,
+            or the caller lacks ``swarm_source:write`` and the patch
+            changes ``swarm``.
         404: Organization not found.
         409: Slug rename conflicts with existing organization.
         422: Patch test operation failed.
@@ -910,6 +973,16 @@ async def patch_organization(
             status_code=403,
             detail='Changing the time zone requires release_period:write',
         )
+    keep_swarm = org.swarm == existing.swarm
+    if not keep_swarm and not (
+        auth.is_admin
+        or permissions.holds('swarm_source:write', auth.permissions)
+    ):
+        # The limits of every swarm run of the organization.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Changing the swarm settings requires swarm_source:write',
+        )
     org.created_at = existing.created_at
     org.updated_at = datetime.datetime.now(datetime.UTC)
     return await _persist_organization(
@@ -920,6 +993,7 @@ async def patch_organization(
         db,
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
+        keep_swarm=keep_swarm,
     )
 
 
@@ -994,6 +1068,13 @@ _ORG_BLOCKING_ROWS: dict[str, tuple[tuple[str, str], typing.LiteralString]] = {
 # tables of tasks and runs cascade, and so do the nonces of
 # resolutions.
 _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
+    ('swarms', 'project_runs'),
+    ('swarms', 'selections'),
+    ('swarms', 'runs'),
+    ('swarms', 'swarm_files'),
+    ('swarms', 'swarm_versions'),
+    ('swarms', 'swarms'),
+    ('swarms', 'swarm_sources'),
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),
@@ -1020,9 +1101,26 @@ async def delete_organization(
 ) -> None:
     """Delete an empty organization.
 
-    Its memberships, agent tasks, workflow runs, plugin step calls,
+    Its memberships, agent tasks, swarms and their runs, workflow runs,
+    plugin step calls,
     AI model calls, ``workflows/<org>.*`` and ``agents/<org>.*``
     prompts, secret grants, and settled secret resolutions go with it.
+    Its ClickHouse rows stay for ``IMBI_PURGE_GRACE_DAYS``;
+    then the ``org-purge`` maintenance operation deletes them. It
+    deletes only rows that have the organization ID, in the tables of
+    ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
+    with no organization ID, and a table with no organization column
+    (``document_versions``, the release components),
+    stay. One exception: in
+    ``score_latest_org_data`` it deletes all rows of each project whose
+    latest score is of the organization, also the aggregate states of
+    that project for other or empty organization IDs. A row that
+    arrives after the run that finds no rows of the organization
+    stays. The ``orphan-purge`` operation later deletes the rows of
+    deleted projects and documents in its tables, also
+    ``document_versions``, the release components, and rows with no
+    organization ID. It does not delete a row with no project or
+    document ID.
 
     Parameters:
         slug: Organization slug to delete.

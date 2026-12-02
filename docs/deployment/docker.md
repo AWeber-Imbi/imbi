@@ -83,7 +83,7 @@ Caddy sends each path on port 8080 to a service:
 |---|---|---|
 | `/api/*` | imbi-api | Caddy keeps the `/api` prefix |
 | `/status` | imbi-api | Used only when `IMBI_API_URL` has no path |
-| `/docs`, `/openapi.json`, `/uploads/*` | imbi-api | |
+| `/docs`, `/openapi.json` | imbi-api | |
 | `/.well-known/oauth-authorization-server*` | imbi-api | Also under `/mcp/.well-known/...` |
 | `/assistant/status`, `/mcp/status` | imbi-assistant, imbi-mcp | Caddy removes the prefix, so these reach the unprefixed health endpoints |
 | `/assistant/*` | imbi-assistant | |

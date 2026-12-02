@@ -14,7 +14,7 @@ import httpx
 import orjson
 
 from apps.api.tests import support
-from imbi.api import models, workflows
+from imbi.api import models, swarms, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import prompts
 from imbi.api.endpoints import workflows as workflows_endpoints
@@ -187,6 +187,8 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
+        # Activation reads the swarm store for a run_swarm step.
+        overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
         overrides[workflows.run_store] = lambda: workflows.RunStore(self.pool)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),

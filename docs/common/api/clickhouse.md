@@ -77,6 +77,8 @@ to its table. See [Iggy](iggy.md) for `TOPICS` and the publish API.
 | `agent_usage` | table | `ReplacingMergeTree` | `(organization_id, task_id, report_id)` | `agent_tasks` |
 | `workflow_run_events` | table | `ReplacingMergeTree` | `(organization_id, run_id, seq)` | `workflows` |
 | `workflow_runs` | table | `ReplacingMergeTree` | `(organization_id, workflow_id, run_id)` | `workflows` |
+| `swarm_runs` | table | `ReplacingMergeTree` | `(organization_id, swarm_id, run_id)` | `swarms` |
+| `swarm_project_runs` | table | `ReplacingMergeTree` | `(organization_id, run_id, project_id, project_run_id)` | `swarms` |
 | `secret_audit_events` | table | `ReplacingMergeTree` | `(organization_id, at, event_id)` | `secrets` |
 | `cves` | table | `ReplacingMergeTree` | `cve_id` | `maintenance` |
 

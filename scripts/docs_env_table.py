@@ -78,6 +78,7 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
             api_settings.AIProviders,
             api_settings.HarnessEgressProxy,
             api_settings.DriftClassifier,
+            api_settings.Purge,
         ],
         # The secret providers of the plugins run in imbi-api.
         ['apps/api/src', 'plugins/aws/src', 'plugins/github/src'],
@@ -312,7 +313,7 @@ DESCRIPTIONS: dict[str, str] = {
     'each MCP tool call, with the agent intent but without arguments or '
     'results',
     'POSTHOG_AI_OBSERVABILITY': '`true` sends a `$ai_generation` event for '
-    'each assistant and Slack bot LLM call',
+    'each assistant, Slack bot, and generative prompt run LLM call',
     'POSTHOG_AI_PRIVACY_MODE': '`false` puts prompt and output text in AI '
     'events. Default: `true`.',
     'IMBI_PROMPT_WORKERS': 'Prompt render worker processes per service '
@@ -512,6 +513,8 @@ DESCRIPTIONS: dict[str, str] = {
     'Unset: no proxy.',
     'POD_UID': 'Pod uid, from the Kubernetes downward API. The runner sends '
     'it with each claim; the proxy token holds it.',
+    'SWARM_LOG_LEVEL': 'Log level of the swarm engine process that the '
+    'runner starts. The runner sets it from the `log_level` run option.',
     'IMBI_HARNESS_CLIENT_ID': 'Client ID of the runner service account '
     '(egress sync)',
     'IMBI_HARNESS_CLIENT_SECRET': 'Its client secret',

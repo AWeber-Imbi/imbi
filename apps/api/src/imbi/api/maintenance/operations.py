@@ -1247,6 +1247,26 @@ async def execute_conversation_org_backfill(
     return 'succeeded'
 
 
+async def execute_upload_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Link the uploads that have no organization."""
+    from imbi.api import upload_orgs
+
+    linked = await upload_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'upload-org-backfill',
+        f'Linked {linked} uploads to their organization',
+        linked=linked,
+    )
+    return 'succeeded'
+
+
 async def execute_document_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,
@@ -1287,6 +1307,66 @@ async def execute_document_clickhouse_org_backfill(
     return 'succeeded'
 
 
+_RELEASE_ACTION_ROWS = (
+    "is_deleted = 0 AND entry_type = 'Deployed' AND environment_slug = ''"
+    " AND JSONExtractString(description, 'action')"
+    " IN ('release', 'publish', 'blocker-deleted')"
+)
+_RELEASE_ACTION_COUNTS = (
+    'SELECT project_id, count() AS c FROM imbi.operations_log'  # noqa: S608
+    ' WHERE ' + _RELEASE_ACTION_ROWS + ' GROUP BY project_id'
+)
+_RELEASE_ACTIONS_TO_RELEASED = (
+    "ALTER TABLE imbi.operations_log UPDATE entry_type = 'Released' WHERE "
+    + _RELEASE_ACTION_ROWS
+    + ' AND has({ids:Array(String)}, project_id)'
+    ' SETTINGS mutations_sync = 2'
+)
+
+
+async def execute_opslog_released_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Change the release-action ops-log rows of libraries to
+    ``Released``. The rows of other projects are not changed.
+
+    ``entry_type`` is not in the sorting key, so an in-place mutation
+    is safe. ``mutations_sync = 2`` waits for every replica, and only
+    rows still ``Deployed`` match, so a re-run changes nothing.
+    """
+    from imbi.api.clickhouse_orgs import CHUNK
+    from imbi.api.endpoints.project_deployments import (
+        _project_delivery,  # pyright: ignore[reportPrivateUsage]
+    )
+
+    counts = {
+        str(row['project_id']): int(row['c'])
+        for row in await clickhouse.query(_RELEASE_ACTION_COUNTS)
+    }
+    libraries = [
+        project_id
+        for project_id in counts
+        if (await _project_delivery(db, project_id)).releases_only
+    ]
+    for start in range(0, len(libraries), CHUNK):
+        await clickhouse.command(
+            _RELEASE_ACTIONS_TO_RELEASED,
+            {'ids': libraries[start : start + CHUNK]},
+        )
+    changed = sum(counts[pid] for pid in libraries)
+    ctx.log.record(
+        'succeeded',
+        'opslog-released-backfill',
+        f'Changed {changed} release-action entries to Released',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
 async def execute_clickhouse_org_backfill(
     db: graph.Graph,
     client: valkey.Valkey,
@@ -1302,6 +1382,26 @@ async def execute_clickhouse_org_backfill(
         'succeeded',
         'clickhouse-org-backfill',
         f'Filled the organization ID in on {changed} rows',
+        changed=changed,
+    )
+    return 'succeeded'
+
+
+async def execute_scheduler_org_backfill(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Fill ``organization_id`` in on the scheduler tasks and runs."""
+    from imbi.api import scheduler_orgs
+
+    changed = await scheduler_orgs.backfill(db)
+    ctx.log.record(
+        'succeeded',
+        'scheduler-org-backfill',
+        f'Filled the organization ID in on {changed} scheduler tasks and runs',
         changed=changed,
     )
     return 'succeeded'
@@ -1395,6 +1495,64 @@ async def execute_plugin_step_calls_prune(
         'plugin-step-calls-prune',
         f'Deleted {deleted} plugin step calls older than '
         f'{workflows.plugin_calls.RETENTION}',
+        deleted=deleted,
+    )
+    return 'succeeded'
+
+
+async def enumerate_org_purge(db: graph.Graph) -> list[str]:
+    """The deleted organizations whose grace period ended, not purged."""
+    from imbi.api import org_purge, settings
+
+    grace_days = settings.get_purge_settings().grace_days
+    return await org_purge.due(db, grace_days)
+
+
+async def execute_org_purge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Delete the ClickHouse rows and the uploads of one deleted
+    organization.
+
+    The organization stays due until a run finds no rows of it, so rows
+    that the ClickHouse sink writes after a run go on the next run.
+    """
+    from imbi.api import org_purge
+
+    deleted = await org_purge.purge(item_id)
+    deleted += await org_purge.purge_uploads(db, item_id)
+    if not deleted:
+        await org_purge.mark_purged(db, item_id)
+    ctx.log.record(
+        'succeeded',
+        'org-purge',
+        f'Deleted {deleted} analytics rows of deleted organization {item_id}',
+        deleted=deleted,
+    )
+    return 'succeeded'
+
+
+async def execute_orphan_purge(
+    db: graph.Graph,
+    client: valkey.Valkey,
+    item_id: str,
+    *,
+    ctx: log.MaintenanceContext,
+) -> ExecuteOutcome:
+    """Delete the ClickHouse rows of deleted projects and documents,
+    and the orphan uploads."""
+    from imbi.api import orphan_purge, settings
+
+    grace_days = settings.get_purge_settings().grace_days
+    deleted = await orphan_purge.purge(db, grace_days)
+    ctx.log.record(
+        'succeeded',
+        'orphan-purge',
+        f'Deleted {deleted} analytics rows of deleted projects and documents',
         deleted=deleted,
     )
     return 'succeeded'

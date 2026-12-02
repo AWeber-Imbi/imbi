@@ -1,8 +1,9 @@
-"""PostHog AI observability for the services that call Anthropic.
+"""PostHog AI observability for the services that call LLMs.
 
 ``POSTHOG_AI_OBSERVABILITY`` turns it on (see :mod:`imbi.common.posthog`).
 """
 
+import json
 import typing
 
 import anthropic
@@ -36,3 +37,75 @@ def tracking(
         'posthog_trace_id': trace_id,
         'posthog_properties': {'$ai_session_id': session_id},
     }
+
+
+def capture_generation(
+    subject: str,
+    trace_id: str,
+    session_id: str | None,
+    *,
+    span_name: str,
+    provider: str,
+    model: str,
+    latency: float,
+    system: str,
+    messages: list[dict[str, str]],
+    text: str | None = None,
+    result: dict[str, typing.Any] | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    cache_read_tokens: int | None = None,
+    cost_usd: float | None = None,
+    error: str | None = None,
+) -> None:
+    """Send a ``$ai_generation`` event for a call made without the
+    PostHog wrapper, when AI observability is on.
+
+    ``session_id`` is ``None`` for a call that is complete in one
+    trace. With privacy mode on, the event has no prompt or output
+    text. The output is ``text``, or ``result`` as JSON when ``text``
+    is empty.
+    """
+    if not (posthog.ai_observability() and posthog.init()):
+        return
+    import posthog as client
+
+    properties: dict[str, typing.Any] = {
+        '$ai_trace_id': trace_id,
+        '$ai_session_id': session_id,
+        '$ai_span_name': span_name,
+        '$ai_provider': provider,
+        '$ai_model': model,
+        '$ai_latency': latency,
+        '$ai_is_error': error is not None,
+    }
+    for name, value in (
+        ('$ai_input_tokens', input_tokens),
+        ('$ai_output_tokens', output_tokens),
+        ('$ai_cache_read_input_tokens', cache_read_tokens),
+        ('$ai_total_cost_usd', cost_usd),
+        ('$ai_error', error),
+    ):
+        # Absent means unknown; 0 is a report of nothing.
+        if value is not None:
+            properties[name] = value
+    if cache_read_tokens:
+        # generate._usage takes cache reads out of the input count.
+        properties['$ai_cache_reporting_exclusive'] = True
+    if not client.privacy_mode:
+        properties['$ai_input'] = (
+            [{'role': 'system', 'content': system}, *messages]
+            if system
+            else messages
+        )
+        output = text or (None if result is None else json.dumps(result))
+        if output:
+            properties['$ai_output_choices'] = [
+                {'role': 'assistant', 'content': output}
+            ]
+    # The AI queue accepts events above the 900 KiB capture() limit.
+    client.capture_ai(
+        '$ai_generation',
+        distinct_id=posthog.distinct_id(subject),
+        properties=properties,
+    )

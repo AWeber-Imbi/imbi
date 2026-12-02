@@ -27,10 +27,16 @@ def _make_app() -> tuple[fastapi.FastAPI, list[str]]:
     ) -> dict[str, int]:
         return {'size': len(await request.body())}
 
+    @app.post('/orgs/{slug}/big')
+    async def org_big(  # pyright: ignore[reportUnusedFunction]
+        request: fastapi.Request,
+    ) -> dict[str, int]:
+        return {'size': len(await request.body())}
+
     app.add_middleware(
         body_limit.BodyLimitMiddleware,
         limit=100,
-        path_limits={'/big': 1000},
+        path_limits={'/big': 1000, '/orgs/[^/]+/big': 1000},
     )
     return app, reads
 
@@ -90,3 +96,11 @@ class BodyLimitMiddlewareTestCase(unittest.TestCase):
     def test_path_limit_still_enforced(self) -> None:
         response = self.client.post('/big/', content=b'x' * 1001)
         self.assert_too_large(response, 1000)
+
+    def test_path_limit_pattern(self) -> None:
+        response = self.client.post('/orgs/acme/big', content=b'x' * 1000)
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post('/orgs/acme/big', content=b'x' * 1001)
+        self.assert_too_large(response, 1000)
+        response = self.client.post('/orgs/a/b/big', content=b'x' * 101)
+        self.assertEqual(response.status_code, 413)

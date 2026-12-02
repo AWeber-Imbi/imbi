@@ -78,7 +78,18 @@ PURPOSE_PERMISSIONS: dict[str, dict[str, str]] = {
     },
     # Publish a verdict on a commit without the right to push to it.
     'github_status': {**_GITHUB_READ, 'checks': 'write', 'statuses': 'write'},
+    # The broker of a swarm task (ADR 0029). The runner holds these
+    # tokens; the engine never gets them. Each other permission is
+    # optional. metadata is always granted; with no permission at all,
+    # GitHub would give each permission of the installation.
+    'swarm_read': {'metadata': 'read'},
+    'swarm_write': {'metadata': 'read'},
+    'swarm_admin': {'metadata': 'read'},
 }
+
+#: The purposes that a swarm planner, which has no project, can get for
+#: each repository of the installation: the broker lets it read only.
+INSTALLATION_PURPOSES = frozenset({'swarm_read'})
 
 #: Permissions that a purpose adds when the installation grants them:
 #: CI reads, so an agent can wait for and read checks, and for
@@ -93,6 +104,19 @@ PURPOSE_OPTIONAL_PERMISSIONS: dict[str, dict[str, str]] = {
         'statuses': 'read',
         'workflows': 'write',
     },
+    # Only administration is not yet tested against GitHub (spike 9).
+    'swarm_read': {
+        'contents': 'read',
+        'pull_requests': 'read',
+        'actions': 'read',
+        'checks': 'read',
+    },
+    'swarm_write': {
+        'contents': 'write',
+        'pull_requests': 'write',
+        'workflows': 'write',
+    },
+    'swarm_admin': {'administration': 'write'},
 }
 
 #: The binding test asks for the smallest permission set.
@@ -674,7 +698,10 @@ class GitHubApp(secrets.SecretProvider):
         none with an empty list (the runner always names one).
         The other purposes use the verified repository ids of all the
         task's projects (:meth:`project_repository_ids`). A project with
-        no verified repository adds none.
+        no verified repository adds none. An
+        :data:`INSTALLATION_PURPOSES` purpose of a task with no project
+        gets the repositories that the binding lists, else each
+        repository of the installation.
 
         Raises:
             BrokerError: The purpose is unknown, the task has no
@@ -716,9 +743,20 @@ class GitHubApp(secrets.SecretProvider):
                     'secret_access_denied', 'project_repository_unverified'
                 )
             repository_ids = sorted(found)
+        installation_wide = (
+            context.purpose in INSTALLATION_PURPOSES
+            and not context.project_ids
+            and bool(locator.get('installation_id'))
+        )
+        if installation_wide:
+            # The swarm planner checks the repositories of many projects:
+            # those that the binding lists, else each repository of the
+            # installation.
+            repositories = list(locator.get('repositories', []))
+            repository_ids = None
         # An empty list never reaches GitHub: no repositories would give
         # a token for every repository of the installation.
-        if not repositories and not repository_ids:
+        elif not repositories and not repository_ids:
             raise secrets.BrokerError(
                 'secret_access_denied', 'no_repositories'
             )

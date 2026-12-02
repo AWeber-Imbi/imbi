@@ -321,3 +321,74 @@ describe('ParamsForm list', () => {
     expect(onPortsChange).not.toHaveBeenCalled()
   })
 })
+
+describe('ParamsForm shownWhen', () => {
+  const TARGETS = ['project_ids', 'repository_url']
+  const fields: ParamField[] = [
+    {
+      default: 'project_ids',
+      kind: 'select',
+      label: 'Target',
+      name: 'target',
+      options: [
+        { label: 'Project ids', value: 'project_ids' },
+        { label: 'Repository url', value: 'repository_url' },
+      ],
+      required: false,
+    },
+    {
+      kind: 'text',
+      label: 'Repository url',
+      name: 'repository_url',
+      required: false,
+      shownWhen: [
+        {
+          default: 'project_ids',
+          name: 'target',
+          value: 'repository_url',
+          values: TARGETS,
+        },
+      ],
+    },
+  ]
+
+  it('hides a field of another target, by the default', () => {
+    renderForm(fields, {})
+    expect(
+      screen.queryByText('Repository url', { selector: 'label' }),
+    ).toBeNull()
+    expect(screen.getByText('Project ids')).toBeVisible()
+  })
+
+  it('shows the field of the chosen target', () => {
+    renderForm(fields, { target: 'repository_url' })
+    expect(
+      screen.getByText('Repository url', { selector: 'label' }),
+    ).toBeVisible()
+  })
+
+  function chooseTarget(label: string) {
+    fireEvent.click(screen.getByRole('combobox', { name: /^Target/ }))
+    fireEvent.click(screen.getByRole('option', { name: label }))
+  }
+
+  it('removes the value of a field that a target change hides', () => {
+    const { onChange } = renderForm(fields, {
+      repository_url: '',
+      target: 'repository_url',
+    })
+    chooseTarget('Project ids')
+    expect(onChange.mock.calls[0][0]).toStrictEqual({
+      repository_url: undefined,
+      target: 'project_ids',
+    })
+  })
+
+  it('keeps the value of the field of the chosen target', () => {
+    const { onChange } = renderForm(fields, {})
+    chooseTarget('Repository url')
+    expect(onChange.mock.calls[0][0]).toStrictEqual({
+      target: 'repository_url',
+    })
+  })
+})

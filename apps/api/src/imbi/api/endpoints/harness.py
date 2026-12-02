@@ -58,7 +58,6 @@ from imbi.api.secret_broker import store as secret_store
 from imbi.api.tickets import custom_fields
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, models
-from imbi.common.llm import drivers
 from imbi.common.llm import resolve as llm_resolve
 from imbi.common.prompts import rendering
 from imbi.common.prompts import resolve as prompt_resolve
@@ -284,6 +283,10 @@ class IdentityBundle(pydantic.BaseModel):
     #: ``github_app`` provider reads it. Empty when the task has no
     #: project or the project has no such link.
     repositories: list[BundleRepository] = []
+    #: The host of the agent's GitHub App provider. ``None`` when the
+    #: agent has no ``github_app`` binding. A swarm planner, which has no
+    #: project, reads GitHub on this host.
+    github_host: str | None = None
     #: The subagents of the pinned agent version, with their slugs.
     subagents: list[BundleSubagent] = []
 
@@ -741,6 +744,34 @@ async def _rendered_prompt(
     )
 
 
+async def _github_config(
+    store: harness.HarnessStore,
+    task: dict[str, typing.Any],
+    settings: models.AgentSettings,
+) -> dict[str, typing.Any] | None:
+    """The configuration of the agent's ``github_app`` provider, or
+    ``None`` when the agent has none."""
+    if settings.github_app_binding is None:
+        return None
+    provider = await store.binding_provider(
+        task['organization_id'], settings.github_app_binding
+    )
+    if provider is None or provider['type'] != 'github_app':
+        return None
+    return provider['config'] or {}
+
+
+async def _github_host(
+    store: harness.HarnessStore,
+    task: dict[str, typing.Any],
+    settings: models.AgentSettings,
+) -> str | None:
+    """The host of the agent's ``github_app`` provider, as the provider
+    reads it (an empty configuration is github.com)."""
+    config = await _github_config(store, task, settings)
+    return None if config is None else str(config.get('host', 'github.com'))
+
+
 async def _repositories(
     db: graph.Graph,
     store: harness.HarnessStore,
@@ -757,13 +788,7 @@ async def _repositories(
     the GitHub integration verified, whatever this link says."""
     if not task['projects']:
         return []
-    config: dict[str, typing.Any] = {}
-    if settings.github_app_binding is not None:
-        provider = await store.binding_provider(
-            task['organization_id'], settings.github_app_binding
-        )
-        if provider is not None and provider['type'] == 'github_app':
-            config = provider['config'] or {}
+    config = await _github_config(store, task, settings) or {}
     found: dict[tuple[str, str], BundleRepository] = {}
     for project in task['projects']:
         url = (
@@ -849,11 +874,14 @@ async def _identity(
                 slug=model.slug, model_id=model.model_id, source=source
             ),
             'platform_config_version': version,
-            'config': platform.merge(
-                config, settings, bundle.snapshot.get('tools') or {}
+            'config': (
+                merged := platform.merge(
+                    config, settings, bundle.snapshot.get('tools') or {}
+                )
             ).model_copy(
                 update={
                     'model_upstream': upstream,
+                    'plugins': _with_swarm_plugins(task, merged.plugins),
                     # What the agent may request comes from its grants,
                     # not from a list in the agent (#445).
                     'secrets': await _secret_references(
@@ -864,6 +892,7 @@ async def _identity(
                 }
             ),
             'repositories': await _repositories(db, store, task, settings),
+            'github_host': await _github_host(store, task, settings),
             # Delegation depth is capped at 2: a child ticket cannot
             # start children, so it gets no subagents.
             'subagents': (
@@ -890,7 +919,8 @@ async def _task_model(
     prompt: BundlePrompt | None,
 ) -> tuple[llm_resolve.Source, models.AIModel, platform.ModelUpstream]:
     """Resolve the model of a task and its upstream: the prompt version,
-    then the default of the agent's owner team, then the default of the
+    then the default of the agent's owner team (of the swarm's owner
+    team, the team of a swarm ticket), then the default of the
     organization. There is no environment level: it has no provider key.
 
     Raises:
@@ -902,34 +932,21 @@ async def _task_model(
             (``not_configured``).
 
     """
-    records = await db.execute(
-        _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
-    )
-    team_id = str(graph.parse_agtype(records[0]['id'])) if records else None
-    resolved = await llm_resolve.resolve_model(
+    team_id: str | None = None
+    if task['origin_kind'] == ticket_store.SWARM_RUN_ORIGIN:
+        team_id = task['team_id']
+    else:
+        records = await db.execute(
+            _AGENT_TEAM_QUERY, {'id': task['agent_id']}, ['id']
+        )
+        if records:
+            team_id = str(graph.parse_agtype(records[0]['id']))
+    return await platform.resolve(
         db,
-        [task['organization_id']],
+        task['organization_id'],
         model=prompt.model if prompt is not None else None,
         team_id=team_id,
     )
-    model = resolved.model
-    if model is None:
-        raise llm_resolve.ModelUnusable(
-            'not_configured',
-            '',
-            'No AI model: set a model on the prompt version, or a default '
-            'model for the team or the organization',
-        )
-    upstream = platform.upstream(model)
-    try:
-        # The runner sends the model key there. The runner pod can be
-        # without a network policy, so imbi-api checks it (SSRF).
-        await drivers.check_endpoint(model.provider.base_url)
-    except drivers.UnsafeEndpoint as err:
-        raise llm_resolve.ModelUnusable(
-            'endpoint_refused', model.slug, str(err)
-        ) from None
-    return resolved.source, model, upstream
 
 
 class _EgressTokenTooLarge(ValueError):
@@ -1045,6 +1062,7 @@ async def _claim(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
     else:
         api_token_error = 'service_account_in_other_organizations'
@@ -1070,6 +1088,33 @@ async def _claim(
         egress=egress,
         proxy_token=_proxy_token(chain, pod, egress),
     )
+
+
+def _with_swarm_plugins(
+    task: dict[str, typing.Any], plugins: list[models.AgentPlugin]
+) -> list[models.AgentPlugin]:
+    """Add the pinned plugins of a swarm definition (the origin record
+    of a swarm ticket, ADR 0029) to the plugins of the agent and the
+    organization. A plugin that they have already stays as it is."""
+    if task['origin_kind'] != ticket_store.SWARM_RUN_ORIGIN:
+        return plugins
+    seen = {(p.marketplace, p.plugin) for p in plugins}
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    added = pydantic.TypeAdapter(list[models.AgentPlugin]).validate_python(
+        origin.get('plugins') or []
+    )
+    return plugins + [
+        p for p in added if (p.marketplace, p.plugin) not in seen
+    ]
+
+
+def _accountable(task: dict[str, typing.Any]) -> str | None:
+    """The person that the agent API token of a ticket acts for: the
+    ``accountable`` of its origin record (ADR 0029: the activator of a
+    swarm version, or the starter of the run). ``None``: the token has
+    the roles of the service account only."""
+    origin: dict[str, typing.Any] = task['origin'] or {}
+    return str(origin.get('accountable') or '') or None
 
 
 def _proxy_token(
@@ -1728,6 +1773,7 @@ async def _renew_api_tokens(
             agent_id=task['agent_id'],
             task_id=str(task['id']),
             lease_seconds=harness_store.LEASE_SECONDS,
+            accountable=_accountable(task),
         )
         renewed[task['short_id']] = ApiToken(token=token, expires_at=expires)
     return renewed
@@ -2354,6 +2400,11 @@ async def create_harness_child_task(
         'short_id': parent['short_id'],
         'agent_id': parent['agent_id'],
     }
+    # The agent API token of the child acts for the same person as the
+    # token of its parent (ADR 0029), so a child has no more access.
+    accountable = _accountable(parent)
+    if accountable is not None:
+        origin['accountable'] = accountable
     new_task = tickets.NewTask(
         organization_id=parent['organization_id'],
         agent_id=agent_id,
@@ -2510,6 +2561,11 @@ async def create_harness_secret_resolution(
                 project_ids=tuple(p['project_id'] for p in task['projects']),
                 task_id=task['id'],
                 runner_id=str(grant.runner_id),
+                swarm_task_kind=(
+                    str(task['origin'].get('task_kind'))
+                    if task['origin_kind'] == ticket_store.SWARM_RUN_ORIGIN
+                    else None
+                ),
             ),
             broker.ResolutionRequest(
                 reference=data.reference,

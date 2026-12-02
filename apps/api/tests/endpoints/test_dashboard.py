@@ -360,7 +360,7 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
         self.client = testclient.TestClient(self.test_app)
 
     def test_metrics_ops_log_reads_only_the_caller_orgs(self) -> None:
-        query = mock.AsyncMock(side_effect=[[], [], [], []])
+        query = mock.AsyncMock(return_value=[])
         with mock.patch.object(dashboard.clickhouse, 'query', query):
             response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(200, response.status_code, response.text)
@@ -369,23 +369,50 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             for call in query.call_args_list
             if 'FROM operations_log' in call.args[0]
         ]
-        self.assertEqual(2, len(calls))
+        self.assertEqual(3, len(calls))
         for call in calls:
             self.assertIn(
                 'organization_id IN {org_ids:Array(String)}', call.args[0]
             )
             self.assertEqual(['org-1'], call.args[1]['org_ids'])
 
+    def test_metrics_deployments_skip_release_rows(self) -> None:
+        """Released rows count as releases, not deployments."""
+        query = mock.AsyncMock(return_value=[])
+        with mock.patch.object(dashboard.clickhouse, 'query', query):
+            response = self.client.get('/admin/dashboard/metrics')
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertIn(
+            "environment_slug != ''", query.call_args_list[0].args[0]
+        )
+        releases_sql = query.call_args_list[1].args[0]
+        self.assertIn("entry_type = 'Released'", releases_sql)
+        self.assertIn("!= 'blocker-deleted'", releases_sql)
+        self.assertIn('GROUP BY project_id, version', releases_sql)
+
     def test_metrics_aggregates_and_aligns_daily(self) -> None:
-        today = datetime.datetime.now(datetime.UTC).date().isoformat()
-        # gather() evaluates args in order: deploys, events, ops, prs. The
-        # deploys scan carries both the day series and the env rollup.
+        now = datetime.datetime.now(datetime.UTC).date()
+        yesterday = (now - datetime.timedelta(days=1)).isoformat()
+        today = now.isoformat()
+        # gather() evaluates args in order: deploys, releases, events,
+        # ops, prs. The deploys scan carries the env rollup too.
         query = mock.AsyncMock(
             side_effect=[
                 [
-                    {'day': today, 'slug': 'production', 'c': 4},
-                    {'day': today, 'slug': 'staging', 'c': 1},
+                    {
+                        'day': today,
+                        'org_id': 'org-1',
+                        'slug': 'production',
+                        'c': 4,
+                    },
+                    {
+                        'day': yesterday,
+                        'org_id': 'org-1',
+                        'slug': 'staging',
+                        'c': 2,
+                    },
                 ],
+                [{'day': yesterday, 'c': 7}, {'day': today, 'c': 3}],
                 [{'day': today, 'c': 5}],
                 [{'day': today, 'c': 8}],
                 [{'day': today, 'c': 2}],
@@ -395,55 +422,97 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(200, response.status_code, response.text)
         body = response.json()
-        self.assertEqual(5, body['releases']['total'])
+        self.assertEqual(6, body['deployments']['total'])
+        self.assertEqual(10, body['releases']['total'])
         self.assertEqual(5, body['events']['total'])
         self.assertEqual(8, body['ops_log']['total'])
         self.assertEqual(2, body['pull_requests']['total'])
-        # Seven daily buckets, today (last) carrying the summed value.
-        self.assertEqual(7, len(body['releases']['daily']))
-        self.assertEqual(5, body['releases']['daily'][-1])
-        self.assertEqual(0, body['releases']['daily'][0])
+        # Seven daily buckets, each row on its own day.
+        self.assertEqual([0, 0, 0, 0, 0, 2, 4], body['deployments']['daily'])
+        self.assertEqual([0, 0, 0, 0, 0, 7, 3], body['releases']['daily'])
         # Environments derived from the same scan, sorted by count desc.
         self.assertEqual(
             [
                 {'slug': 'production', 'count': 4},
-                {'slug': 'staging', 'count': 1},
+                {'slug': 'staging', 'count': 2},
             ],
-            body['releases_by_environment'],
+            body['deployments_by_environment'],
         )
 
+    def test_metrics_environments_are_of_the_selected_org(self) -> None:
+        """The series cover all orgs; the rollup only the org given."""
+        today = datetime.datetime.now(datetime.UTC).date().isoformat()
+        query = mock.AsyncMock(
+            side_effect=[
+                [
+                    {
+                        'day': today,
+                        'org_id': 'org-1',
+                        'slug': 'production',
+                        'c': 5,
+                    },
+                    {
+                        'day': today,
+                        'org_id': 'org-2',
+                        'slug': 'production',
+                        'c': 10,
+                    },
+                ],
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        org_ids = mock.AsyncMock(side_effect=[['org-1', 'org-2'], ['org-1']])
+        with (
+            mock.patch.object(dashboard.clickhouse, 'query', query),
+            mock.patch.object(dashboard, 'caller_org_ids', org_ids),
+        ):
+            response = self.client.get(
+                '/admin/dashboard/metrics', params={'org': 'acme'}
+            )
+        self.assertEqual(200, response.status_code, response.text)
+        body = response.json()
+        self.assertEqual(15, body['deployments']['total'])
+        self.assertEqual(
+            [{'slug': 'production', 'count': 5}],
+            body['deployments_by_environment'],
+        )
+        self.assertEqual(['acme'], org_ids.call_args.kwargs['slugs'])
+
     def test_metrics_pr_series_skips_drafts_and_archived(self) -> None:
-        query = mock.AsyncMock(side_effect=[[], [], [], []])
+        query = mock.AsyncMock(return_value=[])
         with mock.patch.object(dashboard.clickhouse, 'query', query):
             response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(200, response.status_code, response.text)
-        pr_sql = query.call_args_list[3].args[0]
+        pr_sql = query.call_args_list[4].args[0]
         self.assertIn('FROM pull_requests FINAL', pr_sql)
         self.assertIn('AND NOT draft', pr_sql)
         self.assertIn(
             'project_id IN (SELECT project_id FROM project_ids)', pr_sql
         )
         self.assertEqual(
-            ['proj-1'], query.call_args_list[3].kwargs['project_ids']
+            ['proj-1'], query.call_args_list[4].kwargs['project_ids']
         )
         cypher = self.mock_db.execute.call_args.args[0]
         self.assertIn('coalesce(p.archived, false) = false', cypher)
 
     def test_metrics_empty(self) -> None:
-        query = mock.AsyncMock(side_effect=[[], [], [], []])
+        query = mock.AsyncMock(return_value=[])
         with mock.patch.object(dashboard.clickhouse, 'query', query):
             response = self.client.get('/admin/dashboard/metrics')
         self.assertEqual(200, response.status_code, response.text)
         body = response.json()
         self.assertEqual(0, body['events']['total'])
         self.assertEqual([0] * 7, body['ops_log']['daily'])
-        self.assertEqual([], body['releases_by_environment'])
+        self.assertEqual([], body['deployments_by_environment'])
 
     def test_metrics_days_are_in_the_requester_zone(self) -> None:
         """8 PM in New York on 10 November ends the window on the 10th."""
         now = datetime.datetime(2026, 11, 11, 1, tzinfo=datetime.UTC)
         query = mock.AsyncMock(
-            side_effect=[[], [], [], [{'day': '2026-11-10', 'c': 3}]]
+            side_effect=[[], [], [], [], [{'day': '2026-11-10', 'c': 3}]]
         )
         with (
             mock.patch.object(dashboard.clickhouse, 'query', query),

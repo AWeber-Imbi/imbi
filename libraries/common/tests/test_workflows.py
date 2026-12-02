@@ -561,6 +561,7 @@ class RegistryTestCase(unittest.TestCase):
                 'webhook',
                 'ticket_state_changed',
                 'ticket_commented',
+                'ticket_fields_changed',
                 'deployment_recorded',
                 'wait',
                 'model_decision',
@@ -580,6 +581,7 @@ class RegistryTestCase(unittest.TestCase):
                 'condition',
                 'for_each',
                 'run_workflow',
+                'run_swarm',
             },
         )
         self.assertIsNone(described['model_decision']['ports'])

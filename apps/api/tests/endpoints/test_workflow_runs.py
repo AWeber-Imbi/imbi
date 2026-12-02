@@ -17,7 +17,7 @@ from slack_sdk import errors as slack_errors
 from valkey import asyncio as valkey_asyncio
 
 from apps.api.tests import support
-from imbi.api import email, harness, models, tickets, workflows
+from imbi.api import email, harness, models, swarms, tickets, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
 from imbi.api.workflows import manual
@@ -188,6 +188,8 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
+        # Activation reads the swarm store for a run_swarm step.
+        overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
         overrides[workflows.run_store] = lambda: self.runs
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),
@@ -3723,6 +3725,33 @@ class RunForTestCase(unittest.TestCase):
         )
         self.assertEqual(
             found['payload'], {'task_id': 'T-1', 'status': 'needs_review'}
+        )
+
+    def test_ticket_fields_changed_run_hides_the_values(self) -> None:
+        """The field values are ticket content: only the ticket and its
+        status stay."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        payload = {
+            'task_id': 'T-1',
+            'status': 'open',
+            'changes': [{'field': 'stage', 'from': None, 'to': 'x'}],
+            'field': 'stage',
+            'from_value': None,
+            'to_value': 'Secret value',
+            'custom_fields': {'stage': 'Secret value'},
+            'title': 'Secret title',
+        }
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_fields_changed',
+                'payload': payload,
+            },
+        )
+        self.assertIsNone(found['dedupe_key'])
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'open'}
         )
 
     def test_run_without_agent_content_is_unchanged(self) -> None:

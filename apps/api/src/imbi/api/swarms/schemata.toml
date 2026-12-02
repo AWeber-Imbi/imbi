@@ -1,0 +1,361 @@
+# Relational schema for swarms (ADR 0029).
+#
+# The initializer (imbi.common.relational) walks this file and issues
+# idempotent DDL. Rows refer to graph nodes (organization, team, agent,
+# project) by id. People are referred to by email, as everywhere in this
+# API. Each table has `organization_id`, and the slug of a swarm is
+# unique in its organization.
+#
+# The schema name is fixed: `swarms`.
+
+# A swarm has at most one project run that is not ended for one
+# project (ADR 0029). A partial index, so a step makes it, after the
+# table.
+[[steps]]
+name = "project-runs-open-key"
+after_tables = true
+when = "SELECT to_regclass('swarms.project_runs_open_key') IS NULL"
+sql = """
+CREATE UNIQUE INDEX project_runs_open_key ON swarms.project_runs
+  (organization_id, swarm_id, project_id)
+  WHERE state IN ('pending', 'active')
+"""
+
+# The sweep reads the few project runs that have a workspace archive.
+[[steps]]
+name = "project-runs-workspace-idx"
+after_tables = true
+when = "SELECT to_regclass('swarms.project_runs_workspace_idx') IS NULL"
+sql = """
+CREATE INDEX project_runs_workspace_idx ON swarms.project_runs (id)
+  WHERE workspace IS NOT NULL
+"""
+
+# A swarm has at most one draft version.
+[[steps]]
+name = "swarm-versions-draft-key"
+after_tables = true
+when = "SELECT to_regclass('swarms.swarm_versions_draft_key') IS NULL"
+sql = """
+CREATE UNIQUE INDEX swarm_versions_draft_key ON swarms.swarm_versions
+  (organization_id, swarm_id) WHERE state = 'draft'
+"""
+
+# Each update of a run or a project run sets `updated_at` to the clock
+# time under the row lock, so it grows with each committed change, in
+# commit order. The ClickHouse history uses it as the row version
+# (ReplacingMergeTree); NOW() is the start of the transaction, which an
+# earlier change can commit after.
+[[steps]]
+name = "row-version-triggers"
+after_tables = true
+when = """
+SELECT NOT EXISTS (SELECT 1 FROM pg_trigger
+                    WHERE tgname = 'runs_row_version')
+"""
+sql = """
+CREATE OR REPLACE FUNCTION swarms.set_row_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.updated_at := clock_timestamp();
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER runs_row_version BEFORE UPDATE ON swarms.runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+CREATE TRIGGER project_runs_row_version BEFORE UPDATE
+  ON swarms.project_runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+"""
+
+# One row per swarm.
+[[tables]]
+name = "swarms"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+slug = "TEXT NOT NULL"
+name = "TEXT NOT NULL"
+description = "TEXT NOT NULL DEFAULT ''"
+owner_team_id = "TEXT NOT NULL"
+agent_id = "TEXT NOT NULL"
+# `imbi`, or the id of the source that the swarm syncs from (P5).
+origin = "TEXT NOT NULL DEFAULT 'imbi'"
+# The number of the version that runs use by default. NULL: none yet.
+active_version = "INTEGER"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "swarms_organization_slug_key"
+columns = ["organization_id", "slug"]
+unique = true
+
+# The key that the other tables refer to, so that no row can join two
+# organizations.
+[[tables.indexes]]
+name = "swarms_organization_id_key"
+columns = ["organization_id", "id"]
+unique = true
+
+# One row per version. A save writes the draft; activation makes the
+# draft `active` and the version before it `retired`. A version that is
+# not a draft does not change.
+[[tables]]
+name = "swarm_versions"
+constraints = [
+  "CONSTRAINT swarm_versions_swarm_fkey FOREIGN KEY (organization_id, swarm_id) REFERENCES swarms.swarms (organization_id, id) ON DELETE CASCADE",
+  "CONSTRAINT swarm_versions_state_check CHECK (state IN ('draft', 'active', 'retired'))",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+swarm_id = "UUID NOT NULL"
+version = "INTEGER NOT NULL"
+state = "TEXT NOT NULL DEFAULT 'draft'"
+# The content of `workflow.toml` after validation.
+definition = "JSONB NOT NULL"
+# The bytes of the definition JSON and of every file of the version.
+size = "BIGINT NOT NULL DEFAULT 0"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+activated_by = "TEXT"
+activated_at = "TIMESTAMP WITH TIME ZONE"
+# A sourced version (P5): the commit, the directory, and its git tree.
+# The repository URL is kept here too, so a version still runs after
+# its source is removed.
+source_url = "TEXT"
+source_commit_sha = "TEXT"
+source_path = "TEXT"
+source_tree_sha = "TEXT"
+
+[tables.primary_key]
+columns = ["organization_id", "swarm_id", "version"]
+
+# One row per source: a git repository whose child directories of
+# `path` each hold a `workflow.toml` (ADR 0029, Sources). A sync makes
+# one swarm per directory, owned by `owner_team_id` and run by
+# `agent_id`, and a new draft version when the git tree of the
+# directory changed.
+[[tables]]
+name = "swarm_sources"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+slug = "TEXT NOT NULL"
+name = "TEXT NOT NULL"
+repository_url = "TEXT NOT NULL"
+# A branch, a tag, or a commit. NULL: the default branch.
+ref = "TEXT"
+# The directory that holds the swarm directories. '': the root.
+path = "TEXT NOT NULL DEFAULT ''"
+owner_team_id = "TEXT NOT NULL"
+agent_id = "TEXT NOT NULL"
+# The commit of the last sync that read the repository, and when.
+head_sha = "TEXT"
+synced_at = "TIMESTAMP WITH TIME ZONE"
+# The last sync attempt, and its error. A failed sync keeps head_sha.
+attempted_at = "TIMESTAMP WITH TIME ZONE"
+sync_error = "TEXT"
+# The directories that the last good sync found, with the result of
+# each: [{path, slug, tree_sha, errors, result, version}].
+directories = "JSONB NOT NULL DEFAULT '[]'"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "swarm_sources_organization_slug_key"
+columns = ["organization_id", "slug"]
+unique = true
+
+# One row per other file of a version that Imbi owns (`prompts/`,
+# `templates/`). The files of a sourced version stay in git.
+[[tables]]
+name = "swarm_files"
+constraints = [
+  "CONSTRAINT swarm_files_version_fkey FOREIGN KEY (organization_id, swarm_id, version) REFERENCES swarms.swarm_versions (organization_id, swarm_id, version) ON DELETE CASCADE",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+swarm_id = "UUID NOT NULL"
+version = "INTEGER NOT NULL"
+path = "TEXT NOT NULL"
+content = "TEXT NOT NULL"
+# The SHA-256 of the content, as hex.
+hash = "TEXT NOT NULL"
+
+[tables.primary_key]
+columns = ["organization_id", "swarm_id", "version", "path"]
+
+# One row per run: one start of one version (ADR 0029, Runs).
+#
+# `state`: `selecting` (the planner works), `running` (the selection is
+# done), `paused` (no new project runs start), `finished`, `cancelled`,
+# or `failed` (the selection failed).
+[[tables]]
+name = "runs"
+constraints = [
+  "CONSTRAINT runs_swarm_fkey FOREIGN KEY (organization_id, swarm_id) REFERENCES swarms.swarms (organization_id, id) ON DELETE RESTRICT",
+  "CONSTRAINT runs_state_check CHECK (state IN ('selecting', 'running', 'paused', 'finished', 'cancelled', 'failed'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+swarm_id = "UUID NOT NULL"
+version = "INTEGER NOT NULL"
+# `project_ids`, `project_type`, `all_projects`, or `repository_url`.
+target = "JSONB NOT NULL"
+options = "JSONB NOT NULL"
+state = "TEXT NOT NULL DEFAULT 'selecting'"
+# Why the run is paused or failed, as a slug. NULL otherwise.
+reason = "TEXT"
+started_by = "TEXT NOT NULL"
+# The person that the project runs act for: the activator of the
+# version, or the starter of a dry run of a draft.
+accountable = "TEXT NOT NULL"
+# The cost limit of the run in USD, at most the organization limit.
+cost_limit = "NUMERIC(14, 6)"
+planner_ticket_id = "UUID"
+# The project ids that the planner listed before its checks.
+candidates = "TEXT[]"
+# The enabled plugins of the definition, pinned at the start
+# (imbi.common.models.AgentPlugin). Each ticket of the run copies them
+# into its origin record; the claim gives them to the runner.
+plugins = "JSONB NOT NULL DEFAULT '[]'"
+# The run_swarm workflow step that started the run, with the depth and
+# lineage of its run (imbi.api.workflows.ticket_trigger). NULL: a person
+# started it.
+origin = "JSONB"
+# The definition and files of the version that passed the gates at the
+# start, `{"definition": {...}, "files": {path: content}}`. The tickets
+# of the run get them from here, so a later save of a draft does not
+# reach a dry run of it.
+snapshot = "JSONB"
+selection_done_at = "TIMESTAMP WITH TIME ZONE"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+ended_at = "TIMESTAMP WITH TIME ZONE"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "runs_organization_id_key"
+columns = ["organization_id", "id"]
+unique = true
+
+[[tables.indexes]]
+name = "runs_swarm_created_idx"
+columns = ["organization_id", "swarm_id", "created_at"]
+
+# One row per project that the planner checked: selected, or not
+# selected with a reason. A repeat of a row replaces it.
+[[tables]]
+name = "selections"
+constraints = [
+  "CONSTRAINT selections_run_fkey FOREIGN KEY (organization_id, run_id) REFERENCES swarms.runs (organization_id, id) ON DELETE CASCADE",
+]
+
+[tables.columns]
+organization_id = "TEXT NOT NULL"
+run_id = "UUID NOT NULL"
+project_id = "TEXT NOT NULL"
+selected = "BOOLEAN NOT NULL"
+# `filter`, `condition`, `open_pull_request`, `repository_not_readable`,
+# `error`, or `active_project_run`. NULL for a selected project.
+reason = "TEXT"
+detail = "TEXT"
+recorded_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["organization_id", "run_id", "project_id"]
+
+# One row per attempt of one selected project. A project run is one
+# ticket with the origin kind `swarm_run`.
+#
+# `state`: `pending` (no ticket yet), `active` (it has a ticket that is
+# not closed), then `succeeded`, `skipped`, `failed`, `cancelled`,
+# `conflict`, or `interrupted`.
+[[tables]]
+name = "project_runs"
+constraints = [
+  "CONSTRAINT project_runs_run_fkey FOREIGN KEY (organization_id, run_id) REFERENCES swarms.runs (organization_id, id) ON DELETE CASCADE",
+  "CONSTRAINT project_runs_state_check CHECK (state IN ('pending', 'active', 'succeeded', 'skipped', 'failed', 'cancelled', 'conflict', 'interrupted'))",
+]
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+run_id = "UUID NOT NULL"
+swarm_id = "UUID NOT NULL"
+project_id = "TEXT NOT NULL"
+project_slug = "TEXT NOT NULL"
+attempt = "INTEGER NOT NULL DEFAULT 1"
+state = "TEXT NOT NULL DEFAULT 'pending'"
+ticket_id = "UUID"
+# The result that the runner gave: the pull request URL, the pushed
+# commit, or no change.
+result = "JSONB"
+# When the runner first reported an external write (push, pull request,
+# Imbi write, Jira ticket), and each write. A lost pod with a write
+# ends the project run as `interrupted` (ADR 0029).
+external_write_at = "TIMESTAMP WITH TIME ZONE"
+external_writes = "JSONB NOT NULL DEFAULT '[]'"
+# The last recorded head of each branch, as
+# {branch: {"head": sha, "by": "clone" | "push" | "delete"}}, written by
+# SwarmStore.set_branch_head. `head` is null when the branch does not
+# exist (a delete, or a clone of a missing branch). A second attempt in
+# a new pod reads it; a clone record does not replace a push or delete.
+branch_heads = "JSONB NOT NULL DEFAULT '{}'"
+# `run`; `resume`: from the workspace archive of the attempt
+# `resume_from`; `rerun_followup`: the followup stage again, on the pull
+# request of the attempt `resume_from`.
+mode = "TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run', 'resume', 'rerun_followup'))"
+resume_from = "UUID"
+# The manifest of the workspace archive of a failed attempt, which Imbi
+# owns: the storage key, size, SHA-256, archive format, engine version,
+# resume point, branch heads, and expiry. NULL: no archive.
+workspace = "JSONB"
+# Where a `resume` or `rerun_followup` attempt starts (a ResumePoint of
+# imbi.swarm), and, for `resume`, the manifest of the archive to
+# download. add_attempt copies them from the attempt `resume_from`.
+resume = "JSONB"
+archive = "JSONB"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+ended_at = "TIMESTAMP WITH TIME ZONE"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "project_runs_run_project_key"
+columns = ["organization_id", "run_id", "project_id", "attempt"]
+unique = true
+
+[[tables.indexes]]
+name = "project_runs_ticket_key"
+columns = ["ticket_id"]
+unique = true
+
+[[tables.indexes]]
+name = "project_runs_state_idx"
+columns = ["organization_id", "state"]
+
+# The run reads (counts, dispatch, the sweep) filter on the run alone.
+[[tables.indexes]]
+name = "project_runs_run_state_idx"
+columns = ["run_id", "state"]

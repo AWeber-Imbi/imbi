@@ -19,6 +19,17 @@ import type {
   WorkloadIdentityPut,
 } from '@/components/admin/secrets/types'
 import type {
+  ProjectRun,
+  RunStart,
+  Selection,
+  Swarm,
+  SwarmCreate,
+  SwarmRun,
+  SwarmVersion,
+  SwarmVersionDetail,
+  SwarmWrite,
+} from '@/components/swarms/types'
+import type {
   Choice,
   ChoicesRequest,
   OrgRun,
@@ -1573,11 +1584,12 @@ export const getAdminSettings = (signal?: AbortSignal) =>
 export const getDashboardStatus = (signal?: AbortSignal) =>
   apiClient.get<DashboardStatus>('/admin/dashboard/status', undefined, signal)
 
-export const getDashboardMetrics = (signal?: AbortSignal) =>
+export const getDashboardMetrics = (org: string, signal?: AbortSignal) =>
   apiClient.get<DashboardMetrics>(
     '/admin/dashboard/metrics',
-    // The browser's zone, so the days are the user's days.
-    { tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    // The browser's zone, so the days are the user's days. The org
+    // scopes the per-environment rollup.
+    { org, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
     signal,
   )
 
@@ -1823,21 +1835,33 @@ export const removeTeamMember = (
     `/organizations/${encodeURIComponent(orgSlug)}/teams/${encodeURIComponent(slug)}/members/${encodeURIComponent(email)}`,
   )
 
-// Uploads
-export const uploadFile = (file: File): Promise<Upload> => {
+// Uploads (each belongs to one organization)
+/** The value that names an upload, e.g. in an `icon`, without the API base. */
+export const uploadPath = (orgSlug: string, id: string): string =>
+  `/organizations/${encodeURIComponent(orgSlug)}/uploads/${encodeURIComponent(id)}`
+
+export const uploadFile = (orgSlug: string, file: File): Promise<Upload> => {
   const formData = new FormData()
   formData.append('file', file)
-  return apiClient.postFormData<Upload>('/uploads/', formData)
+  return apiClient.postFormData<Upload>(
+    `/organizations/${encodeURIComponent(orgSlug)}/uploads/`,
+    formData,
+  )
 }
 
-export const getUploadUrl = (id: string): string =>
-  apiUrl(`/uploads/${encodeURIComponent(id)}`)
+export const getUploadUrl = (orgSlug: string, id: string): string =>
+  apiUrl(uploadPath(orgSlug, id))
 
-export const getUploadThumbnailUrl = (id: string): string =>
-  apiUrl(`/uploads/${encodeURIComponent(id)}/thumbnail`)
+export const getUploadThumbnailUrl = (orgSlug: string, id: string): string =>
+  apiUrl(`${uploadPath(orgSlug, id)}/thumbnail`)
 
-export const deleteUpload = (id: string) =>
-  apiClient.delete<void>(`/uploads/${encodeURIComponent(id)}`)
+export const deleteUpload = ({
+  id,
+  orgSlug,
+}: {
+  id: string
+  orgSlug: string
+}) => apiClient.delete<void>(uploadPath(orgSlug, id))
 
 // API Keys (routes use the authenticated user, no user prefix)
 export const listApiKeys = async (signal?: AbortSignal): Promise<ApiKey[]> => {
@@ -3008,15 +3032,20 @@ export const draftReleaseNotes = (
   )
 }
 
-/** The tag formats a release or promote tag is validated against. */
+/**
+ * The tag formats a release or promote tag is validated against. With
+ * `inherited`, the formats the project falls back to without its own
+ * override.
+ */
 export const getTagFormats = (
   orgSlug: string,
   projectId: string,
   signal?: AbortSignal,
+  inherited = false,
 ): Promise<TagFormat[]> =>
   apiClient.get<TagFormat[]>(
     `${deploymentsBase(orgSlug, projectId)}/tag-formats`,
-    undefined,
+    inherited ? { inherited: true } : undefined,
     signal,
   )
 
@@ -4151,6 +4180,8 @@ export interface TicketListParams {
   owner?: string[]
   q?: string
   status?: TicketStatus[]
+  /** Also list the tickets of swarm runs (ADR 0029). */
+  swarm_runs?: boolean
   /** Tickets of one of these teams, by slug. */
   team?: string[]
 }
@@ -4903,3 +4934,152 @@ export const listSecretAuditEvents = (
     Object.fromEntries(Object.entries(filter).filter(([, v]) => v && v.length)),
     signal,
   )
+
+// Swarms (org-scoped, ADR 0029). A run of a swarm selects projects and
+// makes one project run for each.
+const swarmPath = (orgSlug: string, slug = '') =>
+  `/organizations/${encodeURIComponent(orgSlug)}/swarms/${encodeURIComponent(slug)}`
+
+const swarmRunPath = (orgSlug: string, slug: string, runId: string) =>
+  `${swarmPath(orgSlug, slug)}/runs/${encodeURIComponent(runId)}`
+
+export const listSwarms = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Swarm[]>(swarmPath(orgSlug), undefined, signal)
+
+export const getSwarm = (orgSlug: string, slug: string, signal?: AbortSignal) =>
+  apiClient.get<Swarm>(swarmPath(orgSlug, slug), undefined, signal)
+
+export const listSwarmVersions = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmVersion[]>(
+    `${swarmPath(orgSlug, slug)}/versions`,
+    undefined,
+    signal,
+  )
+
+export const getSwarmVersion = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmVersionDetail>(
+    `${swarmPath(orgSlug, slug)}/versions/${version}`,
+    undefined,
+    signal,
+  )
+
+export const startSwarmRun = (orgSlug: string, slug: string, body: RunStart) =>
+  apiClient.post<SwarmRun>(`${swarmPath(orgSlug, slug)}/runs`, body)
+
+export const listSwarmRuns = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmRun[]>(
+    `${swarmPath(orgSlug, slug)}/runs`,
+    undefined,
+    signal,
+  )
+
+export const getSwarmRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<SwarmRun>(swarmRunPath(orgSlug, slug, runId), undefined, signal)
+
+export const listSwarmRunSelections = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<Selection[]>(
+    `${swarmRunPath(orgSlug, slug, runId)}/selections`,
+    undefined,
+    signal,
+  )
+
+export const listSwarmProjectRuns = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<ProjectRun[]>(
+    `${swarmRunPath(orgSlug, slug, runId)}/project-runs`,
+    undefined,
+    signal,
+  )
+
+/** Pause, resume, cancel, or retry the failed project runs of a run. */
+export const controlSwarmRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  action: 'cancel' | 'pause' | 'resume' | 'retry-failed',
+) => apiClient.post<SwarmRun>(`${swarmRunPath(orgSlug, slug, runId)}/${action}`)
+
+/** Add an attempt that resumes a failed project run from its kept
+ * workspace, or runs its followup stage again on its pull request. */
+export const controlSwarmProjectRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  projectRunId: string,
+  action: 'rerun-followup' | 'resume',
+) =>
+  apiClient.post<SwarmRun>(
+    `${swarmRunPath(orgSlug, slug, runId)}/project-runs/${encodeURIComponent(projectRunId)}/${action}`,
+  )
+
+export const createSwarm = (orgSlug: string, body: SwarmCreate) =>
+  apiClient.post<Swarm>(swarmPath(orgSlug), body)
+
+export const saveSwarm = (orgSlug: string, slug: string, body: SwarmWrite) =>
+  apiClient.put<Swarm>(swarmPath(orgSlug, slug), body)
+
+/** `updatedAt` is the revision of the draft that the caller reviewed. */
+export const activateSwarm = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+  updatedAt: string,
+) =>
+  apiClient.post<Swarm>(`${swarmPath(orgSlug, slug)}/activate`, {
+    updated_at: updatedAt,
+    version,
+  })
+
+/** The JSON Schema of a definition (the engine models), for the editor. */
+export const getSwarmSchema = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<Record<string, unknown>>(
+    `${swarmPath(orgSlug)}schema`,
+    undefined,
+    signal,
+  )
+
+/** A definition as workflow.toml text; the API does not validate it. */
+export const renderSwarmToml = (
+  orgSlug: string,
+  definition: Record<string, unknown>,
+  signal?: AbortSignal,
+) =>
+  apiClient.post<{ toml: string }>(
+    `${swarmPath(orgSlug)}toml`,
+    { definition },
+    signal,
+  )
+
+/** The directory of a version as a .tar.gz. */
+export const exportSwarmVersion = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+) => apiClient.getBlob(`${swarmPath(orgSlug, slug)}/versions/${version}/export`)

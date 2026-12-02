@@ -13,6 +13,7 @@ import zoneinfo
 import nanoid
 import pydantic
 import pydantic_core
+import re2
 import slugify
 from jsonschema_models import models as schema_models
 from pydantic import alias_generators
@@ -90,6 +91,7 @@ __all__ = [
     'Schema',
     'ScoreQuestion',
     'ServiceAccount',
+    'SwarmSettings',
     'Tag',
     'TagFormat',
     'TagRecord',
@@ -498,9 +500,11 @@ class TagFormat(pydantic.BaseModel):
     A tag is accepted when it matches *any* configured ``TagFormat`` --
     see ``imbi.common.versioning.matches_tag_formats``.
 
-    Patterns are matched with :func:`re.fullmatch` and validated as
-    compilable at assignment time so an invalid expression is rejected at
-    the API boundary rather than at deploy/release time.
+    Patterns are matched with RE2 (no backreferences or lookarounds; see
+    ``imbi.common.versioning.compile_tag_pattern``) and validated as
+    compilable at assignment time, so an invalid expression is rejected
+    at the API boundary rather than at deploy/release time.  An earlier
+    spelling of a built-in pattern is rewritten to the current one.
 
     ``scheme`` is an optional calver.org scheme such as ``YY.0M.MICRO``.
     When it is set, ``pattern`` is derived from it (any ``pattern`` sent
@@ -524,6 +528,11 @@ class TagFormat(pydantic.BaseModel):
         if not isinstance(data, dict):
             return data
         values = typing.cast(dict[str, typing.Any], data)
+        legacy = versioning.LEGACY_TAG_PATTERNS.get(
+            str(values.get('pattern') or '')
+        )
+        if legacy:
+            values = {**values, 'pattern': legacy}
         if not values.get('scheme'):
             return values
         scheme = str(values['scheme']).strip()
@@ -537,9 +546,12 @@ class TagFormat(pydantic.BaseModel):
     @classmethod
     def _validate_pattern(cls, value: str) -> str:
         try:
-            re.compile(value)
-        except re.error as exc:
-            raise ValueError(f'Invalid regular expression: {exc}') from exc
+            versioning.compile_tag_pattern(value)
+        except re2.error as exc:
+            raise ValueError(
+                f'Invalid regular expression: {exc}. Backreferences and'
+                ' lookaround assertions are not supported.'
+            ) from exc
         return value
 
 
@@ -563,6 +575,54 @@ DocumentAnalyticsIdentities = typing.Literal[
 ]
 
 
+class SwarmSettings(pydantic.BaseModel):
+    """The swarm settings of an organization (ADR 0029, D11). They
+    replace the ``config.toml`` of the ``imbi-automations`` CLI."""
+
+    #: The most projects that one run can select.
+    max_projects_per_run: int = pydantic.Field(default=500, ge=1)
+    #: The most project runs that run at one time, in all runs.
+    max_concurrent_project_runs: int = pydantic.Field(default=5, ge=1)
+    #: The most that one run can cost, in USD. A starter can set a lower
+    #: limit, not a higher one. ``None``: no organization limit.
+    max_cost_per_run: decimal.Decimal | None = pydantic.Field(
+        default=None, ge=0, max_digits=14, decimal_places=6
+    )
+    #: Commit messages written by the AI model.
+    ai_commits: bool = False
+    git_user_name: str = pydantic.Field(
+        default='Imbi Automations', min_length=1
+    )
+    git_user_email: pydantic.EmailStr = 'automations@imbi.ai'
+    #: The project identifier slugs that the engine reads, by service.
+    identifiers: dict[str, str] = pydantic.Field(
+        default_factory=lambda: {
+            'github': 'github',
+            'pagerduty': 'pagerduty',
+            'sentry': 'sentry',
+            'sonarqube': 'sonarqube',
+        }
+    )
+    #: The project link slugs that the engine reads, by service.
+    links: dict[str, str] = pydantic.Field(
+        default_factory=lambda: {
+            'github': 'github-repository',
+            'grafana': 'grafana-dashboard',
+            'pagerduty': 'pagerduty',
+            'sentry': 'sentry',
+            'sonarqube': 'sonarqube',
+        }
+    )
+
+    @pydantic.model_validator(mode='before')
+    @classmethod
+    def _parse_json(cls, value: object) -> object:
+        # The graph stores a dict property as a JSON string.
+        if isinstance(value, str):
+            return json.loads(value)
+        return value
+
+
 class Organization(Node):
     # The slug goes into URLs, claims, and agent prompts.
     slug: str = pydantic.Field(
@@ -580,6 +640,8 @@ class Organization(Node):
     #: The IANA time zone that gives the dates of the organization
     #: (for example the days of a release period) one meaning.
     timezone: str = 'UTC'
+    #: The swarm settings (ADR 0029).
+    swarm: SwarmSettings = pydantic.Field(default_factory=SwarmSettings)
 
     @pydantic.field_validator('timezone')
     @classmethod
@@ -667,6 +729,12 @@ class Delivery(typing.NamedTuple):
 
     deployable: bool
     releasable: bool
+
+    @property
+    def releases_only(self) -> bool:
+        """True for a project that releases and does not deploy (a
+        library): the one kind that records release actions."""
+        return self.releasable and not self.deployable
 
 
 def resolve_delivery(
@@ -1978,6 +2046,9 @@ class Project(Node):
     # Per-project override of the types' ``deployable`` / ``releasable``
     # flags; see :data:`DeliveryMode` and :func:`resolve_delivery`.
     delivery_mode: DeliveryMode = 'project-type'
+    # Overrides the project types' and the organization's ``tag_formats``
+    # when non-empty; empty inherits them.
+    tag_formats: list[TagFormat] = []
     # Populated by the API on response build; never read from the graph.
     relationships: ProjectRelationships | None = None
 
@@ -2584,12 +2655,13 @@ class Embedding(pydantic.BaseModel):
     embedding: list[float]
 
 
-_OPSLOG_ENTRY_TYPES = typing.Literal[
+OPSLOG_ENTRY_TYPES = typing.Literal[
     'Configured',
     'Decommissioned',
     'Deployed',
     'Migrated',
     'Provisioned',
+    'Released',
     'Restarted',
     'Rolled Back',
     'Scaled',
@@ -2615,7 +2687,7 @@ class OperationLog(pydantic.BaseModel):
     project_id: str
     project_slug: str
     environment_slug: str
-    entry_type: _OPSLOG_ENTRY_TYPES
+    entry_type: OPSLOG_ENTRY_TYPES
     description: str
     link: str | None = None
     notes: str | None = None
