@@ -262,7 +262,10 @@ class SwarmRun(task.TaskRun):
             project_id=project_id,
             repository=str(repository['name']).lower() if repository else None,
             branches=branches,
-            admin=bool(_github_actions(definition)),
+            environments=any(
+                action.get('command') == 'sync_environments'
+                for action in _github_actions(definition)
+            ),
             default_branch=default_branch,
             repository_attributes=repository_attributes(definition),
         )
