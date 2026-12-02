@@ -137,8 +137,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    and the new `logs:read` permission. After you deploy imbi-api, run
    `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
    `developer` roles. Set `adhoc_log_group_names` on each AWS integration
-   that must serve the search. Until you do, a search of that
-   integration returns `400`. See
+   that must serve the search. Until you do, the integration is not a
+   source of the search. See
    [Organization log search](../plugins/index.md#organization-log-search).
    Logz.io fills the **Service** column only after you set the new
    `service_field` option on the integration.

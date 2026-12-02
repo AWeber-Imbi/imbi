@@ -3332,7 +3332,7 @@ export interface LogSearchParams {
 }
 
 // fallow-ignore-next-line complexity
-const logsQuery = (params?: LogHistogramParams & LogSearchParams) => {
+const logsQuery = (params?: LogSearchParams & { bucket_count?: number }) => {
   const query: Record<string, string | string[]> = {}
   if (params) {
     if (params.source) query.source = params.source

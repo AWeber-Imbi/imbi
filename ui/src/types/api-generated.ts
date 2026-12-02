@@ -16169,8 +16169,8 @@ export interface components {
             options?: {
                 [key: string]: unknown;
             };
-            /** Identity Integration Id */
-            identity_integration_id?: string | null;
+            /** Identity Integration Slug */
+            identity_integration_slug?: string | null;
         };
         /**
          * CatalogPlugin

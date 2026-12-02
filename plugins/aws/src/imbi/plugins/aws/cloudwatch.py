@@ -433,7 +433,7 @@ class CloudWatchLogs(LogsCapability):
         # An ad-hoc search can read several log groups: get the group of
         # each entry for the service column. A project search does not
         # change.
-        if ctx.is_adhoc and '@log' not in fields:
+        if ctx.adhoc and '@log' not in fields:
             fields.append('@log')
 
         capped_limit = max(1, min(query.limit, INSIGHTS_LIMIT_CEILING))
@@ -711,12 +711,10 @@ class CloudWatchLogs(LogsCapability):
         timeout: float,
     ) -> _Selection:
         # An ad-hoc call (no project) never expands the project template.
-        option = 'adhoc_log_group_names' if ctx.is_adhoc else 'log_group_names'
+        option = 'adhoc_log_group_names' if ctx.adhoc else 'log_group_names'
         raw = ctx.capability_options.get(option)
         if not isinstance(raw, str) or not raw.strip():
-            # An ad-hoc search is a 400: the admin must set the option.
-            error = PluginQueryInvalid if ctx.is_adhoc else ValueError
-            raise error(
+            raise ValueError(
                 f'aws-cloudwatch-logs requires the "{option}" '
                 'option (comma-separated)'
             )
@@ -899,7 +897,7 @@ class CloudWatchLogs(LogsCapability):
         raw = ctx.capability_options.get('base_filter')
         # ``base_filter`` is a project template: an ad-hoc call (no
         # project) does not use it.
-        if not raw or ctx.is_adhoc:
+        if not raw or ctx.adhoc:
             return None
         return expand_template(str(raw), template_vars(ctx)) or None
 

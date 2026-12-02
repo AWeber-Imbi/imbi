@@ -12,11 +12,7 @@ from imbi.api.domain import models
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.graph_sql import escape_prop, props_template, set_clause
 from imbi.api.plugins import parse_options
-from imbi.api.plugins.assignments import (
-    capability_enabled,
-    hydrate_integration,
-    org_integrations,
-)
+from imbi.api.plugins.assignments import hydrate_integration
 from imbi.api.plugins.credentials import patch_integration_credentials
 from imbi.common import graph
 from imbi.common.auth.encryption import TokenEncryption
@@ -180,7 +176,6 @@ async def create_integration(
 
     """
     _ = auth
-    await _validate_identity_integrations(db, org_slug, data.capabilities)
     try:
         entry = get_plugin(data.plugin)
     except PluginNotFoundError as exc:
@@ -188,6 +183,9 @@ async def create_integration(
             status_code=400,
             detail=f'Plugin {data.plugin!r} is not installed',
         ) from exc
+    identity_ids = await _identity_integration_ids(
+        db, org_slug, data.plugin, data.capabilities
+    )
 
     capabilities: dict[str, typing.Any] = {}
     for capability in entry.manifest.capabilities:
@@ -197,9 +195,9 @@ async def create_integration(
                 'enabled': toggle.enabled,
                 'options': toggle.options,
             }
-            if toggle.identity_integration_id:
+            if identity_ids.get(capability.kind):
                 capabilities[capability.kind]['identity_integration_id'] = (
-                    toggle.identity_integration_id
+                    identity_ids[capability.kind]
                 )
         else:
             capabilities[capability.kind] = {
@@ -317,51 +315,57 @@ async def get_integration(
     return build_response(graph.parse_agtype(records[0]['integration']))
 
 
-async def _validate_identity_integrations(
+async def _identity_integration_ids(
     db: graph.Graph,
     org_slug: str,
+    plugin_slug: str,
     capabilities: dict[str, models.CapabilityToggle],
-) -> None:
-    """Check each capability ``identity_integration_id`` in the request.
+) -> dict[str, str | None]:
+    """Return the identity Integration id of each capability that sends
+    ``identity_integration_slug``, by kind. ``None`` clears it.
 
     Raises:
-        422: It is set on a capability other than ``logs``, or it does
-            not name an Integration of ``org_slug`` with an enabled
-            ``identity`` capability.
+        422: The capability does not set ``requires_identity``.
+        404: The slug is not an Integration of ``org_slug``.
 
     """
+    out: dict[str, str | None] = {}
     for kind, toggle in capabilities.items():
-        identity_id = toggle.identity_integration_id
-        if not identity_id:
+        if 'identity_integration_slug' not in toggle.model_fields_set:
             continue
-        if kind != 'logs':
+        slug = toggle.identity_integration_slug
+        if slug and not _requires_identity(plugin_slug, kind):
             raise fastapi.HTTPException(
                 status_code=422,
                 detail=(
-                    'identity_integration_id is accepted only for the '
-                    'logs capability'
+                    'identity_integration_slug is accepted only for a '
+                    'capability that requires an identity'
                 ),
             )
-        identity = (await org_integrations(db, org_slug)).get(identity_id)
-        if identity is None or not capability_enabled(identity, 'identity'):
-            raise fastapi.HTTPException(
-                status_code=422,
-                detail=(
-                    f'Integration {identity_id!r} is not an Integration of '
-                    'this organization with an enabled identity capability'
-                ),
-            )
+        out[kind] = await _resolve_identity_integration_id(db, org_slug, slug)
+    return out
+
+
+def _requires_identity(plugin_slug: str, kind: str) -> bool:
+    try:
+        capability = get_plugin(plugin_slug).manifest.get_capability(kind)
+    except PluginNotFoundError:
+        return False
+    return bool(capability and capability.requires_identity)
 
 
 def merged_update_props(
     data: models.IntegrationUpdate,
     existing: dict[str, typing.Any],
+    identity_ids: dict[str, str | None] | None = None,
 ) -> dict[str, typing.Any]:
     """Build the SET-able props for an ``IntegrationUpdate``.
 
     Only fields present in ``model_fields_set`` are included.
     ``options`` and ``capabilities`` are merged into the existing values
-    rather than replacing them wholesale.
+    rather than replacing them wholesale. ``identity_ids`` (see
+    :func:`_identity_integration_ids`) replaces the stored
+    ``identity_integration_id`` of each capability in it.
     """
     sent = data.model_fields_set
     props: dict[str, typing.Any] = {}
@@ -400,10 +404,8 @@ def merged_update_props(
                     **toggle.options,
                 },
             }
-            identity_id = (
-                toggle.identity_integration_id
-                if 'identity_integration_id' in toggle.model_fields_set
-                else current.get('identity_integration_id')
+            identity_id = (identity_ids or {}).get(
+                kind, current.get('identity_integration_id')
             )
             if identity_id:
                 merged_caps[kind]['identity_integration_id'] = identity_id
@@ -448,12 +450,15 @@ async def update_integration(
     existing = hydrate_integration(
         graph.parse_agtype(records[0]['integration'])
     )
-    await _validate_identity_integrations(
-        db, org_slug, data.capabilities or {}
+    identity_ids = await _identity_integration_ids(
+        db,
+        org_slug,
+        str(existing.get('plugin') or ''),
+        data.capabilities or {},
     )
 
     sent = data.model_fields_set
-    props = merged_update_props(data, existing)
+    props = merged_update_props(data, existing, identity_ids)
 
     if 'team_slug' in sent:
         if data.team_slug:

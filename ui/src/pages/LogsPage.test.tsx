@@ -147,12 +147,24 @@ describe('LogsPage', () => {
       await screen.findByText('Unquoted | is not allowed in the query'),
     ).toBeInTheDocument()
     expect(screen.getByText('Failed to load logs')).toBeInTheDocument()
-    // No retry for a 400. (A first request with no environments goes out
-    // before the explorer selects the default environments.)
-    const withDefaults = vi
-      .mocked(endpoints.searchOrgLogs)
-      .mock.calls.filter(([, p]) => p?.environment?.[0] === 'production')
-    expect(withDefaults).toHaveLength(1)
+    // No retry for a 400.
+    expect(endpoints.searchOrgLogs).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends the default environments in the first requests', async () => {
+    render(<LogsPage />)
+    expect(await screen.findByText('hello')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(endpoints.getOrgLogsHistogram).toHaveBeenCalled(),
+    )
+    for (const fetch of [
+      endpoints.searchOrgLogs,
+      endpoints.getOrgLogsHistogram,
+    ]) {
+      expect(vi.mocked(fetch).mock.calls[0][1]).toEqual(
+        expect.objectContaining({ environment: ['production'] }),
+      )
+    }
   })
 
   it('switches between several sources', async () => {

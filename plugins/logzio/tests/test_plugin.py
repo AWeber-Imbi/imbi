@@ -701,7 +701,7 @@ _SEARCH_URL = 'https://api.logz.io/v1/search'
 
 def _adhoc_ctx(**opts: object) -> PluginContext:
     return _make_ctx(**opts).model_copy(
-        update={'project_id': '', 'project_slug': ''}
+        update={'project_id': '', 'project_slug': '', 'adhoc': True}
     )
 
 

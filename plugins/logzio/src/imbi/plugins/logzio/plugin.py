@@ -66,7 +66,8 @@ class LogzioLogs(LogsCapability):
         base_query_template = _base_query(ctx)
         raw_ef = opts.get('environment_field')
         environment_field = str(raw_ef) if raw_ef else None
-        service_field = str(opts.get('service_field') or '') or None
+        raw_sf = opts.get('service_field')
+        service_field = str(raw_sf) if raw_sf else None
 
         ctx_vars = _template_vars(ctx)
 
@@ -354,7 +355,7 @@ def _base_query(ctx: PluginContext) -> str | None:
     An ad-hoc call (no project) uses ``adhoc_base_query`` and never the
     project template ``base_query``.
     """
-    name = 'adhoc_base_query' if ctx.is_adhoc else 'base_query'
+    name = 'adhoc_base_query' if ctx.adhoc else 'base_query'
     raw = ctx.capability_options.get(name)
     return str(raw) if raw is not None else None
 

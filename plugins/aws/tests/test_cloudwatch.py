@@ -1144,7 +1144,7 @@ class HistogramTestCase(unittest.IsolatedAsyncioTestCase):
 
 def _adhoc_ctx(extras: dict[str, object] | None = None) -> PluginContext:
     return _ctx(extras).model_copy(
-        update={'project_id': '', 'project_slug': ''}
+        update={'project_id': '', 'project_slug': '', 'adhoc': True}
     )
 
 
@@ -1277,7 +1277,5 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('@log,', starts[0]['queryString'])
 
     async def test_adhoc_without_option_raises(self) -> None:
-        with self.assertRaisesRegex(
-            PluginQueryInvalid, 'adhoc_log_group_names'
-        ):
+        with self.assertRaisesRegex(ValueError, 'adhoc_log_group_names'):
             await CloudWatchLogs().search(_adhoc_ctx(), _creds(), _query())

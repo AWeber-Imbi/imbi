@@ -34,15 +34,17 @@ supports it can serve this search: [Logz.io](logzio.md) (option
 The parameters are the same as those of the project log routes. `q` is a
 native query of the plugin, which the plugin adds as an AND clause. When
 the organization has more than one such integration, give `source` (the
-integration slug or ID). A query that the plugin does not accept, or a
-missing ad-hoc option, returns `400` with the message of the plugin.
+integration slug or ID). A query that the plugin does not accept returns
+`400` with the message of the plugin. An AWS integration is not a source
+until you set its `adhoc_log_group_names` option.
 
 The search uses the user identity of the integration when its `identity`
 capability is on. To use the identity of a different integration of the
-organization, set `identity_integration_id` in the `logs` capability of
-the integration (`capabilities.logs.identity_integration_id` in the
+organization, set `identity_integration_slug` in the `logs` capability of
+the integration (`capabilities.logs.identity_integration_slug` in the
 integration create or update request). It must name an integration of the
-same organization with the `identity` capability on.
+same organization, and the plugin of the `logs` capability must require an
+identity (AWS does).
 
 To enable a plugin and add an integration, see
 [Integrations and Plugins](../admin/integrations-and-plugins.md). To write

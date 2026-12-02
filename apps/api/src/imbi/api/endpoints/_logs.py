@@ -126,8 +126,8 @@ async def _fan_out[T](
     more, the calls run in parallel and an ``Exception`` from one env is
     returned in place of its result, so partial results stay useful.
     """
-    # Load the identity options before the credentials check, as the
-    # endpoints did before this module existed.
+    # Keep this order: load the identity options, then check the
+    # credentials.
     identity_options = (
         await identity_resolution.load_plugin_options(
             db, resolved.identity_integration_id

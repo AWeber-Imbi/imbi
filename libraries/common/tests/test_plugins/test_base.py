@@ -261,6 +261,27 @@ class CapabilityTestCase(unittest.TestCase):
                 hints={'supports_histogram': True},
             )
 
+    def test_supports_adhoc_hint_type(self) -> None:
+        for value in (True, 'adhoc_log_group_names'):
+            with self.subTest(value=value):
+                Capability(
+                    kind='logs',
+                    label='L',
+                    handler=StubLogs,
+                    hints={'supports_adhoc': value},
+                )
+        for value in (False, '', 1):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                Capability(
+                    kind='logs',
+                    label='L',
+                    handler=StubLogs,
+                    hints={'supports_adhoc': value},
+                )
+
     def test_cacheable_allowed_everywhere(self) -> None:
         cap = Capability(
             kind='incidents',

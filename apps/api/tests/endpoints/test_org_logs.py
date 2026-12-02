@@ -61,19 +61,14 @@ class _BadQueryLogs(_FakeLogs):
         raise errors.PluginQueryInvalid('bad query')
 
 
-class _FakePlugin(base.Plugin):
-    pass
-
-
 def _entry(
     hints: dict[str, typing.Any] | None = None,
     handler: type[base.LogsCapability] = _FakeLogs,
 ) -> registry.RegistryEntry:
     if hints is None:
         hints = {'supports_adhoc': True, 'supports_histogram': True}
-    return registry.RegistryEntry(
-        plugin_cls=_FakePlugin,
-        manifest=base.PluginManifest(
+    return support.registry_entry(
+        base.PluginManifest(
             slug='logzio',
             name='Logz.io',
             capabilities=[
@@ -81,9 +76,7 @@ def _entry(
                     kind='logs', label='Logs', handler=handler, hints=hints
                 )
             ],
-        ),
-        package_name='imbi-plugin-logzio',
-        package_version='1.0.0',
+        )
     )
 
 
@@ -150,6 +143,10 @@ class OrgLogsTestCase(support.SharedAppTestCase):
             ),
             mock.patch(
                 'imbi.api.plugins.resolution.get_plugin',
+                return_value=self.entry,
+            ),
+            mock.patch(
+                'imbi.api.plugins.assignments.get_plugin',
                 return_value=self.entry,
             ),
             mock.patch(
@@ -221,6 +218,21 @@ class OrgLogsTestCase(support.SharedAppTestCase):
                 self.assertEqual(response.json(), [])
                 self.assertEqual(self._get(BASE).status_code, 404)
 
+    def test_adhoc_hint_names_required_option(self) -> None:
+        self.entry = _entry({'supports_adhoc': 'adhoc_groups'})
+        for options, listed in (
+            ({}, False),
+            ({'adhoc_groups': '  '}, False),
+            ({'adhoc_groups': '/shared'}, True),
+        ):
+            with self.subTest(options=options):
+                self.integrations['i1'] = _integration('i1', options=options)
+                response = self._get(BASE + 'sources')
+                self.assertEqual(len(response.json()), int(listed))
+                self.assertEqual(
+                    self._get(BASE).status_code, 200 if listed else 404
+                )
+
     def test_ambiguous_source_returns_400(self) -> None:
         self.integrations['i2'] = _integration('i2')
         response = self._get(BASE)
@@ -253,7 +265,7 @@ class OrgLogsTestCase(support.SharedAppTestCase):
         ctx, query = CALLS[0]
         self.assertEqual(ctx.project_id, '')
         self.assertEqual(ctx.project_slug, '')
-        self.assertTrue(ctx.is_adhoc)
+        self.assertTrue(ctx.adhoc)
         self.assertEqual(ctx.org_slug, 'myorg')
         self.assertEqual(ctx.org_id, 'org-1')
         self.assertEqual(query.query, 'status:500')

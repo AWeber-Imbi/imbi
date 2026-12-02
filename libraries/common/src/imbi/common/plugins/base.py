@@ -241,7 +241,8 @@ class Capability(pydantic.BaseModel):
     #: Kind-specific hints (validated against :data:`HINT_ALLOWLIST`):
     #: ``supports_history`` (configuration),
     #: ``supports_histogram`` + ``supports_adhoc`` + ``query_help``
-    #: (logs),
+    #: (logs; ``supports_adhoc`` is ``True`` or the name of a capability
+    #: option that must be set for ad-hoc search),
     #: ``supports_deployment_sync`` (deployment),
     #: ``supports_lifecycle_sync`` + ``lifecycle_events``
     #: (lifecycle), ``login_capable`` + ``default_scopes`` +
@@ -280,6 +281,12 @@ class Capability(pydantic.BaseModel):
             raise ValueError(
                 f'Capability kind {self.kind!r} got unknown hint keys '
                 f'{unknown}; allowed: {sorted(allowed)}'
+            )
+        adhoc = self.hints.get('supports_adhoc', True)
+        if adhoc is not True and not (isinstance(adhoc, str) and adhoc):
+            raise ValueError(
+                'The supports_adhoc hint must be True or the name of a '
+                f'capability option, got {adhoc!r}'
             )
         return self
 
@@ -691,6 +698,9 @@ class PluginContext(pydantic.BaseModel):
     # asked.  ``None`` means the actor's own token was used, which is
     # already fully described by the principal.
     credential_note: str | None = None
+    # ``True`` for an ad-hoc call: an organization log search with no
+    # project.  Only the organization logs routes set it.
+    adhoc: bool = False
     # Slug of the ``Integration`` the running capability is bound to,
     # resolved by the host.  Tells the capability which Integration its
     # ``service_writeback`` targets and which ``service_connections``
@@ -747,11 +757,6 @@ class PluginContext(pydantic.BaseModel):
         | None,
         pydantic.Field(default=None, exclude=True, repr=False),
     ] = None
-
-    @property
-    def is_adhoc(self) -> bool:
-        """``True`` for a call with no project (an ad-hoc search)."""
-        return self.project_id == ''
 
 
 class ConfigValue(pydantic.BaseModel):

@@ -33,7 +33,9 @@ class CapabilityBinding(typing.NamedTuple):
     """One Integration bound to a project for a capability kind."""
 
     integration: dict[str, typing.Any]  # hydrated Integration node props
-    source: typing.Literal['project', 'project_type', 'default_all']
+    source: typing.Literal[
+        'project', 'project_type', 'default_all', 'organization'
+    ]
     default: bool
     capability_options: dict[str, typing.Any]
     env_payloads: dict[str, dict[str, typing.Any]]
@@ -332,7 +334,7 @@ async def org_bindings(
         out.append(
             CapabilityBinding(
                 integration=integration,
-                source='default_all',
+                source='organization',
                 default=False,
                 capability_options=parse_options(state.get('options')),
                 env_payloads={},

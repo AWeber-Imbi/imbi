@@ -4,6 +4,7 @@ import datetime
 import typing
 from unittest import mock
 
+import fastapi
 import psycopg
 from fastapi import testclient
 
@@ -460,28 +461,37 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
             {'enabled': False, 'options': {'x': 1, 'y': 2}},
         )
 
-    # -- logs identity_integration_id -------------------------------------
+    # -- capability identity_integration_slug ------------------------------
 
-    def _patch_org_integrations(self) -> typing.Any:
+    def _patch_identity_lookup(self) -> typing.Any:
+        async def resolve(
+            _db: object, org_slug: str, slug: str | None
+        ) -> str | None:
+            self.assertEqual(org_slug, 'myorg')
+            if slug is None or slug == 'idp':
+                return None if slug is None else 'idp-id'
+            raise fastapi.HTTPException(status_code=404, detail='not found')
+
         return mock.patch(
-            'imbi.api.endpoints.integrations.org_integrations',
-            new=mock.AsyncMock(
-                return_value={
-                    'idp': {'capabilities': {'identity': {'enabled': True}}},
-                    'off': {'capabilities': {'identity': {'enabled': False}}},
-                }
-            ),
+            'imbi.api.endpoints.integrations._resolve_identity_integration_id',
+            side_effect=resolve,
         )
 
-    def test_create_integration_logs_identity_integration_id(self) -> None:
+    @staticmethod
+    def _patch_plugin(requires_identity: bool = True) -> typing.Any:
+        manifest = _create_manifest()
+        manifest.capabilities[0].requires_identity = requires_identity
+        return mock.patch(
+            'imbi.api.endpoints.integrations.get_plugin',
+            return_value=_entry(manifest),
+        )
+
+    def test_create_integration_stores_identity_integration_id(self) -> None:
         self.mock_db.execute.return_value = [{'integration': _node()}]
         with (
-            mock.patch(
-                'imbi.api.endpoints.integrations.get_plugin',
-                return_value=_entry(_create_manifest()),
-            ),
+            self._patch_plugin(),
             self._patch_encryptor(),
-            self._patch_org_integrations(),
+            self._patch_identity_lookup(),
         ):
             response = self.client.post(
                 '/organizations/myorg/integrations/',
@@ -492,7 +502,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                     'capabilities': {
                         'logs': {
                             'enabled': True,
-                            'identity_integration_id': 'idp',
+                            'identity_integration_slug': 'idp',
                         }
                     },
                 },
@@ -501,33 +511,32 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         params = self.mock_db.execute.call_args.args[1]
         self.assertEqual(
             params['capabilities']['logs'],
-            {'enabled': True, 'options': {}, 'identity_integration_id': 'idp'},
+            {
+                'enabled': True,
+                'options': {},
+                'identity_integration_id': 'idp-id',
+            },
         )
 
-    def test_identity_integration_id_rejected(self) -> None:
-        # ``other-org`` is not in the org Integrations: another org.
-        for kind, identity_id in (
-            ('logs', 'other-org'),
-            ('logs', 'off'),
-            ('configuration', 'idp'),
+    def test_identity_integration_slug_rejected(self) -> None:
+        for requires_identity, identity_slug, status in (
+            (True, 'other-org', 404),
+            (False, 'idp', 422),
         ):
-            with self.subTest(kind=kind, identity_id=identity_id):
+            with self.subTest(identity_slug=identity_slug):
                 body = {
                     'capabilities': {
-                        kind: {
+                        'logs': {
                             'enabled': True,
-                            'identity_integration_id': identity_id,
+                            'identity_integration_slug': identity_slug,
                         }
                     }
                 }
                 self.mock_db.execute.reset_mock()
                 self.mock_db.execute.return_value = [{'integration': _node()}]
                 with (
-                    mock.patch(
-                        'imbi.api.endpoints.integrations.get_plugin',
-                        return_value=_entry(_create_manifest()),
-                    ),
-                    self._patch_org_integrations(),
+                    self._patch_plugin(requires_identity),
+                    self._patch_identity_lookup(),
                 ):
                     created = self.client.post(
                         '/organizations/myorg/integrations/',
@@ -542,23 +551,28 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
                         '/organizations/myorg/integrations/logzio-prod',
                         json=body,
                     )
-                self.assertEqual(created.status_code, 422)
-                self.assertEqual(updated.status_code, 422)
+                self.assertEqual(created.status_code, status)
+                self.assertEqual(updated.status_code, status)
                 # The update read the Integration and wrote nothing.
                 self.assertEqual(self.mock_db.execute.await_count, 1)
 
     def test_update_integration_keeps_identity_integration_id(self) -> None:
         existing = _node(
             capabilities={
-                'logs': {'enabled': True, 'identity_integration_id': 'idp'}
+                'logs': {'enabled': True, 'identity_integration_id': 'old'}
             }
         )
         self.mock_db.execute.return_value = [{'integration': existing}]
         for body, expected in (
-            ({'enabled': False}, 'idp'),
-            ({'enabled': True, 'identity_integration_id': None}, None),
+            ({'enabled': False}, 'old'),
+            ({'enabled': True, 'identity_integration_slug': 'idp'}, 'idp-id'),
+            ({'enabled': True, 'identity_integration_slug': None}, None),
         ):
-            with self.subTest(body=body):
+            with (
+                self.subTest(body=body),
+                self._patch_plugin(),
+                self._patch_identity_lookup(),
+            ):
                 response = self.client.patch(
                     '/organizations/myorg/integrations/logzio-prod',
                     json={'capabilities': {'logs': body}},

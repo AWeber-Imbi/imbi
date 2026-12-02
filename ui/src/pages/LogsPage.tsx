@@ -49,6 +49,7 @@ export function LogsPage() {
           environments && (
             <LogsExplorer
               environments={environments}
+              envsAtMount
               fetchHistogram={(params, signal) =>
                 getOrgLogsHistogram(orgSlug, params, signal)
               }

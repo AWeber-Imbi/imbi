@@ -100,6 +100,11 @@ interface LogsConfig {
 
 interface LogsExplorerProps {
   environments: Environment[]
+  /**
+   * Choose the environments at mount, so that the first request has
+   * them. The project Logs tab does not set it.
+   */
+  envsAtMount?: boolean
   fetchHistogram: (
     params: LogHistogramParams,
     signal: AbortSignal,
@@ -189,6 +194,7 @@ const VIRTUAL_OVERSCAN = 8 // rows pre-rendered above and below the viewport
 // ── Export ─────────────────────────────────────────────────────────────────
 export function LogsExplorer({
   environments,
+  envsAtMount = false,
   fetchHistogram,
   fetchLogs,
   queryKey,
@@ -258,7 +264,14 @@ export function LogsExplorer({
   })
   const [envs, setEnvs] = useState<string[]>(() => {
     const p = searchParams.getAll('env')
-    return p.length > 0 ? p : config.envs
+    const wanted = p.length > 0 ? p : config.envs
+    if (!envsAtMount) return wanted
+    return startingEnvs(
+      wanted,
+      projectEnvSlugs,
+      sources[0]?.defaultEnvironments ?? [],
+      defaultEnvSlugs,
+    )
   })
   // Persist the *reconciled* env list along with ``config``. Without
   // including ``envs`` in the saved payload, a stale ``staging`` that
@@ -272,7 +285,8 @@ export function LogsExplorer({
   // intersection is empty. Without this, a stale ``staging`` from
   // localStorage (or the old hard-coded default) survives on projects
   // that don't have it.
-  const envsReconciledRef = useRef(false)
+  // With ``envsAtMount`` the environments are already reconciled.
+  const envsReconciledRef = useRef(envsAtMount)
   useEffect(() => {
     if (envsReconciledRef.current) return
     if (projectEnvSlugs.length === 0) return
@@ -296,7 +310,7 @@ export function LogsExplorer({
     }
     return config.levels
   })
-  const pluginDefaultsApplied = useRef(false)
+  const pluginDefaultsApplied = useRef(envsAtMount)
   const [customStart, setCustomStart] = useState<Date | undefined>(() => {
     const p = searchParams.get('start')
     return p ? new Date(p) : undefined
@@ -342,7 +356,7 @@ export function LogsExplorer({
   const [heightVersion, setHeightVersion] = useState(0)
 
   const activeSource = source ?? sources[0]?.id
-  const activeAssignment = sources.find((s) => s.id === activeSource)
+  const activeLogSource = sources.find((s) => s.id === activeSource)
 
   // Apply plugin-level default_environments once, only when there is no
   // user-saved config in localStorage (i.e. first visit for this project).
@@ -351,16 +365,16 @@ export function LogsExplorer({
   // have staging.
   useEffect(() => {
     if (pluginDefaultsApplied.current) return
-    if (!activeAssignment) return
+    if (!activeLogSource) return
     if (projectEnvSlugs.length === 0) return
     const available = new Set(projectEnvSlugs)
-    const defaults = activeAssignment.defaultEnvironments.filter((s) =>
+    const defaults = activeLogSource.defaultEnvironments.filter((s) =>
       available.has(s),
     )
     if (defaults.length === 0) return
     pluginDefaultsApplied.current = true
     if (!hadSavedConfig) setEnvs(defaults)
-  }, [activeAssignment, hadSavedConfig, projectEnvSlugs])
+  }, [activeLogSource, hadSavedConfig, projectEnvSlugs])
 
   // Sync filter state → URL params whenever they change
   useEffect(() => {
@@ -551,7 +565,7 @@ export function LogsExplorer({
     enabled:
       config.showHistogram &&
       !!activeSource &&
-      Boolean(activeAssignment?.supportsHistogram),
+      Boolean(activeLogSource?.supportsHistogram),
     queryFn: ({ signal }) =>
       fetchHistogram(
         {
@@ -926,9 +940,9 @@ export function LogsExplorer({
         </TooltipProvider>
       </div>
 
-      {showQuery && activeAssignment?.queryHelp && (
+      {showQuery && activeLogSource?.queryHelp && (
         <p className="text-tertiary px-1 text-xs">
-          {activeAssignment.queryHelp}
+          {activeLogSource.queryHelp}
         </p>
       )}
 
@@ -968,7 +982,7 @@ export function LogsExplorer({
           can do it via `stats count(*) by bin(...)` but the AWS plugin
           doesn't yet implement it, so we hide the strip rather than
           showing an empty chart. */}
-      {config.showHistogram && activeAssignment?.supportsHistogram && (
+      {config.showHistogram && activeLogSource?.supportsHistogram && (
         <Swap ready={histData !== undefined} skeleton={<HistogramSkeleton />}>
           <Histogram
             buckets={buckets}
@@ -1000,7 +1014,7 @@ export function LogsExplorer({
           ref={listRef}
           style={{
             height:
-              config.showHistogram && activeAssignment?.supportsHistogram
+              config.showHistogram && activeLogSource?.supportsHistogram
                 ? 'calc(100dvh - 680px)'
                 : 'calc(100dvh - 500px)',
             minHeight: '320px',
@@ -1779,4 +1793,20 @@ function SevBadge({ level }: { level: null | string }) {
       {lv === 'WARNING' ? 'WARN' : lv === 'FATAL' ? 'ERROR' : lv}
     </span>
   )
+}
+
+// The starting environments: the saved or URL environments that exist,
+// else the default environments of the source that exist, else the
+// fallback.
+function startingEnvs(
+  wanted: string[],
+  available: string[],
+  sourceDefaults: string[],
+  fallback: string[],
+): string[] {
+  const exists = new Set(available)
+  const saved = wanted.filter((s) => exists.has(s))
+  if (saved.length > 0) return saved
+  const defaults = sourceDefaults.filter((s) => exists.has(s))
+  return defaults.length > 0 ? defaults : fallback
 }

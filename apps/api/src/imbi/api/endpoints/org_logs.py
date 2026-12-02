@@ -45,6 +45,7 @@ def _plugin_context(
         org_slug=org_slug,
         org_id=org_id,
         environment=environment,
+        adhoc=True,
     )
 
 

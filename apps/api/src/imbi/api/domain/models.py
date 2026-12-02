@@ -632,9 +632,10 @@ class CapabilityToggle(pydantic.BaseModel):
 
     enabled: bool
     options: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
-    #: The Integration that gives the identity for a call with no project.
-    #: Only the ``logs`` capability accepts it.
-    identity_integration_id: str | None = None
+    #: The slug of the Integration that gives the identity for a call
+    #: with no project. Only a capability that requires an identity
+    #: accepts it. The host stores the Integration id.
+    identity_integration_slug: str | None = None
 
 
 class IntegrationCreate(pydantic.BaseModel):

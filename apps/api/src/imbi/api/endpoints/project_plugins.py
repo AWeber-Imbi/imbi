@@ -69,7 +69,12 @@ def _to_response(
     identity_plugin_id = binding.identity_integration_id or (
         integration_id if capability_enabled(integration, 'identity') else None
     )
-    source = binding.source if binding.source != 'default_all' else 'merged'
+    source: typing.Literal['project', 'project_type', 'merged']
+    match binding.source:
+        case 'project' | 'project_type':
+            source = binding.source
+        case _:
+            source = 'merged'
     name = str(integration.get('name') or '')
     return PluginAssignmentResponse(
         plugin_id=integration_id,

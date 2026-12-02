@@ -156,7 +156,7 @@ class AWSPlugin(plugins.Plugin):
                 requires_identity=True,
                 hints={
                     'supports_histogram': True,
-                    'supports_adhoc': True,
+                    'supports_adhoc': 'adhoc_log_group_names',
                     'cacheable': False,
                     'query_help': (
                         'A Logs Insights filter expression, for example '
@@ -194,7 +194,8 @@ class AWSPlugin(plugins.Plugin):
                         description=(
                             'Log group selectors for searches with no '
                             'project, in the same format as Log Group '
-                            'Names. Ad-hoc search fails until you set it. '
+                            'Names. The integration serves ad-hoc search only '
+                            'when you set it. '
                             'Supports ${org_slug} and ${environment}. '
                             'Base Filter Expression does not apply.'
                         ),

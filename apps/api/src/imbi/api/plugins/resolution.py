@@ -73,17 +73,30 @@ def _resolved(binding: CapabilityBinding, kind: str) -> ResolvedCapability:
     )
 
 
+async def _eligible(
+    binding: CapabilityBinding,
+    kind: str,
+    is_enabled: collections.abc.Callable[
+        [str], collections.abc.Awaitable[bool]
+    ],
+) -> bool:
+    """True when the binding's plugin is loaded, declares ``kind``, and
+    ``is_enabled`` says its ``PluginRegistration`` is enabled."""
+    plugin_slug = str(binding.integration.get('plugin') or '')
+    if not plugin_slug or not plugin_declares(plugin_slug, kind):
+        return False
+    return await is_enabled(plugin_slug)
+
+
 async def _loaded_and_enabled(
     db: graph.Graph, binding: CapabilityBinding, kind: str
 ) -> bool:
-    """True when the binding's plugin is loaded, declares ``kind``, and its
-    ``PluginRegistration`` is enabled."""
+    """:func:`_eligible`, with one registration read for each binding."""
     from imbi.api.plugins.lifecycle import is_plugin_enabled
 
-    plugin_slug = binding.integration.get('plugin')
-    if not plugin_slug or not plugin_declares(str(plugin_slug), kind):
-        return False
-    return await is_plugin_enabled(db, str(plugin_slug))
+    return await _eligible(
+        binding, kind, lambda slug: is_plugin_enabled(db, slug)
+    )
 
 
 async def _candidates(
@@ -124,7 +137,8 @@ def _choose(
     scope: str,
     default: collections.abc.Callable[
         [list[CapabilityBinding]], CapabilityBinding | None
-    ] = lambda _candidates: None,
+    ]
+    | None = None,
 ) -> CapabilityBinding:
     """Choose the binding that serves ``kind``.
 
@@ -170,7 +184,7 @@ def _choose(
         return chosen
     if len(candidates) == 1:
         return candidates[0]
-    chosen = default(candidates)
+    chosen = default(candidates) if default else None
     if chosen is None:
         raise fastapi.HTTPException(
             status_code=400,
@@ -231,30 +245,35 @@ async def resolve_all_capabilities(
     return resolved
 
 
-def _serves_adhoc(
-    binding: CapabilityBinding, kind: str, enabled: dict[str, bool]
-) -> bool:
-    """True when the binding's plugin is enabled, is loaded, and sets the
-    ``supports_adhoc`` hint for ``kind``."""
-    plugin_slug = str(binding.integration.get('plugin') or '')
-    if not enabled.get(plugin_slug):
-        return False
-    try:
-        capability = get_plugin(plugin_slug).manifest.get_capability(kind)
-    except PluginNotFoundError:
-        return False
-    return bool(capability and capability.hints.get('supports_adhoc'))
+def _adhoc_hint_met(binding: CapabilityBinding, kind: str) -> bool:
+    """True when the ``supports_adhoc`` hint of ``kind`` is met: the hint
+    is ``True``, or it names a capability option that is set."""
+    capability = get_plugin(
+        str(binding.integration['plugin'])
+    ).manifest.get_capability(kind)
+    hint = capability.hints.get('supports_adhoc') if capability else None
+    if isinstance(hint, str):
+        return bool(str(binding.capability_options.get(hint) or '').strip())
+    return hint is True
 
 
 async def _org_candidates(
     db: graph.Graph, org_slug: str, kind: str
 ) -> list[CapabilityBinding]:
-    """The org bindings whose plugin is enabled and sets the
+    """The org bindings that are :func:`_eligible` and meet the
     ``supports_adhoc`` hint for ``kind``."""
     bindings, enabled = await asyncio.gather(
         org_bindings(db, org_slug, kind), get_enabled_map(db)
     )
-    return [b for b in bindings if _serves_adhoc(b, kind, enabled)]
+
+    async def is_enabled(slug: str) -> bool:
+        return bool(enabled.get(slug))
+
+    return [
+        b
+        for b in bindings
+        if await _eligible(b, kind, is_enabled) and _adhoc_hint_met(b, kind)
+    ]
 
 
 async def resolve_org_capabilities(
@@ -263,8 +282,9 @@ async def resolve_org_capabilities(
     """Return the org Integrations that serve ``kind`` with no project.
 
     An Integration is a candidate when its ``kind`` capability is
-    enabled, its plugin is loaded and enabled, and the capability sets
-    the ``supports_adhoc`` hint. The options and
+    enabled, its plugin is loaded and enabled, and the
+    ``supports_adhoc`` hint of the capability is met: ``True``, or the
+    capability option that the hint names is set. The options and
     ``identity_integration_id`` come from the Integration capability
     state (see :func:`~imbi.api.plugins.assignments.org_bindings`). With
     no ``identity_integration_id``, the same-Integration fallback
