@@ -8287,9 +8287,6 @@ export interface paths {
          *         409: ``sourced``: remove a sourced swarm from its source (a
          *             swarm of a removed source can be deleted);
          *             ``open_runs``: a run of the swarm has not ended.
-         *         503: ``archive_delete_failed``: an archive did not delete. The
-         *             swarm stays, and the manifests of the archives that did not
-         *             delete keep their keys; try again.
          */
         delete: operations["delete_swarm_api_organizations__org_slug__swarms__slug__delete"];
         options?: never;
@@ -11539,9 +11536,10 @@ export interface paths {
          *     Raises:
          *         403: The caller is not the service account of the ticket's agent.
          *         404: No such ticket, or it is not of a swarm run.
-         *         409: ``task_closed``, ``not_project_run``, or
+         *         409: ``task_closed``, ``not_project_run``,
          *             ``workspace_not_kept``: the run option
-         *             ``keep_workspace_on_failure`` is off.
+         *             ``keep_workspace_on_failure`` is off, or
+         *             ``attempt_superseded``: a later attempt of the project exists.
          *         413: The archive is more than 100 MiB.
          */
         put: operations["upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put"];
@@ -23820,6 +23818,11 @@ export interface components {
              * @default false
              */
             push_pending: boolean;
+            /**
+             * Cycle Committed
+             * @default false
+             */
+            cycle_committed: boolean;
         };
         /**
          * Role
