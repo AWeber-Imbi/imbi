@@ -668,6 +668,11 @@ def safe_url(url: str) -> str:
 #: so it does not end the match.
 _URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s"<>]+', re.IGNORECASE)
 
+#: User information after any scheme. Adjacent URLs with no space
+#: between them can make one :data:`_URL` match, and :func:`safe_url`
+#: then removes the user information of only one of them.
+_USERINFO = re.compile(r'([a-z][a-z0-9+.-]*://)[^\s/@\'"<>]*@', re.IGNORECASE)
+
 
 def _safe_match(match: re.Match[str]) -> str:
     url, tail = match.group(), ''
@@ -682,7 +687,7 @@ def _safe_match(match: re.Match[str]) -> str:
 def safe_text(text: str) -> str:
     """Return ``text`` with :func:`safe_url` applied to each URL in it,
     for an error message that is stored or shown."""
-    return _URL.sub(_safe_match, text)
+    return _USERINFO.sub(r'\1***@', _URL.sub(_safe_match, text))
 
 
 def _public_readers(

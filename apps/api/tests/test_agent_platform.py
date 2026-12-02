@@ -1887,6 +1887,15 @@ class SafeTextTests(unittest.TestCase):
             "https://u:pa'ss@host/x": 'https://host/x',
             "a 'https://u:p@host/x?t=1' b": "a 'https://host/x' b",
             "a 'https://u:pa'ss@host/x', b": "a 'https://host/x', b",
+            # Adjacent URLs with no space between them.
+            "'https://a:pw@x','https://b:pw2@y'": (
+                "'https://x','https://***@y'"
+            ),
+            'https://a:pw@x,https://b:pw2@y': 'https://x,https://***@y',
+            '(https://a:pw@x)': '(https://x)',
+            '(https://a:pw@x)(https://b:pw2@y)': (
+                '(https://x)(https://***@y)'
+            ),
             'no url here': 'no url here',
         }
         for text, expected in cases.items():
