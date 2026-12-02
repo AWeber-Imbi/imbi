@@ -576,6 +576,7 @@ class RegistryTestCase(unittest.TestCase):
                 'release',
                 'rollback',
                 'search_logs',
+                'http',
                 'agent',
                 'llm_call',
                 'condition',
