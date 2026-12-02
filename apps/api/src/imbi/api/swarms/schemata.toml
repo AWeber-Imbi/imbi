@@ -157,6 +157,9 @@ sync_error = "TEXT"
 # The directories that the last good sync found, with the result of
 # each: [{path, slug, tree_sha, errors, result, version}].
 directories = "JSONB NOT NULL DEFAULT '[]'"
+# The sorted allowed marketplaces that the last good sync validated
+# with. When they change, the next sync reads each directory again.
+allowed_marketplaces = "JSONB"
 created_by = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"

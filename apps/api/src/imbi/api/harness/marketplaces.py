@@ -578,7 +578,8 @@ async def read_repository[T](
 
     Raises:
         NotFoundError: No reader could read it, and one found nothing.
-        SyncError: Every reader failed.
+        SyncError: Every reader failed, or the tree of the repository is
+            too large to list.
 
     """
     errors: list[str] = []
@@ -588,6 +589,9 @@ async def read_repository[T](
             result = await read(handler, ctx, credentials)
         except NotImplementedError:
             continue
+        except plugin_errors.TreeTruncatedError as error:
+            # The repository is too large for any reader: say so.
+            raise SyncError(str(error)) from error
         except Exception as error:  # noqa: BLE001 - try the next one
             LOGGER.info(
                 '%s cannot read %s: %s',
@@ -759,19 +763,43 @@ async def _handler(
 
 
 def file_reader(readers: Readers, url: str, ref: str) -> FileReader:
-    """Return a reader of the repository files at ``ref``.
+    """Return a reader of the text of the repository files at ``ref``.
 
     The reader returns ``None`` when a reader of the organization finds
     no such file, and raises :class:`SyncError` when every reader fails.
     """
+    return _reader(
+        readers, url, lambda h, c, cr, path: h.get_file(c, cr, path, ref)
+    )
 
-    async def read(path: str) -> str | None:
+
+def bytes_reader(
+    readers: Readers, url: str, ref: str
+) -> collections.abc.Callable[[str], collections.abc.Awaitable[bytes | None]]:
+    """Return a reader of the bytes of the repository files at ``ref``,
+    as :func:`file_reader` does for the text."""
+    return _reader(
+        readers,
+        url,
+        lambda h, c, cr, path: h.get_file_bytes(c, cr, path, ref),
+    )
+
+
+def _reader[T](
+    readers: Readers,
+    url: str,
+    get: collections.abc.Callable[
+        [base.RepositoryReader, base.PluginContext, dict[str, str], str],
+        collections.abc.Awaitable[T | None],
+    ],
+) -> collections.abc.Callable[[str], collections.abc.Awaitable[T | None]]:
+    async def read(path: str) -> T | None:
         async def get_file(
             handler: base.RepositoryReader,
             ctx: base.PluginContext,
             credentials: dict[str, str],
-        ) -> str | None:
-            return await handler.get_file(ctx, credentials, path, ref)
+        ) -> T | None:
+            return await get(handler, ctx, credentials, path)
 
         try:
             return await read_repository(

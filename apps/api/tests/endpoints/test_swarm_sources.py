@@ -7,6 +7,7 @@ organization; the rest runs against the live Postgres of
 """
 
 import asyncio
+import datetime
 import hashlib
 import io
 import posixpath
@@ -20,17 +21,19 @@ import psycopg_pool
 
 from apps.api.tests.endpoints import test_swarms
 from imbi.api import swarms
+from imbi.api.endpoints import harness as harness_endpoints
 from imbi.api.harness import marketplaces, platform
 from imbi.api.swarms import sources
-from imbi.common.plugins import base
+from imbi.common.plugins import base, errors
 
 URL = 'https://github.com/acme/swarms'
 
 DEFINITION = 'name = "Bump"\n[github]\ncreate_pull_request = true\n'
 
 
-def _sha(text: str) -> str:
-    return hashlib.sha1(text.encode()).hexdigest()
+def _sha(text: str | bytes) -> str:
+    data = text if isinstance(text, bytes) else text.encode()
+    return hashlib.sha1(data).hexdigest()
 
 
 class FakeRepository:
@@ -38,18 +41,24 @@ class FakeRepository:
     head is the last commit of :meth:`commit`."""
 
     def __init__(self) -> None:
-        self.commits: dict[str, dict[str, str]] = {}
+        self.commits: dict[str, dict[str, str | bytes]] = {}
+        #: The git mode of a file, by path, when not ``100644``. A
+        #: commit keeps the modes of its time.
+        self.modes: dict[str, str] = {}
+        self.commit_modes: dict[str, dict[str, str]] = {}
         self.head = ''
         self.fail = False
+        self.truncated = False
         self.error = 'GitHub is down'
         #: Paths that the tree lists but a read does not find.
         self.missing: set[str] = set()
         #: The tree and file reads, in order.
         self.reads: list[str] = []
 
-    def commit(self, files: dict[str, str]) -> str:
-        self.head = _sha(repr(sorted(files.items())))
+    def commit(self, files: dict[str, str | bytes]) -> str:
+        self.head = _sha(repr((sorted(files.items()), self.modes)))
         self.commits[self.head] = files
+        self.commit_modes[self.head] = dict(self.modes)
         return self.head
 
     def _check(self) -> None:
@@ -73,20 +82,31 @@ class FakeRepository:
         return base.Ref(name=ref, kind='branch', sha=sha)
 
     @staticmethod
-    def _entries(files: dict[str, str]) -> list[base.TreeEntry]:
+    def _entries(
+        files: dict[str, str | bytes], modes: dict[str, str], prefix: str = ''
+    ) -> list[base.TreeEntry]:
+        def mode(path: str) -> str:
+            return modes.get(prefix + path, '100644')
+
         dirs: dict[str, list[str]] = {}
         for path, text in files.items():
             parent = posixpath.dirname(path)
             while parent:
                 rest = path[len(parent) + 1 :]
-                dirs.setdefault(parent, []).append(f'{rest}:{text}')
+                dirs.setdefault(parent, []).append(
+                    f'{rest}:{mode(path)}:{text!r}'
+                )
                 parent = posixpath.dirname(parent)
         return [
             base.TreeEntry(path=p, type='tree', sha=_sha(repr(sorted(c))))
             for p, c in dirs.items()
         ] + [
             base.TreeEntry(
-                path=p, type='blob', sha=_sha(t), size=len(t.encode())
+                path=p,
+                type='blob',
+                sha=_sha(t),
+                size=len(t if isinstance(t, bytes) else t.encode()),
+                mode=mode(p),
             )
             for p, t in files.items()
         ]
@@ -97,10 +117,13 @@ class FakeRepository:
         """List a commit, or a tree of a commit (paths relative to it)."""
         self._check()
         self.reads.append(f'tree {sha}')
+        if self.truncated:
+            raise errors.TreeTruncatedError
         if sha in self.commits:
-            return self._entries(self.commits[sha])
-        for files in self.commits.values():
-            for entry in self._entries(files):
+            return self._entries(self.commits[sha], self.commit_modes[sha])
+        for commit, files in self.commits.items():
+            modes = self.commit_modes[commit]
+            for entry in self._entries(files, modes):
                 if entry.type == 'tree' and entry.sha == sha:
                     prefix = entry.path + '/'
                     return self._entries(
@@ -108,18 +131,21 @@ class FakeRepository:
                             p[len(prefix) :]: t
                             for p, t in files.items()
                             if p.startswith(prefix)
-                        }
+                        },
+                        modes,
+                        prefix,
                     )
         raise ValueError(f'no tree {sha}')
 
-    async def get_file(
+    async def get_file_bytes(
         self, _ctx: object, _credentials: object, path: str, ref: str, /
-    ) -> str | None:
+    ) -> bytes | None:
         self._check()
         self.reads.append(f'file {path}')
         if path in self.missing:
             return None
-        return self.commits[ref].get(path)
+        found = self.commits[ref].get(path)
+        return found.encode() if isinstance(found, str) else found
 
 
 class SourceTestCase(test_swarms.SwarmTestCase):
@@ -314,6 +340,111 @@ class SyncTests(SourceTestCase):
         source = await self.sync()
         self.assertIsNone(source['sync_error'])
         self.assertEqual(source['directories'][0]['result'], 'new')
+
+    async def test_a_bad_definition_fails_only_its_directory(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/value/workflow.toml': DEFINITION
+                + 'description = "a\\u0000b"\n',
+                'swarms/key/workflow.toml': '"a\\u0000" = 1\n' + DEFINITION,
+                'swarms/latin/workflow.toml': b'name = "Caf\xe9"\n',
+            }
+        )
+        source = await self.add()
+        self.assertIsNone(source['sync_error'])
+        self.assertEqual(source['swarm_count'], 1)
+        found = {d['slug']: d['errors'] for d in source['directories']}
+        nul = ['workflow.toml: a key or a value has a NUL character']
+        self.assertEqual(found['value'], nul)
+        self.assertEqual(found['key'], nul)
+        self.assertEqual(
+            found['latin'], ['workflow.toml: the file is not UTF-8 text']
+        )
+        self.assertEqual(found['bump'], [])
+
+    async def test_the_read_budget_stops_the_sync(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/a/workflow.toml': DEFINITION,
+                'swarms/b/workflow.toml': DEFINITION,
+            }
+        )
+        budget = 2 * len(DEFINITION) - 1
+        with mock.patch.object(sources, 'READ_BUDGET', budget):
+            source = await self.add()
+        self.assertIn('in total', source['sync_error'])
+        self.assertIsNone(source['head_sha'])
+        self.assertEqual(
+            [r for r in self.repo.reads if r.startswith('file ')], []
+        )
+
+    async def test_a_truncated_tree_says_so(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        self.repo.truncated = True
+        source = await self.add()
+        self.assertEqual(
+            source['sync_error'], 'the repository tree is too large to list'
+        )
+
+    async def test_an_allowlist_change_reads_each_directory_again(
+        self,
+    ) -> None:
+        load = mock.AsyncMock(return_value=(1, platform.AgentPlatformConfig()))
+        patcher = mock.patch.object(platform, 'load', load)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION
+                + '[plugins.enabled_plugins]\n"tool@ours" = true\n'
+            }
+        )
+        (found,) = (await self.add())['directories']
+        self.assertIsNone(found['result'])
+        self.assertTrue(found['errors'])
+
+        config = platform.AgentPlatformConfig(allowed_marketplaces=['ours'])
+        load.return_value = (2, config)
+        (found,) = (await self.sync())['directories']
+        self.assertEqual(found['result'], 'new')
+        self.assertEqual(found['errors'], [])
+        # The same allowlist: the same commit is not read again.
+        self.repo.reads.clear()
+        await self.sync()
+        self.assertEqual(self.repo.reads, [])
+
+    async def test_a_setup_failure_retries_at_the_next_pass(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_sources SET attempted_at = NULL'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+        with mock.patch.object(
+            harness_endpoints,
+            'organization_slugs',
+            side_effect=RuntimeError('the graph is down'),
+        ):
+            await swarms._sync_sources(self.graph, self.swarms)
+        row = await self.swarms.source(self.org, 'acme-swarms')
+        assert row is not None
+        # Due again one check after the claim, not one sync interval.
+        age = datetime.datetime.now(datetime.UTC) - row['attempted_at']
+        self.assertGreater(
+            age.total_seconds(),
+            swarms.SOURCE_SYNC_SECONDS - swarms.SOURCE_CHECK_SECONDS - 60,
+        )
+        # A sync attempt after the claim keeps its time.
+        claim = row | {
+            'attempted_at': row['attempted_at'] - datetime.timedelta(1)
+        }
+        await self.swarms.release_source(claim, 600)
+        after = await self.swarms.source(self.org, 'acme-swarms')
+        assert after is not None
+        self.assertEqual(after['attempted_at'], row['attempted_at'])
 
     async def test_a_lock_waiter_holds_no_connection(self) -> None:
         source_id = uuid.uuid4()
@@ -665,6 +796,74 @@ class VersionTests(SourceTestCase):
         self.assertEqual(body['files'], [])
         self.assertFalse(any(c['new'] for c in body['capabilities']))
 
+    async def test_a_binary_file_stays_binary(self) -> None:
+        png = b'\x89PNG\r\n\x1a\n\xff\x00'
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/bump/logo.png': png,
+            }
+        )
+        await self.add()
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 200, response.text)
+        with tarfile.open(fileobj=io.BytesIO(response.content)) as archive:
+            member = archive.extractfile('bump/logo.png')
+            assert member is not None
+            self.assertEqual(member.read(), png)
+        # An editable swarm keeps its files as text.
+        response = await self.client.post(
+            f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn('not UTF-8 text', response.text)
+
+        self.assertEqual((await self.activate('bump', 1)).status_code, 200)
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/bump/logo.png': png + b'\x01',
+            }
+        )
+        await self.sync()
+        response = await self.client.get(f'{self.base}/bump/versions/2/diff')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['files'],
+            [
+                {
+                    'path': 'logo.png',
+                    'status': 'changed',
+                    'diff': 'Binary files a/logo.png and b/logo.png differ\n',
+                }
+            ],
+        )
+
+    async def test_diff_shows_a_mode_change(self) -> None:
+        files: dict[str, str | bytes] = {
+            'swarms/bump/workflow.toml': DEFINITION,
+            'swarms/bump/run.sh': 'make\n',
+        }
+        self.repo.commit(files)
+        await self.add()
+        self.assertEqual((await self.activate('bump', 1)).status_code, 200)
+        self.repo.modes['swarms/bump/run.sh'] = '100755'
+        self.repo.commit(files)
+        source = await self.sync()
+        self.assertEqual(source['directories'][0]['version'], 2)
+        response = await self.client.get(f'{self.base}/bump/versions/2/diff')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['files'],
+            [
+                {
+                    'path': 'run.sh',
+                    'status': 'changed',
+                    'diff': 'old mode 100644\nnew mode 100755\n',
+                }
+            ],
+        )
+
     async def test_duplicate_as_editable(self) -> None:
         self.repo.commit(
             {
@@ -785,6 +984,6 @@ class HelperTests(unittest.IsolatedAsyncioTestCase):
 
     def test_lines_split_at_lf_only(self) -> None:
         self.assertEqual(
-            sources._lines('one\u2028two\nthree'),
+            sources._lines('one\u2028two\nthree'.encode()),
             ['one\u2028two\n', 'three'],
         )

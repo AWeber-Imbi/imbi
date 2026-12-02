@@ -13,6 +13,13 @@ class CursorExpiredError(Exception):
     """Raised by log plugins when a pagination cursor has expired."""
 
 
+class TreeTruncatedError(ValueError):
+    """Raised when the host truncated a repository tree listing."""
+
+    def __init__(self) -> None:
+        super().__init__('the repository tree is too large to list')
+
+
 class PluginTimeoutError(Exception):
     """Raised when a plugin call exceeds the configured timeout."""
 

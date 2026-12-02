@@ -10,9 +10,9 @@ a review of :func:`diff`. The other files of a sourced version stay in
 git.
 
 A commit that the last good sync read, and a directory whose tree did
-not change, are not read again. So a change to the allowed marketplaces
-shows on a directory at its next commit; activation validates again
-with the current configuration.
+not change, are not read again, unless the allowed marketplaces changed
+since that sync: then each directory is read again. Activation
+validates again with the current configuration.
 
 The reads use the repository readers of the plugin marketplaces
 (:mod:`imbi.api.harness.marketplaces`): each GitHub integration of the
@@ -52,6 +52,8 @@ OLD_FILE = 'config.toml'
 SYMLINK_MODE = '120000'
 #: The repository reads that run at one time.
 _CONCURRENCY = 8
+#: The most bytes of ``workflow.toml`` files that one sync reads.
+READ_BUDGET = 64 * 1024 * 1024
 
 SyncError = marketplaces.SyncError
 
@@ -100,8 +102,18 @@ async def context(
     organization_id: str,
 ) -> Context:
     readers = await marketplaces.organization_readers(db, org_slug)
+    return Context(
+        readers, await allowed_marketplaces(runners, organization_id)
+    )
+
+
+async def allowed_marketplaces(
+    runners: harness.HarnessStore, organization_id: str
+) -> list[str]:
+    """The marketplaces that a definition of the organization can use,
+    sorted."""
     _, config = await platform.load(runners, organization_id)
-    return Context(readers, config.allowed_marketplaces)
+    return sorted(config.allowed_marketplaces)
 
 
 async def _gather[T](reads: abc.Iterable[abc.Awaitable[T]]) -> list[T]:
@@ -145,12 +157,29 @@ async def _tree(
     )
 
 
-def _parse(text: str, allowed_marketplaces: list[str]) -> Row | list[str]:
+def _has_nul(value: object) -> bool:
+    """Whether a key or a value of a parsed definition has a NUL."""
+    if isinstance(value, str):
+        return '\x00' in value
+    if isinstance(value, dict):
+        items = typing.cast('dict[str, object]', value).items()
+        return any(_has_nul(k) or _has_nul(v) for k, v in items)
+    if isinstance(value, list):
+        return any(_has_nul(v) for v in typing.cast('list[object]', value))
+    return False
+
+
+def _parse(data: bytes, allowed_marketplaces: list[str]) -> Row | list[str]:
     """Return the validated definition, or the errors."""
     try:
-        definition = tomllib.loads(text)
+        definition = tomllib.loads(data.decode())
+    except UnicodeDecodeError:
+        return [f'{WORKFLOW_FILE}: the file is not UTF-8 text']
     except tomllib.TOMLDecodeError as error:
         return [f'{WORKFLOW_FILE}: {error}']
+    # PostgreSQL JSONB cannot hold NUL.
+    if _has_nul(definition):
+        return [f'{WORKFLOW_FILE}: a key or a value has a NUL character']
     try:
         return validation.validate(definition, allowed_marketplaces)
     except validation.InvalidDefinition as error:
@@ -205,6 +234,59 @@ def _check(
     return found
 
 
+type _Pending = list[tuple[SourceDirectory, str, list[base.TreeEntry]]]
+
+
+async def _definitions(
+    ctx: Context, url: str, sha: str, pending: _Pending
+) -> dict[str, tuple[Row, int]]:
+    """Read and validate the ``workflow.toml`` of each pending
+    directory: return the definition and the size of each that is
+    valid, by path, and add the errors to the others.
+
+    Raises:
+        SyncError: A file cannot be read, or the files are larger than
+            :data:`READ_BUDGET` in total.
+
+    """
+    total = sum(
+        e.size or 0
+        for _, path, files in pending
+        for e in files
+        if e.path == path
+    )
+    if total > READ_BUDGET:
+        raise SyncError(
+            f'the {WORKFLOW_FILE} files to read are larger than '
+            f'{READ_BUDGET // 1024 // 1024} MiB in total; split the '
+            'source into sources with smaller paths'
+        )
+    read_file = marketplaces.bytes_reader(ctx.readers, url, sha)
+    blobs = await _gather(read_file(p) for _, p, _ in pending)
+    definitions: dict[str, tuple[Row, int]] = {}
+    for (found, definition_path, files), data in zip(
+        pending, blobs, strict=True
+    ):
+        if data is None:
+            # The tree lists the file: keep the last good sync and retry.
+            raise SyncError(f'{definition_path} cannot be read at {sha[:7]}')
+        parsed = _parse(data, ctx.allowed_marketplaces)
+        if isinstance(parsed, list):
+            found.errors.extend(parsed)
+            continue
+        # The size that Version.size measures for an editable version.
+        size = len(orjson.dumps(parsed)) + sum(
+            e.size or 0 for e in files if e.path != definition_path
+        )
+        if size > validation.MAX_VERSION_BYTES:
+            found.errors.append(
+                f'{found.path}: the version is larger than 10 MiB'
+            )
+        if not found.errors:
+            definitions[found.path] = (parsed, size)
+    return definitions
+
+
 async def read(
     ctx: Context,
     url: str,
@@ -252,7 +334,7 @@ async def read(
         d.slug for d in known if not _legacy_only(d)
     )
     directories: list[SourceDirectory] = []
-    pending: list[tuple[SourceDirectory, str, list[base.TreeEntry]]] = []
+    pending: _Pending = []
     for dir_path, files in children:
         names = {e.path[len(dir_path) + 1 :] for e in files}
         old = before.get(dir_path)
@@ -278,29 +360,7 @@ async def read(
         # A directory with an error here cannot be saved: do not read it.
         if not found.errors:
             pending.append((found, f'{dir_path}/{WORKFLOW_FILE}', files))
-    read_file = marketplaces.file_reader(readers, url, sha)
-    texts = await _gather(read_file(p) for _, p, _ in pending)
-    definitions: dict[str, tuple[Row, int]] = {}
-    for (found, definition_path, files), text in zip(
-        pending, texts, strict=True
-    ):
-        if text is None:
-            # The tree lists the file: keep the last good sync and retry.
-            raise SyncError(f'{definition_path} cannot be read at {sha[:7]}')
-        parsed = _parse(text, ctx.allowed_marketplaces)
-        if isinstance(parsed, list):
-            found.errors.extend(parsed)
-            continue
-        # The size that Version.size measures for an editable version.
-        size = len(orjson.dumps(parsed)) + sum(
-            e.size or 0 for e in files if e.path != definition_path
-        )
-        if size > validation.MAX_VERSION_BYTES:
-            found.errors.append(
-                f'{found.path}: the version is larger than 10 MiB'
-            )
-        if not found.errors:
-            definitions[found.path] = (parsed, size)
+    definitions = await _definitions(ctx, url, sha, pending)
     # Two directories with one slug would save as one swarm: save neither.
     for found in directories:
         if slugs[found.slug] > 1 and found.path in definitions:
@@ -357,13 +417,17 @@ async def _sync(
     source: Row,
     author: str,
 ) -> None:
+    # A directory that failed with the old allowlist can pass now.
+    same = source['allowed_marketplaces'] == ctx.allowed_marketplaces
     snapshot = await read(
         ctx,
         source['repository_url'],
         source['ref'],
         source['path'],
-        source['head_sha'],
-        [SourceDirectory.model_validate(d) for d in source['directories']],
+        source['head_sha'] if same else None,
+        [SourceDirectory.model_validate(d) for d in source['directories']]
+        if same
+        else [],
     )
     # In slug order, the order of the slug locks of save_sourced.
     for found in sorted(snapshot.directories, key=lambda d: d.slug):
@@ -398,6 +462,7 @@ async def _sync(
             'sync_error': None,
             'head_sha': snapshot.sha,
             'directories': [d.model_dump() for d in snapshot.directories],
+            'allowed_marketplaces': ctx.allowed_marketplaces,
         },
     )
 
@@ -407,10 +472,12 @@ async def _sync(
 
 class _Files(typing.NamedTuple):
     """The files of a version, ``workflow.toml`` included: a key for
-    each, equal when the content is equal, and a reader."""
+    each, equal when the content and the git mode are equal, the git
+    mode of each file in git, and a reader."""
 
     keys: dict[str, str]
-    read: abc.Callable[[str], abc.Awaitable[str | None]]
+    modes: dict[str, str]
+    read: abc.Callable[[str], abc.Awaitable[bytes | None]]
 
 
 async def _files(readers: marketplaces.Readers, version: Row) -> _Files:
@@ -430,30 +497,37 @@ async def _files(readers: marketplaces.Readers, version: Row) -> _Files:
             version['definition'], indent=2, sort_keys=True
         )
 
-        async def read_text(path: str) -> str | None:
-            return texts.get(path)
+        async def read_text(path: str) -> bytes | None:
+            text = texts.get(path)
+            return None if text is None else text.encode()
 
-        return _Files(texts, read_text)
+        return _Files(texts, {}, read_text)
     url = version['source_url']
-    keys = {
-        e.path: e.sha
+    blobs = [
+        e
         for e in await _tree(readers, url, version['source_tree_sha'])
         if e.type == 'blob'
-    }
-    read_file = marketplaces.file_reader(
+    ]
+    read_file = marketplaces.bytes_reader(
         readers, url, version['source_commit_sha']
     )
     prefix = version['source_path'] + '/'
 
-    async def read_git(path: str) -> str | None:
+    async def read_git(path: str) -> bytes | None:
         return await read_file(prefix + path)
 
-    return _Files(keys, read_git)
+    return _Files(
+        {e.path: f'{e.mode} {e.sha}' for e in blobs},
+        {e.path: e.mode for e in blobs if e.mode},
+        read_git,
+    )
 
 
-async def files(readers: marketplaces.Readers, version: Row) -> dict[str, str]:
+async def files(
+    readers: marketplaces.Readers, version: Row
+) -> dict[str, bytes]:
     """Return the files of a version but ``workflow.toml``, as
-    ``{path: content}``.
+    ``{path: content}``. A file in git can be binary.
 
     Raises:
         SyncError: A file cannot be read.
@@ -489,19 +563,46 @@ def capabilities(definition: Row) -> list[str]:
     return sorted(found)
 
 
-def _lines(text: str | None) -> list[str]:
-    """Split at LF only: not at U+2028 and the other breaks of
-    :meth:`str.splitlines`."""
-    return io.StringIO(text or '', newline='\n').readlines()
+def _lines(data: bytes | None) -> list[str]:
+    """Decode strictly, and split at LF only: not at U+2028 and the
+    other breaks of :meth:`str.splitlines`.
+
+    Raises:
+        UnicodeDecodeError: The file is not UTF-8 text.
+
+    """
+    return io.StringIO((data or b'').decode(), newline='\n').readlines()
 
 
-def _status(before: str | None, after: str | None) -> str:
+def _unified(path: str, before: bytes | None, after: bytes | None) -> str:
+    """The unified diff of a file, or a line that says the file is
+    binary."""
+    try:
+        old, new = _lines(before), _lines(after)
+    except UnicodeDecodeError:
+        return f'Binary files a/{path} and b/{path} differ\n'
+    return ''.join(
+        line
+        if line.endswith('\n')
+        else line + '\n\\ No newline at end of file\n'
+        for line in difflib.unified_diff(old, new, f'a/{path}', f'b/{path}')
+    )
+
+
+def _mode_change(before: str | None, after: str | None) -> str:
+    """The ``old mode``/``new mode`` lines of git for a mode change."""
+    if before and after and before != after:
+        return f'old mode {before}\nnew mode {after}\n'
+    return ''
+
+
+def _status(before: bytes | None, after: bytes | None) -> str:
     if before is None:
         return 'added'
     return 'removed' if after is None else 'changed'
 
 
-async def _read_listed(found: _Files | None, path: str) -> str | None:
+async def _read_listed(found: _Files | None, path: str) -> bytes | None:
     """Read ``path``: ``None`` when ``found`` does not list it."""
     if found is None or path not in found.keys:
         return None
@@ -512,7 +613,7 @@ async def _read_listed(found: _Files | None, path: str) -> str | None:
 
 async def _read_pair(
     old: _Files | None, new: _Files, path: str
-) -> tuple[str | None, str | None]:
+) -> tuple[bytes | None, bytes | None]:
     return await _read_listed(old, path), await _read_listed(new, path)
 
 
@@ -533,6 +634,7 @@ async def diff(
     new = await _files(readers, head)
     old = await _files(readers, base_version) if base_version else None
     old_keys = old.keys if old else {}
+    old_modes = old.modes if old else {}
     paths = [
         path
         for path in sorted(
@@ -553,17 +655,8 @@ async def diff(
             {
                 'path': path,
                 'status': _status(before, after),
-                'diff': ''.join(
-                    line
-                    if line.endswith('\n')
-                    else line + '\n\\ No newline at end of file\n'
-                    for line in difflib.unified_diff(
-                        _lines(before),
-                        _lines(after),
-                        f'a/{path}',
-                        f'b/{path}',
-                    )
-                ),
+                'diff': _mode_change(old_modes.get(path), new.modes.get(path))
+                + _unified(path, before, after),
             }
             for path, (before, after) in zip(paths, pairs, strict=True)
         ],

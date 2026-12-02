@@ -85,6 +85,19 @@ class SwarmWrite(pydantic.BaseModel):
         return _check_files(files)
 
 
+def _utf8(path: str, data: bytes) -> str:
+    """Decode a file of git that Imbi stores as text.
+
+    Raises:
+        ValueError: The file is not UTF-8 text.
+
+    """
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        raise ValueError(f'File {path!r} is not UTF-8 text') from None
+
+
 def _check_files(files: dict[str, str]) -> dict[str, str]:
     """Return ``files`` when Imbi can store and edit them.
 
@@ -783,11 +796,10 @@ async def export_swarm_version(
         files = await sources.files(await _readers(db, org_slug, row), row)
     except sources.SyncError as err:
         raise source_unreadable(err) from err
-    files['workflow.toml'] = toml
+    files['workflow.toml'] = toml.encode()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
-        for path, content in sorted(files.items()):
-            data = content.encode()
+        for path, data in sorted(files.items()):
             info = tarfile.TarInfo(f'{slug}/{path}')
             info.size = len(data)
             info.mode = 0o644
@@ -967,11 +979,12 @@ async def duplicate_swarm(
     number = data.version or swarm['active_version'] or swarm['draft_version']
     row = await _version_row(store, org_id, swarm, number)
     try:
-        files = await sources.files(await _readers(db, org_slug, row), row)
+        found = await sources.files(await _readers(db, org_slug, row), row)
     except sources.SyncError as err:
         raise source_unreadable(err) from err
     # A file in git can have a path or a content that an edit refuses.
     try:
+        files = {path: _utf8(path, data) for path, data in found.items()}
         _check_files(files)
     except ValueError as err:
         raise _unprocessable(str(err)) from err

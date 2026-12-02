@@ -1525,6 +1525,15 @@ class RepositoryReader(typing.Protocol):
         /,
     ) -> str | None: ...
 
+    async def get_file_bytes(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        path: str,
+        ref: str,
+        /,
+    ) -> bytes | None: ...
+
     async def list_tree(
         self, ctx: PluginContext, credentials: dict[str, str], sha: str, /
     ) -> list[TreeEntry]: ...
@@ -1882,6 +1891,23 @@ class DeploymentCapability(CapabilityHandler):
         del ctx, credentials, path, ref
         raise NotImplementedError
 
+    async def get_file_bytes(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        path: str,
+        ref: str,
+    ) -> bytes | None:
+        """Return the bytes of the file ``path`` at ``ref``, or ``None``
+        when the file does not exist at ``ref``.
+
+        Default: the text of :meth:`get_file`, encoded as UTF-8. A
+        capability that can read bytes overrides it, so that a binary
+        file stays correct.
+        """
+        text = await self.get_file(ctx, credentials, path, ref)
+        return None if text is None else text.encode()
+
     async def list_tree(
         self,
         ctx: PluginContext,
@@ -1891,8 +1917,8 @@ class DeploymentCapability(CapabilityHandler):
         """Return every blob and tree of the commit ``sha``, recursively.
 
         Raises:
-            ValueError: The listing is not complete (the host truncated
-                it).
+            imbi.common.plugins.errors.TreeTruncatedError: The listing
+                is not complete (the host truncated it).
 
         Optional -- capabilities that cannot list a tree raise
         :class:`NotImplementedError`.

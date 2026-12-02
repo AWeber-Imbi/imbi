@@ -79,9 +79,13 @@ nothing.
 
 | Result | What it means |
 |---|---|
-| `sync_error` | Imbi cannot read the repository, the ref, or the path. The last good commit stays in use |
-| An error on a directory | The definition is not valid (`<file>: <field>: <message>`), a file is too large, or the slug is in use by a swarm that is not of the source |
+| `sync_error` | Imbi cannot read the repository, the ref, or the path, the repository tree is too large to list, or the `workflow.toml` files to read are larger than 64 MiB in total. The last good commit stays in use |
+| An error on a directory | The definition is not valid (`<file>: <field>: <message>`), `workflow.toml` is not UTF-8 text or has a NUL character, a file is too large, or the slug is in use by a swarm that is not of the source |
 | `config.toml: rename it to workflow.toml` | The directory has the old name of the definition file |
+
+A sync does not read a commit or a directory tree again when it did
+not change. When the allowed marketplaces of the organization change,
+the next sync reads each directory again.
 
 The other files of a sourced version stay in git. The runner reads
 them at the commit of the version.
@@ -90,7 +94,8 @@ them at the commit of the version.
 
 `GET .../swarms/{slug}/versions/{version}/diff` compares a version with
 the active version (or `?base=`). It gives the diff of `workflow.toml`
-and of each file that changed, and the list of what the version can do:
+and of each file that changed (a change of the git mode, or a binary
+file, shows as one line), and the list of what the version can do:
 Python callables, shell commands, repository settings changes, plugins,
 and a push to the default branch. Each item that the active version
 does not have is marked `new`. Read the diff, then activate the version
@@ -100,7 +105,9 @@ with `POST .../swarms/{slug}/activate`.
 
 `POST .../swarms/{slug}/duplicate` copies a version (by default the
 active version) into a new swarm that Imbi owns, with the files read
-from git. Use it to change a sourced swarm in Imbi.
+from git. Use it to change a sourced swarm in Imbi. Imbi keeps the
+files of a swarm as text, so it refuses a version with a binary file.
+The export (`.../versions/{version}/export`) keeps a binary file.
 
 To remove a source does not remove its swarms. They stay read-only,
 and their versions still run from git. After the source is removed, a
