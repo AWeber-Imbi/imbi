@@ -6,7 +6,7 @@ the event recorder, and the redactor of :class:`task.TaskRun`. It
 replaces the work step: it starts the broker
 (:mod:`imbi.harness.swarm_broker`) and runs the engine
 (:mod:`imbi.harness.swarm_engine`) as one long command of the executor,
-as ``agent``. The task timeout is the limit of the command.
+as ``agent``. A stop of the task stops the command.
 
 Two kinds of ticket have the origin kind ``swarm_run``:
 
@@ -29,6 +29,7 @@ import httpx
 from imbi.harness import (
     api,
     credential,
+    executor,
     ipc,
     outbound,
     privilege,
@@ -105,6 +106,37 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
             return ('failed_external', 'swarm_failed'), output
 
 
+def _github_actions(definition: Body) -> list[Body]:
+    return [
+        action
+        for action in api.items(definition, 'actions')
+        if action.get('type') == 'github'
+    ]
+
+
+def push_branches(
+    definition: Body, branch: str, default: str | None
+) -> tuple[frozenset[str], str | None]:
+    """The branches that a project run can push to, and the default
+    branch when it is one of them. Only a definition with
+    ``create_pull_request = false`` pushes to the default branch: its
+    activator held ``swarm:push_default_branch`` (imbi-api)."""
+    github: Body = definition.get('github') or {}
+    if default and github.get('create_pull_request') is False:
+        return frozenset({branch, default}), default
+    return frozenset({branch}), None
+
+
+def repository_keys(definition: Body) -> frozenset[str]:
+    """The attributes that the ``update_repository`` actions set."""
+    keys: set[str] = set()
+    for action in _github_actions(definition):
+        if action.get('command') == 'update_repository':
+            attributes: Body = action.get('attributes') or {}
+            keys.update(attributes)
+    return frozenset(keys)
+
+
 def selection_rows(selection: Body) -> list[Body]:
     """The selection rows of ``imbi.swarm.models.Selection``."""
     selected: list[Body] = api.items(selection, 'selected')
@@ -163,35 +195,41 @@ class SwarmRun(task.TaskRun):
         repository = None if self.planner else next(iter(repositories), None)
         git_settings: Body = definition.get('git') or {}
         clone = bool(git_settings.get('clone', True))
-        actions: list[Body] = api.items(definition, 'actions')
         if not self.planner and repository is None and clone:
             raise task.Failed('project_repository_missing')
+        project_id = None if self.planner else self._project_id()
         await self.probe_egress()
+        mirror = None
         if repository is not None and clone:
-            await self._mirror(str(repository['url']))
+            mirror = self._repo_dirs()[0]
+            await self._mirror(str(repository['url']), mirror)
         await self.load_plugins()
         home = self.layout.make_task(str(self.task['id']))
         source_dir = await self._source()
         proxy_url = await self.start_model_proxy()
         host = str(repository['host']) if repository else 'github.com'
-        slug = str(self.ticket['swarm_slug'])
-        branch = f'imbi-automations/{slug}'
+        git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
+        remote = heads = None
+        branches: frozenset[str] = frozenset()
+        default_branch: str | None = None
+        if repository is not None:
+            remote = str(repository['url'])
+            branch = f'imbi-automations/{self.ticket["swarm_slug"]}'
+            default, heads = await self._clone_heads(git, remote, branch)
+            branches, default_branch = push_branches(
+                definition, branch, default
+            )
         scope = swarm_broker.Scope(
             organization=str(self.claim['organization_slug']),
             planner=self.planner,
             dry_run=bool(options.get('dry_run')),
-            project_id=None if self.planner else self._project_id(),
+            project_id=project_id,
             repository=str(repository['name']).lower() if repository else None,
-            admin=any(action.get('type') == 'github' for action in actions),
+            branches=branches,
+            admin=bool(_github_actions(definition)),
+            default_branch=default_branch,
+            repository_keys=repository_keys(definition),
         )
-        git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
-        remote = heads = None
-        if repository is not None:
-            remote = str(repository['url'])
-            default, heads = await self._clone_heads(git, remote, branch)
-            scope = scope._replace(
-                branches=frozenset(b for b in (branch, default) if b)
-            )
         async with httpx.AsyncClient(
             timeout=120.0,
             proxy=self.proxy_env.get('HTTPS_PROXY'),
@@ -214,19 +252,17 @@ class SwarmRun(task.TaskRun):
                 host,
                 definition,
                 source_dir,
-                clone,
-                repository,
+                project_id,
+                mirror,
             )
             socket = home / 'broker.sock'
             async with swarm_broker.listen(socket, broker):
                 reply = await self._engine(home, socket, options)
         return await self._finish(reply)
 
-    async def _mirror(self, url: str) -> None:
-        """Clone the task repository as a bare mirror, with a
-        ``workspace_checkout`` token. The engine clones from it, as it
-        holds no credential."""
-        dest = self._repo_dirs()[0]
+    async def _mirror(self, url: str, dest: pathlib.Path) -> None:
+        """Clone the task repository bare, with a ``workspace_checkout``
+        token. The engine clones from it, as it holds no credential."""
         with privilege.effective(privilege.AGENT):
             dest.parent.mkdir(mode=0o700, exist_ok=True)
         binding = self.config.get('github_app_binding')
@@ -237,7 +273,7 @@ class SwarmRun(task.TaskRun):
             )
             if secret is None:
                 raise task.Failed('workspace_checkout_refused')
-        if not await self.clone(url, dest, None, secret, mirror=True):
+        if not await self.clone(url, dest, None, secret, bare=True):
             raise task.Failed('workspace_checkout_failed')
 
     def _project_id(self) -> str:
@@ -259,7 +295,7 @@ class SwarmRun(task.TaskRun):
             dest,
             self.config.get('github_app_binding'),
         )
-        path = task._relative(source.get('path'))  # pyright: ignore[reportPrivateUsage]
+        path = task.relative(source.get('path'))
         return str(dest / path)
 
     async def _clone_heads(
@@ -290,8 +326,8 @@ class SwarmRun(task.TaskRun):
         host: str,
         definition: Body,
         source_dir: str | None,
-        clone: bool,
-        repository: Body | None,
+        project_id: str | None,
+        mirror: pathlib.Path | None,
     ) -> Body:
         """What the engine process reads from ``GET /swarm/spec``."""
         settings: Body = self.ticket.get('settings') or {}
@@ -303,9 +339,6 @@ class SwarmRun(task.TaskRun):
             **{f'{name}_link': links.get(name) for name in links},
         }
         options: Body = self.ticket.get('options') or {}
-        mirror = (
-            self._repo_dirs()[0] if repository is not None and clone else None
-        )
         return {
             'kind': 'planner' if self.planner else 'project',
             'slug': self.ticket['swarm_slug'],
@@ -315,7 +348,7 @@ class SwarmRun(task.TaskRun):
             'workflow_dir': str(home / 'workflow'),
             'target': self.ticket.get('target') or {},
             'include_archived': bool(options.get('include_archived')),
-            'project_id': None if self.planner else self._project_id(),
+            'project_id': project_id,
             'clone_url': mirror.as_uri() if mirror else None,
             'configuration': {
                 'model': {'base_url': proxy_url, 'model': self.model_id()},
@@ -362,7 +395,7 @@ class SwarmRun(task.TaskRun):
                     'command': command,
                     'cwd': str(home),
                     'home': str(home / 'home'),
-                    'long': True,
+                    'timeout_seconds': executor.LONG_COMMAND_TIMEOUT,
                     'context': self.context,
                     'proxy_env': self.proxy_env,
                 }
@@ -388,8 +421,6 @@ class SwarmRun(task.TaskRun):
 
     async def _finish(self, reply: ipc.Message) -> tuple[str, str | None]:
         result = self.engine_result
-        if result is not None:
-            await self.take_events({'events': result.get('events')})
         if result is None:
             output = str(reply.get('output') or reply.get('error') or '')
             self.recorder.notice(
@@ -397,6 +428,7 @@ class SwarmRun(task.TaskRun):
                 f'{reply.get("exit_code")}): {output[-4000:]}'
             )
             return 'failed_external', 'swarm_engine_failed'
+        await self.take_events({'events': result.get('events')})
         if self.planner:
             if 'error' in result:
                 self.recorder.notice(
@@ -445,7 +477,7 @@ class SwarmRun(task.TaskRun):
                     lambda: self._github_secret(str(binding), purpose),
                     purpose,
                     self.api.short_id,
-                    task._SECRET_ERRORS,  # pyright: ignore[reportPrivateUsage]
+                    task.SECRET_ERRORS,
                 )
                 await refresher.start()
                 self.tokens[purpose] = refresher
@@ -458,14 +490,13 @@ class SwarmRun(task.TaskRun):
         self, binding: str, purpose: str
     ) -> proxy.Credential:
         """A GitHub token. It expires with its resolution, which imbi-api
-        revokes then, so the refresher gets a new one before that."""
-        reply = await self.fetch(binding, purpose, purpose)
-        expires = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+        revokes then, so the refresher gets a new one before that. The
+        runner keeps it, so the executor does not release it."""
+        token = await self.secret(binding, purpose, purpose, release=False)
+        cap = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
             seconds=task.RESOLUTION_TTL
         )
-        if given := reply.get('expires_at'):
-            expires = min(expires, datetime.datetime.fromisoformat(given))
-        return proxy.Credential(str(reply['material']), expires)
+        return token._replace(expires_at=min(token.expires_at or cap, cap))
 
     def imbi_token(self) -> str:
         if not self.api_token:

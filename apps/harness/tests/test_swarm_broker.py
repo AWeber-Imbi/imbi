@@ -24,7 +24,11 @@ PROJECT = swarm_broker.Scope(
     dry_run=False,
     project_id='p1',
     repository='acme/app',
-    branches=frozenset({BRANCH, 'main'}),
+    branches=frozenset({BRANCH}),
+)
+#: A definition with ``create_pull_request = false``.
+DEFAULT_PUSH = PROJECT._replace(
+    branches=frozenset({BRANCH, 'main'}), default_branch='main'
 )
 PLANNER = swarm_broker.Scope(organization='org', planner=True, dry_run=False)
 
@@ -247,6 +251,23 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
         request = self.sent[0]
         self.assertEqual(request.headers['authorization'], 'Bearer w1')
         self.assertNotIn('cookie', request.headers)
+
+    async def test_patch_sets_only_the_declared_attributes(self) -> None:
+        broker = self.broker(
+            PROJECT._replace(
+                admin=True, repository_keys=frozenset({'description'})
+            )
+        )
+        status, _, _ = await broker.reply(
+            'PATCH', '/github/repos/acme/app', {}, b'{"description": "x"}'
+        )
+        self.assertEqual(status, 201)
+        for body in (b'{"private": false}', b'[]'):
+            status, _, _ = await broker.reply(
+                'PATCH', '/github/repos/acme/app', {}, body
+            )
+            self.assertEqual(status, 403)
+        self.assertEqual(len(self.sent), 1)
 
     async def test_dry_run_answers_202_and_sends_nothing(self) -> None:
         subject = self.broker(PROJECT._replace(dry_run=True))
@@ -542,6 +563,46 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
             ).encode(),
         )
         self.assertEqual(status, 400)
+
+    async def test_default_branch_only_for_a_push_with_no_pull_request(
+        self,
+    ) -> None:
+        status, _ = await self.push('main')
+        self.assertEqual(status, 403)
+        self.broker.scope = DEFAULT_PUSH
+        status, _ = await self.push('main')
+        self.assertEqual(status, 200)
+        self.assertEqual(self.remote_head('main'), self.commit)
+
+    async def test_default_branch_push_must_be_a_fast_forward(self) -> None:
+        self.broker.scope = DEFAULT_PUSH
+        self.commit = git(
+            '-c',
+            'user.name=t',
+            '-c',
+            'user.email=t@t',
+            'commit-tree',
+            'HEAD^{tree}',
+            '-m',
+            'orphan',
+            cwd=self.repository,
+        )
+        main = self.remote_head('main')
+        status, body = await self.push('main')
+        self.assertEqual(status, 409)
+        self.assertIn('fast-forward', body['message'])
+        self.assertEqual(self.remote_head('main'), main)
+
+    async def test_no_delete_of_the_default_branch(self) -> None:
+        self.broker.scope = DEFAULT_PUSH
+        status, _, _ = await self.broker.reply(
+            'POST',
+            '/git/delete-branch',
+            {},
+            json.dumps({'branch': 'main'}).encode(),
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(self.log, [])
 
     async def test_delete_records_that_the_branch_does_not_exist(self) -> None:
         status, _, body = await self.broker.reply(

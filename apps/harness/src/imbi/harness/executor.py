@@ -68,9 +68,9 @@ LOGGER = logging.getLogger(__name__)
 CREDENTIALS = '/run/creds'
 PATH = '/usr/local/bin:/usr/bin:/bin'
 COMMAND_TIMEOUT = 600
-#: The limit of a ``long`` command: the engine of a swarm task (ADR
-#: 0029). imbi-api closes a task at its timeout, and the runner then
-#: closes the request, which stops the command; this is the backstop.
+#: The largest ``timeout_seconds`` of a command that the runner sends:
+#: the engine of a swarm task (ADR 0029). A stop of the task closes the
+#: request, which stops the command; this is the backstop.
 LONG_COMMAND_TIMEOUT = 24 * 3600
 #: The time to read what is left in the pipe after the kill.
 DRAIN_SECONDS = 5.0
@@ -108,8 +108,15 @@ _PUSH_HELPER = '/usr/local/libexec/git-credential-env'
 #: Setup secrets that the executor returns to the runner (H22). The
 #: ``swarm_*`` GitHub tokens are for the broker of a swarm task (ADR
 #: 0029): the runner, not the engine, holds them.
-SWARM_PURPOSES = frozenset({'swarm_admin', 'swarm_read', 'swarm_write'})
-FETCH_PURPOSES = frozenset({'mcp_header', 'model_inference'}) | SWARM_PURPOSES
+FETCH_PURPOSES = frozenset(
+    {
+        'mcp_header',
+        'model_inference',
+        'swarm_admin',
+        'swarm_read',
+        'swarm_write',
+    }
+)
 #: Setup secrets that git gets on a descriptor (H22).
 CLONE_PURPOSES = frozenset({'marketplace_fetch', 'workspace_checkout'})
 #: The runner's own secrets. ``run`` never delivers them: a command
@@ -197,19 +204,19 @@ def _clone_command(
     sha: str | None,
     config: abc.Iterable[tuple[str, str]] = (),
     *,
-    mirror: bool = False,
+    bare: bool = False,
 ) -> str:
     """Clone ``url`` into ``name``; at ``sha`` with only that commit.
     Then set ``config`` in the local config of the repository. With
-    ``mirror``: a bare mirror with each branch (the source of the clone
-    of a swarm engine, ADR 0029)."""
+    ``bare``: a bare repository with each branch and tag, and no pull
+    request refs (the source of the clone of a swarm engine, ADR 0029)."""
     url, name = shlex.quote(url), shlex.quote(name)
     setup = ''.join(
         f' && git -C {name} config -- {shlex.quote(k)} {shlex.quote(v)}'
         for k, v in config
     )
     if sha is None:
-        flags = ' --mirror' if mirror else ''
+        flags = ' --bare' if bare else ''
         return f'{_GIT} clone --quiet{flags} -- {url} {name}{setup}'
     return (
         f'{_GIT} init --quiet -- {name}{setup} && cd -- {name} && '
@@ -388,10 +395,10 @@ class Executor:
             raise Invalid('invalid_command')
         cwd = _workspace(request.get('cwd'))
         home = _workspace(request.get('home') or f'{cwd}/home')
-        limit = (
-            LONG_COMMAND_TIMEOUT if request.get('long') else COMMAND_TIMEOUT
+        timeout = min(
+            float(request.get('timeout_seconds') or COMMAND_TIMEOUT),
+            LONG_COMMAND_TIMEOUT,
         )
-        timeout = min(float(request.get('timeout_seconds') or limit), limit)
         context: Message = request.get('context') or {}
         wanted = list(request.get('secrets') or [])
         targets = [_target(secret) for secret in wanted]
@@ -495,7 +502,7 @@ class Executor:
                 env['IMBI_GIT_TOKEN_FD'] = str(read)
             exit_code, output, dropped = await self._spawn(
                 _clone_command(
-                    url, name, sha, config, mirror=bool(request.get('mirror'))
+                    url, name, sha, config, bare=bool(request.get('bare'))
                 ),
                 parent,
                 env,
@@ -531,10 +538,10 @@ class Executor:
         finally:
             # The runner holds the credential now, and a vendor token
             # cannot be revoked: the release ends only Imbi access. A
-            # release revokes a GitHub token, so a swarm token is not
-            # released: its resolution expires, and the runner gets a
-            # new one before that.
-            if secret.get('purpose') not in SWARM_PURPOSES:
+            # release revokes a GitHub token, so the runner asks for no
+            # release of a token that it keeps (release: false): the
+            # resolution expires, and the runner gets a new one first.
+            if request.get('release', True):
                 await self._release([secret])
         if body.get('credential_expires_at'):
             reply['expires_at'] = body['credential_expires_at']

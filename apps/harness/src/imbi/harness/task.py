@@ -371,7 +371,7 @@ class Failed(Exception):
 
 #: The errors of a setup secret's fetch that a renewal retries;
 #: ValueError is a partial JSON reply from the executor.
-_SECRET_ERRORS: tuple[type[Exception], ...] = (
+SECRET_ERRORS: tuple[type[Exception], ...] = (
     Failed,
     httpx.HTTPError,
     ValueError,
@@ -808,7 +808,7 @@ def _source_file(
 ) -> pathlib.Path | None:
     """The JSON file of a source that is one, relative to the plugin."""
     if isinstance(source, str):
-        return path / _relative(source)
+        return path / relative(source)
     return source if isinstance(source, pathlib.Path) else None
 
 
@@ -961,7 +961,7 @@ def _used_variables(config: typing.Any) -> set[str]:
     }
 
 
-def _relative(value: typing.Any) -> pathlib.PurePosixPath:
+def relative(value: typing.Any) -> pathlib.PurePosixPath:
     """A plugin path in a marketplace: relative, with no ``..``."""
     path = pathlib.PurePosixPath(str(value or '.'))
     if path.is_absolute() or '..' in path.parts:
@@ -1041,7 +1041,7 @@ class TaskRun:
         #: The model credential that the proxy sends. A refresh
         #: replaces it (WIF plan 4.7).
         self.key = credential.Refresher(
-            self.model_key, 'Model key', self.api.short_id, _SECRET_ERRORS
+            self.model_key, 'Model key', self.api.short_id, SECRET_ERRORS
         )
         #: Runs a child task of the chain and returns its summary.
         self.children = children
@@ -1453,7 +1453,7 @@ class TaskRun:
         )
 
     async def secret(
-        self, reference: str, purpose: str, name: str
+        self, reference: str, purpose: str, name: str, *, release: bool = True
     ) -> proxy.Credential:
         """A setup secret that the runner holds in memory: the model key
         or an MCP header secret.
@@ -1467,7 +1467,7 @@ class TaskRun:
             Failed: as :meth:`fetch`.
 
         """
-        reply = await self.fetch(reference, purpose, name)
+        reply = await self.fetch(reference, purpose, name, release=release)
         expires_at = reply.get('expires_at')
         return proxy.Credential(
             str(reply['material']),
@@ -1494,10 +1494,13 @@ class TaskRun:
         """
         return str((await self.fetch(reference, purpose, name))['material'])
 
-    async def fetch(self, reference: str, purpose: str, name: str) -> Body:
+    async def fetch(
+        self, reference: str, purpose: str, name: str, *, release: bool = True
+    ) -> Body:
         """The executor reply for a setup secret: ``material``, and
         ``expires_at`` for a dynamic credential. The material goes to
-        the redactor.
+        the redactor. ``release=False`` keeps the resolution for a token
+        whose release revokes it (a GitHub token).
 
         Raises:
             Failed: ``<name>_refused``, ``executor_unavailable``, or
@@ -1509,7 +1512,12 @@ class TaskRun:
             raise Failed(f'{name}_refused')
         try:
             reply = await ipc.call(
-                {'op': 'fetch', 'context': self.context, 'secret': secret}
+                {
+                    'op': 'fetch',
+                    'context': self.context,
+                    'secret': secret,
+                    'release': release,
+                }
             )
         except OSError as err:
             raise Failed('executor_unavailable') from err
@@ -1612,7 +1620,7 @@ class TaskRun:
             path = self._manifest(
                 str(plugin['plugin']),
                 dest,
-                dest / _relative(plugin.get('path')),
+                dest / relative(plugin.get('path')),
             )
             name = f'{dest.name}-{len(self.plugins)}'
             path = _publish(path, self.layout.published / name)
@@ -1768,7 +1776,7 @@ class TaskRun:
         secret: Body | None,
         *,
         push_helper: bool = False,
-        mirror: bool = False,
+        bare: bool = False,
     ) -> bool:
         """Clone in the executor, as ``agent``."""
         request: Body = {
@@ -1783,8 +1791,8 @@ class TaskRun:
             request['secret'] = secret
         if push_helper:
             request['push_helper'] = True
-        if mirror:
-            request['mirror'] = True
+        if bare:
+            request['bare'] = True
         try:
             reply = await ipc.call(request)
         except OSError as err:
@@ -1952,7 +1960,7 @@ class TaskRun:
                 ),
                 f'MCP header secret {reference}',
                 self.api.short_id,
-                _SECRET_ERRORS,
+                SECRET_ERRORS,
             )
             for reference in sorted(set(mapped.values()))
         }

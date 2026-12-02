@@ -88,6 +88,18 @@ class ExecutorTestCase(BaseTestCase):
         self.assertEqual(reply, {'error': 'no_executor_credential'})
         self.api.materialize.assert_not_called()
 
+    async def test_timeout_of_the_runner_is_capped(self) -> None:
+        await self.hello()
+        for asked, limit in (
+            (None, executor.COMMAND_TIMEOUT),
+            (3600, 3600),
+            (10**9, executor.LONG_COMMAND_TIMEOUT),
+        ):
+            await self.executor.dispatch(
+                request(secrets=[], timeout_seconds=asked)
+            )
+            self.assertEqual(self.spawn.call_args.args[3], limit)
+
     async def test_run_filters_and_releases(self) -> None:
         await self.hello()
         reply = await self.executor.dispatch(request())
@@ -280,15 +292,6 @@ class ExecutorTestCase(BaseTestCase):
             reply = await self.executor.dispatch(request())
         self.assertEqual(reply['exit_code'], 0)
 
-    async def test_timeout_is_capped(self) -> None:
-        await self.hello()
-        await self.executor.dispatch(request(timeout_seconds=3))
-        self.assertEqual(self.spawn.call_args.args[3], 3)
-        await self.executor.dispatch(request(timeout_seconds=10**6))
-        self.assertEqual(
-            self.spawn.call_args.args[3], executor.COMMAND_TIMEOUT
-        )
-
     async def test_dropped_output_is_marked(self) -> None:
         await self.hello()
         self.spawn.return_value = (0, b'x' * (redact.OVERLAP + 10), True)
@@ -460,12 +463,12 @@ class CloneTestCase(BaseTestCase):
             )
         )
 
-    async def test_mirror_for_a_swarm_run(self) -> None:
+    async def test_bare_clone_for_a_swarm_run(self) -> None:
         await self.executor.dispatch(
-            clone(secret=None, dest='/work/c/mirror.git', mirror=True)
+            clone(secret=None, dest='/work/c/mirror.git', bare=True)
         )
         self.assertIn(
-            'clone --quiet --mirror -- https://github.com/acme/app mirror.git',
+            'clone --quiet --bare -- https://github.com/acme/app mirror.git',
             self.spawn.call_args.args[0],
         )
 
@@ -594,6 +597,14 @@ class FetchTestCase(BaseTestCase):
         reply = await self.executor.dispatch(self.fetch('mcp_header'))
         self.assertEqual(reply, {'material': SECRET})
         self.api.release.assert_awaited_once_with('ihe_token', 'r1')
+
+    async def test_a_kept_github_token_is_not_released(self) -> None:
+        await self.hello()
+        reply = await self.executor.dispatch(
+            self.fetch('swarm_write') | {'release': False}
+        )
+        self.assertEqual(reply, {'material': SECRET})
+        self.api.release.assert_not_called()
 
     async def test_only_the_runner_secrets(self) -> None:
         await self.hello()

@@ -11,15 +11,20 @@ the scope of the task, adds the credential, and sends it:
   planner, with a ``swarm_write`` token.
 - ``PUT`` and ``DELETE /github/repos/{o}/{r}/environments/{name}``, and
   ``PATCH /github/repos/{o}/{r}``: the task repository, only for a
-  definition with a ``github`` action, with a ``swarm_admin`` token.
+  definition with a ``github`` action, with a ``swarm_admin`` token. A
+  ``PATCH`` sets only the keys that the ``update_repository`` actions of
+  the definition declare.
 - ``/imbi/api/organizations/{org}/...``: the organization of the task;
   a ``projects/{id}`` route and each write only for the task project;
   the planner reads only. With the agent API token, which acts for the
   activator of the version.
 - ``/jira/...``: refused until the Jira plugin exists.
 - ``POST /git/push`` and ``/git/delete-branch``: the task repository,
-  branch ``imbi-automations/<slug>`` or the default branch, not the
-  planner, with a ``swarm_write`` token.
+  branch ``imbi-automations/<slug>``, not the planner, with a
+  ``swarm_write`` token. A definition with ``create_pull_request =
+  false`` (its activator holds ``swarm:push_default_branch``) can also
+  push to the default branch, only as a fast-forward of the recorded
+  head. No delete of the default branch.
 
 - A dry run gets the reads only: each write gets ``202`` with
   ``X-Swarm-Would-Write: true`` and no body.
@@ -50,6 +55,7 @@ import typing
 import urllib.parse
 
 from imbi.harness import privilege
+from imbi.swarm.broker import READ_METHODS, WOULD_WRITE_HEADER
 
 if typing.TYPE_CHECKING:
     from collections import abc
@@ -61,8 +67,6 @@ LOGGER = logging.getLogger(__name__)
 type Body = dict[str, typing.Any]
 type Reply = tuple[int, dict[str, str], bytes]
 
-READ_METHODS = frozenset({'GET', 'HEAD', 'OPTIONS'})
-WOULD_WRITE_HEADER = 'X-Swarm-Would-Write'
 #: The largest request body from the engine.
 BODY_LIMIT = 32 * 1024 * 1024
 #: The request headers that go to GitHub, Imbi, and Jira.
@@ -151,6 +155,11 @@ class Scope(typing.NamedTuple):
     branches: frozenset[str] = frozenset()
     #: The definition has a ``github`` action: repository settings.
     admin: bool = False
+    #: The default branch, when ``branches`` has it: a push must be a
+    #: fast-forward, and no delete.
+    default_branch: str | None = None
+    #: The keys that a ``PATCH`` of the repository can set.
+    repository_keys: frozenset[str] = frozenset()
 
 
 def github_purpose(  # noqa: PLR0911 - one return for each rule
@@ -280,9 +289,7 @@ class Git:
         as_agent: bool = True,
     ) -> None:
         self.env = {
-            'PATH': _AGENT_ENV['PATH'],
-            'HOME': '/nonexistent',
-            'GIT_CONFIG_NOSYSTEM': '1',
+            **_AGENT_ENV,
             'GIT_CONFIG_GLOBAL': '/dev/null',
             'GIT_TERMINAL_PROMPT': '0',
             **env,
@@ -477,6 +484,16 @@ class Git:
         if code != 0:
             raise GitError('the commit is not in the export')
 
+    async def _is_ancestor(
+        self, dest: pathlib.Path, ancestor: str | None, commit: str
+    ) -> bool:
+        if ancestor is None:
+            return False
+        code, _, _ = await self._run(
+            ['-C', str(dest), 'merge-base', '--is-ancestor', ancestor, commit]
+        )
+        return code == 0
+
     async def push(  # noqa: PLR0913
         self,
         url: str,
@@ -485,13 +502,16 @@ class Git:
         expected: str | None,
         token: str | None,
         repository: pathlib.Path | None = None,
+        *,
+        fast_forward: bool = False,
     ) -> None:
         """Push ``commit`` of ``repository`` to ``branch``, or delete the
         branch (``commit`` ``None``), with ``expected`` as the lease
-        (``None``: the branch must not exist).
+        (``None``: the branch must not exist). With ``fast_forward``,
+        ``commit`` must have ``expected`` in its history.
 
         Raises:
-            Conflict: The remote refused it.
+            Conflict: The remote refused it, or it is not a fast-forward.
             GitError: The push failed for another reason.
 
         """
@@ -502,6 +522,12 @@ class Git:
             if commit is not None:
                 assert repository is not None  # noqa: S101
                 await self.export(repository, commit, dest)
+                if fast_forward and not await self._is_ancestor(
+                    dest, expected, commit
+                ):
+                    raise Conflict(
+                        f'{commit} is not a fast-forward of {expected}'
+                    )
             else:
                 await self._run(['init', '--bare', '-q', '--', str(dest)])
             code, out, err = await self._run(
@@ -567,8 +593,9 @@ class Broker:
                 head += [f'{k}: {v}' for k, v in headers.items()]
                 head.append(f'content-length: {len(body)}')
                 writer.write(
-                    ('\r\n'.join(head) + '\r\n\r\n').encode('latin-1') + body
+                    ('\r\n'.join(head) + '\r\n\r\n').encode('latin-1')
                 )
+                writer.write(body)
                 await writer.drain()
         except (
             ConnectionError,
@@ -651,6 +678,12 @@ class Broker:
                 'route_not_allowed',
                 f'{method} {path} is not in the scope',
             )
+        if method == 'PATCH' and not self._declared_keys(body):
+            return _refused(
+                403,
+                'attribute_not_allowed',
+                'The definition does not declare each repository attribute',
+            )
         if (early := await self._write('github', method, path)) is not None:
             return early
         url = f'{self.github_api_url}{path}' + (f'?{query}' if query else '')
@@ -670,6 +703,13 @@ class Broker:
                 403, 'route_not_allowed', 'Not the repository of the task'
             )
         return _response(response)
+
+    def _declared_keys(self, body: bytes) -> bool:
+        """Whether a repository ``PATCH`` sets only declared keys."""
+        attributes = json.loads(body or b'{}')
+        return isinstance(attributes, dict) and set(
+            typing.cast('Body', attributes)
+        ) <= set(self.scope.repository_keys)
 
     async def imbi(
         self,
@@ -721,7 +761,9 @@ class Broker:
             else follow,
         )
 
-    async def git_operation(self, path: str, body: Body) -> Reply:
+    async def git_operation(  # noqa: PLR0911 - one return for each rule
+        self, path: str, body: Body
+    ) -> Reply:
         if self.scope.planner or self.remote_url is None:
             return _refused(403, 'route_not_allowed', 'No push in this task')
         branch = str(body['branch'])
@@ -743,6 +785,10 @@ class Broker:
                 return _refused(400, 'invalid_request', 'Invalid push')
         elif path != '/delete-branch':
             return _refused(404, 'not_found', f'No route POST /git{path}')
+        elif branch == self.scope.default_branch:
+            return _refused(
+                403, 'branch_not_allowed', 'No delete of the default branch'
+            )
         if self.scope.dry_run:
             return _WOULD_WRITE
         async with self.git_lock:
@@ -781,6 +827,7 @@ class Broker:
             expected,
             token,
             pathlib.Path(repository) if repository else None,
+            fast_forward=branch == self.scope.default_branch,
         )
         self.heads[branch] = commit
         try:

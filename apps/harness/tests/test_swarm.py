@@ -108,6 +108,36 @@ class SelectionTestCase(unittest.TestCase):
         self.assertIn('cut at 192 KiB', output['patch'])
         self.assertEqual(output['diff_stat'], '1 file')
 
+    def test_default_branch_only_with_no_pull_request(self) -> None:
+        branch = 'imbi-automations/x'
+        self.assertEqual(
+            swarm.push_branches({}, branch, 'main'),
+            (frozenset({branch}), None),
+        )
+        self.assertEqual(
+            swarm.push_branches(
+                {'github': {'create_pull_request': False}}, branch, 'main'
+            ),
+            (frozenset({branch, 'main'}), 'main'),
+        )
+
+    def test_repository_keys_of_the_definition(self) -> None:
+        definition = {
+            'actions': [
+                {
+                    'type': 'github',
+                    'command': 'update_repository',
+                    'attributes': {'description': 'x', 'homepage': 'y'},
+                },
+                {'type': 'github', 'command': 'sync_environments'},
+                {'type': 'shell', 'attributes': {'private': True}},
+            ]
+        }
+        self.assertEqual(
+            swarm.repository_keys(definition),
+            frozenset({'description', 'homepage'}),
+        )
+
     def test_selection_rows(self) -> None:
         rows = swarm.selection_rows(
             {
@@ -247,7 +277,7 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         )
         values = iter(['ghs_one', 'ghs_two'])
         fetch = mock.AsyncMock(
-            side_effect=lambda *_: {
+            side_effect=lambda *_, **__: {
                 'material': next(values),
                 'expires_at': expires.isoformat(),
             }
@@ -266,8 +296,9 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
                 ),
                 'ghs_two',
             )
+        # The runner keeps the token: the executor does not release it.
         fetch.assert_awaited_with(
-            test_task.BINDING, 'swarm_read', 'swarm_read'
+            test_task.BINDING, 'swarm_read', 'swarm_read', release=False
         )
         # The resolution expires before the GitHub token: renew before.
         self.assertLess(

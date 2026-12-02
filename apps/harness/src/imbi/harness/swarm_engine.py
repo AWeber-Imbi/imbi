@@ -26,7 +26,6 @@ from imbi.harness import events, redact
 type Body = dict[str, typing.Any]
 
 LOGGER = logging.getLogger(__name__)
-BASE_URL = 'http://broker'
 
 
 def write_files(directory: pathlib.Path, files: dict[str, str]) -> None:
@@ -58,22 +57,14 @@ def target(spec: Body) -> Body:
 
 
 async def run(socket_path: str) -> int:
-    from imbi.swarm import broker, claude, entrypoints, models  # noqa: PLC0415
+    from imbi.swarm import broker, entrypoints, models  # noqa: PLC0415
 
     recorder = events.Recorder(redact.Redactor())
-    original = claude.Claude._parse_message  # pyright: ignore[reportPrivateUsage]
-
-    def parse(self: claude.Claude, message: typing.Any) -> None:
-        original(self, message)
-        recorder.message(message)
-
-    # ponytail: a patch, not an engine hook; add a message hook to the
-    # engine if a second caller needs the messages.
-    claude.Claude._parse_message = parse  # type: ignore[method-assign]
-
-    transport = httpx.AsyncHTTPTransport(uds=socket_path)
+    unix_broker = broker.UnixSocketBroker(socket_path)
     async with httpx.AsyncClient(
-        transport=transport, base_url=BASE_URL, timeout=600.0
+        transport=unix_broker.transport(),
+        base_url=broker.BASE_URL,
+        timeout=600.0,
     ) as client:
         spec: Body = (
             (await client.get('/swarm/spec')).raise_for_status().json()
@@ -98,7 +89,7 @@ async def run(socket_path: str) -> int:
         configuration = models.Configuration.model_validate(
             spec['configuration']
         )
-        configuration.broker = broker.UnixSocketBroker(socket_path)
+        configuration.broker = unix_broker
 
         async def report(event: models.ProjectEvent) -> None:
             response = await client.post(
@@ -147,6 +138,7 @@ async def run(socket_path: str) -> int:
                 clone_url=spec.get('clone_url'),
                 reporter=report,
                 cancel_check=cancel_check,
+                on_message=recorder.message,
             )
             body = {'result': result.model_dump(mode='json')}
         body['events'] = recorder.take()
