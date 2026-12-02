@@ -79,11 +79,14 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
         'pull_request_url': result.get('pull_request_url'),
         'pushed_commit': result.get('pushed_commit'),
         'no_change': kind == 'no_change',
-        'detail': result.get('error') or result.get('diff_stat'),
+        'detail': swarm_engine.cut_text(
+            result.get('error') or result.get('diff_stat')
+        ),
     }
     if kind == 'dry_run':
         patch = swarm_engine.cut_patch(str(result.get('patch') or ''))
-        output |= {'patch': patch, 'diff_stat': result.get('diff_stat')}
+        stat = swarm_engine.cut_text(result.get('diff_stat'))
+        output |= {'patch': patch, 'diff_stat': stat}
     match state:
         case 'succeeded' if kind == 'no_change':
             return ('done_nothing_to_act_on', None), output

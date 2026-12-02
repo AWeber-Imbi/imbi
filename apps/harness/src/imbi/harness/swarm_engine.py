@@ -32,6 +32,10 @@ LOGGER = logging.getLogger(__name__)
 #: JSON output.
 PATCH_LIMIT = 192 * 1024
 _CUT_MARKER = '\n[The patch is cut at 192 KiB.]\n'
+#: The largest diff stat or error text in the structured output, in
+#: bytes of JSON. A dry run has two of them next to the patch.
+TEXT_LIMIT = 16 * 1024
+_TEXT_CUT_MARKER = '\n[The text is cut at 16 KiB.]\n'
 
 
 def _json_size(text: str) -> int:
@@ -43,21 +47,33 @@ def _json_size(text: str) -> int:
     return len(json.dumps(text, ensure_ascii=False).encode())
 
 
-def cut_patch(patch: str) -> str:
-    """``patch``, cut with a marker so that its JSON size is at most
-    ``PATCH_LIMIT`` bytes."""
-    if _json_size(patch) <= PATCH_LIMIT:
-        return patch
+def _cut(text: str, limit: int, marker: str) -> str:
+    """``text``, cut with ``marker`` so that its JSON size is at most
+    ``limit`` bytes."""
+    if _json_size(text) <= limit:
+        return text
     # Find the longest prefix that fits. A character is one byte or
-    # more, so no prefix longer than PATCH_LIMIT fits.
-    low, high = 0, min(len(patch), PATCH_LIMIT)
+    # more, so no prefix longer than ``limit`` fits.
+    low, high = 0, min(len(text), limit)
     while low < high:
         middle = (low + high + 1) // 2
-        if _json_size(patch[:middle] + _CUT_MARKER) <= PATCH_LIMIT:
+        if _json_size(text[:middle] + marker) <= limit:
             low = middle
         else:
             high = middle - 1
-    return patch[:low] + _CUT_MARKER
+    return text[:low] + marker
+
+
+def cut_patch(patch: str) -> str:
+    """``patch``, cut with a marker so that its JSON size is at most
+    ``PATCH_LIMIT`` bytes."""
+    return _cut(patch, PATCH_LIMIT, _CUT_MARKER)
+
+
+def cut_text(text: str | None) -> str | None:
+    """``text``, cut with a marker so that its JSON size is at most
+    ``TEXT_LIMIT`` bytes."""
+    return None if text is None else _cut(text, TEXT_LIMIT, _TEXT_CUT_MARKER)
 
 
 def write_files(directory: pathlib.Path, files: dict[str, str]) -> None:

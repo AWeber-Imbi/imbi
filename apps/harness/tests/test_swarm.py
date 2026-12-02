@@ -123,6 +123,20 @@ class SelectionTestCase(unittest.TestCase):
         self.assertLessEqual(size, swarm.PATCH_LIMIT)
         self.assertIn('cut at 192 KiB', output['patch'])
 
+    def test_dry_run_output_fits_the_api_limit(self) -> None:
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': 'x' * (swarm.PATCH_LIMIT + 10),
+                'diff_stat': ' a | 1 +\n' * 20_000,
+            }
+        )
+        size = len(json.dumps(output, ensure_ascii=False).encode())
+        self.assertLessEqual(size, 256 * 1024)
+        self.assertIn('cut at 16 KiB', output['diff_stat'])
+        self.assertEqual(output['detail'], output['diff_stat'])
+
     def test_default_branch_only_with_no_pull_request(self) -> None:
         branch = 'imbi-automations/x'
         self.assertEqual(
