@@ -623,7 +623,7 @@ def _json_value(value: typing.Any) -> typing.Any:
     return json.loads(value) if isinstance(value, str) else value
 
 
-def _stored_subagents(value: typing.Any) -> list[models.AgentSubagent]:
+def stored_subagents(value: typing.Any) -> list[models.AgentSubagent]:
     """Parse the stored subagents of an agent."""
     return pydantic.TypeAdapter(list[models.AgentSubagent]).validate_python(
         _json_value(value) or []
@@ -704,7 +704,7 @@ def _parse_row(record: dict[str, typing.Any]) -> dict[str, typing.Any]:
         'tools': _json_value(agent.get('tools')) or {},
         # The caller sets the response list from these.
         'subagents': [],
-        '_subagents': _stored_subagents(agent.get('subagents')),
+        '_subagents': stored_subagents(agent.get('subagents')),
         'version': agent.get('version') or latest or 1,
         'updated_by': graph.parse_agtype(record['updated_by']),
         'last_version_at': graph.parse_agtype(record['last_version_at']),
@@ -1895,7 +1895,7 @@ async def _assert_not_delegated_to(
         for r in records
         if any(
             item.agent_id == agent_id
-            for item in _stored_subagents(graph.parse_agtype(r['subagents']))
+            for item in stored_subagents(graph.parse_agtype(r['subagents']))
         )
     )
     if delegators:

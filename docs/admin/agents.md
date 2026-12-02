@@ -335,6 +335,20 @@ with `delegation_depth`. A link uses the id of the subagent, so a rename
 does not break it, also for a task that is running when the rename
 happens.
 
+The subagents of a subagent fold into the root task: the root agent can
+delegate to each enabled agent that it reaches through its subagents,
+with the delegation instructions of the agent that links to it. A
+disabled agent stops the walk. When the chain starts, it gets the
+composed requirements of that tree:
+
+- The runner must have the **Required labels** of each agent in the tree.
+- The pod can reach the **Egress destinations** of each agent in the
+  tree. A destination that a subagent gets after the chain starts is not
+  in the pod, and the harness refuses that child with
+  `egress_destination_missing`.
+
+Each child task keeps the tools and the tool policy of its own agent.
+
 The `create_child_task` tool returns the child's last message in
 `result`. To get values back that the parent can rely on, the parent
 sends `output_fields`, in the same shape as the output fields of a

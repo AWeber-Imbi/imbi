@@ -232,6 +232,16 @@ class RunnerTestCase(test_agent_task_harness.HarnessTestCase):
             ['id'],
         )
 
+    async def set_agent(self, agent_id: str, **props: typing.Any) -> None:
+        """Set properties of an agent node, as JSON."""
+        for name, value in props.items():
+            await self.graph.execute(
+                f'MATCH (a:Agent {{{{id: {{id}}}}}}) SET a.{name} = {{value}}'
+                ' RETURN a.id AS id',
+                {'id': agent_id, 'value': json.dumps(value)},
+                ['id'],
+            )
+
     def fencer(self, result: bool) -> sweeper.Fencer:
         """Register a fencer that returns ``result`` for this test."""
         calls: list[uuid.UUID] = []
@@ -535,6 +545,44 @@ class ClaimTests(RunnerTestCase):
                     'instructions': 'Review it.',
                 },
                 {'agent_id': 'gone', 'slug': None, 'instructions': ''},
+            ],
+        )
+
+    async def test_bundle_folds_the_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        off_id = await self.make_agent('off', name='Off', enabled=False)
+        hidden_id = await self.make_agent('hidden', name='Hidden')
+        await self.make_version(
+            {'subagents': [{'agent_id': helper_id, 'instructions': 'Fix.'}]}
+        )
+        await self.set_agent(
+            helper_id,
+            subagents=[
+                {'agent_id': reviewer_id, 'instructions': 'Review it.'},
+                {'agent_id': off_id},
+            ],
+        )
+        # A cycle back to the helper, and a subagent behind a disabled
+        # agent, add nothing.
+        await self.set_agent(reviewer_id, subagents=[{'agent_id': helper_id}])
+        await self.set_agent(off_id, subagents=[{'agent_id': hidden_id}])
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(
+            claim['bundle']['subagents'],
+            [
+                {
+                    'agent_id': helper_id,
+                    'slug': 'helper',
+                    'instructions': 'Fix.',
+                },
+                {
+                    'agent_id': reviewer_id,
+                    'slug': 'reviewer',
+                    'instructions': 'Review it.',
+                },
+                {'agent_id': off_id, 'slug': 'off', 'instructions': ''},
             ],
         )
 
@@ -934,6 +982,23 @@ class LabelTests(RunnerTestCase):
         runner = await self.register(pool)
         await self.harness.update_pool(pool, {'labels': ['general']})
         self.assertIsNone(await self.claim(runner))
+
+
+class SubagentLabelTests(RunnerTestCase):
+    async def test_root_needs_the_labels_of_its_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        gpu_id = await self.make_agent(
+            'gpu-helper', name='GPU', settings={'required_labels': ['gpu']}
+        )
+        await self.set_agent(
+            self.agent_id, subagents=[{'agent_id': helper_id}]
+        )
+        await self.set_agent(helper_id, subagents=[{'agent_id': gpu_id}])
+        self.assertIsNone(await self.claim(await self.register()))
+        pool = await self.make_pool(['general', 'gpu'], [self.org], 'gpu')
+        claim = await self.claim(await self.register(pool))
+        assert claim is not None
+        self.assertEqual(claim['task']['short_id'], 'T-1')
 
 
 class ConcurrencyTests(RunnerTestCase):
@@ -1559,6 +1624,15 @@ class ChildTaskTests(RunnerTestCase):
         self.assertEqual(
             (await self.child('helper')).status_code, 201, 'a subagent'
         )
+
+    async def test_root_delegates_to_a_folded_subagent(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        await self.set_agent(helper_id, subagents=[{'agent_id': reviewer_id}])
+        response = await self.child('reviewer')
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['agent_id'], reviewer_id)
 
     async def test_refusals_name_the_subagents(self) -> None:
         await self.helper()
