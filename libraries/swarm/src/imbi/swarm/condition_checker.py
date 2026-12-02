@@ -116,11 +116,12 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
         for condition in conditions:
             self.logger.debug('%r', condition.model_dump())
 
-            # Skip local-only conditions (file_exists, file_not_exists, when)
-            # when conditions require local filesystem access for templates
+            # Skip local conditions; check() evaluates them after the clone
             if (
                 condition.file_exists
                 or condition.file_not_exists
+                or condition.file_contains
+                or condition.file_doesnt_contain
                 or condition.when
             ):
                 has_local = True
