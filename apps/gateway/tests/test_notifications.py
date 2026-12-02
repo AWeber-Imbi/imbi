@@ -1865,15 +1865,15 @@ class ProcessNotificationTests(helpers.TestCase):
             'pinned-identity', '12345', org_id=self.org_id
         )
 
-    async def test_no_identifier_selector_matches_no_project(self) -> None:
-        # An edge with no identifier_selector has no project to match;
-        # the delivery is skipped instead of failing with a 500.
+    async def test_no_identifier_selector_fails_delivery(self) -> None:
+        # An edge with no identifier_selector has no project to match.
+        # The delivery fails, so the sender shows it, and no action runs.
         await self._add_rule(filter_expression='true')
         await self._set_implemented_by(identifier_selector=None)
         body = {'repo': {'id': self.ext_id}}
         with self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN):
             response = await self._post(self.webhook_id, body)
-        self.assertEqual(204, response.status_code)
+        self.assertEqual(500, response.status_code)
         self.assertEqual([], ACTION_CALLS)
 
     async def test_user_subject_selector_misses_returns_none(self) -> None:

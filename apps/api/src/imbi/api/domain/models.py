@@ -992,8 +992,12 @@ class WebhookRuleCreate(pydantic.BaseModel):
 def _require_integration_slug(
     edge: models.WebhookIntegrationEdge, integration_slug: str | None
 ) -> None:
-    """Reject ``IMPLEMENTED_BY`` properties without an integration."""
+    """Reject ``IMPLEMENTED_BY`` properties without an integration, and
+    an integration without an ``identifier_selector``: the gateway
+    cannot match a delivery to a project without one."""
     if integration_slug:
+        if not edge.identifier_selector:
+            raise ValueError('integration_slug requires identifier_selector')
         return
     for field in models.WebhookIntegrationEdge.model_fields:
         if getattr(edge, field):

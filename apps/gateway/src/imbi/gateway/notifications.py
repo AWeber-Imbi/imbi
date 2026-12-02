@@ -337,13 +337,15 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         return
 
     body = await _extract_json_body(request)
-    if sel.identifier_selector is None:
-        LOGGER.warning(
+    if not sel.identifier_selector:
+        # The API rejects this configuration; an older webhook can still
+        # have it. Fail the delivery, so the sender shows the failure.
+        LOGGER.error(
             'Webhook %r has no identifier_selector; no project to match',
             webhook_id,
             extra={'webhook_id': webhook_id},
         )
-        return
+        raise fastapi.HTTPException(http.HTTPStatus.INTERNAL_SERVER_ERROR)
     try:
         ptr = jsonpointer.JsonPointer(sel.identifier_selector)
         resolved = ptr.resolve(body)
