@@ -110,6 +110,16 @@ class WorkspaceTestCase(unittest.TestCase):
         ):
             workspace.create(source, self.archive)
         self.assertFalse(self.archive.exists())
+        # A trailing "/" or "/." is removed by the filter, so "note/"
+        # would then resolve to the file "note".
+        for target in ('note/', 'note/.'):
+            (source / 'selected').unlink()
+            (source / 'selected').symlink_to(target)
+            with self.assertRaisesRegex(
+                workspace.UnsafeArchiveError, '^selected: a link'
+            ):
+                workspace.create(source, self.archive)
+            self.assertFalse(self.archive.exists())
         # A link with no ".." after a name, or a leading "..", is kept.
         (source / 'selected').unlink()
         (source / 'selected').symlink_to('a/note')
@@ -479,11 +489,17 @@ class ResumeTestCase(te.RunProjectBase):
         self.assertEqual(failed.state, models.ProjectRunState.failed)
         assert failed.resume is not None
         self.assertTrue(failed.resume.push_pending)
+        # The action committed, so the resume starts after it.
+        self.assertEqual(failed.resume.action_index, 1)
+        self.assertTrue(failed.resume.cycle_committed)
         self.assertEqual(self.broker.pushes, [])
 
+        self.events.clear()
         result = await self._run(
             workflow, dry_run=False, resume=failed.resume, archive=archive
         )
+        # The action runs again only in the next cycle.
+        self.assertEqual(self._results(), [('followup', 'executed')])
         self.assertEqual(
             result.state, models.ProjectRunState.succeeded, result
         )
@@ -492,3 +508,64 @@ class ResumeTestCase(te.RunProjectBase):
         # pushed.
         self.assertEqual(len(self.broker.pushes), 1)
         self.assertEqual(result.pushed_commit, self.broker.pushes[0][2])
+
+    async def test_resume_runs_the_next_cycle_after_a_commit(self) -> None:
+        workflow = self._workflow(
+            {
+                'name': 'followup',
+                'type': 'shell',
+                'stage': 'followup',
+                'command': 'sh -c "test -f F.md || echo f > F.md"',
+            },
+            {**self._flaky(), 'stage': 'followup'},
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        failed = await self._run(
+            workflow, dry_run=False, keep_workspace=archive
+        )
+        assert failed.resume is not None
+        self.assertEqual(failed.resume.action_index, 1)
+        self.assertFalse(failed.resume.push_pending)
+        self.assertTrue(failed.resume.cycle_committed)
+
+        (self.tmp / 'fixed').touch()
+        self.events.clear()
+        result = await self._run(
+            workflow, dry_run=False, resume=failed.resume, archive=archive
+        )
+        self.assertEqual(
+            result.state, models.ProjectRunState.succeeded, result
+        )
+        # The commit of the failed cycle starts one more cycle.
+        self.assertEqual(
+            self._results(),
+            [
+                ('flaky', 'executed'),
+                ('followup', 'executed'),
+                ('flaky', 'executed'),
+            ],
+        )
+
+    async def test_failed_pull_request_lookup_keeps_the_point(self) -> None:
+        workflow = self._workflow({**self._flaky(), 'stage': 'followup'})
+        archive = self.tmp / 'kept.tar.gz'
+        failed = await self._run(
+            workflow, dry_run=False, keep_workspace=archive
+        )
+        assert failed.resume is not None
+        point = failed.resume.model_copy(update={'pull_request_number': 7})
+        again = self.tmp / 'again.tar.gz'
+        with mock.patch(
+            'imbi.swarm.clients.GitHub.get_pull_request',
+            side_effect=RuntimeError('timeout'),
+        ):
+            result = await self._run(
+                workflow,
+                dry_run=False,
+                resume=point,
+                archive=archive,
+                keep_workspace=again,
+            )
+        self.assertEqual(result.state, models.ProjectRunState.failed)
+        self.assertEqual(result.resume, point)
+        self.assertTrue(again.is_file())

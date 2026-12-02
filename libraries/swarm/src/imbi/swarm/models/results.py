@@ -71,8 +71,11 @@ class ResumePoint(pydantic.BaseModel):
     """
 
     stage: typing.Literal['primary', 'followup']
-    #: The index of the failed action in the actions of the definition.
+    #: The index, in the actions of the definition, of the action that
+    #: the resume starts at: the failed action, or the action after it
+    #: when the action committed and only the push of its commit failed.
     action_index: int = pydantic.Field(default=0, ge=0)
+    #: The name of the failed action.
     action_name: str | None = None
     starting_commit: str | None = None
     has_repository_changes: bool = False
@@ -80,6 +83,9 @@ class ResumePoint(pydantic.BaseModel):
     #: The workspace has a followup commit that the broker did not
     #: accept: a resume pushes it first.
     push_pending: bool = False
+    #: The followup cycle that failed made a commit before the failure,
+    #: so a resume runs the followup stage again after it.
+    cycle_committed: bool = False
 
 
 class ProjectRunResult(pydantic.BaseModel):
