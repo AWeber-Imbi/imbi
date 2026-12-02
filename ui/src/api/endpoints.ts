@@ -1573,11 +1573,12 @@ export const getAdminSettings = (signal?: AbortSignal) =>
 export const getDashboardStatus = (signal?: AbortSignal) =>
   apiClient.get<DashboardStatus>('/admin/dashboard/status', undefined, signal)
 
-export const getDashboardMetrics = (signal?: AbortSignal) =>
+export const getDashboardMetrics = (org: string, signal?: AbortSignal) =>
   apiClient.get<DashboardMetrics>(
     '/admin/dashboard/metrics',
-    // The browser's zone, so the days are the user's days.
-    { tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    // The browser's zone, so the days are the user's days. The org
+    // scopes the per-environment rollup.
+    { org, tz: Intl.DateTimeFormat().resolvedOptions().timeZone },
     signal,
   )
 

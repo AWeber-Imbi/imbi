@@ -299,6 +299,13 @@ def deployed_operation_log(
     return common_models.OperationLog(**fields)
 
 
+# The release actions (cut, publish, blocker removal) also write
+# 'Deployed' rows, but with no environment. Only a row with an
+# environment is a deployment.
+DEPLOYED_TO_ENVIRONMENT: typing.LiteralString = (
+    "entry_type = 'Deployed' AND environment_slug != ''"
+)
+
 _ORG_ENVIRONMENTS_QUERY: typing.LiteralString = (
     'MATCH (e:Environment)-[:BELONGS_TO]->'
     '(:Organization {{slug: {org_slug}}}) '
