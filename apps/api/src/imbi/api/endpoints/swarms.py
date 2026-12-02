@@ -544,7 +544,7 @@ async def save_swarm(
     await _require_owner(db, auth, current['owner_team_id'])
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
-    if not await store.save(org_id, slug, fields, version):
+    if not await store.save(org_id, current, fields, version):
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
         )
@@ -572,7 +572,7 @@ async def delete_swarm(
     if swarm['origin'] != 'imbi':
         raise conflict('sourced', 'A sourced swarm is read-only')
     await _require_owner(db, auth, swarm['owner_team_id'])
-    result = await store.delete(org_id, slug)
+    result = await store.delete(org_id, swarm)
     if result == 'missing':
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
@@ -628,7 +628,8 @@ async def activate_swarm(
             default branch and the caller lacks
             ``swarm:push_default_branch``.
         404: No such swarm or version.
-        409: ``not_draft``: the version is not the draft.
+        409: ``not_draft``: the version is not the draft, or a save
+            changed it while the gates ran.
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
@@ -644,9 +645,17 @@ async def activate_swarm(
         raise conflict('not_draft', f'Version {data.version} is not a draft')
     await _check_runnable(db, runners, org_id, swarm, row, auth)
     if not await store.activate(
-        org_id, swarm['id'], data.version, auth.principal_name
+        org_id,
+        swarm['id'],
+        data.version,
+        auth.principal_name,
+        row['updated_at'],
     ):
-        raise conflict('not_draft', f'Version {data.version} is not a draft')
+        raise conflict(
+            'not_draft',
+            f'Version {data.version} is not a draft, or it changed since '
+            'the checks; try again',
+        )
     return await _response(db, org_id, await _swarm(store, org_id, slug))
 
 
@@ -778,6 +787,12 @@ async def start_swarm_run(
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],
+            # The content that passed the gates above: a save of the
+            # draft after this does not reach the run.
+            'snapshot': {
+                'definition': version['definition'],
+                'files': {f['path']: f['content'] for f in version['files']},
+            },
         }
     )
     try:
@@ -919,10 +934,12 @@ async def cancel_swarm_run(
     _: RunAuth,
 ) -> Row:
     """Cancel the planner and the project runs that are not finished.
+    A repeat on a cancelled run cancels what an earlier cancel left
+    open, for example after an error.
 
     Raises:
         404: No such swarm or run.
-        409: ``run_ended``.
+        409: ``run_ended``: the run finished or failed.
 
     """
     run = (await _swarm_run(store, org_id, slug, run_id))[1]

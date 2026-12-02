@@ -778,6 +778,10 @@ async def narrow_to_accountable(
     accountable principal, and for an admin. Otherwise returns a copy,
     so a cached context is never changed.
 
+    Returns ``ctx`` unchanged when it already acts for a principal: the
+    ``accountable`` claim of an agent API token is signed, and a request
+    header must not replace it or its membership check.
+
     Raises:
         fastapi.HTTPException: 403 when the accountable principal does
             not exist or is not active.
@@ -785,6 +789,7 @@ async def narrow_to_accountable(
     """
     if (
         ctx.service_account is None
+        or ctx.on_behalf_of is not None
         or not accountable
         or accountable in INTERNAL_ACCOUNTABLE
     ):

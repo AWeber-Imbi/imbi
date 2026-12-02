@@ -154,6 +154,11 @@ candidates = "TEXT[]"
 # (imbi.common.models.AgentPlugin). Each ticket of the run copies them
 # into its origin record; the claim gives them to the runner.
 plugins = "JSONB NOT NULL DEFAULT '[]'"
+# The definition and files of the version that passed the gates at the
+# start, `{"definition": {...}, "files": {path: content}}`. The tickets
+# of the run get them from here, so a later save of a draft does not
+# reach a dry run of it.
+snapshot = "JSONB"
 selection_done_at = "TIMESTAMP WITH TIME ZONE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"

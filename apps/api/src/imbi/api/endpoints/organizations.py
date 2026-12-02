@@ -686,6 +686,7 @@ async def _persist_organization(
     *,
     keep_team_id: bool,
     keep_timezone: bool = False,
+    keep_swarm: bool = False,
 ) -> dict[str, typing.Any]:
     """Execute the Cypher SET + count queries to update an organization.
 
@@ -702,6 +703,8 @@ async def _persist_organization(
         keep_timezone: Keep the stored ``timezone``. Set when the patch
             does not change it, so a write from an older read cannot
             restore a time zone that another request changed.
+        keep_swarm: Keep the stored ``swarm`` settings, as
+            ``keep_timezone`` does.
 
     Returns:
         Organization dict with relationship counts.
@@ -731,7 +734,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.swarm = {swarm},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -748,7 +752,8 @@ async def _persist_organization(
             ' n.description = {description},'
             ' n.icon = {icon},'
             ' n.tag_formats = {tag_formats},'
-            ' n.swarm = {swarm},'
+            ' n.swarm = CASE WHEN {keep_swarm}'
+            ' THEN n.swarm ELSE {swarm} END,'
             ' n.timezone = CASE WHEN {keep_timezone}'
             ' THEN n.timezone ELSE {timezone} END,'
             ' n.slack_team_id = CASE WHEN {keep_team_id}'
@@ -768,6 +773,7 @@ async def _persist_organization(
         'slack_team_id': props.get('slack_team_id'),
         'timezone': props['timezone'],
         'keep_timezone': keep_timezone,
+        'keep_swarm': keep_swarm,
         'keep_team_id': keep_team_id,
         'updated_at': props['updated_at'],
         'org_id': org_id,
@@ -833,7 +839,7 @@ async def _persist_organization(
     )
     counts = count_records[0] if count_records else {}
     org_dict = org.model_dump()
-    if keep_team_id or keep_timezone:
+    if keep_team_id or keep_timezone or keep_swarm:
         # The stored values, which can differ from the caller's read.
         stored = graph.parse_agtype(records[0]['n'])
         if isinstance(stored, dict):
@@ -842,6 +848,8 @@ async def _persist_organization(
                 org_dict['slack_team_id'] = node.get('slack_team_id')
             if keep_timezone:
                 org_dict['timezone'] = node.get('timezone') or 'UTC'
+            if keep_swarm:
+                org_dict['swarm'] = node.get('swarm') or org_dict['swarm']
     org_dict['relationships'] = build_relationships(
         request.app.url_path_for('get_organization', slug=org.slug),
         {
@@ -928,7 +936,8 @@ async def patch_organization(
             status_code=403,
             detail='Changing the time zone requires release_period:write',
         )
-    if org.swarm != existing.swarm and not (
+    keep_swarm = org.swarm == existing.swarm
+    if not keep_swarm and not (
         auth.is_admin
         or permissions.holds('swarm_source:write', auth.permissions)
     ):
@@ -947,6 +956,7 @@ async def patch_organization(
         db,
         keep_team_id=not auth.is_admin,
         keep_timezone=keep_timezone,
+        keep_swarm=keep_swarm,
     )
 
 
