@@ -254,6 +254,37 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(output['status'], 302)
         self.assertEqual(len(self.requests), 1)
 
+    async def test_redirect_with_an_invalid_location_is_the_response(
+        self,
+    ) -> None:
+        self.response = httpx.Response(
+            302, headers={'Location': 'https://example.com:port/'}
+        )
+        output = await self._send()
+        self.assertEqual(
+            (output['status'], output['headers']['location']),
+            (302, 'https://example.com:port/'),
+        )
+        self.assertEqual(len(self.requests), 1)
+
+    async def test_header_named_with_the_secret_is_left_out(self) -> None:
+        self.response = httpx.Response(
+            200,
+            headers={f'X-{SECRET.decode()}': '1', 'X-Id': '2'},
+        )
+        output = await self._send(secret=('Authorization', '', SECRET))
+        self.assertEqual(output['headers']['x-id'], '2')
+        self.assertFalse(
+            any(SECRET.decode() in name for name in output['headers'])
+        )
+
+    async def test_url_query_is_sent_unchanged_without_parameters(
+        self,
+    ) -> None:
+        url = 'https://api.example.com/items?q=a%20b'
+        await self._send(_request(url=url))
+        self.assertEqual(str(self.requests[0].url), url)
+
     async def test_response_size_cap(self) -> None:
         self.response = httpx.Response(
             200, content=b'x' * (http.MAX_RESPONSE_BYTES + 1)

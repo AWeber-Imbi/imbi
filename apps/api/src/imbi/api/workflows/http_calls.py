@@ -169,11 +169,14 @@ def _output(
 ) -> dict[str, typing.Any]:
     """Return the step output of a response, with the secret redacted.
 
-    A body that is not JSON, or that holds a NUL character (Postgres
-    does not store one), is text.
+    A header whose name holds the secret is left out. A body that is
+    not JSON, or that holds a NUL character (Postgres does not store
+    one), is text.
     """
     headers: dict[str, str] = {}
     for name, value in response.headers.multi_items():
+        if _redact(name.encode(), secret) != name.encode():
+            continue
         clean = _redact(value.encode(), secret).decode(errors='replace')
         key = name.lower()
         headers[key] = f'{headers[key]}, {clean}' if key in headers else clean
@@ -230,20 +233,24 @@ async def send(
         body['content'] = request.body.encode()
     elif request.body is not None:
         body['json'] = request.body
+    transport = transport or drivers.pinned_transport(
+        allow_private=allow_private
+    )
     async with httpx.AsyncClient(
         follow_redirects=False,
         trust_env=False,
         timeout=timeout,
-        transport=transport
-        or drivers.pinned_transport(allow_private=allow_private),
+        transport=transport,
     ) as client:
         try:
             async with asyncio.timeout(timeout):
                 return await _exchange(
-                    client,
+                    transport,
                     client.build_request(
                         request.method,
-                        url.copy_merge_params(request.query),
+                        url.copy_merge_params(request.query)
+                        if request.query
+                        else url,
                         headers=sent,
                         **body,
                     ),
@@ -260,11 +267,18 @@ async def send(
 
 
 async def _exchange(
-    client: httpx.AsyncClient, request: httpx.Request, secret: bytes | None
+    transport: httpx.AsyncBaseTransport,
+    request: httpx.Request,
+    secret: bytes | None,
 ) -> dict[str, typing.Any]:
-    """Read the response as sent, without decoding: a compressed body
-    could grow past the cap, so one is refused."""
-    response = await client.send(request, stream=True)
+    """Send one request on ``transport`` and read the response as sent.
+
+    The client is not used to send, because it parses the ``Location``
+    of a ``3xx`` even when it does not follow it, and an invalid one
+    would lose the response. The body is not decoded: a compressed
+    body could grow past the cap, so one is refused.
+    """
+    response = await transport.handle_async_request(request)
     try:
         encoding = response.headers.get('content-encoding', 'identity')
         if encoding.strip().lower() != 'identity':
