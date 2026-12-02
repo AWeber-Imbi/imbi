@@ -184,7 +184,8 @@ async def read(
     ``head_sha`` and ``known`` are the result of the last good sync:
     at the same commit nothing is read again, and a directory with the
     same tree keeps its result. A directory whose slug another swarm
-    used is read again, because that swarm can be gone.
+    used is read again, because that swarm can be gone, and so is a
+    directory whose slug another directory starts or stops using.
 
     Raises:
         SyncError: The repository, the ref, or ``path`` cannot be read.
@@ -203,12 +204,26 @@ async def read(
     if root and root not in trees:
         raise SyncError(f'{root} is not a directory at {sha[:7]}')
     before = {d.path: d for d in known}
+    children = sorted(_children(entries, root).items())
+    # The slug of each directory that is listed, as below.
+    slugs = collections.Counter(
+        validation.slug(posixpath.basename(dir_path))
+        for dir_path, files in children
+        if {f'{dir_path}/{WORKFLOW_FILE}', f'{dir_path}/{OLD_FILE}'}
+        & {e.path for e in files}
+    )
+    known_slugs = collections.Counter(d.slug for d in known)
     directories: list[SourceDirectory] = []
     pending: list[tuple[SourceDirectory, str, list[base.TreeEntry]]] = []
-    for dir_path, files in sorted(_children(entries, root).items()):
+    for dir_path, files in children:
         names = {e.path[len(dir_path) + 1 :] for e in files}
         old = before.get(dir_path)
-        if old and old.tree_sha == trees[dir_path] and dir_path not in retry:
+        if (
+            old
+            and old.tree_sha == trees[dir_path]
+            and dir_path not in retry
+            and slugs[old.slug] == known_slugs[old.slug]
+        ):
             directories.append(old.unchanged())
             continue
         found = SourceDirectory(
@@ -224,7 +239,9 @@ async def read(
                 directories.append(found)
             continue
         directories.append(_check(found, files))
-        pending.append((found, f'{dir_path}/{WORKFLOW_FILE}', files))
+        # A directory with an error here cannot be saved: do not read it.
+        if not found.errors:
+            pending.append((found, f'{dir_path}/{WORKFLOW_FILE}', files))
     read_file = marketplaces.file_reader(readers, url, sha)
     texts = await _gather(read_file(p) for _, p, _ in pending)
     definitions: dict[str, tuple[Row, int]] = {}
@@ -245,7 +262,6 @@ async def read(
         if not found.errors:
             definitions[found.path] = (parsed, size)
     # Two directories with one slug would save as one swarm: save neither.
-    slugs = collections.Counter(d.slug for d in directories)
     for found in directories:
         if slugs[found.slug] > 1 and found.path in definitions:
             del definitions[found.path]
@@ -467,7 +483,10 @@ async def diff(
                 'path': path,
                 'status': _status(before, after),
                 'diff': ''.join(
-                    difflib.unified_diff(
+                    line
+                    if line.endswith('\n')
+                    else line + '\n\\ No newline at end of file\n'
+                    for line in difflib.unified_diff(
                         (before or '').splitlines(keepends=True),
                         (after or '').splitlines(keepends=True),
                         f'a/{path}',

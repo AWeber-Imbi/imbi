@@ -1041,23 +1041,29 @@ class SwarmStore:
                 (org_id, slug),
             )
             if swarm is None:
-                swarm = {'id': uuid.uuid4(), 'origin': str(source['id'])}
-                await conn.execute(
+                # An editable swarm can take the slug after the SELECT:
+                # it does not take the slug lock.
+                swarm = await _one(
+                    conn,
                     'INSERT INTO swarms.swarms (id, organization_id, slug,'
                     ' name, description, owner_team_id, agent_id, origin,'
-                    ' created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)',
+                    ' created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)'
+                    ' ON CONFLICT (organization_id, slug) DO NOTHING'
+                    ' RETURNING id, origin',
                     (
-                        swarm['id'],
+                        uuid.uuid4(),
                         org_id,
                         slug,
                         name,
                         description,
                         source['owner_team_id'],
                         source['agent_id'],
-                        swarm['origin'],
+                        str(source['id']),
                         version.author,
                     ),
                 )
+                if swarm is None:
+                    return 'slug_in_use', None
             elif swarm['origin'] != str(source['id']):
                 return 'slug_in_use', None
             last = await _one(

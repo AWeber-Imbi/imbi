@@ -269,13 +269,13 @@ class SyncTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': DEFINITION,
-                'swarms/new/workflow.toml': DEFINITION,
+                'swarms/other/workflow.toml': DEFINITION,
             }
         )
         self.repo.reads.clear()
         await self.sync()
         files = [r for r in self.repo.reads if r.startswith('file ')]
-        self.assertEqual(files, ['file swarms/new/workflow.toml'])
+        self.assertEqual(files, ['file swarms/other/workflow.toml'])
 
     async def test_a_failed_sync_keeps_the_last_commit(self) -> None:
         sha = self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
@@ -350,6 +350,11 @@ class SyncTests(SourceTestCase):
         for found in source['directories']:
             self.assertIsNone(found['result'])
             self.assertIn('another directory', found['errors'][0])
+        # When one is removed, the other, with the same tree, is saved.
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        (found,) = (await self.sync())['directories']
+        self.assertEqual(found['result'], 'new')
+        self.assertEqual(found['errors'], [])
 
     async def test_test_saves_nothing(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
@@ -447,7 +452,7 @@ class VersionTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': DEFINITION,
-                'swarms/bump/prompts/a.md': 'one\n',
+                'swarms/bump/prompts/a.md': 'one',
             }
         )
         await self.add()
@@ -460,7 +465,7 @@ class VersionTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': shell,
-                'swarms/bump/prompts/a.md': 'two\n',
+                'swarms/bump/prompts/a.md': 'two',
                 'swarms/bump/prompts/b.md': 'new\n',
             }
         )
@@ -478,6 +483,12 @@ class VersionTests(SourceTestCase):
             ],
         )
         self.assertIn('+command = "make"', body['files'][0]['diff'])
+        # Lines with no newline at the end stay separate.
+        self.assertIn(
+            '-one\n\\ No newline at end of file\n+two\n'
+            '\\ No newline at end of file\n',
+            body['files'][1]['diff'],
+        )
         self.assertEqual(
             body['capabilities'],
             [{'label': 'Runs the shell command make', 'new': True}],

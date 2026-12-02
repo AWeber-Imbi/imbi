@@ -234,6 +234,8 @@ async def create_swarm_source(
     team, agent = await swarms_api.owner_and_agent(
         db, org_id, data.owner_team, data.agent, auth
     )
+    # Before the write: a failed lookup must not leave a source behind.
+    ctx = await sources.context(db, runners, org_slug, org_id)
     with conflict_on_unique_violation(f'Source {slug!r} already exists'):
         row = await store.create_source(
             {
@@ -249,7 +251,6 @@ async def create_swarm_source(
                 'created_by': auth.principal_name,
             }
         )
-    ctx = await sources.context(db, runners, org_slug, org_id)
     await sources.sync(store, ctx, row, auth.principal_name)
     return await _detail(db, store, org_id, slug)
 
