@@ -153,9 +153,21 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    started before the operation has ended and the ClickHouse sink
    consumer of `scheduler_runs` has no lag, run the operation again.
    The second run gives each of these runs the organization that its
-   job has at that time. Thus, do not move a job to a different
-   organization between the two runs of the operation, or its late
-   runs go to the new organization. The `org-purge` operation of step
+   job has at that time. Thus, from the deployment until the second
+   run of the operation is complete, do not move a job to a different
+   organization, or its runs from before the move go to the new
+   organization. Also, do not rename an organization in this period.
+   The operation finds the organization of a job by the slug that the
+   job keeps, and a rename does not change that slug, so the job keeps
+   no organization. For the same reason, do not make an organization
+   with the old slug of a renamed organization in this period: the
+   operation gives the jobs that keep that slug to the new
+   organization. Before you run the operation the first time, find
+   each job whose slug is the old slug of a renamed organization and
+   that a different organization now has. Such a job already runs in
+   that different organization, because imbi-scheduler sends the slug
+   of the job. Change the slug of the job to the current slug of its
+   organization, or delete the job. The `org-purge` operation of step
    1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before
