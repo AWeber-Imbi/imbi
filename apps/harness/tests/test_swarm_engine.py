@@ -127,7 +127,7 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_project_run(self) -> None:
-        spec = self.spec('project') | {
+        spec: dict[str, typing.Any] = self.spec('project') | {
             'resume': {'stage': 'followup', 'pull_request_number': 3},
             'keep_workspace': str(self.tmp / 'kept.tar.gz'),
         }
