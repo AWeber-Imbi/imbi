@@ -275,4 +275,33 @@ for module, (_rel, tree, aliases) in modules.items():
                     'to': f'permission:{perm}',
                 }
 
+# Application-level dependencies (`FastAPI(dependencies=[...])`) apply to
+# every route. They are one entity, not a copy on each route.
+for module, (rel, tree, aliases) in modules.items():
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and call_name(node) == 'FastAPI'
+            and (deps := kwarg(node, 'dependencies')) is not None
+        ):
+            continue
+        perms, dyn, guards = required([deps], aliases)
+        app_id = f'application:{module}'
+        entities[app_id] = {
+            'kind': 'application',
+            'label': f'FastAPI app ({module})',
+            'data': {
+                'permissions': sorted(perms),
+                'dynamicPermission': dyn,
+                'guards': sorted(guards),
+            },
+            'evidence': [
+                {
+                    'kind': 'file',
+                    'source': rel,
+                    'location': {'line': node.lineno},
+                }
+            ],
+        }
+
 result(entities=entities, relationships=relationships)
