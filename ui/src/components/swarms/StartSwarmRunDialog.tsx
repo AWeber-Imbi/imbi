@@ -82,8 +82,9 @@ export function StartSwarmRunDialog({
   const set = (patch: Partial<Options>) =>
     setOptions((o) => ({ ...o, ...patch }))
 
-  const pushes = detail.data?.pushes_default_branch ?? false
-  const can = capabilities(detail.data?.definition ?? {}, pushes)
+  // Undefined until the version detail loads; unknown counts as pushing.
+  const pushes = detail.data?.pushes_default_branch
+  const can = capabilities(detail.data?.definition ?? {}, pushes ?? false)
   const body: RunStart = {
     options: { ...options, cost_limit: costLimit || null },
     target:
@@ -94,7 +95,9 @@ export function StartSwarmRunDialog({
           : target === 'all'
             ? { all_projects: true }
             : { all_projects: false, repository_url: repository.trim() },
-    ...(draftOnly && version !== null ? { version } : {}),
+    // Send the version the dialog checked, so that the server runs that
+    // version or rejects it, and does not use a newer active version.
+    ...(version !== null ? { version } : {}),
   }
   const ready =
     version !== null &&
@@ -102,11 +105,16 @@ export function StartSwarmRunDialog({
       (target === 'projects' && projectIds.length > 0) ||
       (target === 'type' && projectType !== '') ||
       (target === 'repository' && /^https?:\/\/\S+$/.test(repository.trim())))
-  const known =
-    target === 'projects' ? projectIds.length : target === 'repository' ? 1 : 0
-  const label = known
-    ? `Start for ${known} ${known === 1 ? 'project' : 'projects'}`
-    : 'Select projects'
+  const label =
+    target === 'all'
+      ? 'Start for all projects'
+      : target === 'type'
+        ? 'Start for project type'
+        : target === 'repository'
+          ? 'Start for repository'
+          : projectIds.length > 0
+            ? `Start for ${projectIds.length} ${projectIds.length === 1 ? 'project' : 'projects'}`
+            : 'Select projects'
 
   const start = useMutation({
     mutationFn: () => startSwarmRun(orgSlug, swarm.slug, body),
@@ -121,7 +129,7 @@ export function StartSwarmRunDialog({
     },
   })
   const submit = () =>
-    target === 'all' && !options.dry_run && pushes
+    target === 'all' && !options.dry_run && pushes !== false
       ? setConfirming(true)
       : start.mutate()
 
@@ -317,7 +325,11 @@ export function StartSwarmRunDialog({
       </DialogContent>
       <ConfirmDialog
         confirmLabel="Start"
-        description="This swarm pushes to the default branch with no review, in every project that it selects."
+        description={
+          pushes
+            ? 'This swarm pushes to the default branch with no review, in every project that it selects.'
+            : 'The version could not be checked. It can push to the default branch with no review, in every project that it selects.'
+        }
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
           setConfirming(false)

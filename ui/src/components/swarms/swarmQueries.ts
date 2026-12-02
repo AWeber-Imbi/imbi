@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react'
+
 import { useQuery } from '@tanstack/react-query'
 
 import {
@@ -27,7 +29,8 @@ export function useProjectRuns(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  return useQuery({
+  const open = !!run && isRunOpen(run.state)
+  const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmProjectRuns(orgSlug, slug, run!.id, signal),
@@ -35,8 +38,10 @@ export function useProjectRuns(
       ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
       'project-runs',
     ],
-    refetchInterval: run && isRunOpen(run.state) ? PROJECT_RUNS_MS : false,
+    refetchInterval: open ? PROJECT_RUNS_MS : false,
   })
+  useRefetchWhenClosed(open, query.refetch)
+  return query
 }
 
 /** The selection rows of a run. They change only while it selects. */
@@ -45,7 +50,8 @@ export function useRunSelections(
   slug: string,
   run: SwarmRun | undefined,
 ) {
-  return useQuery({
+  const open = run?.state === 'selecting' && !run.selection_done_at
+  const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmRunSelections(orgSlug, slug, run!.id, signal),
@@ -53,9 +59,10 @@ export function useRunSelections(
       ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
       'selections',
     ],
-    refetchInterval:
-      run?.state === 'selecting' && !run.selection_done_at ? LIVE_MS : false,
+    refetchInterval: open ? LIVE_MS : false,
   })
+  useRefetchWhenClosed(open, query.refetch)
+  return query
 }
 
 export function useSwarm(orgSlug: string, slug: string) {
@@ -112,4 +119,13 @@ export function useSwarmVersions(orgSlug: string, slug: string) {
     queryFn: ({ signal }) => listSwarmVersions(orgSlug, slug, signal),
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions'),
   })
+}
+
+/** Fetch one last time when a polled phase closes, so the rows are final. */
+function useRefetchWhenClosed(open: boolean, refetch: () => unknown) {
+  const wasOpen = useRef(open)
+  useEffect(() => {
+    if (wasOpen.current && !open) void refetch()
+    wasOpen.current = open
+  }, [open, refetch])
 }
