@@ -19,6 +19,11 @@ metadata.
 - Logs non-2xx responses at warning level while still returning the
   raw response so callers can decide how to react.
 
+imbi-gateway's `ImbiClient` is a subclass of `Imbi`. It adds its own
+calls and replaces `_post_deployment`, the POST that
+`record_deployment` sends, to repeat a deployment write that the API
+refused with a 5xx.
+
 `imbi.common.api.settings.Settings` loads configuration from
 environment variables prefixed with `IMBI_CLIENT_`. The expected
 variables are:
@@ -62,7 +67,8 @@ Two endpoints have idempotency conventions baked into the helpers:
 - `create_release` treats `409 Conflict` as success — the release
   already exists — and does **not** log a warning. Other non-2xx
   responses are logged.
-- `record_deployment` treats `404 Not Found` as a non-fatal
+- `record_deployment` takes the release id (not the version string)
+  and treats `404 Not Found` as a non-fatal
   "release missing" condition and does **not** log a warning. Other
   non-2xx responses are logged.
 

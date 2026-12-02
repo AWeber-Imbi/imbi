@@ -989,7 +989,18 @@ class WebhookRuleCreate(pydantic.BaseModel):
     )
 
 
-class WebhookCreate(pydantic.BaseModel):
+def _require_integration_slug(
+    edge: models.WebhookIntegrationEdge, integration_slug: str | None
+) -> None:
+    """Reject ``IMPLEMENTED_BY`` properties without an integration."""
+    if integration_slug:
+        return
+    for field in models.WebhookIntegrationEdge.model_fields:
+        if getattr(edge, field):
+            raise ValueError(f'{field} requires integration_slug')
+
+
+class WebhookCreate(models.WebhookIntegrationEdge):
     """Request model for creating a webhook.
 
     The slug, id, and notification_path are system-generated.
@@ -1000,69 +1011,18 @@ class WebhookCreate(pydantic.BaseModel):
     icon: str | None = None
     secret: str | None = None
     integration_slug: str | None = None
-    identifier_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that extracts the project identifier from the '
-            'webhook payload (e.g. /repository/id).'
-        ),
-    )
-    user_subject_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that locates the external identity subject '
-            '(e.g. /deployment/creator/id) used to resolve the Imbi user.'
-        ),
-    )
-    user_type_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that locates the sender account type (e.g. '
-            "/sender/type). When it resolves to 'Bot' the identity lookup "
-            'is skipped, since bot senders are never Imbi users.'
-        ),
-    )
-    identity_integration_slug: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'Optional override for the identity integration slug used to '
-            'resolve the Imbi user; falls back to identity integrations '
-            'attached to the integration when unset.'
-        ),
-    )
-    event_type_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'Resolves the activity-feed event type for each webhook. '
-            'Values starting with "/" are JSON pointers evaluated against '
-            'the request body; otherwise the value is treated as an HTTP '
-            'header name (case-insensitive). When the header is absent, '
-            'the literal selector value is used as the label.'
-        ),
-    )
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
     )
 
     @pydantic.model_validator(mode='after')
     def validate_identifier_selector(self) -> typing.Self:
-        """identifier_selector requires an integration."""
-        if self.identifier_selector and not self.integration_slug:
-            raise ValueError('identifier_selector requires integration_slug')
-        if self.user_subject_selector and not self.integration_slug:
-            raise ValueError('user_subject_selector requires integration_slug')
-        if self.user_type_selector and not self.integration_slug:
-            raise ValueError('user_type_selector requires integration_slug')
-        if self.identity_integration_slug and not self.integration_slug:
-            raise ValueError(
-                'identity_integration_slug requires integration_slug'
-            )
-        if self.event_type_selector and not self.integration_slug:
-            raise ValueError('event_type_selector requires integration_slug')
+        """The edge properties require an integration."""
+        _require_integration_slug(self, self.integration_slug)
         return self
 
 
-class WebhookUpdate(pydantic.BaseModel):
+class WebhookUpdate(models.WebhookIntegrationEdge):
     """Patchable fields for a webhook (JSON Patch target document).
 
     The slug is editable. The id and notification_path are
@@ -1080,65 +1040,14 @@ class WebhookUpdate(pydantic.BaseModel):
     icon: str | None = None
     secret: str | None = None
     integration_slug: str | None = None
-    identifier_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that extracts the project identifier from the '
-            'webhook payload (e.g. /repository/id).'
-        ),
-    )
-    user_subject_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that locates the external identity subject '
-            '(e.g. /deployment/creator/id) used to resolve the Imbi user.'
-        ),
-    )
-    user_type_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'JSON Pointer that locates the sender account type (e.g. '
-            "/sender/type). When it resolves to 'Bot' the identity lookup "
-            'is skipped, since bot senders are never Imbi users.'
-        ),
-    )
-    identity_integration_slug: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'Optional override for the identity integration slug used to '
-            'resolve the Imbi user; falls back to identity integrations '
-            'attached to the integration when unset.'
-        ),
-    )
-    event_type_selector: str | None = pydantic.Field(
-        default=None,
-        description=(
-            'Resolves the activity-feed event type for each webhook. '
-            'Values starting with "/" are JSON pointers evaluated against '
-            'the request body; otherwise the value is treated as an HTTP '
-            'header name (case-insensitive). When the header is absent, '
-            'the literal selector value is used as the label.'
-        ),
-    )
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
     )
 
     @pydantic.model_validator(mode='after')
     def validate_identifier_selector(self) -> typing.Self:
-        """identifier_selector requires an integration."""
-        if self.identifier_selector and not self.integration_slug:
-            raise ValueError('identifier_selector requires integration_slug')
-        if self.user_subject_selector and not self.integration_slug:
-            raise ValueError('user_subject_selector requires integration_slug')
-        if self.user_type_selector and not self.integration_slug:
-            raise ValueError('user_type_selector requires integration_slug')
-        if self.identity_integration_slug and not self.integration_slug:
-            raise ValueError(
-                'identity_integration_slug requires integration_slug'
-            )
-        if self.event_type_selector and not self.integration_slug:
-            raise ValueError('event_type_selector requires integration_slug')
+        """The edge properties require an integration."""
+        _require_integration_slug(self, self.integration_slug)
         return self
 
 
@@ -1181,7 +1090,7 @@ class WebhookRuleResponse(pydantic.BaseModel):
     )
 
 
-class WebhookResponse(pydantic.BaseModel):
+class WebhookResponse(models.WebhookIntegrationEdge):
     """Response model for a webhook."""
 
     model_config = pydantic.ConfigDict(extra='ignore')
@@ -1193,12 +1102,7 @@ class WebhookResponse(pydantic.BaseModel):
     icon: str | None = None
     notification_path: str
     integration: dict[str, typing.Any] | None = None
-    identifier_selector: str | None = None
-    user_subject_selector: str | None = None
-    user_type_selector: str | None = None
-    identity_integration_slug: str | None = None
-    event_type_selector: str | None = None
-    rules: list[WebhookRuleResponse] = []
+    rules: list[WebhookRuleResponse] = pydantic.Field(default_factory=list)
 
     @classmethod
     def from_graph_record(
@@ -1239,21 +1143,10 @@ class WebhookResponse(pydantic.BaseModel):
             icon=webhook.get('icon'),
             notification_path=webhook['notification_path'],
             integration=tps,
-            identifier_selector=graph.parse_agtype(
-                record.get('identifier_selector')
-            ),
-            user_subject_selector=graph.parse_agtype(
-                record.get('user_subject_selector')
-            ),
-            user_type_selector=graph.parse_agtype(
-                record.get('user_type_selector')
-            ),
-            identity_integration_slug=graph.parse_agtype(
-                record.get('identity_integration_slug')
-            ),
-            event_type_selector=graph.parse_agtype(
-                record.get('event_type_selector')
-            ),
+            **{
+                field: graph.parse_agtype(record.get(field))
+                for field in models.WebhookIntegrationEdge.model_fields
+            },
             rules=rules,
         )
 

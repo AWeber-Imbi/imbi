@@ -20,6 +20,7 @@ from imbi.api.endpoints._helpers import (
 )
 from imbi.api.graph_sql import props_template, set_clause
 from imbi.common import graph
+from imbi.common import models as common_models
 from imbi.common import patch as json_patch
 from imbi.common.auth import encryption
 from imbi.common.auth import permissions as common_permissions
@@ -30,6 +31,14 @@ from imbi.common.plugins.errors import PluginNotFoundError
 LOGGER = logging.getLogger(__name__)
 
 _READ_ONLY_PATHS = frozenset({'/notification_path', '/id'})
+
+#: ``IMPLEMENTED_BY`` edge property names. imbi-gateway reads the same
+#: model, so every query here takes the names from it.
+_IMPL_FIELDS: tuple[str, ...] = tuple(
+    common_models.WebhookIntegrationEdge.model_fields
+)
+_IMPL_RETURN = ', '.join(f'impl.{f} AS {f}' for f in _IMPL_FIELDS)
+_WEBHOOK_COLUMNS = ['webhook', 'tps', *_IMPL_FIELDS, 'rules']
 
 
 def _slugify(value: str) -> str:
@@ -248,7 +257,8 @@ def _rules_create_clauses(
     return ''.join(clauses), params
 
 
-_FETCH_WEBHOOK_QUERY: typing.LiteralString = """
+_FETCH_WEBHOOK_QUERY = (
+    """
 MATCH (w:Webhook)-[:BELONGS_TO]->(o:Organization {{slug: {org_slug}}})
 WHERE w.slug = {identifier} OR w.id = {identifier}
 OPTIONAL MATCH (w)-[impl:IMPLEMENTED_BY]->(tps:Integration)
@@ -263,55 +273,14 @@ WITH w, tps, impl,
         AS all_rules
 RETURN w{{.*}} AS webhook,
        tps{{.*}} AS tps,
-       impl.identifier_selector AS identifier_selector,
-       impl.user_subject_selector AS user_subject_selector,
-       impl.user_type_selector AS user_type_selector,
-       impl.identity_integration_slug AS identity_integration_slug,
-       impl.event_type_selector AS event_type_selector,
+"""
+    + _IMPL_RETURN
+    + """,
        [x IN all_rules
         | x {{.filter_expression, .handler,
               .handler_config, .ordinal}}]
            AS rules
 """
-
-
-_UPDATE_RETURN_TAIL_WITH_TPS: typing.LiteralString = (
-    ' WITH w, tps, impl'
-    ' OPTIONAL MATCH (r:WebhookRule)-[:ACTIONS]->(w)'
-    ' WITH w, tps, impl, r ORDER BY r.ordinal'
-    ' WITH w, tps, impl,'
-    ' collect(CASE WHEN r IS NOT NULL'
-    ' THEN r{{.filter_expression, .handler,'
-    ' .handler_config, .ordinal}} END) AS all_rules'
-    ' RETURN w{{.*}} AS webhook, tps{{.*}} AS tps,'
-    ' impl.identifier_selector AS identifier_selector,'
-    ' impl.user_subject_selector AS user_subject_selector,'
-    ' impl.user_type_selector AS user_type_selector,'
-    ' impl.identity_integration_slug AS identity_integration_slug,'
-    ' impl.event_type_selector AS event_type_selector,'
-    ' [x IN all_rules'
-    ' | x {{.filter_expression, .handler,'
-    ' .handler_config, .ordinal}}] AS rules'
-)
-
-
-_UPDATE_RETURN_TAIL_NO_TPS: typing.LiteralString = (
-    ' WITH w'
-    ' OPTIONAL MATCH (r:WebhookRule)-[:ACTIONS]->(w)'
-    ' WITH w, r ORDER BY r.ordinal'
-    ' WITH w,'
-    ' collect(CASE WHEN r IS NOT NULL'
-    ' THEN r{{.filter_expression, .handler,'
-    ' .handler_config, .ordinal}} END) AS all_rules'
-    ' RETURN w{{.*}} AS webhook, null AS tps,'
-    ' null AS identifier_selector,'
-    ' null AS user_subject_selector,'
-    ' null AS user_type_selector,'
-    ' null AS identity_integration_slug,'
-    ' null AS event_type_selector,'
-    ' [x IN all_rules'
-    ' | x {{.filter_expression, .handler,'
-    ' .handler_config, .ordinal}}] AS rules'
 )
 
 
@@ -394,6 +363,7 @@ async def create_webhook(
         **rules_params,
     }
     if data.integration_slug is not None:
+        impl_props = data.model_dump(include=set(_IMPL_FIELDS))
         write_query: str = (
             'MATCH (o:Organization {{slug: {org_slug}}})'
             ' MATCH (tps:Integration {{slug: {tps_slug}}})'
@@ -401,22 +371,13 @@ async def create_webhook(
             f' CREATE (w:Webhook {create_tpl})'
             ' SET w.org_id = o.id'
             ' CREATE (w)-[:BELONGS_TO]->(o)'
-            ' CREATE (w)-[:IMPLEMENTED_BY {{'
-            'identifier_selector: {identifier_selector},'
-            ' user_subject_selector: {user_subject_selector},'
-            ' user_type_selector: {user_type_selector},'
-            ' identity_integration_slug: {identity_integration_slug},'
-            ' event_type_selector: {event_type_selector}'
-            '}}]->(tps)' + rule_clauses + ' RETURN w.id AS id'
+            f' CREATE (w)-[:IMPLEMENTED_BY {props_template(impl_props)}]'
+            '->(tps)' + rule_clauses + ' RETURN w.id AS id'
         )
         write_params: dict[str, typing.Any] = {
             **base_params,
             'tps_slug': data.integration_slug,
-            'identifier_selector': data.identifier_selector,
-            'user_subject_selector': data.user_subject_selector,
-            'user_type_selector': data.user_type_selector,
-            'identity_integration_slug': data.identity_integration_slug,
-            'event_type_selector': data.event_type_selector,
+            **impl_props,
         }
     else:
         write_query = (
@@ -456,16 +417,7 @@ async def create_webhook(
     records = await db.execute(
         _FETCH_WEBHOOK_QUERY,
         {'identifier': webhook_id, 'org_slug': org_slug},
-        [
-            'webhook',
-            'tps',
-            'identifier_selector',
-            'user_subject_selector',
-            'user_type_selector',
-            'identity_integration_slug',
-            'event_type_selector',
-            'rules',
-        ],
+        _WEBHOOK_COLUMNS,
     )
     return models.WebhookResponse.from_graph_record(records[0])
 
@@ -482,7 +434,8 @@ async def list_webhooks(
     ],
 ) -> list[models.WebhookResponse]:
     """List webhooks for an organization."""
-    query: typing.LiteralString = """
+    query = (
+        """
     MATCH (w:Webhook)-[:BELONGS_TO]->
           (o:Organization {{slug: {org_slug}}})
     OPTIONAL MATCH (w)-[impl:IMPLEMENTED_BY]->
@@ -498,30 +451,20 @@ async def list_webhooks(
             AS all_rules
     RETURN w{{.*}} AS webhook,
            tps{{.*}} AS tps,
-           impl.identifier_selector AS identifier_selector,
-           impl.user_subject_selector AS user_subject_selector,
-           impl.user_type_selector AS user_type_selector,
-           impl.identity_integration_slug AS identity_integration_slug,
-           impl.event_type_selector AS event_type_selector,
+           """
+        + _IMPL_RETURN
+        + """,
            [x IN all_rules
             | x {{.filter_expression, .handler,
                   .handler_config, .ordinal}}]
                AS rules
     ORDER BY w.name
     """
+    )
     records = await db.execute(
         query,
         {'org_slug': org_slug},
-        [
-            'webhook',
-            'tps',
-            'identifier_selector',
-            'user_subject_selector',
-            'user_type_selector',
-            'identity_integration_slug',
-            'event_type_selector',
-            'rules',
-        ],
+        _WEBHOOK_COLUMNS,
     )
     return [models.WebhookResponse.from_graph_record(r) for r in records]
 
@@ -542,16 +485,7 @@ async def get_webhook(
     records = await db.execute(
         _FETCH_WEBHOOK_QUERY,
         {'identifier': webhook, 'org_slug': org_slug},
-        [
-            'webhook',
-            'tps',
-            'identifier_selector',
-            'user_subject_selector',
-            'user_type_selector',
-            'identity_integration_slug',
-            'event_type_selector',
-            'rules',
-        ],
+        _WEBHOOK_COLUMNS,
     )
 
     if not records:
@@ -594,16 +528,7 @@ async def patch_webhook(
     existing = await db.execute(
         _FETCH_WEBHOOK_QUERY,
         {'identifier': webhook, 'org_slug': org_slug},
-        [
-            'webhook',
-            'tps',
-            'identifier_selector',
-            'user_subject_selector',
-            'user_type_selector',
-            'identity_integration_slug',
-            'event_type_selector',
-            'rules',
-        ],
+        _WEBHOOK_COLUMNS,
     )
 
     if not existing:
@@ -629,21 +554,10 @@ async def patch_webhook(
         'integration_slug': (
             existing_tps.get('slug') if existing_tps else None
         ),
-        'identifier_selector': graph.parse_agtype(
-            existing[0].get('identifier_selector')
-        ),
-        'user_subject_selector': graph.parse_agtype(
-            existing[0].get('user_subject_selector')
-        ),
-        'user_type_selector': graph.parse_agtype(
-            existing[0].get('user_type_selector')
-        ),
-        'identity_integration_slug': graph.parse_agtype(
-            existing[0].get('identity_integration_slug')
-        ),
-        'event_type_selector': graph.parse_agtype(
-            existing[0].get('event_type_selector')
-        ),
+        **{
+            field: graph.parse_agtype(existing[0].get(field))
+            for field in _IMPL_FIELDS
+        },
         # Sorted, because the patch document's rule order is what the
         # write below re-numbers into ``ordinal``.
         'rules': [
@@ -731,6 +645,7 @@ async def patch_webhook(
     existing_webhook_id: str = existing_webhook.get('id', '')
 
     if data.integration_slug:
+        impl_props = data.model_dump(include=set(_IMPL_FIELDS))
         write_query: str = (
             'MATCH (w:Webhook {{id: {webhook_id}}})'
             ' -[:BELONGS_TO]->(o:Organization'
@@ -747,12 +662,7 @@ async def patch_webhook(
             ' WITH DISTINCT w, o, tps'
             f' {set_stmt}'
             ' CREATE (w)-[impl:IMPLEMENTED_BY]->(tps)'
-            ' SET impl.identifier_selector'
-            ' = {identifier_selector},'
-            ' impl.user_subject_selector = {user_subject_selector},'
-            ' impl.user_type_selector = {user_type_selector},'
-            ' impl.identity_integration_slug = {identity_integration_slug},'
-            ' impl.event_type_selector = {event_type_selector}'
+            f' {set_clause("impl", impl_props)}'
             + rule_clauses
             + ' RETURN w.id AS id'
         )
@@ -761,11 +671,7 @@ async def patch_webhook(
             'org_slug': org_slug,
             'tps_slug': data.integration_slug,
             **props,
-            'identifier_selector': data.identifier_selector,
-            'user_subject_selector': data.user_subject_selector,
-            'user_type_selector': data.user_type_selector,
-            'identity_integration_slug': data.identity_integration_slug,
-            'event_type_selector': data.event_type_selector,
+            **impl_props,
             **rules_params,
         }
     else:
@@ -808,16 +714,7 @@ async def patch_webhook(
     records = await db.execute(
         _FETCH_WEBHOOK_QUERY,
         {'identifier': existing_webhook_id, 'org_slug': org_slug},
-        [
-            'webhook',
-            'tps',
-            'identifier_selector',
-            'user_subject_selector',
-            'user_type_selector',
-            'identity_integration_slug',
-            'event_type_selector',
-            'rules',
-        ],
+        _WEBHOOK_COLUMNS,
     )
     return models.WebhookResponse.from_graph_record(records[0])
 
