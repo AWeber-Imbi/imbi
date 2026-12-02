@@ -508,7 +508,9 @@ def _identity_candidate_slugs(
     the Integration. An operator may override this by pinning an explicit
     identity Integration slug on the ``IMPLEMENTED_BY`` edge
     (``identity_integration_slug``); the pin is trusted as-is. The
-    lookup stays in the webhook's organization. Returns an
+    lookup resolves the slug in the webhook's organization, or to a
+    login provider Integration with no organization when the
+    organization has no Integration with that slug. Returns an
     empty list when neither applies, so the caller skips the
     ``/users/by-identity`` lookups entirely.
     """

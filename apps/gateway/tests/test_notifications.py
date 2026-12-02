@@ -1843,6 +1843,7 @@ class ProcessNotificationTests(helpers.TestCase):
     async def test_identity_edge_pin_overrides_integration(self) -> None:
         # An explicit identity slug on the IMPLEMENTED_BY edge is trusted
         # as-is, overriding the delivery Integration's own identity.
+        await self._enable_identity()
         await self._add_rule(filter_expression='true')
         await self._set_implemented_by(
             user_subject_selector='/sender/id',
