@@ -26,6 +26,9 @@ type StarRow<K extends string> = Record<K, string> & {
   starred: boolean
 }
 
+/** The pending refetch of each list, by scope prefix. Shared by all rows. */
+const refetchTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
 /** One click, bound to the list and the request of that click. */
 interface Toggle {
   key: QueryKey
@@ -75,16 +78,28 @@ export function ListStar<K extends string, T extends StarRow<K>>({
     // toggles, or a fetch that started during a request, can leave a
     // wrong value. Count all rows, because the shared list response can
     // undo a flip on a different row that is still pending.
-    // This mutation is still pending here, so a count of 1 means last.
+    // This mutation is still pending during onSettled, and two toggles
+    // can settle together. Count after a macrotask, when each settled
+    // toggle has left the pending state, so the last one always sees 0.
+    // A later settle replaces the timer, so toggles that settle together
+    // cause one refetch.
     onSettled: (_data, _error, { key }) => {
-      if (
-        queryClient.isMutating({
-          predicate: (m) =>
-            String(m.options.scope?.id ?? '').startsWith(prefixOf(key)),
-        }) === 1
-      ) {
-        void queryClient.invalidateQueries({ queryKey: key })
-      }
+      const prefix = prefixOf(key)
+      clearTimeout(refetchTimers.get(prefix))
+      refetchTimers.set(
+        prefix,
+        setTimeout(() => {
+          refetchTimers.delete(prefix)
+          if (
+            queryClient.isMutating({
+              predicate: (m) =>
+                String(m.options.scope?.id ?? '').startsWith(prefix),
+            }) === 0
+          ) {
+            void queryClient.invalidateQueries({ queryKey: key })
+          }
+        }, 0),
+      )
     },
     // Rapid toggles run in order, so a slow PUT cannot land after the
     // DELETE that followed it.
