@@ -2292,6 +2292,37 @@ class FieldsOutboxTests(AgentTaskTestCase):
             )
         self.assertEqual(await self.rows(task), [])
 
+    async def test_true_is_a_change_from_one(self) -> None:
+        """``1`` and ``True`` are equal in Python, not as field values."""
+        await self.bind(ticket_trigger.FIELDS_KIND)
+        task, _ = await self.store.create(
+            self.new_task(custom_fields={'flag': 1, 'tags': [0]}),
+            self.actor,
+            {},
+        )
+        rows = await self.store.field_changes(task['id'])
+        await self.store.field_changes_started([r['id'] for r in rows])
+        row, changed = await self.store.set_fields_changed(
+            self.org,
+            task['short_id'],
+            {'custom_fields': {'flag': True, 'tags': [False]}},
+            self.actor,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(row['custom_fields'], {'flag': True, 'tags': [False]})
+        self.assertEqual(
+            await self.rows(task),
+            [
+                (
+                    'open',
+                    [
+                        {'field': 'flag', 'from': 1, 'to': True},
+                        {'field': 'tags', 'from': [0], 'to': [False]},
+                    ],
+                )
+            ],
+        )
+
     async def test_without_a_fields_binding_writes_no_row(self) -> None:
         await self.bind()
         task, _ = await self.store.create(

@@ -2538,7 +2538,7 @@ class TicketStore:
                         for k, v in {**old, **value}.items()
                         if v is not None
                     }
-                if old == value:
+                if same_value(old, value):
                     continue
                 await write.event(
                     f'{_EVENT_NAMES.get(field, field)}.changed',
@@ -5121,6 +5121,30 @@ async def _write_comment_outbox(conn: Conn, task: Row, turn: Row) -> bool:
     return True
 
 
+def same_value(a: typing.Any, b: typing.Any) -> bool:
+    """Return whether two field values are equal, with ``True`` not
+    equal to ``1``, also inside lists and objects."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        left = typing.cast(dict[str, typing.Any], a)
+        right = typing.cast(dict[str, typing.Any], b)
+        return left.keys() == right.keys() and all(
+            same_value(v, right[k]) for k, v in left.items()
+        )
+    if isinstance(a, list) and isinstance(b, list):
+        return _same_items(a, b)
+    return bool(a == b)
+
+
+def _same_items(a: typing.Any, b: typing.Any) -> bool:
+    """Return whether two lists hold the same values
+    (:func:`same_value`)."""
+    return len(a) == len(b) and all(
+        same_value(a[i], b[i]) for i in range(len(a))
+    )
+
+
 def field_changes(old: Row, new: Row) -> list[Row]:
     """Return ``{field, from, to}`` for each custom field whose value
     differs between ``old`` and ``new``, by field name. A missing field
@@ -5128,7 +5152,7 @@ def field_changes(old: Row, new: Row) -> list[Row]:
     return [
         {'field': field, 'from': old.get(field), 'to': new.get(field)}
         for field in sorted(old.keys() | new.keys())
-        if old.get(field) != new.get(field)
+        if not same_value(old.get(field), new.get(field))
     ]
 
 
