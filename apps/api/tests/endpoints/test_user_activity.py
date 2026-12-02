@@ -455,13 +455,10 @@ class ActivityFeedTests(_Base):
         def _leg(
             row_ts: typing.Any, params: dict[str, typing.Any]
         ) -> list[str]:
-            # Without ``cursor_id`` the leg filter is ``ts <= before``.
-            cursor_id = params.get('cursor_id')
-            if row_ts > params['before']:
-                return []
-            if row_ts == params['before'] and cursor_id is not None:
-                return [i for i in ids if i < cursor_id][: params['row_limit']]
-            return ids[: params['row_limit']]
+            cursor = (params['before'], params['cursor_id'])
+            return [i for i in ids if (row_ts, i) < cursor][
+                : params['row_limit']
+            ]
 
         async def _query(
             sql: str, params: dict[str, typing.Any]

@@ -736,6 +736,7 @@ async def _opslog_activity(
         'WHERE is_deleted = 0 '
         '  AND performed_by = {email:String} '
         '  AND organization_id IN {org_ids:Array(String)} '
+        '  AND occurred_at <= {before:DateTime64(3)} '
         '  AND (occurred_at, id) '
         '    < ({before:DateTime64(3)}, {cursor_id:String}) '
         'ORDER BY occurred_at DESC, id DESC '
@@ -799,6 +800,7 @@ async def _events_activity(
         'FROM events '
         'WHERE attributed_to IN {subjects:Array(String)} '
         '  AND organization_id IN {org_ids:Array(String)} '
+        '  AND recorded_at <= {before:DateTime64(3)} '
         '  AND (recorded_at, id) '
         '    < ({before:DateTime64(3)}, {cursor_id:String}) '
         'ORDER BY recorded_at DESC, id DESC '
@@ -1086,41 +1088,17 @@ async def get_user_activity(
             cursor_id=cursor_id,
             limit=per_source,
         ),
-        _graph_activity(
-            db,
-            label='document',
-            email=email,
-            org_ids=org_ids,
-            before=before,
-            cursor_id=cursor_id,
-            limit=per_source,
-        ),
-        _graph_activity(
-            db,
-            label='release',
-            email=email,
-            org_ids=org_ids,
-            before=before,
-            cursor_id=cursor_id,
-            limit=per_source,
-        ),
-        _graph_activity(
-            db,
-            label='upload',
-            email=email,
-            org_ids=org_ids,
-            before=before,
-            cursor_id=cursor_id,
-            limit=per_source,
-        ),
-        _graph_activity(
-            db,
-            label='conversation',
-            email=email,
-            org_ids=org_ids,
-            before=before,
-            cursor_id=cursor_id,
-            limit=per_source,
+        *(
+            _graph_activity(
+                db,
+                label=label,
+                email=email,
+                org_ids=org_ids,
+                before=before,
+                cursor_id=cursor_id,
+                limit=per_source,
+            )
+            for label in _GRAPH_ACTIVITY_QUERIES
         ),
     )
 
@@ -1131,6 +1109,9 @@ async def get_user_activity(
         key=lambda r: (r.occurred_at, r.id),
         reverse=True,
     )
+    # Each leg already applies the cursor. This repeats it on the parsed
+    # timestamps, in case a graph timestamp has more precision than the
+    # cursor and so does not compare equal as a string.
     if cursor_id:
         merged = [
             r for r in merged if (r.occurred_at, r.id) < (before, cursor_id)
