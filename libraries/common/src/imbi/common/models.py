@@ -13,6 +13,7 @@ import zoneinfo
 import nanoid
 import pydantic
 import pydantic_core
+import re2
 import slugify
 from jsonschema_models import models as schema_models
 from pydantic import alias_generators
@@ -499,9 +500,11 @@ class TagFormat(pydantic.BaseModel):
     A tag is accepted when it matches *any* configured ``TagFormat`` --
     see ``imbi.common.versioning.matches_tag_formats``.
 
-    Patterns are matched with :func:`re.fullmatch` and validated as
-    compilable at assignment time so an invalid expression is rejected at
-    the API boundary rather than at deploy/release time.
+    Patterns are matched with RE2 (no backreferences or lookarounds; see
+    ``imbi.common.versioning.compile_tag_pattern``) and validated as
+    compilable at assignment time, so an invalid expression is rejected
+    at the API boundary rather than at deploy/release time.  An earlier
+    spelling of a built-in pattern is rewritten to the current one.
 
     ``scheme`` is an optional calver.org scheme such as ``YY.0M.MICRO``.
     When it is set, ``pattern`` is derived from it (any ``pattern`` sent
@@ -525,6 +528,11 @@ class TagFormat(pydantic.BaseModel):
         if not isinstance(data, dict):
             return data
         values = typing.cast(dict[str, typing.Any], data)
+        legacy = versioning.LEGACY_TAG_PATTERNS.get(
+            str(values.get('pattern') or '')
+        )
+        if legacy:
+            values = {**values, 'pattern': legacy}
         if not values.get('scheme'):
             return values
         scheme = str(values['scheme']).strip()
@@ -538,9 +546,12 @@ class TagFormat(pydantic.BaseModel):
     @classmethod
     def _validate_pattern(cls, value: str) -> str:
         try:
-            re.compile(value)
-        except re.error as exc:
-            raise ValueError(f'Invalid regular expression: {exc}') from exc
+            versioning.compile_tag_pattern(value)
+        except re2.error as exc:
+            raise ValueError(
+                f'Invalid regular expression: {exc}. Backreferences and'
+                ' lookaround assertions are not supported.'
+            ) from exc
         return value
 
 
@@ -2029,6 +2040,9 @@ class Project(Node):
     # Per-project override of the types' ``deployable`` / ``releasable``
     # flags; see :data:`DeliveryMode` and :func:`resolve_delivery`.
     delivery_mode: DeliveryMode = 'project-type'
+    # Overrides the project types' and the organization's ``tag_formats``
+    # when non-empty; empty inherits them.
+    tag_formats: list[TagFormat] = []
     # Populated by the API on response build; never read from the graph.
     relationships: ProjectRelationships | None = None
 

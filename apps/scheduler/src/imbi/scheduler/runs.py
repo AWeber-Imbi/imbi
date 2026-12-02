@@ -58,6 +58,7 @@ class Run(pydantic.BaseModel):
     task_id: str
     task_slug: str
     organization: str = ''
+    organization_id: str = ''
     fired_at: datetime.datetime
     started_at: datetime.datetime | None = None
     finished_at: datetime.datetime | None = None
@@ -104,6 +105,7 @@ def start(  # noqa: PLR0913 -- every field is one column of the run record
         task_id=str(task.id),
         task_slug=task.slug,
         organization=task.organization or '',
+        organization_id=task.organization_id or '',
         fired_at=fired_at,
         started_at=fired_at,
         state='running',

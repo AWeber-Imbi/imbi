@@ -7871,14 +7871,66 @@ class ResolveTagFormatsTestCase(unittest.IsolatedAsyncioTestCase):
     """Unit tests for the ``_resolve_tag_formats`` cascade helper."""
 
     @staticmethod
-    def _db(org_formats: typing.Any, pt_formats: typing.Any) -> mock.AsyncMock:
+    def _db(
+        org_formats: typing.Any,
+        pt_formats: typing.Any,
+        project_formats: typing.Any = None,
+    ) -> mock.AsyncMock:
         db = mock.AsyncMock(spec=graph.Graph)
         db.execute = mock.AsyncMock(
             return_value=[
-                {'org_formats': org_formats, 'pt_formats': pt_formats}
+                {
+                    'org_formats': org_formats,
+                    'pt_formats': pt_formats,
+                    'project_formats': project_formats,
+                }
             ]
         )
         return db
+
+    async def test_project_overrides_project_type_and_org(self) -> None:
+        db = self._db(
+            org_formats=[{'label': 'Org', 'pattern': 'a'}],
+            pt_formats=[[{'label': 'PT', 'pattern': 'b'}]],
+            project_formats=[{'label': 'Proj', 'pattern': 'c'}],
+        )
+        result = await project_deployments._resolve_tag_formats(
+            db, 'org', 'pid'
+        )
+        self.assertEqual([f.label for f in result], ['Proj'])
+
+    async def test_empty_project_formats_inherit_project_type(self) -> None:
+        db = self._db(
+            org_formats=[{'label': 'Org', 'pattern': 'a'}],
+            pt_formats=[[{'label': 'PT', 'pattern': 'b'}]],
+            project_formats=[],
+        )
+        result = await project_deployments._resolve_tag_formats(
+            db, 'org', 'pid'
+        )
+        self.assertEqual([f.label for f in result], ['PT'])
+
+    async def test_exclude_project_gives_inherited(self) -> None:
+        db = self._db(
+            org_formats=None,
+            pt_formats=[[{'label': 'PT', 'pattern': 'b'}]],
+            project_formats=[{'label': 'Proj', 'pattern': 'c'}],
+        )
+        result = await project_deployments._resolve_tag_formats(
+            db, 'org', 'pid', include_project=False
+        )
+        self.assertEqual([f.label for f in result], ['PT'])
+
+    async def test_all_malformed_project_formats_inherit(self) -> None:
+        db = self._db(
+            org_formats=[{'label': 'Org', 'pattern': 'a'}],
+            pt_formats=[[]],
+            project_formats=[{'oops': 1}],
+        )
+        result = await project_deployments._resolve_tag_formats(
+            db, 'org', 'pid'
+        )
+        self.assertEqual([f.label for f in result], ['Org'])
 
     async def test_project_type_overrides_org(self) -> None:
         db = self._db(

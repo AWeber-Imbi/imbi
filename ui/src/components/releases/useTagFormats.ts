@@ -5,7 +5,7 @@ import type { TagFormat } from '@/types'
 
 /**
  * The tag formats the API validates a release/promote tag against (project
- * type first, then organization). ``formats`` is ``null`` until the lookup
+ * first, then project type, then organization). ``formats`` is ``null`` until the lookup
  * settles, and stays ``null`` after a failed lookup: the server is the
  * authority, so no verdict beats a wrong one. ``retry`` re-runs the lookup.
  */
