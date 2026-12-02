@@ -228,7 +228,6 @@ class ScheduleTestCase(ReconcilerTestCase):
                     'trigger': 'tick',
                     'payload': {'fired_at': '{{ run.fired_at }}'},
                 },
-                'organization': None,
             },
         )
 

@@ -21,6 +21,9 @@ from imbi.scheduler.store import initializer
 from imbi.scheduler.store import tasks as tasks_repo
 
 TEST_SCHEMA = 'scheduler_test'
+#: A task of no organization and a task of an organization, for the
+#: writes that match the organization ID of the task.
+ORGANIZATION_IDS = (None, 'org-a')
 
 
 def utc(*args: int) -> datetime.datetime:
@@ -137,6 +140,61 @@ class InitializerTests(StoreTestCase):
                 row = await cursor.fetchone()
         assert row is not None
         self.assertEqual(1, row[0])
+
+    async def test_makes_api_paths_relative_to_the_task_org(self) -> None:
+        # (organization, target organization, path) as stored before
+        # 2.70.0, and the organization and path after the start.
+        cases = {
+            'moved': (
+                'other',
+                'acme',
+                '/organizations/acme/projects',
+                'acme',
+                '/projects',
+            ),
+            'bare': ('acme', None, '/organizations/acme', 'acme', '/'),
+            'kept': ('acme', None, '/tickets/', 'acme', '/tickets/'),
+            'similar': (
+                'acme',
+                None,
+                '/organizations/acme-corp/x',
+                'acme',
+                '/organizations/acme-corp/x',
+            ),
+            'system': (
+                None,
+                None,
+                '/organizations/acme/projects',
+                None,
+                '/organizations/acme/projects',
+            ),
+        }
+        async with self.pool.connection() as conn:
+            for slug, (org, target_org, path, _, _) in cases.items():
+                await self.tasks.create(
+                    helpers.build_task(slug=slug, organization=org)
+                )
+                await conn.execute(
+                    sql.SQL(
+                        'UPDATE {table} SET target = target'
+                        " || jsonb_build_object('path', %s::text)"
+                        " || CASE WHEN %s::text IS NULL THEN '{{}}'::jsonb"
+                        " ELSE jsonb_build_object('organization', %s::text)"
+                        ' END WHERE slug = %s'
+                    ).format(table=sql.Identifier(TEST_SCHEMA, 'tasks')),
+                    (path, target_org, target_org, slug),
+                )
+
+        await initializer.initialize()
+
+        for slug, (_, _, _, org, path) in cases.items():
+            with self.subTest(slug=slug):
+                task = await self.tasks.get(slug)
+                assert task is not None
+                assert isinstance(task.target, models.ApiTarget)
+                self.assertEqual(
+                    (org, path), (task.organization, task.target.path)
+                )
 
     async def test_declared_columns_match_the_model(self) -> None:
         tables = {
@@ -293,28 +351,50 @@ class CrudTests(StoreTestCase):
         self.assertIsNone(await self.tasks.update(helpers.build_task()))
 
     async def test_update_in_a_different_organization(self) -> None:
-        task = await self.tasks.create(helpers.build_task())
-        changed = task.model_copy(update={'name': 'Renamed'})
-        self.assertIsNone(
-            await self.tasks.update(changed, organization_id='other-org')
-        )
-        updated = await self.tasks.update(
-            changed, organization_id=task.organization_id
-        )
-        assert updated is not None
-        self.assertEqual('Renamed', updated.name)
+        for n, org_id in enumerate(ORGANIZATION_IDS):
+            with self.subTest(organization_id=org_id):
+                task = await self.tasks.create(
+                    helpers.build_task(
+                        slug=f'guarded-{n}', organization_id=org_id
+                    )
+                )
+                changed = task.model_copy(update={'name': 'Renamed'})
+                self.assertIsNone(
+                    await self.tasks.update(
+                        changed, organization_id='other-org'
+                    )
+                )
+                updated = await self.tasks.update(
+                    changed, organization_id=org_id
+                )
+                assert updated is not None
+                self.assertEqual('Renamed', updated.name)
 
     async def test_delete_in_a_different_organization(self) -> None:
+        for n, org_id in enumerate(ORGANIZATION_IDS):
+            with self.subTest(organization_id=org_id):
+                task = await self.tasks.create(
+                    helpers.build_task(
+                        slug=f'guarded-{n}', organization_id=org_id
+                    )
+                )
+                self.assertFalse(
+                    await self.tasks.delete(
+                        task.slug, organization_id='other-org'
+                    )
+                )
+                self.assertIsNotNone(await self.tasks.get(task.slug))
+                self.assertTrue(
+                    await self.tasks.delete(task.slug, organization_id=org_id)
+                )
+
+    async def test_delete_of_a_replaced_task(self) -> None:
         task = await self.tasks.create(helpers.build_task())
         self.assertFalse(
-            await self.tasks.delete(task.slug, organization_id='other-org')
+            await self.tasks.delete(task.slug, task_id=uuid.uuid4())
         )
         self.assertIsNotNone(await self.tasks.get(task.slug))
-        self.assertTrue(
-            await self.tasks.delete(
-                task.slug, organization_id=task.organization_id
-            )
-        )
+        self.assertTrue(await self.tasks.delete(task.slug, task_id=task.id))
 
     async def test_delete(self) -> None:
         task = await self.tasks.create(helpers.build_task())
@@ -414,18 +494,24 @@ class CrudTests(StoreTestCase):
         self.assertIsNone(await self.tasks.set_enabled('nope', enabled=False))
 
     async def test_set_enabled_in_a_different_organization(self) -> None:
-        task = await self.tasks.create(helpers.build_task())
-        self.assertIsNone(
-            await self.tasks.set_enabled(
-                task.slug, enabled=False, organization_id='other-org'
-            )
-        )
-        self.assertTrue(await self._column_value(task.id, 'enabled'))
-        paused = await self.tasks.set_enabled(
-            task.slug, enabled=False, organization_id=task.organization_id
-        )
-        assert paused is not None
-        self.assertFalse(paused.enabled)
+        for n, org_id in enumerate(ORGANIZATION_IDS):
+            with self.subTest(organization_id=org_id):
+                task = await self.tasks.create(
+                    helpers.build_task(
+                        slug=f'guarded-{n}', organization_id=org_id
+                    )
+                )
+                self.assertIsNone(
+                    await self.tasks.set_enabled(
+                        task.slug, enabled=False, organization_id='other-org'
+                    )
+                )
+                self.assertTrue(await self._column_value(task.id, 'enabled'))
+                paused = await self.tasks.set_enabled(
+                    task.slug, enabled=False, organization_id=org_id
+                )
+                assert paused is not None
+                self.assertFalse(paused.enabled)
 
 
 class ListTests(StoreTestCase):

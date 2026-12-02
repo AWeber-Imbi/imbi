@@ -193,12 +193,24 @@ class Tasks:
         kind: str | None = None,
         enabled: bool | None = None,
         tag: str | None = None,
+        include_unscoped: bool = False,
     ) -> list[models.Task]:
-        """Return tasks matching every filter supplied."""
+        """Return tasks matching every filter supplied.
+
+        With `include_unscoped`, the `organization` filter also matches
+        the tasks of no organization. The scope still applies, so only a
+        caller that can see those tasks gets them.
+        """
         scope, params = self._scope()
         conditions: list[sql.Composable] = [scope]
+        if organization is not None:
+            conditions.append(
+                sql.SQL('(organization = %s OR organization IS NULL)')
+                if include_unscoped
+                else sql.SQL('organization = %s')
+            )
+            params.append(organization)
         for column, value in (
-            ('organization', organization),
             ('kind', kind),
             ('enabled', enabled),
         ):
@@ -287,13 +299,16 @@ class Tasks:
         slug: str,
         *,
         organization_id: str | None | types.EllipsisType = ...,
+        task_id: uuid.UUID | None = None,
     ) -> bool:
         """Delete the task with `slug`, reporting whether it existed.
 
         ``organization_id``, when given, must be the organization of the
         task (as in :meth:`set_enabled`), else nothing is deleted and the
         return is ``False``. The row lock holds a concurrent move until
-        the delete commits.
+        the delete commits. ``task_id``, when given, must be the ID of the
+        task, so a task that was deleted and made again with the same slug
+        is not deleted.
 
         The task's leases go with it. There is no foreign key to cascade —
         the tables are created `IF NOT EXISTS`, so adding one would not reach
@@ -319,9 +334,16 @@ class Tasks:
                 sql.SQL(
                     'SELECT id FROM {table} WHERE slug = %s'
                     ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+                    ' AND (%s OR id = %s)'
                     ' FOR UPDATE'
                 ).format(table=self._table),
-                (slug, any_org, None if any_org else organization_id),
+                (
+                    slug,
+                    any_org,
+                    None if any_org else organization_id,
+                    task_id is None,
+                    task_id,
+                ),
             )
             row = await cursor.fetchone()
             if row is None:

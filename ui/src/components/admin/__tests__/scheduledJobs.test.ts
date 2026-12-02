@@ -212,4 +212,9 @@ describe('buildTaskPatch', () => {
       }),
     ).toEqual([{ op: 'replace', path: '/trigger', value: trigger }])
   })
+
+  it('never moves a job to a different organization', () => {
+    const t = task({ organization: 'acme' })
+    expect(buildTaskPatch(t, { ...t, organization: 'other' })).toEqual([])
+  })
 })
