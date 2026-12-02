@@ -932,6 +932,12 @@ async def delete_user(
                 detail=f'User with email {email!r} not found',
             )
         await preferences.delete_user(conn, email)
+        # Stars are keyed by email: a new account with the same email
+        # must not get the stars of the deleted account.
+        await conn.execute(
+            'DELETE FROM workflows.workflow_stars WHERE email = %s',
+            (email,),
+        )
 
     await db.locked_with_connection(preferences.lock_key(email), delete)
 

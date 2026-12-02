@@ -26,6 +26,13 @@ type StarRow<K extends string> = Record<K, string> & {
   starred: boolean
 }
 
+/** One click, bound to the list and the request of that click. */
+interface Toggle {
+  key: QueryKey
+  send: () => Promise<unknown>
+  value: boolean
+}
+
 /**
  * Toggles the caller's star on one row of a cached list. Optimistic:
  * flips `starred` in the cache at once and puts it back if the request
@@ -41,23 +48,27 @@ export function ListStar<K extends string, T extends StarRow<K>>({
   const { name, starred } = row
   const id = row[idKey]
   const queryClient = useQueryClient()
-  const scopePrefix = `star:${JSON.stringify(queryKey)}:`
-  const setStarred = (value: boolean) =>
-    queryClient.setQueryData<T[]>(queryKey, (list) =>
+  const prefixOf = (key: QueryKey) => `star:${JSON.stringify(key)}:`
+  const scopePrefix = prefixOf(queryKey)
+  const setStarred = (key: QueryKey, value: boolean) =>
+    queryClient.setQueryData<T[]>(key, (list) =>
       list?.map((r) => (r[idKey] === id ? { ...r, starred: value } : r)),
     )
   const mutation = useMutation({
-    mutationFn: (value: boolean) => (value ? star(id) : unstar(id)),
+    // The request and the list key come from the click. A queued request
+    // that reads them later can target another organization after a
+    // rerender.
+    mutationFn: ({ send }: Toggle) => send(),
     // Flip back only this row: a snapshot restore would also undo
     // stars toggled on other rows meanwhile.
-    onError: (error, value) => {
-      setStarred(!value)
+    onError: (error, { key, value }) => {
+      setStarred(key, !value)
       toast.error(`Failed to update the star: ${extractApiErrorDetail(error)}`)
     },
-    onMutate: async (value) => {
+    onMutate: async ({ key, value }) => {
       // An in-flight list fetch would land after the flip and undo it.
-      await queryClient.cancelQueries({ queryKey })
-      setStarred(value)
+      await queryClient.cancelQueries({ queryKey: key })
+      setStarred(key, value)
     },
     // When the last star toggle on this list settles, refetch the list
     // so the cache shows the server state: rollbacks of several failed
@@ -65,14 +76,14 @@ export function ListStar<K extends string, T extends StarRow<K>>({
     // wrong value. Count all rows, because the shared list response can
     // undo a flip on a different row that is still pending.
     // This mutation is still pending here, so a count of 1 means last.
-    onSettled: () => {
+    onSettled: (_data, _error, { key }) => {
       if (
         queryClient.isMutating({
           predicate: (m) =>
-            String(m.options.scope?.id ?? '').startsWith(scopePrefix),
+            String(m.options.scope?.id ?? '').startsWith(prefixOf(key)),
         }) === 1
       ) {
-        void queryClient.invalidateQueries({ queryKey })
+        void queryClient.invalidateQueries({ queryKey: key })
       }
     },
     // Rapid toggles run in order, so a slow PUT cannot land after the
@@ -88,7 +99,11 @@ export function ListStar<K extends string, T extends StarRow<K>>({
       onClick={(e) => {
         e.preventDefault()
         e.stopPropagation()
-        mutation.mutate(!starred)
+        mutation.mutate({
+          key: queryKey,
+          send: starred ? () => unstar(id) : () => star(id),
+          value: !starred,
+        })
       }}
       title={label}
       type="button"
