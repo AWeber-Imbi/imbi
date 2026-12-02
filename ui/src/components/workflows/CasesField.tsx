@@ -18,9 +18,15 @@ import {
   moveCase,
   NO_MATCH,
   type PortChange,
+  removalLosses,
   removeCase,
 } from './conditions'
 import type { ReferenceGroup } from './references'
+
+interface PendingRemoval {
+  index: number
+  params: Record<string, unknown>
+}
 
 export function CasesField({
   id,
@@ -28,6 +34,7 @@ export function CasesField({
   onChange,
   onPortsChange,
   operators,
+  outgoingPorts,
   params,
   references,
 }: {
@@ -39,15 +46,34 @@ export function CasesField({
     mapping: (null | number)[],
   ) => void
   operators: { label: string; value: string }[]
+  outgoingPorts: number[]
   params: Record<string, unknown>
   references: ReferenceGroup[]
 }) {
   const cases = casesOf(params)
   const [keys, setKeys] = useState(() => cases.map(() => crypto.randomUUID()))
+  const [pending, setPending] = useState<null | PendingRemoval>(null)
+  const pendingIndex = pending?.params === params ? pending.index : null
   const duplicates = duplicateCaseNames(cases)
   const apply = (change: PortChange, nextKeys: typeof keys) => {
     setKeys(nextKeys)
     onPortsChange(change.params, change.mapping)
+  }
+  const losses = (index: number) =>
+    removalLosses(
+      cases[index],
+      outgoingPorts.filter((port) => port === index).length,
+    )
+  const remove = (index: number) => {
+    setPending(null)
+    apply(
+      removeCase(params, index),
+      keys.filter((_, position) => position !== index),
+    )
+  }
+  const requestRemoval = (index: number) => {
+    if (losses(index)) setPending({ index, params })
+    else remove(index)
   }
   const replace = (index: number, patch: Partial<ConditionCase>) =>
     onChange(
@@ -77,14 +103,18 @@ export function CasesField({
           key={keys[index] ?? index}
           onChange={(patch) => replace(index, patch)}
           onMove={(to) => move(index, to)}
-          onRemove={() =>
-            apply(
-              removeCase(params, index),
-              keys.filter((_, position) => position !== index),
-            )
-          }
+          onRemove={() => requestRemoval(index)}
           operators={operators}
           references={references}
+          removal={
+            pendingIndex === index && (
+              <RemovalConfirmation
+                message={`Removing ${caseName(conditionCase, index)} removes ${losses(index)}.`}
+                onCancel={() => setPending(null)}
+                onConfirm={() => remove(index)}
+              />
+            )
+          }
         />
       ))}
       <button
@@ -140,6 +170,7 @@ function CaseCard({
   onRemove,
   operators,
   references,
+  removal,
 }: {
   conditionCase: ConditionCase
   count: number
@@ -151,6 +182,7 @@ function CaseCard({
   onRemove: () => void
   operators: { label: string; value: string }[]
   references: ReferenceGroup[]
+  removal: ReactNode
 }) {
   const name = `Case ${index + 1}`
   const portName = caseName(conditionCase, index)
@@ -192,6 +224,7 @@ function CaseCard({
           <X className="size-3.5" />
         </CaseButton>
       </div>
+      {removal}
       {duplicate && (
         <p className="text-danger text-xs">
           {portName === NO_MATCH
@@ -213,6 +246,41 @@ function CaseCard({
           match: matchOf(conditionCase.match),
         }}
       />
+    </div>
+  )
+}
+
+function RemovalConfirmation({
+  message,
+  onCancel,
+  onConfirm,
+}: {
+  message: string
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return (
+    <div
+      className="bg-amber-bg text-amber-text flex flex-col gap-2 rounded-md px-2.5 py-2 text-xs"
+      role="alert"
+    >
+      {message}
+      <div className="flex gap-1.5">
+        <button
+          className="bg-primary text-primary border-tertiary rounded-md border px-2.5 py-1 font-medium"
+          onClick={onConfirm}
+          type="button"
+        >
+          Remove
+        </button>
+        <button
+          className="text-secondary hover:text-primary rounded-md px-2.5 py-1"
+          onClick={onCancel}
+          type="button"
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   )
 }

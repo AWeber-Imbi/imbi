@@ -20,7 +20,7 @@ function conditionCase(a: unknown, label?: string): ConditionCase {
   }
 }
 
-function renderCases(cases: unknown[]) {
+function renderCases(cases: unknown[], outgoingPorts: number[] = []) {
   const onChange = vi.fn()
   const onPortsChange = vi.fn()
   function Harness() {
@@ -41,6 +41,7 @@ function renderCases(cases: unknown[]) {
           onPortsChange(next, mapping)
         }}
         operators={OPERATORS}
+        outgoingPorts={outgoingPorts}
         params={params}
         references={[]}
       />
@@ -90,10 +91,52 @@ describe('CasesField', () => {
       conditionCase('b'),
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Remove case 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(onPortsChange).toHaveBeenCalledWith(
       { cases: [conditionCase('b')], mode: 'case' },
       [null, 0, 1],
     )
+  })
+
+  it('removes an empty case without a connection at once', () => {
+    const empty = {
+      conditions: [{ a: '', b: '', operator: 'equals' }],
+      match: 'all',
+    }
+    const { onPortsChange } = renderCases([conditionCase('a'), empty], [0])
+    fireEvent.click(screen.getByRole('button', { name: 'Remove case 2' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(onPortsChange).toHaveBeenCalledWith(
+      { cases: [conditionCase('a')], mode: 'case' },
+      [0, null, 1],
+    )
+  })
+
+  it('names the conditions and connection a removal loses', () => {
+    const { onPortsChange } = renderCases(
+      [conditionCase('a'), conditionCase('b', 'Prod')],
+      [1, 2],
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove case 2' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Removing Prod removes 1 condition and 1 connection.',
+    )
+    expect(onPortsChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps the case when its removal is cancelled', () => {
+    const { onPortsChange } = renderCases(
+      [conditionCase('a'), { conditions: [], match: 'all' }],
+      [1],
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Remove case 2' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Removing Case 2 removes 1 connection.',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Case 2 label')).toBeInTheDocument()
+    expect(onPortsChange).not.toHaveBeenCalled()
   })
 
   it('moves a case up and its port with it', () => {
@@ -151,6 +194,7 @@ describe('CasesField', () => {
       conditionCase('b'),
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Remove case 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     fireEvent.change(screen.getByLabelText('Case 1 condition 1 value'), {
       target: { value: '[1]' },
     })

@@ -306,6 +306,7 @@ function FieldControl({
           onChange={onChange}
           onPortsChange={onPortsChange}
           operators={field.options}
+          outgoingPorts={outgoingPorts}
           params={params}
           references={references}
         />

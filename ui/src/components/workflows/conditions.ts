@@ -174,6 +174,10 @@ export function conditionPorts(params: Record<string, unknown>): string[] {
   return [...caseNames(casesOf(params)), NO_MATCH]
 }
 
+export function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`
+}
+
 export function duplicateCaseNames(cases: ConditionCase[]): Set<number> {
   const names = caseNames(cases)
   return new Set(
@@ -183,6 +187,11 @@ export function duplicateCaseNames(cases: ConditionCase[]): Set<number> {
         : [],
     ),
   )
+}
+
+export function listed(items: string[]): string {
+  if (items.length < 2) return items.join('')
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 }
 
 export function matchOf(value: unknown): Match {
@@ -201,6 +210,23 @@ export function moveCase(
     mapping: [...cases.map((_, index) => order.indexOf(index)), cases.length],
     params: { ...params, cases: order.map((index) => cases[index]) },
   }
+}
+
+/**
+ * What removing `conditionCase` loses: its filled-in conditions and its
+ * `connections` outgoing edges. Empty when nothing is lost.
+ */
+export function removalLosses(
+  conditionCase: ConditionCase,
+  connections: number,
+): string {
+  const conditions = Array.isArray(conditionCase.conditions)
+    ? conditionCase.conditions.filter(isFilled).length
+    : 0
+  return listed([
+    ...(conditions > 0 ? [counted(conditions, 'condition')] : []),
+    ...(connections > 0 ? [counted(connections, 'connection')] : []),
+  ])
 }
 
 /** Where each of `count` ports goes when port `index` is removed. */
@@ -277,6 +303,15 @@ function conditionsOrSeed(conditions: unknown): Condition[] {
   return Array.isArray(conditions) && conditions.length > 0
     ? (conditions as Condition[])
     : [seedCondition()]
+}
+
+function isFilled(condition: unknown): boolean {
+  return (
+    isRecord(condition) &&
+    [condition.a, condition.b].some(
+      (value) => value !== undefined && value !== null && value !== '',
+    )
+  )
 }
 
 function seedCondition(conditions?: unknown): Condition {

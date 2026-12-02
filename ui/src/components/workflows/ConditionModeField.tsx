@@ -5,7 +5,13 @@ import {
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
 
-import { type ConditionMode, conditionMode, switchMode } from './conditions'
+import {
+  type ConditionMode,
+  conditionMode,
+  counted,
+  listed,
+  switchMode,
+} from './conditions'
 
 interface Pending {
   mode: ConditionMode
@@ -83,15 +89,6 @@ export function ConditionModeField({
       )}
     </div>
   )
-}
-
-function counted(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`
-}
-
-function listed(items: string[]): string {
-  if (items.length < 2) return items.join('')
-  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
 }
 
 function losses(
