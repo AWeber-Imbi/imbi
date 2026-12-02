@@ -94,14 +94,17 @@ export function SwarmEditor({
     queryKey: ['swarm-schema', orgSlug],
     staleTime: Infinity,
   })
+  // With no agent:read the agent list never loads; show the swarm read-only.
+  const canReadAgents = useHasPermission('agent:read', orgSlug)
   const agents = useAgentList(orgSlug)
   const teams = useTeams(orgSlug)
   const back = slug ? agentsPath('swarms', slug) : agentsPath('swarms')
-  const error = swarm.error ?? version.error ?? schema.error ?? agents.error
+  const error =
+    swarm.error ?? version.error ?? schema.error ?? agents.error ?? teams.error
   const loading =
     (slug !== null && (!s || version.isLoading)) ||
     !schema.data ||
-    !agents.data ||
+    (canReadAgents && !agents.data) ||
     !teams.data
 
   if (error) {
@@ -117,7 +120,7 @@ export function SwarmEditor({
   if (loading) return <div className="text-tertiary p-8 text-sm">Loading…</div>
   const initial: Draft = s
     ? {
-        agent: agents.data!.find((a) => a.id === s.agent_id)?.slug ?? '',
+        agent: agents.data?.find((a) => a.id === s.agent_id)?.slug ?? '',
         definition: (version.data?.definition ??
           EMPTY.definition) as Definition,
         description: s.description,
@@ -131,7 +134,8 @@ export function SwarmEditor({
     : EMPTY
   return (
     <EditorForm
-      agents={agents.data!}
+      agents={agents.data ?? []}
+      canReadAgents={canReadAgents}
       initial={initial}
       orgSlug={orgSlug}
       schema={schema.data as JsonSchema}
@@ -218,6 +222,11 @@ function ActivateDialog({
                 </p>
               ))}
           </div>
+        ) : version.error ? (
+          <ErrorBanner
+            error={version.error}
+            title="Failed to load the version"
+          />
         ) : (
           <p className="text-tertiary text-sm">Loading…</p>
         )}
@@ -241,6 +250,7 @@ function ActivateDialog({
 
 function EditorForm({
   agents,
+  canReadAgents,
   initial,
   orgSlug,
   schema,
@@ -248,6 +258,7 @@ function EditorForm({
   teams,
 }: {
   agents: NonNullable<ReturnType<typeof useAgentList>['data']>
+  canReadAgents: boolean
   initial: Draft
   orgSlug: string
   schema: JsonSchema
@@ -258,7 +269,7 @@ function EditorForm({
   const queryClient = useQueryClient()
   const canWrite = useHasPermission('swarm:write', orgSlug)
   const sourced = swarm !== null && swarm.origin !== 'imbi'
-  const readOnly = sourced || !canWrite
+  const readOnly = sourced || !canWrite || !canReadAgents
   const [draft, setDraft] = useState(initial)
   const [saved, setSaved] = useState(initial)
   const [errors, setErrors] = useState<string[]>([])
@@ -267,18 +278,18 @@ function EditorForm({
   const [created, setCreated] = useState<null | string>(null)
 
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (submitted: Draft) => {
       const body = {
-        agent: draft.agent,
-        definition: draft.definition,
-        description: draft.description,
-        files: draft.files,
-        name: draft.name,
-        owner_team: draft.owner_team,
+        agent: submitted.agent,
+        definition: submitted.definition,
+        description: submitted.description,
+        files: submitted.files,
+        name: submitted.name,
+        owner_team: submitted.owner_team,
       }
       return swarm
         ? saveSwarm(orgSlug, swarm.slug, body)
-        : createSwarm(orgSlug, { ...body, slug: draft.slug || null })
+        : createSwarm(orgSlug, { ...body, slug: submitted.slug || null })
     },
     onError: (error) => {
       const detail = error instanceof ApiError ? error.data : undefined
@@ -290,9 +301,10 @@ function EditorForm({
         toast.error(`Failed to save: ${extractApiErrorDetail(error)}`)
       }
     },
-    onSuccess: (result) => {
+    // Edits made while the save runs stay unsaved changes.
+    onSuccess: (result, submitted) => {
       setErrors([])
-      setSaved(draft)
+      setSaved(submitted)
       queryClient.setQueryData(queryKeys.swarms(orgSlug, result.slug), result)
       void queryClient.invalidateQueries({
         queryKey: queryKeys.swarms(orgSlug),
@@ -337,6 +349,7 @@ function EditorForm({
               setDefinition({ ...definition, actions })
             }
             orgSlug={orgSlug}
+            readOnly={readOnly}
             schema={schema}
           />
         )
@@ -438,7 +451,7 @@ function EditorForm({
             <>
               <Button
                 disabled={save.isPending || (!!swarm && !dirty)}
-                onClick={() => save.mutate()}
+                onClick={() => save.mutate(draft)}
                 variant={dirty ? 'default' : 'outline'}
               >
                 {save.isPending ? 'Saving…' : 'Save draft'}
@@ -460,6 +473,12 @@ function EditorForm({
         <p className="border-tertiary text-secondary rounded-md border p-3 text-sm">
           This swarm comes from the source {swarm.origin}. It is read-only here;
           change it in its repository.
+        </p>
+      )}
+      {!sourced && canWrite && !canReadAgents && (
+        <p className="border-tertiary text-secondary rounded-md border p-3 text-sm">
+          You need the agent:read permission to edit a swarm. It is read-only
+          here.
         </p>
       )}
       <div className="grid grid-cols-[11rem_minmax(0,1fr)] gap-6">
@@ -486,7 +505,11 @@ function EditorForm({
             </button>
           ))}
         </nav>
-        <fieldset className="min-w-0" disabled={readOnly}>
+        {/* The actions section disables only its edit controls. */}
+        <fieldset
+          className="min-w-0"
+          disabled={readOnly && section !== 'actions'}
+        >
           {section !== 'actions' && (
             <div className="mb-4">
               <ErrorList errors={sectionErrors} />

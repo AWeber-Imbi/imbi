@@ -384,6 +384,7 @@ class DefinitionTests(SwarmTestCase):
             '../a',
             'a/../b',
             'WORKFLOW.TOML',
+            'workflow.toml/extra.txt',
         ):
             with self.subTest(path=path):
                 response = await self.create_swarm(files={path: 'x'})

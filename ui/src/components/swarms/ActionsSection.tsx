@@ -40,12 +40,15 @@ export function ActionsSection({
   errors,
   onChange,
   orgSlug,
+  readOnly = false,
   schema,
 }: {
   actions: Action[]
   errors: Map<number, string[]>
   onChange: (actions: Action[]) => void
   orgSlug: string
+  /** Actions can be selected and read, not changed. */
+  readOnly?: boolean
   schema: JsonSchema
 }) {
   const [selected, setSelected] = useState<null | number>(null)
@@ -109,7 +112,7 @@ export function ActionsSection({
           )
         })}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+          <DropdownMenuTrigger asChild disabled={readOnly}>
             <Button className="self-start" size="sm" variant="outline">
               <Plus /> Add action
             </Button>
@@ -126,37 +129,39 @@ export function ActionsSection({
       </div>
 
       {action && selected !== null ? (
-        <ActionDetail
-          action={action}
-          common={models.common}
-          errors={errors.get(selected) ?? []}
-          handlers={actions
-            .filter((a) => stageOf(a) === 'on_error')
-            .map((a) => a.name)}
-          key={selected}
-          model={models.model[action.type]}
-          onChange={update}
-          onDelete={() => {
-            onChange(actions.filter((_, i) => i !== selected))
-            setSelected(null)
-          }}
-          onDuplicate={() => {
-            const copy = {
-              ...action,
-              name: newAction(action.type, actions).name,
-            }
-            onChange([...actions, copy])
-            setSelected(actions.length)
-          }}
-          onMove={(step) => {
-            const next = moveAction(actions, selected, step)
-            if (next === actions) return
-            onChange(next)
-            setSelected(next.indexOf(action))
-          }}
-          orgSlug={orgSlug}
-          schema={schema}
-        />
+        <fieldset className="min-w-0" disabled={readOnly}>
+          <ActionDetail
+            action={action}
+            common={models.common}
+            errors={errors.get(selected) ?? []}
+            handlers={actions
+              .filter((a) => stageOf(a) === 'on_error')
+              .map((a) => a.name)}
+            key={selected}
+            model={models.model[action.type]}
+            onChange={update}
+            onDelete={() => {
+              onChange(actions.filter((_, i) => i !== selected))
+              setSelected(null)
+            }}
+            onDuplicate={() => {
+              const copy = {
+                ...action,
+                name: newAction(action.type, actions).name,
+              }
+              onChange([...actions, copy])
+              setSelected(actions.length)
+            }}
+            onMove={(step) => {
+              const next = moveAction(actions, selected, step)
+              if (next === actions) return
+              onChange(next)
+              setSelected(next.indexOf(action))
+            }}
+            orgSlug={orgSlug}
+            schema={schema}
+          />
+        </fieldset>
       ) : (
         <p className="text-tertiary text-sm">Select an action to edit it.</p>
       )}

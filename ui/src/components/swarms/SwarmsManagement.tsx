@@ -45,7 +45,13 @@ export function SwarmsManagement() {
   }
   if (slug === 'new' || (slug && action === 'edit')) {
     const editing = slug === 'new' ? null : slug
-    return <SwarmEditor key={editing} orgSlug={orgSlug} slug={editing} />
+    return (
+      <SwarmEditor
+        key={`${orgSlug}/${editing ?? ''}`}
+        orgSlug={orgSlug}
+        slug={editing}
+      />
+    )
   }
   if (slug && action === 'runs' && tab && item) {
     return (

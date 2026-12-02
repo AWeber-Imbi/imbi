@@ -37,6 +37,14 @@ export function SchemaForm({
     .map(
       (f): ParamField => (json.includes(f.name) ? { ...f, kind: 'json' } : f),
     )
+  // Show the schema default of a field with no value; only edits are saved.
+  const defaults = Object.fromEntries(
+    Object.entries(def.properties ?? {}).flatMap(([name, prop]) =>
+      prop && typeof prop === 'object' && 'default' in prop
+        ? [[name, (prop as { default: unknown }).default]]
+        : [],
+    ),
+  )
   return (
     <ParamsForm
       fields={fields}
@@ -51,7 +59,7 @@ export function SchemaForm({
         })
       }
       orgSlug={orgSlug}
-      params={value}
+      params={{ ...defaults, ...value }}
       references={[]}
       webhookProject={false}
     />

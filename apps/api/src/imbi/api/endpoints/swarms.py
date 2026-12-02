@@ -93,7 +93,7 @@ class SwarmWrite(pydantic.BaseModel):
                 or path.startswith('/')
                 or str(pure) != path
                 or any(part in ('.', '..') for part in pure.parts)
-                or path.lower() == 'workflow.toml'
+                or pure.parts[0].lower() == 'workflow.toml'
             ):
                 raise ValueError(f'File path {path!r} is not valid')
             if len(content.encode()) > validation.MAX_FILE_BYTES:

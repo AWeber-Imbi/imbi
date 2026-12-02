@@ -18,6 +18,8 @@ import { Part, SELECT } from './parts'
 import { SchemaForm } from './SchemaForm'
 
 type Plugin = { marketplace: string; plugin: string }
+/** A row of `enabled_plugins`. A new row has no `enabled`; it is on. */
+type Row = Plugin & { enabled?: boolean }
 
 /**
  * The files of the swarm: prompts and templates. An action refers to a
@@ -132,23 +134,29 @@ export function PluginsSection({
   const orgPlugins = platform.data?.config.default_plugins ?? []
   const config = (definition.plugins ?? {}) as Record<string, unknown>
   const enabled = (config.enabled_plugins ?? {}) as Record<string, boolean>
-  const rows = Object.keys(enabled).map((key) => {
+  const rows: Row[] = Object.entries(enabled).map(([key, on]) => {
     const at = key.lastIndexOf('@')
     return at < 0
-      ? { marketplace: '', plugin: key }
-      : { marketplace: key.slice(at + 1), plugin: key.slice(0, at) }
+      ? { enabled: on, marketplace: '', plugin: key }
+      : {
+          enabled: on,
+          marketplace: key.slice(at + 1),
+          plugin: key.slice(0, at),
+        }
   })
-  const write = (next: Plugin[]) =>
+  const write = (next: Row[]) => {
+    const entries = next.map((r) => [
+      `${r.plugin}@${r.marketplace}`,
+      r.enabled ?? true,
+    ])
+    // Two rows with one key would become one row; refuse the edit.
+    if (new Set(entries.map(([key]) => key)).size < entries.length) return
     onChange({
       ...definition,
-      plugins: {
-        ...config,
-        enabled_plugins: Object.fromEntries(
-          next.map((r) => [`${r.plugin}@${r.marketplace}`, true]),
-        ),
-      },
+      plugins: { ...config, enabled_plugins: Object.fromEntries(entries) },
     })
-  const set = (i: number, patch: Partial<Plugin>) =>
+  }
+  const set = (i: number, patch: Partial<Row>) =>
     write(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
 
   return (
