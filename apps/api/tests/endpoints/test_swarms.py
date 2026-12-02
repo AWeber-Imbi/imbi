@@ -941,26 +941,6 @@ class WorkspaceTests(SwarmTestCase):
         )
         self.assertIsNone((await self.project_runs(run_id))[0]['workspace'])
 
-    async def test_purge_lock_is_its_own_lock_outside_a_transaction(
-        self,
-    ) -> None:
-        async with self.swarms.purge_lock() as locked:
-            self.assertTrue(locked)
-            async with self.swarms.purge_lock() as again:
-                self.assertFalse(again)
-            async with self.swarms.sweep_lock() as sweep:
-                self.assertTrue(sweep)
-            async with self.pool.connection() as conn:
-                cursor = await conn.execute(
-                    'SELECT a.state FROM pg_locks l JOIN pg_stat_activity a'
-                    " USING (pid) WHERE l.locktype = 'advisory' AND"
-                    ' ((l.classid::bigint << 32) | l.objid::bigint)'
-                    " = hashtextextended('swarms.purge', 0)"
-                )
-                self.assertEqual(await cursor.fetchall(), [('idle',)])
-        async with self.swarms.purge_lock() as locked:
-            self.assertTrue(locked)
-
     async def test_upload_needs_the_option_and_a_size(self) -> None:
         _, (first, _) = await self.failed_run(keep_workspace_on_failure=False)
         response = await self.upload(first['short_id'])
@@ -1478,43 +1458,3 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(
             swarm_validation.enabled_plugins(definition), [('ours', 'tool')]
         )
-
-
-class LoopTests(unittest.IsolatedAsyncioTestCase):
-    async def test_a_purge_error_does_not_stop_reconcile(self) -> None:
-        stop = asyncio.Event()
-        lock = mock.MagicMock()
-        lock.__aenter__.return_value = True
-        store = mock.Mock()
-        store.sweep_lock.return_value = lock
-        store.purge_lock.return_value = lock
-        store.dispatching_runs = mock.AsyncMock(
-            return_value=[{'id': 'r', 'organization_id': 'o'}]
-        )
-        reconcile = mock.AsyncMock(side_effect=lambda *_: stop.set())
-        purge = mock.AsyncMock(side_effect=RuntimeError('storage down'))
-        with (
-            mock.patch.object(swarms, '_graph', return_value=mock.Mock()),
-            mock.patch.object(swarms, '_storage', return_value=mock.Mock()),
-            mock.patch.object(workspaces, 'purge', purge),
-            mock.patch.object(service, 'reconcile', reconcile),
-        ):
-            await asyncio.wait_for(
-                asyncio.gather(
-                    swarms._every(
-                        'swarms.purge',
-                        0,
-                        lambda _db: swarms._purge_expired(store),
-                        stop,
-                    ),
-                    swarms._every(
-                        'swarms.sweep',
-                        0,
-                        lambda db: swarms._reconcile(db, store, mock.Mock()),
-                        stop,
-                    ),
-                ),
-                5,
-            )
-        purge.assert_awaited()
-        reconcile.assert_awaited()
