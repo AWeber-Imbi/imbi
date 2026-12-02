@@ -5,6 +5,9 @@ the fixtures of :class:`test_agent_task_harness.HarnessTestCase`: an
 agent ``triage``, its service account, and its ticket ``T-1``.
 """
 
+import io
+import tarfile
+import tomllib
 import typing
 import unittest
 import uuid
@@ -234,6 +237,30 @@ class DefinitionTests(SwarmTestCase):
             [f['path'] for f in response.json()['files']], ['prompts/a.md']
         )
         self.assertIs(response.json()['pushes_default_branch'], False)
+
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 200, response.text)
+        with tarfile.open(
+            fileobj=io.BytesIO(response.content), mode='r:gz'
+        ) as archive:
+            self.assertEqual(
+                sorted(archive.getnames()),
+                ['bump/prompts/a.md', 'bump/workflow.toml'],
+            )
+            toml = archive.extractfile('bump/workflow.toml')
+            assert toml is not None
+            self.assertEqual(tomllib.load(toml)['name'], 'bump')
+
+    async def test_editor_schema_and_toml(self) -> None:
+        response = await self.client.get(f'{self.base}/schema')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn('actions', response.json()['properties'])
+        response = await self.client.post(
+            f'{self.base}/toml',
+            json={'definition': {'name': 'x', 'prompt': None, 'git': {}}},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['toml'], 'name = "x"\n\n[git]\n')
 
     async def test_bad_writes_are_refused(self) -> None:
         cases = {

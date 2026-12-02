@@ -8138,6 +8138,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/swarms/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Swarm Schema
+         * @description Return the JSON Schema of a definition, for the editor.
+         */
+        get: operations["get_swarm_schema_api_organizations__org_slug__swarms_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarms/toml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render Swarm Toml
+         * @description Return a definition as ``workflow.toml`` text. The definition is
+         *     not validated, so the editor can show a draft that is not valid.
+         *
+         *     Raises:
+         *         422: A value has no TOML form.
+         */
+        post: operations["render_swarm_toml_api_organizations__org_slug__swarms_toml_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/swarms/{slug}": {
         parameters: {
             query?: never;
@@ -8209,6 +8253,27 @@ export interface paths {
          * @description Return a version with its definition and files.
          */
         get: operations["get_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarms/{slug}/versions/{version}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Swarm Version
+         * @description Return the directory of a version as a ``.tar.gz``: its
+         *     ``workflow.toml`` and its other files, under ``<slug>/``.
+         */
+        get: operations["export_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25692,6 +25757,21 @@ export interface components {
             };
             project_run: components["schemas"]["ProjectRunState"] | null;
         };
+        /** SwarmToml */
+        SwarmToml: {
+            /**
+             * Definition
+             * @description The content of workflow.toml, as JSON.
+             */
+            definition: {
+                [key: string]: unknown;
+            };
+        };
+        /** SwarmTomlText */
+        SwarmTomlText: {
+            /** Toml */
+            toml: string;
+        };
         /** SwarmVersion */
         SwarmVersion: {
             /** Version */
@@ -40857,6 +40937,74 @@ export interface operations {
             };
         };
     };
+    get_swarm_schema_api_organizations__org_slug__swarms_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    render_swarm_toml_api_organizations__org_slug__swarms_toml_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwarmToml"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmTomlText"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_swarm_api_organizations__org_slug__swarms__slug__get: {
         parameters: {
             query?: never;
@@ -41007,6 +41155,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SwarmVersionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__export_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                version: number;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": unknown;
                 };
             };
             /** @description Validation Error */

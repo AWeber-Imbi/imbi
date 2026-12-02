@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { agentsPath } from '@/components/agents/agentsNav'
 import { AdminTable } from '@/components/ui/admin-table'
@@ -36,6 +36,7 @@ export function SwarmDetail({
   const swarm = useSwarm(orgSlug, slug)
   const runs = useSwarmRuns(orgSlug, slug)
   const canRun = useHasPermission('swarm:run', orgSlug)
+  const canWrite = useHasPermission('swarm:write', orgSlug)
   const [starting, setStarting] = useState(false)
 
   if (!swarm.data) {
@@ -68,9 +69,16 @@ export function SwarmDetail({
             {s.owner_team && <span>Owner team: {s.owner_team.name}</span>}
           </div>
         </div>
-        {canRun && runnable && (
-          <Button onClick={() => setStarting(true)}>Run</Button>
-        )}
+        <div className="flex gap-2">
+          <Button asChild variant="outline">
+            <Link to={agentsPath('swarms', slug, 'edit')}>
+              {canWrite && s.origin === 'imbi' ? 'Edit' : 'View definition'}
+            </Link>
+          </Button>
+          {canRun && runnable && (
+            <Button onClick={() => setStarting(true)}>Run</Button>
+          )}
+        </div>
       </div>
 
       <nav

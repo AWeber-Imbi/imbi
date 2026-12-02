@@ -7,6 +7,8 @@ library (``imbi.swarm.models``). Every save and every activation calls
 
 import typing
 
+import tomli_w
+
 from imbi.swarm import validation as swarm_validation
 from imbi.swarm.models import workflow
 
@@ -82,3 +84,29 @@ def enabled_plugins(
         if on
         for plugin, _, marketplace in [spec.rpartition('@')]
     ]
+
+
+def json_schema() -> dict[str, typing.Any]:
+    """Return the JSON Schema of a definition, for the editor."""
+    return swarm_validation.json_schema()
+
+
+def to_toml(definition: dict[str, typing.Any]) -> str:
+    """Return a definition as ``workflow.toml`` text. TOML has no null,
+    so a key with no value is left out.
+
+    Raises:
+        TypeError, ValueError: A value has no TOML form.
+
+    """
+    return tomli_w.dumps(_without_none(definition))
+
+
+def _without_none(value: typing.Any) -> typing.Any:
+    if isinstance(value, dict):
+        items = typing.cast(dict[str, typing.Any], value).items()
+        return {k: _without_none(v) for k, v in items if v is not None}
+    if isinstance(value, list):
+        values = typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
+        return [_without_none(v) for v in values]
+    return value

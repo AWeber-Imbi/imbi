@@ -1,0 +1,571 @@
+import { useEffect, useState } from 'react'
+
+import { useNavigate } from 'react-router-dom'
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+
+import { ApiError } from '@/api/client'
+import {
+  activateSwarm,
+  createSwarm,
+  exportSwarmVersion,
+  getAgentPlatformConfig,
+  getSwarmSchema,
+  renderSwarmToml,
+  saveSwarm,
+} from '@/api/endpoints'
+import { useAgentList } from '@/components/agents/agentQueries'
+import { agentsPath } from '@/components/agents/agentsNav'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import type { JsonSchema } from '@/components/workflows/types'
+import { useDirtyState } from '@/hooks/useDirtyState'
+import { useHasPermission } from '@/hooks/useHasPermission'
+import { useTeams } from '@/hooks/useOrgResources'
+import { extractApiErrorDetail } from '@/lib/apiError'
+import { downloadBlob } from '@/lib/csv'
+import { queryKeys } from '@/lib/queryKeys'
+import { cn } from '@/lib/utils'
+
+import { ActionsSection } from './ActionsSection'
+import { ConditionList } from './ConditionList'
+import {
+  type Action,
+  type Definition,
+  type Draft,
+  errorsByPlace,
+  type Section,
+  SECTIONS,
+} from './editorModel'
+import {
+  FilesSection,
+  PluginsSection,
+  RepositorySection,
+  SettingsSection,
+} from './EditorSections'
+import { Crumbs, PageState } from './parts'
+import { capabilities } from './runs'
+import { SchemaForm } from './SchemaForm'
+import { useSwarm, useSwarmVersion } from './swarmQueries'
+import type { Swarm } from './types'
+
+const EMPTY: Draft = {
+  agent: '',
+  definition: { actions: [], name: '' },
+  description: '',
+  files: {},
+  name: '',
+  owner_team: '',
+  slug: '',
+}
+
+/**
+ * The swarm editor (design 2): `/agents/swarms/new` or
+ * `/agents/swarms/<slug>/edit`. It loads the swarm, its draft (or active)
+ * version, and the definition schema, then shows the form.
+ */
+export function SwarmEditor({
+  orgSlug,
+  slug,
+}: {
+  orgSlug: string
+  /** `null` for a new swarm. */
+  slug: null | string
+}) {
+  const swarm = useSwarm(orgSlug, slug ?? '', slug !== null)
+  const s = swarm.data
+  const version = useSwarmVersion(
+    orgSlug,
+    slug ?? '',
+    s ? (s.draft_version ?? s.active_version) : null,
+  )
+  const schema = useQuery({
+    queryFn: ({ signal }) => getSwarmSchema(orgSlug, signal),
+    queryKey: queryKeys.swarms(orgSlug, 'schema'),
+    staleTime: Infinity,
+  })
+  const agents = useAgentList(orgSlug)
+  const teams = useTeams(orgSlug)
+  const back = slug ? agentsPath('swarms', slug) : agentsPath('swarms')
+  const error = swarm.error ?? version.error ?? schema.error ?? agents.error
+  const loading =
+    (slug !== null && (!s || (version.isLoading && !version.data))) ||
+    !schema.data ||
+    !agents.data ||
+    !teams.data
+
+  if (error || loading) {
+    return error ? (
+      <PageState
+        back={back}
+        backLabel="Back"
+        error={error}
+        title="Failed to load the editor"
+      />
+    ) : (
+      <div className="text-tertiary p-8 text-sm">Loading…</div>
+    )
+  }
+  const initial: Draft = s
+    ? {
+        agent: agents.data!.find((a) => a.id === s.agent_id)?.slug ?? '',
+        definition: (version.data?.definition ??
+          EMPTY.definition) as Definition,
+        description: s.description,
+        files: Object.fromEntries(
+          (version.data?.files ?? []).map((f) => [f.path, f.content]),
+        ),
+        name: s.name,
+        owner_team: s.owner_team?.slug ?? '',
+        slug: s.slug,
+      }
+    : EMPTY
+  return (
+    <EditorForm
+      agents={agents.data!}
+      initial={initial}
+      orgSlug={orgSlug}
+      schema={schema.data as JsonSchema}
+      swarm={s ?? null}
+      teams={teams.data!}
+    />
+  )
+}
+
+/**
+ * Activate the draft: show what it can do, warn about code that runs on
+ * the runner, and confirm a push to the default branch.
+ */
+function ActivateDialog({
+  onClose,
+  orgSlug,
+  swarm,
+}: {
+  onClose: () => void
+  orgSlug: string
+  swarm: Swarm
+}) {
+  const queryClient = useQueryClient()
+  const canPush = useHasPermission('swarm:push_default_branch', orgSlug)
+  const version = useSwarmVersion(orgSlug, swarm.slug, swarm.draft_version)
+  const [confirmed, setConfirmed] = useState(false)
+  const activate = useMutation({
+    mutationFn: () => activateSwarm(orgSlug, swarm.slug, swarm.draft_version!),
+    onError: (error) =>
+      toast.error(`Failed to activate: ${extractApiErrorDetail(error)}`),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.swarms(orgSlug),
+      })
+      toast.success(`Version ${swarm.draft_version} is active`)
+      onClose()
+    },
+  })
+  const v = version.data
+  const actions = (v?.definition.actions ?? []) as { type?: string }[]
+  const runsCode = actions.some(
+    (a) => a.type === 'shell' || (a.type ?? 'callable') === 'callable',
+  )
+  const pushes = v?.pushes_default_branch ?? false
+
+  return (
+    <Dialog onOpenChange={(open) => !open && onClose()} open>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Activate version {swarm.draft_version}</DialogTitle>
+          <DialogDescription>
+            New runs use the active version. Runs that are open keep their
+            version.
+          </DialogDescription>
+        </DialogHeader>
+        {v ? (
+          <div className="flex flex-col gap-3 text-sm">
+            <ul className="list-disc pl-5">
+              {capabilities(v.definition, pushes).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            {runsCode && (
+              <p className="text-warning">
+                This swarm runs shell commands or Python callables on the
+                runner, in the clone of each repository. Read them before you
+                activate it.
+              </p>
+            )}
+            {pushes &&
+              (canPush ? (
+                <label className="flex items-start gap-2">
+                  <Checkbox
+                    checked={confirmed}
+                    onCheckedChange={(c) => setConfirmed(c === true)}
+                  />
+                  I understand that this swarm pushes to the default branch of
+                  each repository with no review.
+                </label>
+              ) : (
+                <p className="text-danger">
+                  This swarm pushes to the default branch. You need the
+                  swarm:push_default_branch permission to activate it.
+                </p>
+              ))}
+          </div>
+        ) : (
+          <p className="text-tertiary text-sm">Loading…</p>
+        )}
+        <DialogFooter>
+          <Button onClick={onClose} variant="outline">
+            Cancel
+          </Button>
+          <Button
+            disabled={
+              !v || activate.isPending || (pushes && (!canPush || !confirmed))
+            }
+            onClick={() => activate.mutate()}
+          >
+            Activate
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function EditorForm({
+  agents,
+  initial,
+  orgSlug,
+  schema,
+  swarm,
+  teams,
+}: {
+  agents: NonNullable<ReturnType<typeof useAgentList>['data']>
+  initial: Draft
+  orgSlug: string
+  schema: JsonSchema
+  swarm: null | Swarm
+  teams: NonNullable<ReturnType<typeof useTeams>['data']>
+}) {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const canWrite = useHasPermission('swarm:write', orgSlug)
+  const sourced = swarm !== null && swarm.origin !== 'imbi'
+  const readOnly = sourced || !canWrite
+  const [draft, setDraft] = useState(initial)
+  const [saved, setSaved] = useState(initial)
+  const [errors, setErrors] = useState<string[]>([])
+  const [section, setSection] = useState<Section>('settings')
+  const [dialog, setDialog] = useState<'activate' | 'toml' | null>(null)
+  const [created, setCreated] = useState<null | string>(null)
+  const platform = useQuery({
+    queryFn: ({ signal }) => getAgentPlatformConfig(orgSlug, signal),
+    queryKey: queryKeys.agentPlatformConfig(orgSlug),
+  })
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body = {
+        agent: draft.agent,
+        definition: {
+          ...draft.definition,
+          description: draft.description || undefined,
+          name: draft.name,
+        },
+        description: draft.description,
+        files: draft.files,
+        name: draft.name,
+        owner_team: draft.owner_team,
+      }
+      return swarm
+        ? saveSwarm(orgSlug, swarm.slug, body)
+        : createSwarm(orgSlug, { ...body, slug: draft.slug || null })
+    },
+    onError: (error) => {
+      const detail = error instanceof ApiError ? error.data : undefined
+      const invalid = (detail as { detail?: { errors?: string[] } })?.detail
+      if (Array.isArray(invalid?.errors)) {
+        setErrors(invalid.errors)
+        toast.error('The swarm has errors. See the marked sections.')
+      } else {
+        toast.error(`Failed to save: ${extractApiErrorDetail(error)}`)
+      }
+    },
+    onSuccess: (result) => {
+      setErrors([])
+      setSaved(draft)
+      queryClient.setQueryData(queryKeys.swarms(orgSlug, result.slug), result)
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.swarms(orgSlug),
+      })
+      toast.success('Draft saved')
+      if (!swarm) setCreated(result.slug)
+    },
+  })
+  const dirty = useDirtyState(saved, draft, { enabled: !readOnly })
+  // Go to the edit page of a new swarm after the save clears `dirty`.
+  useEffect(() => {
+    if (created)
+      navigate(agentsPath('swarms', created, 'edit'), { replace: true })
+  }, [created, navigate])
+
+  const placed = errorsByPlace(errors)
+  const definition = draft.definition
+  const setDefinition = (next: Definition) =>
+    setDraft((d) => ({ ...d, definition: next }))
+  const agent = agents.find((a) => a.slug === draft.agent)
+
+  const exportVersion = async () => {
+    if (!swarm) return
+    const n = swarm.draft_version ?? swarm.active_version
+    if (n === null) return
+    try {
+      const blob = await exportSwarmVersion(orgSlug, swarm.slug, n)
+      downloadBlob(`${swarm.slug}-v${n}.tar.gz`, blob)
+    } catch (error) {
+      toast.error(`Failed to export: ${extractApiErrorDetail(error)}`)
+    }
+  }
+
+  const body = (() => {
+    switch (section) {
+      case 'actions':
+        return (
+          <ActionsSection
+            actions={definition.actions ?? []}
+            errors={placed.actions}
+            onChange={(actions: Action[]) =>
+              setDefinition({ ...definition, actions })
+            }
+            orgSlug={orgSlug}
+            schema={schema}
+          />
+        )
+      case 'conditions':
+        return (
+          <ConditionList
+            conditions={
+              (definition.conditions ?? []) as Record<string, unknown>[]
+            }
+            conditionType={String(definition.condition_type ?? 'all')}
+            id="swarm-conditions"
+            onChange={(conditions, conditionType) =>
+              setDefinition({
+                ...definition,
+                condition_type: conditionType,
+                conditions,
+              })
+            }
+          />
+        )
+      case 'files':
+        return (
+          <FilesSection
+            files={draft.files}
+            onChange={(files) => setDraft((d) => ({ ...d, files }))}
+          />
+        )
+      case 'filter':
+        return (
+          <div className="flex max-w-2xl flex-col gap-3">
+            <p className="text-secondary text-sm">
+              A run selects only the projects that match the filter.
+            </p>
+            <SchemaForm
+              idPrefix="swarm-filter"
+              json={['project']}
+              model="WorkflowFilter"
+              onChange={(value) =>
+                setDefinition({ ...definition, filter: value })
+              }
+              orgSlug={orgSlug}
+              schema={schema}
+              value={(definition.filter ?? {}) as Record<string, unknown>}
+            />
+          </div>
+        )
+      case 'plugins':
+        return (
+          <PluginsSection
+            agentPlugins={agent?.settings?.plugins ?? []}
+            allowedMarketplaces={
+              platform.data?.config.allowed_marketplaces ?? []
+            }
+            definition={definition}
+            onChange={setDefinition}
+            orgPlugins={platform.data?.config.default_plugins ?? []}
+          />
+        )
+      case 'repository':
+        return (
+          <RepositorySection
+            definition={definition}
+            onChange={setDefinition}
+            orgSlug={orgSlug}
+            schema={schema}
+          />
+        )
+      case 'settings':
+        return (
+          <SettingsSection
+            agents={agents}
+            draft={draft}
+            isNew={!swarm}
+            onChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
+            teams={teams}
+          />
+        )
+    }
+  })()
+  const sectionErrors = placed.sections.get(section) ?? []
+
+  return (
+    <div className="flex flex-col gap-5 p-8">
+      <Crumbs
+        current={swarm ? 'Edit' : 'New swarm'}
+        links={[
+          [agentsPath('swarms'), 'Swarms'],
+          ...(swarm
+            ? ([[agentsPath('swarms', swarm.slug), swarm.name]] as [
+                string,
+                string,
+              ][])
+            : []),
+        ]}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-h1">{draft.name || 'New swarm'}</h1>
+        <div className="flex gap-2">
+          <Button onClick={() => setDialog('toml')} variant="outline">
+            View as TOML
+          </Button>
+          {swarm && (
+            <Button onClick={() => void exportVersion()} variant="outline">
+              Export
+            </Button>
+          )}
+          {!readOnly && (
+            <>
+              <Button
+                disabled={save.isPending || (!!swarm && !dirty)}
+                onClick={() => save.mutate()}
+                variant={dirty ? 'default' : 'outline'}
+              >
+                {save.isPending ? 'Saving…' : 'Save draft'}
+              </Button>
+              {swarm && (
+                <Button
+                  disabled={dirty || swarm.draft_version === null}
+                  onClick={() => setDialog('activate')}
+                  title={dirty ? 'Save the draft first' : undefined}
+                >
+                  Activate
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {sourced && (
+        <p className="border-tertiary text-secondary rounded-md border p-3 text-sm">
+          This swarm comes from the source {swarm.origin}. It is read-only here;
+          change it in its repository.
+        </p>
+      )}
+      <div className="grid grid-cols-[11rem_minmax(0,1fr)] gap-6">
+        <nav aria-label="Editor sections" className="flex flex-col gap-0.5">
+          {SECTIONS.map((s) => (
+            <button
+              aria-current={s.id === section ? 'page' : undefined}
+              className={cn(
+                'flex items-center justify-between rounded px-2 py-1.5 text-left text-sm',
+                s.id === section
+                  ? 'bg-secondary font-medium'
+                  : 'hover:bg-secondary',
+              )}
+              key={s.id}
+              onClick={() => setSection(s.id)}
+              type="button"
+            >
+              {s.label}
+              {placed.sections.has(s.id) && (
+                <span className="text-danger text-xs">
+                  {placed.sections.get(s.id)!.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <fieldset className="min-w-0" disabled={readOnly}>
+          {sectionErrors.length > 0 && section !== 'actions' && (
+            <ul className="text-danger mb-4 text-sm">
+              {sectionErrors.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          )}
+          {body}
+        </fieldset>
+      </div>
+      {dialog === 'toml' && (
+        <TomlDialog
+          definition={definition}
+          onClose={() => setDialog(null)}
+          orgSlug={orgSlug}
+        />
+      )}
+      {dialog === 'activate' && swarm && (
+        <ActivateDialog
+          onClose={() => setDialog(null)}
+          orgSlug={orgSlug}
+          swarm={swarm}
+        />
+      )}
+    </div>
+  )
+}
+
+function TomlDialog({
+  definition,
+  onClose,
+  orgSlug,
+}: {
+  definition: Definition
+  onClose: () => void
+  orgSlug: string
+}) {
+  const toml = useQuery({
+    gcTime: 0,
+    queryFn: ({ signal }) => renderSwarmToml(orgSlug, definition, signal),
+    queryKey: ['swarm-toml', orgSlug, definition],
+  })
+  return (
+    <Dialog onOpenChange={(open) => !open && onClose()} open>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>workflow.toml</DialogTitle>
+          <DialogDescription>
+            The definition as the file that a source keeps. It shows the draft,
+            also when it is not saved.
+          </DialogDescription>
+        </DialogHeader>
+        {toml.error ? (
+          <p className="text-danger text-sm">
+            {extractApiErrorDetail(toml.error)}
+          </p>
+        ) : (
+          <pre className="bg-secondary max-h-[60vh] overflow-auto rounded-md p-3 font-mono text-xs">
+            {toml.data?.toml ?? 'Loading…'}
+          </pre>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}

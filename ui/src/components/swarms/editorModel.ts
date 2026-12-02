@@ -1,0 +1,199 @@
+// The editor state of a swarm and the pure helpers of the editor
+// (design 2). The definition is the parsed workflow.toml, as JSON.
+
+export type Action = Record<string, unknown> & {
+  name: string
+  stage?: Stage
+  type: ActionType
+}
+
+export type ActionType = (typeof ACTION_TYPES)[number]['type']
+
+export type Definition = Record<string, unknown> & { actions?: Action[] }
+
+export interface Draft {
+  agent: string
+  definition: Definition
+  description: string
+  files: Record<string, string>
+  name: string
+  owner_team: string
+  /** Only for a new swarm; the slug does not change after the first save. */
+  slug: string
+}
+
+export type Section =
+  | 'actions'
+  | 'conditions'
+  | 'files'
+  | 'filter'
+  | 'plugins'
+  | 'repository'
+  | 'settings'
+
+export type Stage = 'followup' | 'on_error' | 'primary'
+
+export const SECTIONS: { id: Section; label: string }[] = [
+  { id: 'settings', label: 'Settings' },
+  { id: 'repository', label: 'Repository' },
+  { id: 'filter', label: 'Filter' },
+  { id: 'conditions', label: 'Conditions' },
+  { id: 'actions', label: 'Actions' },
+  { id: 'files', label: 'Files' },
+  { id: 'plugins', label: 'Plugins' },
+]
+
+export const STAGES: { id: Stage; label: string }[] = [
+  { id: 'primary', label: 'Primary' },
+  { id: 'followup', label: 'Followup' },
+  { id: 'on_error', label: 'On error' },
+]
+
+/** The ten action types, with the line that the "Add action" menu shows. */
+export const ACTION_TYPES = [
+  { note: 'Run a Python function on the runner', type: 'callable' },
+  { note: 'Ask Claude to change the repository', type: 'claude' },
+  { note: 'Extract files from an image', type: 'docker' },
+  { note: 'Write, copy, move, or delete files', type: 'file' },
+  { note: 'Extract from history or clone a repository', type: 'git' },
+  { note: 'Change repository settings', type: 'github' },
+  { note: 'Read or write Imbi', type: 'imbi' },
+  { note: 'Create a Jira ticket', type: 'jira' },
+  { note: 'Run a shell command', type: 'shell' },
+  { note: 'Render a template into the repository', type: 'template' },
+] as const
+
+/** The keys that every action has. The rest are the fields of its type. */
+export const COMMON_KEYS = [
+  'ai_commit',
+  'commit_message',
+  'committable',
+  'condition_type',
+  'conditions',
+  'data',
+  'error_filter',
+  'filter',
+  'ignore_errors',
+  'max_retry_attempts',
+  'name',
+  'on_error',
+  'on_success',
+  'recovery_behavior',
+  'stage',
+  'timeout',
+  'trailers',
+  'type',
+]
+
+/** The section of each top-level key of the definition. */
+const SECTION_OF: Record<string, Section> = {
+  actions: 'actions',
+  condition_type: 'conditions',
+  conditions: 'conditions',
+  filter: 'filter',
+  git: 'repository',
+  github: 'repository',
+  max_followup_cycles: 'repository',
+  plugins: 'plugins',
+  use_devcontainers: 'repository',
+}
+
+/** The badges of an action row. */
+export function actionBadges(action: Action): string[] {
+  const conditions = Array.isArray(action.conditions)
+    ? action.conditions.length
+    : 0
+  return [
+    conditions
+      ? `${conditions} ${conditions === 1 ? 'condition' : 'conditions'}`
+      : '',
+    action.filter ? 'filter' : '',
+    action.committable === false ? 'no commit' : '',
+    action.ignore_errors === true ? 'ignore errors' : '',
+    typeof action.timeout === 'string' && action.timeout !== '1h'
+      ? `timeout ${action.timeout}`
+      : '',
+    typeof action.on_error === 'string' && action.on_error
+      ? `handler: ${action.on_error}`
+      : '',
+  ].filter(Boolean)
+}
+
+/** One line about an action for its row. */
+export function actionSummary(action: Action): string {
+  const text = (key: string) =>
+    typeof action[key] === 'string' ? (action[key] as string) : ''
+  const first = (value: string) => value.split('\n')[0].slice(0, 80)
+  switch (action.type) {
+    case 'callable':
+      return first(text('callable'))
+    case 'claude':
+      return first(`claude: ${text('task_prompt')}`)
+    case 'file':
+      return first(`${text('command')} ${text('path') || text('pattern')}`)
+    case 'shell':
+      return first(text('command'))
+    case 'template':
+      return first(`${text('source')} → ${text('destination')}`)
+    default:
+      return first(text('command'))
+  }
+}
+
+/**
+ * The validation errors of the API (`loc: message`) by section, and the
+ * errors of each action by its index.
+ */
+export function errorsByPlace(errors: string[]): {
+  actions: Map<number, string[]>
+  sections: Map<Section, string[]>
+} {
+  const actions = new Map<number, string[]>()
+  const sections = new Map<Section, string[]>()
+  for (const error of errors) {
+    const [loc] = error.split(':', 1)
+    const [key, index] = loc.split('.')
+    const section = SECTION_OF[key] ?? 'settings'
+    sections.set(section, [...(sections.get(section) ?? []), error])
+    if (section === 'actions' && /^\d+$/.test(index ?? '')) {
+      const n = Number(index)
+      actions.set(n, [...(actions.get(n) ?? []), error])
+    }
+  }
+  return { actions, sections }
+}
+
+/**
+ * Move the action at `index` one place up or down among the actions of
+ * its stage. The list keeps the order of the other stages.
+ */
+export function moveAction(
+  actions: Action[],
+  index: number,
+  step: -1 | 1,
+): Action[] {
+  const stage = stageOf(actions[index])
+  let other = index + step
+  while (
+    other >= 0 &&
+    other < actions.length &&
+    stageOf(actions[other]) !== stage
+  )
+    other += step
+  if (other < 0 || other >= actions.length) return actions
+  const next = [...actions]
+  ;[next[index], next[other]] = [next[other], next[index]]
+  return next
+}
+
+/** A new action of `type`, with a name that no other action has. */
+export function newAction(type: ActionType, actions: Action[]): Action {
+  const names = new Set(actions.map((a) => a.name))
+  let n = 1
+  while (names.has(`${type}-${n}`)) n += 1
+  return { name: `${type}-${n}`, stage: 'primary', type }
+}
+
+export function stageOf(action: Action): Stage {
+  return action.stage ?? 'primary'
+}

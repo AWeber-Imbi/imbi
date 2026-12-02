@@ -45,6 +45,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/release-periods',
         'GET /organizations/{org_slug}/release-periods/{slug}',
         'GET /organizations/{org_slug}/swarms/',
+        'GET /organizations/{org_slug}/swarms/schema',
         'GET /organizations/{org_slug}/swarms/{slug}',
         'GET /organizations/{org_slug}/swarms/{slug}/runs',
         'GET /organizations/{org_slug}/swarms/{slug}/runs/{run_id}',
@@ -52,6 +53,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/selections',
         'GET /organizations/{org_slug}/swarms/{slug}/versions',
         'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}',
+        'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}/export',
         'GET /organizations/{org_slug}/tickets/',
         'GET /organizations/{org_slug}/tickets/counts',
         'GET /organizations/{org_slug}/tickets/labels',
@@ -390,6 +392,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         # Swarms (ADR 0029): an active version runs shell commands as its agent in each selected repository, so an agent does not write, activate, or start one
         'DELETE /organizations/{org_slug}/swarms/{slug}',
         'POST /organizations/{org_slug}/swarms/',
+        'POST /organizations/{org_slug}/swarms/toml',
         'POST /organizations/{org_slug}/swarms/{slug}/activate',
         'POST /organizations/{org_slug}/swarms/{slug}/runs',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/cancel',

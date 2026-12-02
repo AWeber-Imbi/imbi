@@ -15,8 +15,10 @@ Every route needs the caller to be a member of the organization
 
 import datetime
 import decimal
+import io
 import pathlib
 import re
+import tarfile
 import typing
 import uuid
 
@@ -512,6 +514,37 @@ async def create_swarm(
     return await _response(db, org_id, await _swarm(store, org_id, slug))
 
 
+class SwarmToml(pydantic.BaseModel):
+    definition: dict[str, typing.Any] = pydantic.Field(
+        description='The content of workflow.toml, as JSON.'
+    )
+
+
+class SwarmTomlText(pydantic.BaseModel):
+    toml: str
+
+
+@swarms_router.get('/schema')
+async def get_swarm_schema(_: ReadAuth) -> dict[str, typing.Any]:
+    """Return the JSON Schema of a definition, for the editor."""
+    return validation.json_schema()
+
+
+@swarms_router.post('/toml', response_model=SwarmTomlText)
+async def render_swarm_toml(data: SwarmToml, _: ReadAuth) -> Row:
+    """Return a definition as ``workflow.toml`` text. The definition is
+    not validated, so the editor can show a draft that is not valid.
+
+    Raises:
+        422: A value has no TOML form.
+
+    """
+    try:
+        return {'toml': validation.to_toml(data.definition)}
+    except (TypeError, ValueError) as err:
+        raise _unprocessable(str(err)) from err
+
+
 @swarms_router.get('/{slug}', response_model=Swarm)
 async def get_swarm(
     org_id: OrgId, slug: str, db: graph.Pool, store: swarms.Store, _: ReadAuth
@@ -611,6 +644,45 @@ async def get_swarm_version(
             row['definition']
         ),
     }
+
+
+@swarms_router.get(
+    '/{slug}/versions/{version}/export',
+    response_class=fastapi.responses.Response,
+    responses={200: {'content': {'application/gzip': {}}}},
+)
+async def export_swarm_version(
+    org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
+) -> fastapi.responses.Response:
+    """Return the directory of a version as a ``.tar.gz``: its
+    ``workflow.toml`` and its other files, under ``<slug>/``."""
+    swarm = await _swarm(store, org_id, slug)
+    row = await store.version(org_id, swarm['id'], version)
+    if row is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Version {version} not found'
+        )
+    files = {
+        'workflow.toml': validation.to_toml(row['definition']),
+        **{f['path']: f['content'] for f in row['files']},
+    }
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
+        for path, content in sorted(files.items()):
+            data = content.encode()
+            info = tarfile.TarInfo(f'{slug}/{path}')
+            info.size = len(data)
+            info.mode = 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return fastapi.responses.Response(
+        buffer.getvalue(),
+        media_type='application/gzip',
+        headers={
+            'Content-Disposition': (
+                f'attachment; filename="{slug}-v{version}.tar.gz"'
+            )
+        },
+    )
 
 
 @swarms_router.post('/{slug}/activate', response_model=Swarm)

@@ -47,6 +47,7 @@ dependencies = [
   "sentry-sdk>=2.48.0,<3",
   "slack-sdk>=3.43",
   "slowapi==0.1.9",
+  "tomli-w~=1.2",
   "typer",
   "uvicorn",
   "yarl",

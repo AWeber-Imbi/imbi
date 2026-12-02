@@ -58,8 +58,9 @@ export function useRunSelections(
   })
 }
 
-export function useSwarm(orgSlug: string, slug: string) {
+export function useSwarm(orgSlug: string, slug: string, enabled = true) {
   return useQuery({
+    enabled,
     queryFn: ({ signal }) => getSwarm(orgSlug, slug, signal),
     queryKey: queryKeys.swarms(orgSlug, slug),
   })
