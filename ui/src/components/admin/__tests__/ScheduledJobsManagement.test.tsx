@@ -1,3 +1,5 @@
+import { Route, Routes } from 'react-router-dom'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { fireEvent, render, screen, waitFor } from '@/test/utils'
@@ -17,6 +19,7 @@ vi.mock('@/contexts/OrganizationContext', () => ({
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/scheduler', () => ({
   createScheduledTask: vi.fn(),
+  getScheduledTask: vi.fn(),
   listScheduledTaskRuns: vi.fn(),
   listScheduledTasks: vi.fn(),
   pauseScheduledTask: vi.fn(),
@@ -169,13 +172,77 @@ describe('ScheduledJobsManagement list', () => {
   })
 })
 
+describe('ScheduledJobsManagement detail', () => {
+  // A system job and a job of the selected org with the same slug. The
+  // scheduler gives the org job first unless the request asks for ''.
+  const shared = [
+    { ...tasks[0], name: 'System shared', slug: 'shared' },
+    { ...tasks[1], name: 'Acme shared', slug: 'shared' },
+  ]
+
+  const mountAt = (path: string) => {
+    window.history.pushState({}, '', path)
+    return import('../ScheduledJobsManagement').then(
+      ({ ScheduledJobsManagement }) =>
+        render(
+          <Routes>
+            <Route
+              element={<ScheduledJobsManagement />}
+              path="/admin/:section/:slug/:action?"
+            />
+          </Routes>,
+        ),
+    )
+  }
+
+  beforeEach(async () => {
+    const api = await mockLists()
+    vi.mocked(api.listScheduledTaskRuns).mockResolvedValue([])
+    vi.mocked(api.getScheduledTask).mockReset()
+    vi.mocked(api.getScheduledTask).mockImplementation(async (_slug, org) =>
+      org === '' ? shared[0] : shared[1],
+    )
+  })
+
+  it.each([
+    [shared[0], 'System shared', 'Acme shared'],
+    [shared[1], 'Acme shared', 'System shared'],
+  ])('opens its own job: %#', async (job, shown, hidden) => {
+    const api = await import('@/api/scheduler')
+    const { jobKey } = await import('../scheduled-jobs/scheduledJobs')
+    await mountAt(`/admin/scheduled-jobs/${encodeURIComponent(jobKey(job))}`)
+
+    await waitFor(() => expect(screen.getByText(shown)).toBeInTheDocument())
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument()
+    expect(api.getScheduledTask).toHaveBeenCalledWith(
+      'shared',
+      job.organization ?? '',
+      expect.anything(),
+    )
+  })
+
+  it('uses the selected org for an old link without one', async () => {
+    const api = await import('@/api/scheduler')
+    await mountAt('/admin/scheduled-jobs/shared')
+
+    await waitFor(() =>
+      expect(screen.getByText('Acme shared')).toBeInTheDocument(),
+    )
+    expect(api.getScheduledTask).toHaveBeenCalledWith(
+      'shared',
+      'acme',
+      expect.anything(),
+    )
+  })
+})
+
 describe('ScheduledJobForm', () => {
   it('creates the job in the selected organization', async () => {
     const api = await import('@/api/scheduler')
     vi.mocked(api.createScheduledTask).mockResolvedValue(tasks[0])
     const { ScheduledJobForm } =
       await import('../scheduled-jobs/ScheduledJobForm')
-    render(<ScheduledJobForm slug={null} />)
+    render(<ScheduledJobForm job={null} />)
 
     expect(screen.queryByText('Organization')).not.toBeInTheDocument()
     expect(

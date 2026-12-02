@@ -27,7 +27,6 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -38,6 +37,7 @@ import { AttemptList } from '../MaintenanceActivityLog'
 import {
   CODE_BLOCK,
   jobDisplayState,
+  jobKey,
   maintenanceRunId,
   NO_PERMISSIONS,
   runDisplayState,
@@ -48,16 +48,21 @@ import { StatePill } from './StatePill'
 
 const HISTORY_LIMIT = 50
 
-export function ScheduledJobDetail({ slug }: { slug: string }) {
+// `orgSlug` is the organization of the job, '' for a system job.
+export function ScheduledJobDetail({
+  orgSlug,
+  slug,
+}: {
+  orgSlug: string
+  slug: string
+}) {
   const { goToEdit, goToList } = useAdminNav()
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<string>()
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
 
   const taskQuery = useQuery({
-    enabled: !!orgSlug,
     queryFn: ({ signal }) => getScheduledTask(slug, orgSlug, signal),
     queryKey: ['scheduler', 'task', orgSlug, slug],
   })
@@ -183,7 +188,10 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
                 </Button>
               )}
               {can.edit && (
-                <Button onClick={() => goToEdit(slug)} variant="outline">
+                <Button
+                  onClick={() => goToEdit(jobKey(task))}
+                  variant="outline"
+                >
                   <Pencil className="size-4" />
                   Edit
                 </Button>

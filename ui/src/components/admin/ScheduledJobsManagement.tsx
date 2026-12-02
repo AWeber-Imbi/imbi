@@ -20,6 +20,7 @@ import {
   SegmentedControl,
   SegmentedControlItem,
 } from '@/components/ui/segmented-control'
+import { Sk } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
@@ -35,6 +36,9 @@ import { ScheduledJobForm } from './scheduled-jobs/ScheduledJobForm'
 import {
   isFailing,
   jobDisplayState,
+  jobKey,
+  ownOrg,
+  parseJobKey,
   targetSummary,
   taskPermissions,
   triggerSummary,
@@ -52,17 +56,22 @@ const FILTERS: [Filter, string][] = [
 
 const RECENT_RUNS = 8
 
-// The organization slug that selects exactly `t`: '' for a system job.
-const ownOrg = (t: ScheduledTask) => t.organization ?? ''
-
 // The admin "Scheduled jobs" section. The scheduler calls these tasks; the
 // UI says "jobs" so they are not confused with tickets.
 export function ScheduledJobsManagement() {
-  const { slug, viewMode } = useAdminNav()
-  if (viewMode === 'create') return <ScheduledJobForm slug={null} />
-  if (viewMode === 'edit' && slug) return <ScheduledJobForm slug={slug} />
-  if (viewMode === 'detail' && slug) return <ScheduledJobDetail slug={slug} />
-  return <ScheduledJobsList />
+  const { slug: key, viewMode } = useAdminNav()
+  const selected = useOrganization().selectedOrganization?.slug
+  if (viewMode === 'create') return <ScheduledJobForm job={null} />
+  if (!key || viewMode === 'list') return <ScheduledJobsList />
+  const { org, slug } = parseJobKey(key)
+  // An old link has no organization: use the selected one.
+  const orgSlug = org ?? selected
+  if (orgSlug === undefined) return <Sk h={160} w="100%" />
+  return viewMode === 'edit' ? (
+    <ScheduledJobForm job={{ orgSlug, slug }} />
+  ) : (
+    <ScheduledJobDetail orgSlug={orgSlug} slug={slug} />
+  )
 }
 
 function ScheduledJobsList() {
@@ -232,7 +241,7 @@ function ScheduledJobsList() {
           },
         ]}
         emptyMessage="No jobs match this filter."
-        getRowHref={(t) => detailPath(t.slug)}
+        getRowHref={(t) => detailPath(jobKey(t))}
         getRowKey={(t) => t.id}
         getRowLabel={(t) => t.name}
         loading={tasksQuery.isLoading}
