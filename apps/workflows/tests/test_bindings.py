@@ -575,3 +575,16 @@ class TicketStateChangedTestCase(ReconcilerTestCase):
         await self.definitions.delete(self.org, self.slug)
         await self.reconciler.reconcile()
         self.assertEqual(await self._bindings(), [])
+
+    async def test_fields_changed_binding_syncs_without_a_call(self) -> None:
+        await self._activate(
+            workflows.Trigger(
+                'moved', 'ticket_fields_changed', {'fields': ['stage']}
+            )
+        )
+        await self.reconciler.reconcile()
+        [binding] = await self._bindings()
+        self.assertEqual(binding['sync_state'], 'synced')
+        self.assertIsNone(binding['target_id'])
+        self.assertEqual(self.scheduler.calls, [])
+        self.assertEqual(await self._rules(), [])

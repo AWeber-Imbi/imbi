@@ -926,3 +926,22 @@ created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 
 [tables.primary_key]
 columns = ["ticket_id", "id"]
+
+# One row per write that changed custom fields of a ticket whose
+# workflow `ticket_fields_changed` triggers have not all started their
+# runs, as `trigger_outbox` is for status changes. `changes` is the list
+# of `{field, from, to}` of the write; a create with custom fields
+# writes each from null. `status` is the status of the ticket at the
+# write.
+[[tables]]
+name = "fields_outbox"
+
+[tables.columns]
+id = "UUID NOT NULL DEFAULT gen_random_uuid()"
+ticket_id = "UUID NOT NULL REFERENCES tickets.tickets (id) ON DELETE CASCADE"
+status = "TEXT NOT NULL"
+changes = "JSONB NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["ticket_id", "id"]

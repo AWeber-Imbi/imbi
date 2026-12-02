@@ -627,6 +627,26 @@ class UpdateTicketTestCase(TicketStepTestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()['stage'], expected, stage)
 
+    async def test_stage_starts_a_fields_changed_run(self) -> None:
+        """A stage that an ``update_ticket`` step sets writes the
+        ``fields_outbox`` row of ``ticket_fields_changed``; a comment of
+        the step writes none of ``ticket_commented``."""
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(labels=[label])
+        with mock.patch.object(
+            tickets.store, '_fields_filter', mock.AsyncMock(return_value=True)
+        ):
+            response = await self.update(
+                {'ticket': task['short_id'], 'stage': 'implementing'}
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        [row] = await self.tasks.field_changes(task['id'])
+        self.assertEqual(
+            row['changes'],
+            [{'field': 'stage', 'from': None, 'to': 'implementing'}],
+        )
+
     async def test_stage_needs_a_blueprint(self) -> None:
         task = await self.ticket()
         response = await self.update(

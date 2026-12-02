@@ -7,7 +7,8 @@ every start. imbi-api owns both; imbi-workflows executes the runs.
 
 The store lifespan also runs the archive sweep of the run log and the
 reconcile of agent step tasks and the retry of missed
-``ticket_state_changed`` and ``deployment_recorded`` runs
+ticket-started (``ticket_state_changed``, ``ticket_commented``,
+``ticket_fields_changed``) and ``deployment_recorded`` runs
 (:mod:`imbi.api.workflows.sweeper`), because they need the pool.
 """
 
@@ -87,6 +88,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
         task_store.register_change_hook(trigger)
         task_store.register_outbox_filter(ticket_trigger.has_bindings)
         task_store.register_comment_filter(ticket_trigger.has_comment_bindings)
+        task_store.register_fields_filter(ticket_trigger.has_fields_bindings)
         announcer = deployment_trigger.DeploymentTrigger(
             definitions,
             _runs,
@@ -106,6 +108,7 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
             task_store.unregister_change_hook(trigger)
             task_store.register_outbox_filter(None)
             task_store.register_comment_filter(None)
+            task_store.register_fields_filter(None)
             deployments.register_announcer(None)
             stop.set()
             sweep.cancel()
