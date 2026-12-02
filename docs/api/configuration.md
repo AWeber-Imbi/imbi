@@ -402,6 +402,7 @@ unset.
 | `IMBI_HARNESS_MCP_URL` | str | none | imbi-mcp URL that agents use |
 | `IMBI_HARNESS_EGRESS_PROXY_URL` | str | none | `http://host:port` of the egress proxy. Set: the agent CLI, `run_with_secret`, and `git clone` use the proxy for HTTPS, and the MCP client uses it for host name destinations. Unset: no proxy. |
 | `POD_UID` | str | none | Pod uid, from the Kubernetes downward API. The runner sends it with each claim; the proxy token holds it. |
+| `SWARM_LOG_LEVEL` | str | `INFO` | Log level of the swarm engine process that the runner starts. The runner sets it from the `log_level` run option. |
 
 ### Container (entrypoint, Caddy, UI)
 
