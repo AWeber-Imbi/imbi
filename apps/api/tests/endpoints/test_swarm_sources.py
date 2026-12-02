@@ -6,9 +6,11 @@ organization; the rest runs against the live Postgres of
 :class:`test_swarms.SwarmTestCase`.
 """
 
+import asyncio
 import hashlib
 import posixpath
 import typing
+import uuid
 from unittest import mock
 
 from apps.api.tests.endpoints import test_swarms
@@ -306,6 +308,27 @@ class SyncTests(SourceTestCase):
         source = await self.sync()
         self.assertIsNone(source['sync_error'])
         self.assertEqual(source['directories'][0]['result'], 'new')
+
+    async def test_a_lock_waiter_holds_no_connection(self) -> None:
+        source_id = uuid.uuid4()
+        entered = asyncio.Event()
+
+        async def wait() -> None:
+            async with self.swarms.source_lock(source_id):
+                entered.set()
+
+        async with self.swarms.source_lock(source_id):
+            waiter = asyncio.create_task(wait())
+            in_use = []
+            for _ in range(12):
+                await asyncio.sleep(0.05)
+                stats = self.pool.get_stats()
+                in_use.append(stats['pool_size'] - stats['pool_available'])
+            self.assertFalse(entered.is_set())
+            # Between tries, the waiter does not hold a connection.
+            self.assertEqual(min(in_use), 1)
+        await asyncio.wait_for(waiter, 5)
+        self.assertTrue(entered.is_set())
 
     async def test_a_sync_error_has_no_credential(self) -> None:
         self.repo.fail = True

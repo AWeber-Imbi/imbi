@@ -11,6 +11,7 @@ project run is ``pending`` until :meth:`SwarmStore.dispatch` gives it a
 place, then ``active`` while its ticket is open.
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import decimal
@@ -34,6 +35,9 @@ type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
 
 SCHEMA = 'swarms'
+
+#: How often a sync that waits for the lock of a source tries again.
+_LOCK_POLL_SECONDS = 0.25
 
 #: The project run states that hold a place, and the end states.
 OPEN_STATES = ('pending', 'active')
@@ -979,13 +983,24 @@ class SwarmStore:
         self, source_id: uuid.UUID
     ) -> abc.AsyncIterator[None]:
         """Hold the lock of a source while the block runs: wait while
-        another sync of the source, in any imbi-api replica, holds it."""
-        async with self._pool.connection() as conn, conn.transaction():
-            await conn.execute(
-                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
-                (f'swarms.source:{source_id}',),
-            )
-            yield
+        another sync of the source, in any imbi-api replica, holds it.
+
+        A waiter does not keep a pool connection, because the holder
+        needs a second connection for its writes.
+        """
+        # ponytail: polls the lock; use LISTEN/NOTIFY if waits get long.
+        while True:
+            async with self._pool.connection() as conn, conn.transaction():
+                cur = await conn.execute(
+                    'SELECT pg_try_advisory_xact_lock('
+                    'hashtextextended(%s, 0))',
+                    (f'swarms.source:{source_id}',),
+                )
+                locked = await cur.fetchone()
+                if locked and locked[0]:
+                    yield
+                    return
+            await asyncio.sleep(_LOCK_POLL_SECONDS)
 
     async def claim_due_sources(self, seconds: float) -> list[Row]:
         """Claim the sources, in every organization, with no sync attempt
