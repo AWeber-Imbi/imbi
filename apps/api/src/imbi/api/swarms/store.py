@@ -397,6 +397,34 @@ class SwarmStore:
             )
             yield bool(row and row['locked'])
 
+    @contextlib.asynccontextmanager
+    async def purge_lock(self) -> abc.AsyncGenerator[bool]:
+        """Hold the purge lock while the block runs; ``False`` when
+        another imbi-api replica holds it. It is a session lock on an
+        autocommit connection: the block calls object storage, so it
+        must not hold a transaction open."""
+        async with self._pool.connection() as conn:
+            await conn.set_autocommit(True)
+            try:
+                row = await _one(
+                    conn,
+                    'SELECT pg_try_advisory_lock(hashtextextended(%s, 0))'
+                    ' AS locked',
+                    ('swarms.purge',),
+                )
+                locked = bool(row and row['locked'])
+                try:
+                    yield locked
+                finally:
+                    if locked:
+                        await conn.execute(
+                            'SELECT pg_advisory_unlock('
+                            'hashtextextended(%s, 0))',
+                            ('swarms.purge',),
+                        )
+            finally:
+                await conn.set_autocommit(False)
+
     async def by_ticket(
         self, organization_id: str, ticket_id: uuid.UUID
     ) -> tuple[Row, Row | None] | None:

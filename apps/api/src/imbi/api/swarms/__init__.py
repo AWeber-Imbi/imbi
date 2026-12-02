@@ -5,15 +5,15 @@ managed like ``tickets``: the declarative ``schemata.toml`` is applied
 on every start. The store lifespan also registers the change hook that
 ends a project run when its ticket closes, and runs the sweep that
 reconciles each run that starts project runs
-(:func:`imbi.api.swarms.service.reconcile`) and deletes the expired
-workspace archives, on one replica at a time.
+(:func:`imbi.api.swarms.service.reconcile`), and the loop that deletes
+the expired workspace archives. Each loop runs on one replica at a
+time, with its own lock.
 """
 
 import asyncio
 import contextlib
 import logging
 import pathlib
-import time
 import typing
 from collections import abc
 
@@ -85,27 +85,39 @@ class _Hook:
         await service.ticket_closed(db, self._store, self._tasks, ticket)
 
 
-async def _sweep(
-    store: SwarmStore, tasks: TicketStore, stop: asyncio.Event
+async def _every(
+    name: str,
+    seconds: float,
+    work: abc.Callable[[graph.Graph], abc.Awaitable[None]],
+    stop: asyncio.Event,
 ) -> None:
-    purged = -PURGE_SECONDS
+    """Run ``work`` every ``seconds``."""
     while not stop.is_set():
         try:
-            async with store.sweep_lock() as locked:
-                if locked and (db := _graph()) is not None:
-                    for run in await store.dispatching_runs():
-                        await service.reconcile(
-                            db, store, tasks, run['id'], run['organization_id']
-                        )
-                    now = time.monotonic()
-                    client = _storage()
-                    if client and now - purged >= PURGE_SECONDS:
-                        purged = now
-                        await workspaces.purge(store, client)
-        except Exception:  # noqa: BLE001 - the next sweep retries
-            LOGGER.warning('Swarm sweep failed', exc_info=True)
+            if (db := _graph()) is not None:
+                await work(db)
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning('%s failed', name, exc_info=True)
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), SWEEP_SECONDS)
+            await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def _reconcile(
+    db: graph.Graph, store: SwarmStore, tasks: TicketStore
+) -> None:
+    async with store.sweep_lock() as locked:
+        if not locked:
+            return
+        for run in await store.dispatching_runs():
+            await service.reconcile(
+                db, store, tasks, run['id'], run['organization_id']
+            )
+
+
+async def _purge_expired(store: SwarmStore) -> None:
+    async with store.purge_lock() as locked:
+        if locked and (client := _storage()) is not None:
+            await workspaces.purge(store, client)
 
 
 @contextlib.asynccontextmanager
@@ -120,15 +132,32 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         hook = _Hook(store, tasks)
         ticket_store.register_change_hook(hook)
         stop = asyncio.Event()
-        sweep = asyncio.create_task(_sweep(store, tasks, stop))
+        loops = [
+            asyncio.create_task(
+                _every(
+                    'swarms.sweep',
+                    SWEEP_SECONDS,
+                    lambda db: _reconcile(db, store, tasks),
+                    stop,
+                )
+            ),
+            asyncio.create_task(
+                _every(
+                    'swarms.purge',
+                    PURGE_SECONDS,
+                    lambda _db: _purge_expired(store),
+                    stop,
+                )
+            ),
+        ]
         try:
             yield store
         finally:
             ticket_store.unregister_change_hook(hook)
             stop.set()
-            sweep.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sweep
+            for loop in loops:
+                loop.cancel()
+            await asyncio.gather(*loops, return_exceptions=True)
     finally:
         await pool.close()
 
