@@ -147,7 +147,7 @@ with one output port has no port name.
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
-| `condition` | Condition | Logic | `True`, `False` |
+| `condition` | Condition | Logic | `True`, `False`, or one for each case and `No match` |
 | `for_each` | For each | Logic | `Each`, `Done`, `Failed` |
 | `script` | Script | Logic | One, or one for each branch |
 | `llm_call` | LLM Call | Logic | One |
@@ -517,14 +517,30 @@ Otherwise the step fails with `model_unavailable` or
 
 ### Condition
 
-Compares values from earlier steps. The step takes `True` when the
-conditions hold, and `False` when they do not.
+Compares values from earlier steps. The step has two modes:
+
+- **Boolean** takes `True` when the conditions hold, and `False` when
+  they do not.
+- **Case** checks a list of cases in order and takes the port of the
+  first case that holds. When no case holds, it takes `No match`. Each
+  case is a group of conditions with its own `match`.
 
 | Parameter | What to enter | Default |
 |---|---|---|
-| `conditions` | 1 to 10 rows. Each row has `a`, an `operator`, and `b` | Required |
-| `match` | `all`: every row must be true. `any`: at least one row must be true | `all` |
+| `mode` | `boolean` or `case` | `boolean` |
+| `conditions` | Boolean mode: 1 to 10 rows. Each row has `a`, an `operator`, and `b` | Required in boolean mode |
+| `match` | Boolean mode. `all`: every row must be true. `any`: at least one row must be true | `all` |
+| `cases` | Case mode: 1 to 20 cases. Each case has a `label`, 1 to 10 `conditions`, and a `match` | Required in case mode |
 | `ignore_case` | Treat uppercase and lowercase letters as the same when comparing text | `false` |
+
+Each case is an output port, in order, and `No match` is the last port.
+The `label` of a case names its port, up to 40 characters. The port
+name is the label without the spaces, tabs, and line breaks around it.
+A label is plain text: it cannot hold template syntax (`{{` or `{%`).
+A case without a label, or with only whitespace, is `Case 1`, `Case 2`,
+and so on, by its position. Each port name must be unique, so a label
+cannot be the default name of another case, and no label can be
+`No match`.
 
 `a` and `b` are values or templates, for example `{{ triage.result.risk }}`.
 `is_empty` and `is_not_empty` take no `b`.
@@ -547,8 +563,10 @@ How values compare:
 - Other values compare as text.
 - A reference to a skipped step is empty.
 
-The step checks every row. When a row cannot be checked, the step fails,
-and the run fails. The error is one of these:
+In boolean mode, the step checks every row. In case mode, it checks
+every row of each case until a case holds, and it does not check the
+cases after that one. When a row cannot be checked, the step fails, and
+the run fails. The error is one of these:
 
 | Error | Cause |
 |---|---|
@@ -563,8 +581,17 @@ text field. Unlike other warnings, it does not stop activation: a text
 field that holds a number, such as `"5"`, still compares as a number. A
 value that does not fit fails the step when the workflow runs.
 
-**Output:** `result`, and `conditions`: each row with its values and its
-`result`.
+**Output:**
+
+- `result`: in boolean mode, whether the conditions hold. In case mode,
+  whether a case holds.
+- `conditions`: in boolean mode, each row with its values and its
+  `result`. Empty in case mode.
+- `case`: in case mode, the port name of the case that holds. `null`
+  when no case holds, and in boolean mode.
+- `cases`: in case mode, each case that the step checked, with its
+  `label` (its port name), `match`, `result`, and `conditions`. Empty
+  in boolean mode.
 
 ### For each
 

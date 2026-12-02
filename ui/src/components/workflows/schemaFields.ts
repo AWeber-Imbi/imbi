@@ -1,4 +1,4 @@
-import { operatorLabel } from './conditions'
+import { conditionMode, operatorLabel } from './conditions'
 import type { JsonSchema } from './types'
 
 // Turns a step type's `params_schema` into inspector form fields.
@@ -27,10 +27,6 @@ export type ParamField =
       /** The plugin step name, for the choices endpoint (ADR 0032). */
       step: string
     })
-  | (FieldBase & {
-      kind: 'checks' | 'conditions' | 'manualInputs' | 'select'
-      options: { label: string; value: string }[]
-    })
   | (FieldBase & { kind: 'multiline'; mono: boolean })
   | (FieldBase & {
       kind: 'source' | 'sourceList'
@@ -53,6 +49,16 @@ export type ParamField =
         | 'recipients'
         | 'text'
     })
+  | (FieldBase & {
+      kind:
+        | 'cases'
+        | 'checks'
+        | 'conditionMode'
+        | 'conditions'
+        | 'manualInputs'
+        | 'select'
+      options: { label: string; value: string }[]
+    })
 
 interface FieldBase {
   default?: unknown
@@ -60,7 +66,7 @@ interface FieldBase {
   label: string
   name: string
   required: boolean
-  /** Show the field only while these params have these values. */
+  /** Shown only while each named param has its value. */
   shownWhen?: Record<string, string>
 }
 
@@ -86,17 +92,40 @@ const MULTILINE = new Set([
 ])
 const MONO = new Set(['filter'])
 
+/** Whether a field with `shownWhen` applies to the current params. A
+ * missing param, or one outside its field's options, counts as the
+ * default of its field. */
+export function isShown(
+  field: ParamField,
+  fields: ParamField[],
+  params: Record<string, unknown>,
+): boolean {
+  return Object.entries(field.shownWhen ?? {}).every(
+    ([name, expected]) =>
+      controllingValue(
+        fields.find((candidate) => candidate.name === name),
+        params[name],
+      ) === expected,
+  )
+}
+
 /** `rawParams` names the params that are never templates (`raw_params`
  * of the step type), such as a script's code. `stepType` is the type of
- * the step, which a plugin field with choices needs. */
+ * the step, which a plugin field with choices and the condition step
+ * need. */
 export function paramFields(
   schema: JsonSchema,
   rawParams: readonly string[] = [],
   stepType = '',
 ): ParamField[] {
   const required = new Set(schema.required ?? [])
-  return Object.entries(schema.properties ?? {}).map(([name, raw]) => {
+  const condition = stepType === 'condition'
+  const properties = Object.entries(schema.properties ?? {}).filter(
+    ([name]) => !condition || name !== 'match',
+  )
+  return properties.map(([name, raw]) => {
     const prop = resolve(schema, raw)
+    const shownWhen = prop['x-imbi-shown-when']
     // Pydantic titles every property ("Model Id"), so the label comes
     // from the name instead.
     const base: FieldBase = {
@@ -105,7 +134,6 @@ export function paramFields(
       name,
       required: required.has(name),
     }
-    const shownWhen = prop['x-imbi-shown-when']
     if (shownWhen) base.shownWhen = shownWhen
     const source = prop['x-imbi-source']
     if (isFieldSource(source)) {
@@ -151,21 +179,12 @@ export function paramFields(
         options: enumOptions(type.enum ?? []),
       }
     }
-    if (name === 'conditions' && prop.items) {
-      const item = resolve(schema, prop.items)
-      const operator = resolve(schema, item.properties?.operator ?? {})
-      return {
-        ...base,
-        kind: 'conditions',
-        options: (operator.enum ?? []).map((value) => ({
-          label: operatorLabel(String(value)),
-          value: String(value),
-        })),
-      }
-    }
+    // A select or the condition mode can decide which other fields show
+    // (`shownWhen`).
+    if (prop.enum && prop.default != null) base.default = prop.default
+    const conditionParam = condition && conditionField(schema, prop, base)
+    if (conditionParam) return conditionParam
     if (prop.enum) {
-      // A select can decide which other fields show (`shownWhen`).
-      if (prop.default != null) base.default = prop.default
       return { ...base, kind: 'select', options: enumOptions(prop.enum) }
     }
     if (prop.type === 'boolean') return { ...base, kind: 'boolean' }
@@ -193,7 +212,14 @@ export function paramFields(
 }
 
 /** One line about a node's params for its canvas card. */
-export function paramSummary(params: Record<string, unknown>): string {
+export function paramSummary(
+  params: Record<string, unknown>,
+  stepType = '',
+): string {
+  if (stepType === 'condition') {
+    const name = conditionMode(params) === 'case' ? 'cases' : 'conditions'
+    return paramSummary({ [name]: listOf(params[name]) })
+  }
   const parts: string[] = []
   for (const [name, value] of Object.entries(params)) {
     if (Array.isArray(value)) {
@@ -208,6 +234,44 @@ export function paramSummary(params: Record<string, unknown>): string {
     if (parts.length === 2) break
   }
   return parts.join(' · ')
+}
+
+function conditionField(
+  schema: JsonSchema,
+  prop: JsonSchema,
+  base: FieldBase,
+): null | ParamField {
+  if (base.name === 'mode' && prop.enum) {
+    return { ...base, kind: 'conditionMode', options: enumOptions(prop.enum) }
+  }
+  if (base.name === 'conditions' && prop.items) {
+    return {
+      ...base,
+      kind: 'conditions',
+      options: operatorOptions(schema, prop),
+    }
+  }
+  if (base.name === 'cases' && prop.items) {
+    const item = resolve(schema, prop.items)
+    const conditions = resolve(schema, item.properties?.conditions ?? {})
+    return {
+      ...base,
+      kind: 'cases',
+      options: operatorOptions(schema, conditions),
+    }
+  }
+  return null
+}
+
+function controllingValue(
+  controller: ParamField | undefined,
+  value: unknown,
+): unknown {
+  const options = controller && 'options' in controller && controller.options
+  const known =
+    value != null &&
+    (!options || options.some((option) => option.value === value))
+  return known ? value : controller?.default
 }
 
 function countLabel(name: string, count: number): string {
@@ -226,6 +290,22 @@ function humanize(name: string): string {
 
 function isFieldSource(value: unknown): value is FieldSource {
   return FIELD_SOURCES.includes(value as FieldSource)
+}
+
+function listOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function operatorOptions(
+  schema: JsonSchema,
+  conditions: JsonSchema,
+): { label: string; value: string }[] {
+  const item = resolve(schema, conditions.items ?? {})
+  const operator = resolve(schema, item.properties?.operator ?? {})
+  return (operator.enum ?? []).map((value) => ({
+    label: operatorLabel(String(value)),
+    value: String(value),
+  }))
 }
 
 /** Follow a local `$ref`, and take the non-null branch of `X | None`. */
@@ -255,9 +335,4 @@ export function hasTemplate(value: string): boolean {
 
 export function isIdOrReference(value: string): boolean {
   return !hasTemplate(value) || PLAIN_REFERENCE.test(value)
-}
-
-/** A JSON object: not null, not a list. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

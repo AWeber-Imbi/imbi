@@ -1,9 +1,13 @@
+import { useState } from 'react'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as endpoints from '@/api/endpoints'
-import { fireEvent, render, screen } from '@/test/utils'
+import { fireEvent, render, screen, within } from '@/test/utils'
 
 import { ParamsForm } from '../ParamsForm'
+import { type ParamField, paramFields } from '../schemaFields'
+import { CONDITION, SCRIPT } from './fixtures'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
@@ -19,21 +23,45 @@ const MEMBER = {
   role: 'member',
 }
 
-function renderRecipients(...ids: string[]) {
+function renderForm(
+  fields: ParamField[],
+  initial: Record<string, unknown>,
+  { outgoingPorts = [] as number[], portsFromBranches = false } = {},
+) {
   const onChange = vi.fn()
-  render(
-    <ParamsForm
-      fields={[{ kind: 'recipients', label: 'To', name: 'to', required: true }]}
-      idPrefix="email"
-      onChange={onChange}
-      onRemoveItem={vi.fn()}
-      orgSlug="acme"
-      params={{ to: ids.map((id) => ({ id, kind: 'user' })) }}
-      references={[]}
-      webhookProject={false}
-    />,
-  )
-  return onChange
+  const onPortsChange = vi.fn()
+  function Harness() {
+    const [params, setParams] = useState(initial)
+    return (
+      <ParamsForm
+        fields={fields}
+        idPrefix="step"
+        onChange={(patch) => {
+          setParams((current) => ({ ...current, ...patch }))
+          onChange(patch)
+        }}
+        onPortsChange={(next, mapping) => {
+          setParams(next)
+          onPortsChange(next, mapping)
+        }}
+        orgSlug="acme"
+        outgoingPorts={outgoingPorts}
+        params={params}
+        portsFromBranches={portsFromBranches}
+        references={[]}
+        webhookProject={false}
+      />
+    )
+  }
+  render(<Harness />)
+  return { onChange, onPortsChange }
+}
+
+function renderRecipients(...ids: string[]) {
+  return renderForm(
+    [{ kind: 'recipients', label: 'To', name: 'to', required: true }],
+    { to: ids.map((id) => ({ id, kind: 'user' })) },
+  ).onChange
 }
 
 describe('ParamsForm recipients', () => {
@@ -112,11 +140,193 @@ describe('ParamsForm recipients', () => {
   })
 })
 
+const CONDITION_FIELDS = paramFields(CONDITION.params_schema, [], 'condition')
+
+const ROW = { a: 'x', b: 'y', operator: 'equals' }
+
+function caseOf(label: null | string) {
+  return { conditions: [ROW], label, match: 'all' }
+}
+
+function renderCondition(
+  params: Record<string, unknown>,
+  outgoingPorts: number[] = [],
+) {
+  return renderForm(CONDITION_FIELDS, params, { outgoingPorts })
+}
+
+describe('ParamsForm condition', () => {
+  it('shows the boolean fields for a node with no mode', () => {
+    renderCondition({ conditions: [ROW] })
+
+    expect(screen.getByRole('radio', { name: 'Boolean' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(
+      screen.getByRole('group', { name: 'Conditions' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Cases' })).toBeNull()
+  })
+
+  it('shows the cases in case mode', () => {
+    renderCondition({ cases: [caseOf('Prod')], mode: 'case' })
+
+    expect(screen.getByRole('group', { name: 'Cases' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Conditions' })).toBeNull()
+  })
+
+  it('edits the match of boolean mode with its conditions', () => {
+    const { onChange } = renderCondition({ conditions: [ROW], mode: 'boolean' })
+    const group = screen.getByRole('group', { name: 'Conditions' })
+
+    fireEvent.click(within(group).getByRole('radio', { name: 'Any' }))
+
+    expect(onChange).toHaveBeenCalledWith({ conditions: [ROW], match: 'any' })
+  })
+
+  it('switches to case mode at once, keeping both ports', () => {
+    const { onPortsChange } = renderCondition(
+      { conditions: [ROW], match: 'any', mode: 'boolean' },
+      [0, 1],
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Case' }))
+
+    expect(onPortsChange).toHaveBeenCalledWith(expect.anything(), [0, 1])
+    expect(screen.getByRole('group', { name: 'Cases' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('switches to boolean mode at once when nothing would be lost', () => {
+    const { onPortsChange } = renderCondition(
+      { cases: [caseOf(null)], mode: 'case' },
+      [0, 1],
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+
+    expect(onPortsChange).toHaveBeenCalledWith(expect.anything(), [0, 1])
+    expect(
+      screen.getByRole('group', { name: 'Conditions' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('asks before a switch removes cases and connections', () => {
+    const { onPortsChange } = renderCondition(
+      { cases: [caseOf(null), caseOf('B'), caseOf('C')], mode: 'case' },
+      [0, 1, 2, 3],
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Switching to Boolean removes 2 cases and 2 connections.',
+    )
+    expect(onPortsChange).not.toHaveBeenCalled()
+  })
+
+  it('asks before a switch removes the label of the first case', () => {
+    renderCondition({ cases: [caseOf('Prod')], mode: 'case' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Switching to Boolean removes the label Prod.',
+    )
+  })
+
+  it('switches when the removal is confirmed', () => {
+    const { onPortsChange } = renderCondition(
+      { cases: [caseOf('A'), caseOf('B')], mode: 'case' },
+      [1],
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Switching to Boolean removes the label A, 1 case and 1 connection.',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+
+    expect(onPortsChange).toHaveBeenCalledWith(expect.anything(), [0, null, 1])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the mode when the removal is cancelled', () => {
+    const { onChange, onPortsChange } = renderCondition(
+      { cases: [caseOf('A'), caseOf('B')], mode: 'case' },
+      [1],
+    )
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onPortsChange).not.toHaveBeenCalled()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('drops the question once the params it was about change', () => {
+    renderCondition({ cases: [caseOf('Prod')], mode: 'case' })
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+    const label = screen.getByLabelText('Case 1 label')
+
+    fireEvent.change(label, { target: { value: '' } })
+    fireEvent.change(label, { target: { value: 'Staging' } })
+
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('ParamsForm list', () => {
+  it('removes a branch and the port of its edges', () => {
+    const { onPortsChange } = renderForm(
+      paramFields(SCRIPT.params_schema),
+      { branches: ['low', 'mid', 'high'] },
+      { portsFromBranches: true },
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove item 2' }))
+
+    expect(onPortsChange).toHaveBeenCalledWith({ branches: ['low', 'high'] }, [
+      0,
+      null,
+      1,
+    ])
+  })
+
+  it('removes a branch of a type with fixed ports as a plain item', () => {
+    const { onChange, onPortsChange } = renderForm(
+      paramFields(SCRIPT.params_schema),
+      { branches: ['low', 'mid'] },
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove item 1' }))
+
+    expect(onChange).toHaveBeenCalledWith({ branches: ['mid'] })
+    expect(onPortsChange).not.toHaveBeenCalled()
+  })
+
+  it('removes an item of a list that is not branches', () => {
+    const { onChange, onPortsChange } = renderForm(
+      [{ kind: 'list', label: 'Labels', name: 'labels', required: false }],
+      { labels: ['a', 'b'] },
+      { portsFromBranches: true },
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove item 1' }))
+
+    expect(onChange).toHaveBeenCalledWith({ labels: ['b'] })
+    expect(onPortsChange).not.toHaveBeenCalled()
+  })
+})
+
 describe('ParamsForm shownWhen', () => {
-  const fields = [
+  const fields: ParamField[] = [
     {
       default: 'project_ids',
-      kind: 'select' as const,
+      kind: 'select',
       label: 'Target',
       name: 'target',
       options: [
@@ -126,7 +336,7 @@ describe('ParamsForm shownWhen', () => {
       required: false,
     },
     {
-      kind: 'text' as const,
+      kind: 'text',
       label: 'Repository url',
       name: 'repository_url',
       required: false,
@@ -134,23 +344,8 @@ describe('ParamsForm shownWhen', () => {
     },
   ]
 
-  function renderTarget(params: Record<string, unknown>, onChange = vi.fn()) {
-    render(
-      <ParamsForm
-        fields={fields}
-        idPrefix="swarm"
-        onChange={onChange}
-        onRemoveItem={vi.fn()}
-        orgSlug="acme"
-        params={params}
-        references={[]}
-        webhookProject={false}
-      />,
-    )
-  }
-
   it('hides a field of another target, by the default', () => {
-    renderTarget({})
+    renderForm(fields, {})
     expect(
       screen.queryByText('Repository url', { selector: 'label' }),
     ).toBeNull()
@@ -158,7 +353,7 @@ describe('ParamsForm shownWhen', () => {
   })
 
   it('shows the field of the chosen target', () => {
-    renderTarget({ target: 'repository_url' })
+    renderForm(fields, { target: 'repository_url' })
     expect(
       screen.getByText('Repository url', { selector: 'label' }),
     ).toBeVisible()
@@ -170,8 +365,10 @@ describe('ParamsForm shownWhen', () => {
   }
 
   it('removes the value of a field that a target change hides', () => {
-    const onChange = vi.fn()
-    renderTarget({ repository_url: '', target: 'repository_url' }, onChange)
+    const { onChange } = renderForm(fields, {
+      repository_url: '',
+      target: 'repository_url',
+    })
     chooseTarget('Project ids')
     expect(onChange.mock.calls[0][0]).toStrictEqual({
       repository_url: undefined,
@@ -180,8 +377,7 @@ describe('ParamsForm shownWhen', () => {
   })
 
   it('keeps the value of the field of the chosen target', () => {
-    const onChange = vi.fn()
-    renderTarget({}, onChange)
+    const { onChange } = renderForm(fields, {})
     chooseTarget('Repository url')
     expect(onChange.mock.calls[0][0]).toStrictEqual({
       target: 'repository_url',

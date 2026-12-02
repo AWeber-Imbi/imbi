@@ -3,8 +3,8 @@ import { Plus, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 
 import { nameError } from './outputFields'
-import { SelectField } from './ParamsForm'
 import type { ManualInput } from './runs'
+import { SelectField } from './SelectField'
 
 /** A manual trigger's inputs: a name and a type each, like output fields. */
 export function ManualInputsField({

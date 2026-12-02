@@ -30,6 +30,9 @@ class StepType:
     #: Output port names. A type with one output has ``('',)``.
     #: ``None`` means one port per entry of ``params.branches``.
     ports: tuple[str, ...] | None = ('',)
+    #: The output port names of a node from its params, valid or not.
+    #: Used before ``ports`` when set.
+    port_names: abc.Callable[[dict[str, typing.Any]], list[str]] | None = None
     trigger: bool = False
     side_effect: bool = False
     idempotent: bool = True
@@ -62,6 +65,8 @@ class StepType:
         A type with ports from ``params.branches`` and no branches has
         one unnamed port.
         """
+        if self.port_names is not None:
+            return self.port_names(params)
         if self.ports is not None:
             return list(self.ports)
         raw: typing.Any = params.get('branches')

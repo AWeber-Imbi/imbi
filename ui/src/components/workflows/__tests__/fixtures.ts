@@ -85,11 +85,30 @@ const CONDITION_VALUE = {
   ],
 }
 
+const MATCH = { default: 'all', enum: ['all', 'any'], type: 'string' }
+
 export const CONDITION: StepType = stepType({
-  description: 'Compares values and takes the True or the False port.',
+  description:
+    'Compares values. Boolean mode takes the True or the False port. ' +
+    'Case mode takes the port of the first case that holds, else No match.',
   label: 'Condition',
   params_schema: {
     $defs: {
+      Case: {
+        properties: {
+          conditions: {
+            items: { $ref: '#/$defs/Condition' },
+            type: 'array',
+          },
+          label: {
+            anyOf: [{ maxLength: 40, type: 'string' }, { type: 'null' }],
+            default: null,
+          },
+          match: MATCH,
+        },
+        required: ['conditions'],
+        type: 'object',
+      },
       Condition: {
         properties: {
           a: CONDITION_VALUE,
@@ -103,15 +122,30 @@ export const CONDITION: StepType = stepType({
         type: 'object',
       },
     },
-    properties: {
-      conditions: {
-        items: { $ref: '#/$defs/Condition' },
-        type: 'array',
-      },
-      ignore_case: { default: false, type: 'boolean' },
-      match: { default: 'all', enum: ['all', 'any'], type: 'string' },
-    },
-    required: ['conditions'],
+    properties: Object.fromEntries([
+      [
+        'mode',
+        { default: 'boolean', enum: ['boolean', 'case'], type: 'string' },
+      ],
+      [
+        'conditions',
+        {
+          items: { $ref: '#/$defs/Condition' },
+          type: 'array',
+          'x-imbi-shown-when': { mode: 'boolean' },
+        },
+      ],
+      ['match', { ...MATCH, 'x-imbi-shown-when': { mode: 'boolean' } }],
+      [
+        'cases',
+        {
+          items: { $ref: '#/$defs/Case' },
+          type: 'array',
+          'x-imbi-shown-when': { mode: 'case' },
+        },
+      ],
+      ['ignore_case', { default: false, type: 'boolean' }],
+    ]),
     type: 'object',
   },
   ports: ['True', 'False'],

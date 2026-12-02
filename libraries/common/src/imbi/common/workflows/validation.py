@@ -158,14 +158,32 @@ def _schema_types(schema: dict[str, typing.Any]) -> set[str]:
     return found - {'', 'null'}
 
 
-def _conditions(node: graph.Node) -> list[condition.Condition]:
-    """Return the conditions of a condition node with valid params."""
+def _case_title(number: int, case: condition.Case) -> str:
+    label = condition.trimmed_label(case.label)
+    return f'case {number} ({label})' if label else f'case {number}'
+
+
+def _conditions(node: graph.Node) -> list[tuple[str, condition.Condition]]:
+    """Return the conditions of a condition node with valid params.
+
+    Each comes with its name, such as ``case 2 (red), condition 1``.
+    """
     if node.type != condition.STEP.type:
         return []
     try:
-        return condition.Params.model_validate(node.params).conditions
+        params = condition.Params.model_validate(node.params)
     except pydantic.ValidationError:
         return []
+    if params.mode == 'boolean':
+        return [
+            (f'condition {number}', row)
+            for number, row in enumerate(params.conditions, 1)
+        ]
+    return [
+        (f'{_case_title(number, case)}, condition {row_number}', row)
+        for number, case in enumerate(params.cases, 1)
+        for row_number, row in enumerate(case.conditions, 1)
+    ]
 
 
 def _check_params(node: graph.Node, issues: _Issues) -> None:
@@ -695,7 +713,7 @@ class _Validator:
 
     def _check_condition_types(self, node: graph.Node) -> None:
         """Warn about a reference whose type an operator cannot use."""
-        for number, row in enumerate(_conditions(node), 1):
+        for name, row in _conditions(node):
             sides: list[tuple[condition.Side, typing.Any]] = [('a', row.a)]
             if row.operator not in condition.UNARY:
                 sides.append(('b', row.b))
@@ -707,7 +725,7 @@ class _Validator:
                 self.issues.add(
                     'warning',
                     'condition_type_mismatch',
-                    f'{node.title}: condition {number}: {value} is '
+                    f'{node.title}: {name}: {value} is '
                     f'{" or ".join(sorted(types))}, and {row.operator} '
                     f'needs {needs} as {side}',
                     node_id=node.id,

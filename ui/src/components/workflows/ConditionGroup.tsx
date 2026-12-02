@@ -2,43 +2,60 @@ import { useState } from 'react'
 
 import { Plus, X } from 'lucide-react'
 
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/ui/segmented-control'
 import { cn } from '@/lib/utils'
 
 import {
   type Condition,
+  type ConditionCase,
   conditionWarnings,
   isUnary,
+  matchOf,
   MAX_CONDITIONS,
 } from './conditions'
-import { SelectField } from './ParamsForm'
 import { TemplateInput } from './ReferencePicker'
 import type { ReferenceGroup } from './references'
+import { SelectField } from './SelectField'
 
-export function ConditionsField({
+export type ConditionGroupValue = Pick<ConditionCase, 'conditions' | 'match'>
+
+export function ConditionGroup({
   id,
   label,
   onChange,
   operators,
   references,
+  rowLabel = 'Condition',
   value,
 }: {
   id: string
   label: string
-  onChange: (value: Condition[]) => void
+  onChange: (value: ConditionGroupValue) => void
   operators: { label: string; value: string }[]
   references: ReferenceGroup[]
-  value: Condition[]
+  rowLabel?: string
+  value: ConditionGroupValue
 }) {
-  const [keys, setKeys] = useState(() => value.map(() => crypto.randomUUID()))
+  const { conditions } = value
+  const [keys, setKeys] = useState(() =>
+    conditions.map(() => crypto.randomUUID()),
+  )
+  const setConditions = (next: Condition[]) =>
+    onChange({ ...value, conditions: next })
   const replace = (index: number, row: Condition) =>
-    onChange(value.map((other, position) => (position === index ? row : other)))
+    setConditions(
+      conditions.map((other, position) => (position === index ? row : other)),
+    )
   const remove = (index: number) => {
     setKeys(keys.filter((_, position) => position !== index))
-    onChange(value.filter((_, position) => position !== index))
+    setConditions(conditions.filter((_, position) => position !== index))
   }
   const add = () => {
     setKeys([...keys, crypto.randomUUID()])
-    onChange([...value, { a: '', b: '', operator: 'equals' }])
+    setConditions([...conditions, { a: '', b: '', operator: 'equals' }])
   }
   return (
     <div
@@ -47,11 +64,24 @@ export function ConditionsField({
       id={id}
       role="group"
     >
-      {value.map((row, index) => (
+      <div className="text-secondary flex items-center gap-2 text-xs">
+        Match
+        <SegmentedControl
+          ariaLabel={`${label} match`}
+          onValueChange={(match) =>
+            onChange({ ...value, match: matchOf(match) })
+          }
+          value={value.match}
+        >
+          <SegmentedControlItem value="all">All</SegmentedControlItem>
+          <SegmentedControlItem value="any">Any</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      {conditions.map((row, index) => (
         <ConditionRow
           id={`${id}-${index}`}
           key={keys[index] ?? index}
-          label={`Condition ${index + 1}`}
+          label={`${rowLabel} ${index + 1}`}
           onChange={(next) => replace(index, next)}
           onRemove={() => remove(index)}
           operators={operators}
@@ -59,7 +89,7 @@ export function ConditionsField({
           row={row}
         />
       ))}
-      {value.length < MAX_CONDITIONS && (
+      {conditions.length < MAX_CONDITIONS && (
         <button
           className="border-input text-secondary hover:border-amber-border hover:text-primary flex h-8.5 items-center justify-center gap-1.5 rounded-md border border-dashed text-sm"
           onClick={add}

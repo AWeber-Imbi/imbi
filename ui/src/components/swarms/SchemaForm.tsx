@@ -50,16 +50,11 @@ export function SchemaForm({
       fields={fields}
       idPrefix={idPrefix}
       onChange={(patch) => onChange({ ...value, ...patch })}
-      onRemoveItem={(name, index) =>
-        onChange({
-          ...value,
-          [name]: (Array.isArray(value[name]) ? value[name] : []).filter(
-            (_: unknown, i: number) => i !== index,
-          ),
-        })
-      }
+      onPortsChange={(next) => onChange({ ...value, ...next })}
       orgSlug={orgSlug}
+      outgoingPorts={[]}
       params={{ ...defaults, ...value }}
+      portsFromBranches={false}
       references={[]}
       webhookProject={false}
     />

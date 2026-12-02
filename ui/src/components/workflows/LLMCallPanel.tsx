@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useAIModels } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
-import { KEPT_AS_TEXT } from '@/lib/json'
+import { isRecord, KEPT_AS_TEXT } from '@/lib/json'
 import type { PromptRunRequest } from '@/types'
 
 import { InputsField } from './InputsField'
@@ -31,7 +31,6 @@ import {
 import type { OutputField } from './outputFields'
 import { OutputFieldsField } from './OutputFieldsField'
 import type { ReferenceGroup } from './references'
-import { isRecord } from './schemaFields'
 import { parseSample, sampleInputs } from './ScriptPreview'
 import type { WorkflowNode } from './types'
 

@@ -8,21 +8,17 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Combobox, type ComboboxOption } from '@/components/ui/combobox'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { isRecord } from '@/lib/json'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { OrganizationMember } from '@/types'
 
-import type { Condition } from './conditions'
-import { ConditionsField } from './ConditionsField'
+import { CasesField } from './CasesField'
+import { ConditionGroup } from './ConditionGroup'
+import { ConditionModeField } from './ConditionModeField'
+import { type Condition, matchOf, removalMapping } from './conditions'
 import { InputsField, MAX_INPUTS } from './InputsField'
 import { ManualInputsField } from './ManualInputsField'
 import type { OutputField } from './outputFields'
@@ -34,10 +30,11 @@ import {
   type FieldSource,
   hasTemplate,
   isIdOrReference,
-  isRecord,
+  isShown,
   type ParamField,
   TRIGGER_PROJECT,
 } from './schemaFields'
+import { SelectField } from './SelectField'
 import { WorkflowInputsField } from './WorkflowInputsField'
 import { useSourceOptions, useStepChoices } from './workflowQueries'
 import { WorkflowTriggerField } from './WorkflowTriggerField'
@@ -46,15 +43,21 @@ interface ParamsFormProps {
   fields: ParamField[]
   idPrefix: string
   onChange: (patch: Record<string, unknown>) => void
-  /** Removes item `index` of a list field (branches also drop their edges). */
-  onRemoveItem: (name: string, index: number) => void
+  onPortsChange: PortsChange
   orgSlug: string
+  outgoingPorts: number[]
   params: Record<string, unknown>
+  portsFromBranches: boolean
   references: ReferenceGroup[]
   /** The workflow has a webhook trigger, so a run can have a project. */
   webhookProject: boolean
   workflowSlug?: string
 }
+
+type PortsChange = (
+  params: Record<string, unknown>,
+  mapping: (null | number)[],
+) => void
 
 /** An email recipient: a team or a user, by graph node id. */
 interface Recipient {
@@ -73,9 +76,11 @@ export function ParamsForm({
   fields,
   idPrefix,
   onChange,
-  onRemoveItem,
+  onPortsChange,
   orgSlug,
+  outgoingPorts,
   params,
+  portsFromBranches,
   references,
   webhookProject,
   workflowSlug,
@@ -83,10 +88,10 @@ export function ParamsForm({
   return (
     <>
       {fields
-        .filter((field) => shown(field, fields, params))
+        .filter((field) => isShown(field, fields, params))
         .map((field) => {
           const id = `${idPrefix}-${field.name}`
-          // Show the default that `shown()` applies to a select.
+          // Show the default that `isShown()` applies to a select.
           const value = params[field.name] ?? field.default
           return (
             <FormField
@@ -103,9 +108,12 @@ export function ParamsForm({
                 onChange={(next) =>
                   onChange(paramsPatch(fields, field.name, value, next))
                 }
-                onRemoveItem={(i) => onRemoveItem(field.name, i)}
+                onPatch={onChange}
+                onPortsChange={onPortsChange}
                 orgSlug={orgSlug}
+                outgoingPorts={outgoingPorts}
                 params={params}
+                portsFromBranches={portsFromBranches}
                 references={references}
                 value={value}
                 webhookProject={webhookProject}
@@ -115,35 +123,6 @@ export function ParamsForm({
           )
         })}
     </>
-  )
-}
-
-export function SelectField({
-  id,
-  label,
-  onChange,
-  options,
-  value,
-}: {
-  id: string
-  label?: string
-  onChange: (value: string) => void
-  options: { label: string; value: string }[]
-  value: string
-}) {
-  return (
-    <Select onValueChange={onChange} value={value}>
-      <SelectTrigger aria-label={label} id={id}>
-        <SelectValue placeholder="Choose…" />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
   )
 }
 
@@ -284,9 +263,12 @@ function FieldControl({
   fields,
   id,
   onChange,
-  onRemoveItem,
+  onPatch,
+  onPortsChange,
   orgSlug,
+  outgoingPorts,
   params,
+  portsFromBranches,
   references,
   value,
   webhookProject,
@@ -296,9 +278,12 @@ function FieldControl({
   fields: ParamField[]
   id: string
   onChange: (value: unknown) => void
-  onRemoveItem: (index: number) => void
+  onPatch: (patch: Record<string, unknown>) => void
+  onPortsChange: PortsChange
   orgSlug: string
+  outgoingPorts: number[]
   params: Record<string, unknown>
+  portsFromBranches: boolean
   references: ReferenceGroup[]
   value: unknown
   webhookProject: boolean
@@ -311,6 +296,20 @@ function FieldControl({
           checked={value === true}
           id={id}
           onCheckedChange={(checked) => onChange(checked)}
+        />
+      )
+    case 'cases':
+      return (
+        <CasesField
+          id={id}
+          key={id}
+          label={field.label}
+          onChange={onChange}
+          onPortsChange={onPortsChange}
+          operators={field.options}
+          outgoingPorts={outgoingPorts}
+          params={params}
+          references={references}
         />
       )
     case 'checks':
@@ -345,16 +344,30 @@ function FieldControl({
           value={typeof value === 'string' ? value : ''}
         />
       )
+    case 'conditionMode':
+      return (
+        <ConditionModeField
+          id={id}
+          label={field.label}
+          onPortsChange={onPortsChange}
+          options={field.options}
+          outgoingPorts={outgoingPorts}
+          params={params}
+        />
+      )
     case 'conditions':
       return (
-        <ConditionsField
+        <ConditionGroup
           id={id}
           key={id}
           label={field.label}
-          onChange={onChange}
+          onChange={onPatch}
           operators={field.options}
           references={references}
-          value={Array.isArray(value) ? (value as Condition[]) : []}
+          value={{
+            conditions: Array.isArray(value) ? (value as Condition[]) : [],
+            match: matchOf(params.match),
+          }}
         />
       )
     case 'inputs':
@@ -373,15 +386,26 @@ function FieldControl({
       )
     case 'json':
       return <JsonField id={id} onChange={onChange} value={value} />
-    case 'list':
+    case 'list': {
+      const items = Array.isArray(value) ? value.map(String) : []
       return (
         <ListField
           id={id}
           onChange={onChange}
-          onRemove={onRemoveItem}
-          value={Array.isArray(value) ? value.map(String) : []}
+          onRemove={(index) => {
+            const kept = items.filter((_, position) => position !== index)
+            if (!portsFromBranches || field.name !== 'branches') {
+              return onChange(kept)
+            }
+            onPortsChange(
+              { ...params, branches: kept },
+              removalMapping(items.length, index),
+            )
+          }}
+          value={items}
         />
       )
+    }
     case 'manualInputs':
       return (
         <ManualInputsField
@@ -739,19 +763,6 @@ function RecipientsField({
         Add recipient
       </button>
     </div>
-  )
-}
-
-/** Whether a field with `shownWhen` applies to the current params. */
-function shown(
-  field: ParamField,
-  fields: ParamField[],
-  params: Record<string, unknown>,
-): boolean {
-  return Object.entries(field.shownWhen ?? {}).every(
-    ([name, expected]) =>
-      (params[name] ?? fields.find((f) => f.name === name)?.default) ===
-      expected,
   )
 }
 

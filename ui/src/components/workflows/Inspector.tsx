@@ -13,7 +13,7 @@ import { KEY_PATTERN, portsOf, type StepTypes } from './graph'
 import { JsonBlock } from './JsonBlock'
 import { LLMCallPanel } from './LLMCallPanel'
 import { LLM_CALL, type StepPrompt } from './llmCallPrompt'
-import { ParamsForm, SelectField } from './ParamsForm'
+import { ParamsForm } from './ParamsForm'
 import { referenceGroups } from './references'
 import { StatusBadge } from './RunPanel'
 import {
@@ -24,6 +24,7 @@ import {
 } from './runs'
 import { paramFields } from './schemaFields'
 import { ScriptPreview } from './ScriptPreview'
+import { SelectField } from './SelectField'
 import { CATEGORY_TILE, stepIcon } from './stepStyle'
 import type {
   ValidationIssue,
@@ -99,8 +100,8 @@ export function NodePanel({
   onChange,
   onDelete,
   onDuplicate,
+  onPortsChange,
   onPromptChange,
-  onRemoveItem,
   onTab,
   orgSlug,
   prompt,
@@ -119,9 +120,12 @@ export function NodePanel({
   onDelete: () => void
   /** Omitted for a step that must not be copied (a retired type). */
   onDuplicate?: () => void
+  onPortsChange: (
+    params: Record<string, unknown>,
+    mapping: (null | number)[],
+  ) => void
   /** Edits the prompt of an LLM Call step. */
   onPromptChange: (prompt: StepPrompt) => void
-  onRemoveItem: (name: string, index: number) => void
   onTab: (tab: InspectorTab) => void
   orgSlug: string
   /** The edited prompt of an LLM Call step, if any. */
@@ -253,9 +257,13 @@ export function NodePanel({
               onChange={(patch) =>
                 onChange({ params: { ...node.params, ...patch } })
               }
-              onRemoveItem={onRemoveItem}
+              onPortsChange={onPortsChange}
               orgSlug={orgSlug}
+              outgoingPorts={graph.edges
+                .filter((edge) => edge.source === node.id)
+                .map((edge) => edge.port)}
               params={node.params}
+              portsFromBranches={type?.ports === null}
               references={references}
               webhookProject={graph.nodes.some((n) => n.type === 'webhook')}
               workflowSlug={workflowSlug}

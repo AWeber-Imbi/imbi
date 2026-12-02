@@ -1,5 +1,7 @@
 import { agentsPath } from '@/components/agents/agentsNav'
+import { isRecord } from '@/lib/json'
 
+import { NO_MATCH } from './conditions'
 import { portsOf, type StepTypes } from './graph'
 import type {
   OrgRun,
@@ -249,7 +251,7 @@ export function runResults(
       return [
         step.node_id,
         {
-          branch: step.port === null ? null : ports[step.port] || null,
+          branch: branchOf(step, ports),
           durationMs: durationMs(step.started_at, step.finished_at),
           error: step.error,
           input: step.input,
@@ -343,4 +345,21 @@ export function workflowFailures(
     }
   }
   return found
+}
+
+/**
+ * The port name a step took. A condition step in case mode records the
+ * case it took, which stays right after the draft's cases are reordered.
+ */
+function branchOf(step: StepRun, ports: string[]): null | string {
+  if (step.port === null) return null
+  const recorded =
+    step.node_type === 'condition' ? recordedCase(step.output) : null
+  return recorded ?? (ports[step.port] || null)
+}
+
+function recordedCase(output: unknown): null | string {
+  if (!isRecord(output) || !Array.isArray(output.cases)) return null
+  if (output.cases.length === 0) return null
+  return typeof output.case === 'string' ? output.case : NO_MATCH
 }

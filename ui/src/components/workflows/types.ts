@@ -16,6 +16,7 @@ export interface JsonSchema {
   description?: string
   enum?: unknown[]
   items?: JsonSchema
+  maxLength?: number
   properties?: Record<string, JsonSchema>
   required?: string[]
   title?: string

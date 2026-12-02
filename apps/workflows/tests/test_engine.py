@@ -1968,6 +1968,14 @@ class ModelDecisionTestCase(EngineTestCase):
             )
 
 
+def _count(operator: str, b: int) -> dict[str, typing.Any]:
+    return {
+        'conditions': [
+            {'a': '{{ trigger.count }}', 'operator': operator, 'b': b}
+        ]
+    }
+
+
 class ConditionTestCase(EngineTestCase):
     async def _check(
         self, conditions: list[dict[str, typing.Any]], match: str = 'all'
@@ -2054,6 +2062,69 @@ class ConditionTestCase(EngineTestCase):
             (check['status'], check['error']), ('failed', 'not_a_number')
         )
         self.assertEqual(check['attempt'], 1)
+
+    async def _route(
+        self, cases: list[dict[str, typing.Any]]
+    ) -> dict[str, typing.Any]:
+        targets = [f'to{port}' for port in range(len(cases) + 1)]
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node('check', 'condition', {'mode': 'case', 'cases': cases}),
+                *(
+                    _node(target, 'wait', {'duration': '1s'})
+                    for target in targets
+                ),
+            ],
+            [
+                _edge('start', 'check'),
+                *(
+                    _edge('check', target, port)
+                    for port, target in enumerate(targets)
+                ),
+            ],
+        )
+        run_id = await self._start(workflow_id, {'count': 5})
+        return await self._drive(run_id)
+
+    async def test_the_matched_case_takes_its_port(self) -> None:
+        run = await self._route(
+            [
+                {**_count('less_than', 3), 'label': 'small'},
+                {**_count('greater_than', 3), 'label': 'big'},
+            ]
+        )
+        self.assertEqual(run['status'], 'succeeded', run)
+        check = run['steps']['check']
+        self.assertEqual(check['port'], 1)
+        self.assertEqual(check['output']['case'], 'big')
+        self.assertEqual(
+            self._states(run),
+            {
+                'start': 'succeeded',
+                'check': 'succeeded',
+                'to0': 'skipped',
+                'to1': 'succeeded',
+                'to2': 'skipped',
+            },
+        )
+
+    async def test_no_match_takes_the_last_port(self) -> None:
+        run = await self._route([_count('less_than', 3), _count('equals', 4)])
+        self.assertEqual(run['status'], 'succeeded', run)
+        check = run['steps']['check']
+        self.assertEqual(check['port'], 2)
+        self.assertIsNone(check['output']['case'])
+        self.assertEqual(
+            self._states(run),
+            {
+                'start': 'succeeded',
+                'check': 'succeeded',
+                'to0': 'skipped',
+                'to1': 'skipped',
+                'to2': 'succeeded',
+            },
+        )
 
 
 class CancelTestCase(EngineTestCase):

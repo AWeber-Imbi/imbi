@@ -9,7 +9,15 @@ import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 import { agent } from '../../agents/__tests__/fixtures'
 import type { Workflow } from '../types'
 import { WorkflowsManagement } from '../WorkflowsManagement'
-import { node, orgRun, RUN, STEP_TYPES, stepType, workflow } from './fixtures'
+import {
+  CONDITION,
+  node,
+  orgRun,
+  RUN,
+  STEP_TYPES,
+  stepType,
+  workflow,
+} from './fixtures'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
@@ -74,6 +82,47 @@ function renderAt(path: string) {
       />
     </Routes>,
   )
+}
+
+function renderCaseWorkflow(
+  labels: (null | string)[],
+  edges: { port: number; source: string; target: string }[],
+) {
+  const base = workflow()
+  const route = node({
+    id: 'c',
+    key: 'route',
+    params: {
+      cases: labels.map((label) => ({
+        conditions: [{ a: 'x', b: 'y', operator: 'equals' }],
+        label,
+        match: 'all',
+      })),
+      mode: 'case',
+    },
+    position: { x: 320, y: 200 },
+    title: 'Route',
+    type: 'condition',
+  })
+  vi.mocked(endpoints.listWorkflowStepTypes).mockResolvedValue([
+    ...STEP_TYPES,
+    CONDITION,
+  ])
+  vi.mocked(endpoints.getWorkflow).mockResolvedValue(
+    workflow({
+      version: {
+        ...base.version,
+        graph: { edges, nodes: [...base.version.graph.nodes, route] },
+      },
+    }),
+  )
+  vi.mocked(endpoints.updateWorkflow).mockResolvedValue(workflow())
+  renderAt('/agents/workflows/deploy-guard')
+}
+
+async function savedBody() {
+  await waitFor(() => expect(endpoints.updateWorkflow).toHaveBeenCalled())
+  return vi.mocked(endpoints.updateWorkflow).mock.calls[0][2]
 }
 
 /** A user with workflow:write and no workflow:delete, in `team`. */
@@ -985,6 +1034,62 @@ describe('WorkflowsManagement', () => {
       target: added.id,
     })
     expect(await screen.findByText('Saved · v3')).toBeInTheDocument()
+  })
+
+  it('moves the connections of a case that moves', async () => {
+    renderCaseWorkflow(['A', 'B'], [{ port: 1, source: 'c', target: 'b' }])
+
+    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+    fireEvent.click(screen.getByRole('button', { name: 'Move case 2 up' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    const body = await savedBody()
+    expect(body.graph.edges).toEqual([{ port: 0, source: 'c', target: 'b' }])
+    expect(body.graph.nodes.find((saved) => saved.id === 'c')?.params).toEqual(
+      expect.objectContaining({
+        cases: [
+          expect.objectContaining({ label: 'B' }),
+          expect.objectContaining({ label: 'A' }),
+        ],
+      }),
+    )
+  })
+
+  it('drops the connections of the cases a switch to boolean removes', async () => {
+    renderCaseWorkflow([null, 'B'], [{ port: 1, source: 'c', target: 'b' }])
+
+    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+    fireEvent.click(screen.getByRole('radio', { name: 'Boolean' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Switching to Boolean removes 1 case and 1 connection.',
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    expect((await savedBody()).graph.edges).toEqual([])
+  })
+
+  it('shows the cases of a read-only workflow without edits', async () => {
+    auth.user = {
+      is_admin: false,
+      organizations: [
+        { organization_slug: 'acme', permissions: ['workflow:read'] },
+      ],
+      permissions: ['workflow:read'],
+    }
+    renderCaseWorkflow(['A', 'B'], [])
+
+    fireEvent.pointerDown(await screen.findByText('Route'), { button: 0 })
+
+    expect(screen.getByRole('radio', { name: 'Boolean' })).toBeDisabled()
+    expect(screen.getByRole('radio', { name: 'Case' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add case' })).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Move case 1 down' }),
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Move case 2 up' }),
+    ).toBeDisabled()
   })
 
   it('collapses the palette to an icon rail that still adds steps', async () => {
