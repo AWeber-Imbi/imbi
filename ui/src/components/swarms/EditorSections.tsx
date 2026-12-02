@@ -5,6 +5,7 @@ import { Plus, Trash2, X } from 'lucide-react'
 
 import { getAgentPlatformConfig } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -162,11 +163,20 @@ export function PluginsSection({
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <Part title="Swarm plugins">
-        {allowedMarketplaces.length === 0 && (
-          <p className="text-tertiary text-sm">
-            The organization allows no marketplaces. An admin adds them on the
-            Platform page.
-          </p>
+        {platform.error ? (
+          <ErrorBanner
+            error={platform.error}
+            title="Failed to load the platform configuration"
+          />
+        ) : platform.isPending ? (
+          <p className="text-tertiary text-sm">Loading…</p>
+        ) : (
+          allowedMarketplaces.length === 0 && (
+            <p className="text-tertiary text-sm">
+              The organization allows no marketplaces. An admin adds them on the
+              Platform page.
+            </p>
+          )
         )}
         {rows.map((r, i) => (
           <div className="flex items-center gap-2" key={i}>
@@ -221,7 +231,9 @@ export function PluginsSection({
         )}
       </Part>
       <ReadOnlyPlugins plugins={agentPlugins} title="Agent plugins" />
-      <ReadOnlyPlugins plugins={orgPlugins} title="Organization plugins" />
+      {platform.data && (
+        <ReadOnlyPlugins plugins={orgPlugins} title="Organization plugins" />
+      )}
     </div>
   )
 }

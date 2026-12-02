@@ -25,8 +25,11 @@ import {
   type ActionType,
   moveAction,
   newAction,
+  replaceAction,
+  type Stage,
   stageOf,
   STAGES,
+  withStage,
 } from './editorModel'
 import { ErrorList, Part, SELECT } from './parts'
 import { SchemaForm } from './SchemaForm'
@@ -53,8 +56,9 @@ export function ActionsSection({
 }) {
   const [selected, setSelected] = useState<null | number>(null)
   const action = selected === null ? undefined : actions[selected]
-  const update = (next: Action) =>
-    onChange(actions.map((a, i) => (i === selected ? next : a)))
+  const update = (next: Action) => {
+    if (selected !== null) onChange(replaceAction(actions, selected, next))
+  }
   const models = useMemo(() => actionModels(schema), [schema])
   const add = (type: ActionType) => {
     onChange([...actions, newAction(type, actions)])
@@ -141,7 +145,7 @@ export function ActionsSection({
             model={models.model[action.type]}
             onChange={update}
             onDelete={() => {
-              onChange(actions.filter((_, i) => i !== selected))
+              onChange(replaceAction(actions, selected))
               setSelected(null)
             }}
             onDuplicate={() => {
@@ -251,7 +255,9 @@ function ActionDetail({
           <select
             className={SELECT}
             id={`${id}-stage`}
-            onChange={(e) => set({ stage: e.target.value })}
+            onChange={(e) =>
+              onChange(withStage(action, e.target.value as Stage))
+            }
             value={stageOf(action)}
           >
             {STAGES.map((s) => (

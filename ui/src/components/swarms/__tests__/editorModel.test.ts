@@ -5,6 +5,8 @@ import {
   errorsByPlace,
   moveAction,
   newAction,
+  replaceAction,
+  withStage,
 } from '../editorModel'
 
 const a = (name: string, stage?: Action['stage']): Action => ({
@@ -33,5 +35,24 @@ describe('editorModel', () => {
 
   it('names a new action uniquely', () => {
     expect(newAction('shell', [a('shell-1')]).name).toBe('shell-2')
+  })
+
+  it('keeps on_error references valid', () => {
+    const list = [{ ...a('a'), on_error: 'h' }, a('h', 'on_error')]
+    const renamed = replaceAction(list, 1, a('h2', 'on_error'))
+    expect(renamed[0].on_error).toBe('h2')
+    expect(replaceAction(list, 1)).toEqual([{ ...a('a'), on_error: null }])
+    expect(replaceAction(list, 1, a('h'))[0].on_error).toBeNull()
+  })
+
+  it('removes the fields that a stage does not accept', () => {
+    const handler = withStage(
+      { ...a('x'), ignore_errors: true, on_error: 'h' },
+      'on_error',
+    )
+    expect(handler).toEqual({ ...a('x', 'on_error'), committable: false })
+    expect(
+      withStage({ ...handler, recovery_behavior: 'retry' }, 'primary'),
+    ).toEqual(a('x', 'primary'))
   })
 })

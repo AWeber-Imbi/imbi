@@ -201,6 +201,45 @@ export function newAction(type: ActionType, actions: Action[]): Action {
   return { name: `${type}-${n}`, stage: 'primary', type }
 }
 
+/**
+ * Replace the action at `index` with `next`, or remove it when `next` is
+ * undefined. The `on_error` references to the old action follow a rename;
+ * they clear when the action is removed or is no longer an error handler.
+ */
+export function replaceAction(
+  actions: Action[],
+  index: number,
+  next?: Action,
+): Action[] {
+  const old = actions[index].name
+  const handler = next && stageOf(next) === 'on_error' ? next.name : null
+  return actions.flatMap((a, i) => {
+    if (i === index) return next ? [next] : []
+    return a.on_error === old ? [{ ...a, on_error: handler }] : [a]
+  })
+}
+
 export function stageOf(action: Action): Stage {
   return action.stage ?? 'primary'
+}
+
+/**
+ * Move `action` to `stage` and remove the fields that the new stage does
+ * not accept: an error handler has no commit, `on_error`, or
+ * `ignore_errors`; the other stages have no recovery settings.
+ */
+export function withStage(action: Action, stage: Stage): Action {
+  const next: Action = { ...action, stage }
+  if (stage === 'on_error') {
+    next.committable = false
+    delete next.ignore_errors
+    delete next.on_error
+  } else {
+    delete next.error_filter
+    delete next.max_retry_attempts
+    delete next.recovery_behavior
+    // The handler had `committable: false`; a primary action commits.
+    if (stageOf(action) === 'on_error') delete next.committable
+  }
+  return next
 }

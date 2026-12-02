@@ -99,8 +99,11 @@ export function SwarmEditor({
   const agents = useAgentList(orgSlug)
   const teams = useTeams(orgSlug)
   const back = slug ? agentsPath('swarms', slug) : agentsPath('swarms')
-  const error =
-    swarm.error ?? version.error ?? schema.error ?? agents.error ?? teams.error
+  // A failed background refetch keeps its cached data; the editor stays
+  // mounted so that the unsaved draft is not lost.
+  const error = [swarm, version, schema, agents, teams].find(
+    (q) => q.error && !q.data,
+  )?.error
   const loading =
     (slug !== null && (!s || version.isLoading)) ||
     !schema.data ||
