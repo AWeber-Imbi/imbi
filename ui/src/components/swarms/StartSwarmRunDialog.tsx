@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { useNavigate } from 'react-router-dom'
 
@@ -77,6 +77,13 @@ export function StartSwarmRunDialog({
     log_level: 'info',
   })
   const [confirming, setConfirming] = useState(false)
+  // Set when the dialog closes, so that a pending preflight read does
+  // not start the run after the user cancelled it.
+  const closed = useRef(false)
+  const close = () => {
+    closed.current = true
+    onClose()
+  }
   const set = (patch: Partial<Options>) =>
     setOptions((o) => ({ ...o, ...patch }))
 
@@ -134,13 +141,14 @@ export function StartSwarmRunDialog({
     // Read the version again: a cached draft can be stale. Only a fresh
     // read that says the version does not push skips the confirmation.
     const fresh = await detail.refetch()
+    if (closed.current) return
     if (fresh.isSuccess && fresh.data.pushes_default_branch === false)
       start.mutate()
     else setConfirming(true)
   }
 
   return (
-    <Dialog onOpenChange={(next) => !next && onClose()} open>
+    <Dialog onOpenChange={(next) => !next && close()} open>
       <DialogContent className="max-h-[calc(100vh-48px)] overflow-y-auto sm:max-w-xl">
         <form
           onSubmit={(e) => {
@@ -328,10 +336,13 @@ export function StartSwarmRunDialog({
             )}
           </div>
           <DialogFooter>
-            <Button onClick={onClose} type="button" variant="ghost">
+            <Button onClick={close} type="button" variant="ghost">
               Cancel
             </Button>
-            <Button disabled={!ready || start.isPending} type="submit">
+            <Button
+              disabled={!ready || start.isPending || detail.isFetching}
+              type="submit"
+            >
               {label}
             </Button>
           </DialogFooter>
