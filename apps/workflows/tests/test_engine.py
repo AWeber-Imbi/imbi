@@ -5312,6 +5312,44 @@ class HttpStepTestCase(EngineTestCase):
         self.assertEqual(run['steps']['failed']['status'], 'succeeded')
         self.assertEqual(run['steps']['passed']['status'], 'skipped')
 
+    async def test_budget_counts_the_time_to_get_the_org_slug(self) -> None:
+        # Limit 1s, budget 0.9s, lookup 0.5s: imbi-api gets less than
+        # 0.4s and the wait ends before the engine cancels the call.
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        org_slug = executors.Executors.org_slug
+
+        async def slow(self_: executors.Executors, org_id: str) -> str:
+            await asyncio.sleep(0.5)
+            return await org_slug(self_, org_id)
+
+        with mock.patch.object(executors.Executors, 'org_slug', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        body = json.loads(self.calls[0].content)
+        self.assertLess(body['time_limit_seconds'], 0.4)
+        self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
+
+    async def test_slow_org_slug_lookup_sends_nothing(self) -> None:
+        # A lookup slower than the budget resumes the step with the
+        # same attempt instead of sending with no time left.
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        org_slug = executors.Executors.org_slug
+        lookups: list[str] = []
+
+        async def slow(self_: executors.Executors, org_id: str) -> str:
+            lookups.append(org_id)
+            if len(lookups) == 1:
+                await asyncio.sleep(5)
+            return await org_slug(self_, org_id)
+
+        with mock.patch.object(executors.Executors, 'org_slug', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(run['steps']['fetch']['attempt'], 1)
+
     async def test_output_fields(self) -> None:
         fields = [
             {'name': 'body', 'type': 'string', 'required': True},

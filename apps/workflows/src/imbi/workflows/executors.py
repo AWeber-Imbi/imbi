@@ -1032,20 +1032,40 @@ class Executors:
 
         After an error whose outcome is unknown, the key of that attempt
         goes again (``key_attempt``), so imbi-api gives its response.
+        The engine limit includes the time to get the organization slug,
+        so the request's budget is what is left of it after that.
         """
         params = _params(http.Params, call)
         attempt = call.state.get('key_attempt', call.attempt)
-        limit = call.time_limit * 0.9 if call.time_limit else None
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        margin = (call.time_limit or 0) * 0.1
+        resume = Outcome(resume_at=_now(), state=call.state)
         try:
-            found = await self.api.request(
-                'POST',
-                await self._step_path(
+            async with asyncio.timeout(
+                call.time_limit - margin if call.time_limit else None
+            ):
+                path = await self._step_path(
                     call.organization_id,
                     call.workflow_slug,
                     call.run_id,
                     call.node.id,
                     'http',
-                ),
+                )
+        except TimeoutError:
+            return resume
+        wait_seconds = (
+            call.time_limit - (loop.time() - started)
+            if call.time_limit
+            else None
+        )
+        limit = None if wait_seconds is None else wait_seconds - margin
+        if limit is not None and limit <= 0:
+            return resume
+        try:
+            found = await self.api.request(
+                'POST',
+                path,
                 json={
                     'attempt': call.attempt,
                     'method': params.method,
@@ -1059,7 +1079,7 @@ class Executors:
                 headers={
                     'Idempotency-Key': f'{call.idempotency_key}:{attempt}'
                 },
-                wait_seconds=call.time_limit,
+                wait_seconds=wait_seconds,
             )
         except StepError as e:
             if e.code == 'call_in_progress':
