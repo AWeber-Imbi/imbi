@@ -16,7 +16,6 @@ Every route needs the caller to be a member of the organization
 import datetime
 import decimal
 import pathlib
-import re
 import typing
 import uuid
 
@@ -54,9 +53,6 @@ RunAuth = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission('swarm:run')),
 ]
-
-_SLUG = validation.SLUG_PATTERN
-
 
 # --- Schemas -----------------------------------------------------------
 
@@ -138,6 +134,7 @@ class SwarmVersion(pydantic.BaseModel):
     updated_at: datetime.datetime
     activated_by: str | None
     activated_at: datetime.datetime | None
+    source_url: str | None
     source_commit_sha: str | None
     source_path: str | None
     source_tree_sha: str | None
@@ -355,9 +352,18 @@ async def require_owner(
         )
 
 
+async def with_owner_teams(
+    db: graph.Graph, org_id: str, rows: list[Row]
+) -> list[Row]:
+    """Add ``owner_team`` to each row."""
+    found = await teams.by_id(
+        db, org_id, sorted({r['owner_team_id'] for r in rows})
+    )
+    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
+
+
 async def _response(db: graph.Graph, org_id: str, row: Row) -> Row:
-    found = await teams.by_id(db, org_id, [row['owner_team_id']])
-    return {**row, 'owner_team': found.get(row['owner_team_id'])}
+    return (await with_owner_teams(db, org_id, [row]))[0]
 
 
 async def owner_and_agent(
@@ -527,11 +533,7 @@ async def list_swarms(
     org_id: OrgId, db: graph.Pool, store: swarms.Store, _: ReadAuth
 ) -> list[Row]:
     """Return the swarms of the organization, by name."""
-    rows = await store.list_all(org_id)
-    found = await teams.by_id(
-        db, org_id, sorted({r['owner_team_id'] for r in rows})
-    )
-    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
+    return await with_owner_teams(db, org_id, await store.list_all(org_id))
 
 
 @swarms_router.post('/', status_code=201, response_model=Swarm)
@@ -552,8 +554,8 @@ async def create_swarm(
             org, a file is not valid, or ``invalid_definition``.
 
     """
-    slug = (data.slug or slugify.slugify(data.name)).lower().replace('_', '-')
-    if not re.fullmatch(_SLUG, slug):
+    slug = validation.slug(data.slug or slugify.slugify(data.name))
+    if not validation.check_slug(slug):
         raise _unprocessable(f'Slug {slug!r} is not valid')
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)
@@ -622,7 +624,7 @@ async def delete_swarm(
 
     """
     swarm = await _swarm(store, org_id, slug)
-    if swarm['origin'] != 'imbi' and await store.source_by_id(
+    if swarm['origin'] != 'imbi' and await store.source_exists(
         org_id, swarm['origin']
     ):
         raise conflict('sourced', 'A sourced swarm is read-only')
@@ -723,12 +725,22 @@ def source_unreadable(err: sources.SyncError) -> fastapi.HTTPException:
 async def _version_row(
     store: swarms.SwarmStore, org_id: str, swarm: Row, number: int
 ) -> Row:
-    row = await store.version(org_id, swarm['id'], number)
-    if row is None:
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'Version {number} not found'
-        )
-    return row
+    return await fetch_or_404(
+        store.version,
+        org_id,
+        swarm['id'],
+        number,
+        detail=f'Version {number} not found',
+    )
+
+
+async def _readers(
+    db: graph.Graph, org_slug: str, *versions: Row | None
+) -> marketplaces.Readers:
+    """The readers of the org when a version is in git, else none."""
+    if any(v and v['source_commit_sha'] for v in versions):
+        return await marketplaces.organization_readers(db, org_slug)
+    return marketplaces.Readers([], [])
 
 
 @swarms_router.get(
@@ -761,9 +773,10 @@ async def diff_swarm_version(
         if number and number != version
         else None
     )
-    readers = await marketplaces.organization_readers(db, org_slug)
     try:
-        return await sources.diff(readers, old, head)
+        return await sources.diff(
+            await _readers(db, org_slug, head, old), old, head
+        )
     except sources.SyncError as err:
         raise source_unreadable(err) from err
 
@@ -791,20 +804,14 @@ async def duplicate_swarm(
         502: ``source_unreadable``: git cannot be read.
 
     """
-    if not re.fullmatch(_SLUG, data.slug):
+    if not validation.check_slug(data.slug):
         raise _unprocessable(f'Slug {data.slug!r} is not valid')
     swarm = await _swarm(store, org_id, slug)
     await require_owner(db, auth, swarm['owner_team_id'])
-    number = (
-        data.version
-        or swarm['active_version']
-        or (await store.versions(org_id, swarm['id']))[0]['version']
-    )
+    number = data.version or swarm['active_version'] or swarm['draft_version']
     row = await _version_row(store, org_id, swarm, number)
     try:
-        files = await sources.files(
-            await marketplaces.organization_readers(db, org_slug), row
-        )
+        files = await sources.files(await _readers(db, org_slug, row), row)
     except sources.SyncError as err:
         raise source_unreadable(err) from err
     definition = await _validated(runners, org_id, row['definition'])

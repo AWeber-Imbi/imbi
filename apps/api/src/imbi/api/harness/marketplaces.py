@@ -13,6 +13,7 @@ The format is the marketplace reference of Claude Code
 
 import asyncio
 import collections.abc
+import dataclasses
 import datetime
 import json
 import logging
@@ -391,13 +392,19 @@ class _Integration(typing.NamedTuple):
     credentials: dict[str, str]
 
 
-class Readers(typing.NamedTuple):
+@dataclasses.dataclass
+class Readers:
     """The repository readers of an organization, looked up once."""
 
     integrations: list[_Integration]
     #: The deployment handlers of the enabled plugins, by plugin slug,
     #: that can offer a credential-free reader for a URL.
     public: list[tuple[str, type[base.DeploymentCapability]]]
+    #: The label of the reader that last read each URL. It is tried
+    #: first, so the readers that cannot read a URL are not asked again.
+    preferred: dict[str, str] = dataclasses.field(
+        default_factory=dict[str, str]
+    )
 
 
 async def organization_readers(db: graph.Graph, org_slug: str) -> Readers:
@@ -461,6 +468,33 @@ async def fetch(readers: Readers, url: str) -> Head:
     )
 
 
+async def resolve_ref(
+    readers: Readers, url: str, ref: str | None, missing: str
+) -> str:
+    """Return the commit of ``ref``, or of the head of the default branch
+    when ``ref`` is ``None``. A sha resolves to itself only when the
+    repository has it.
+
+    Raises:
+        SyncError: No reader could resolve it.
+
+    """
+
+    async def read(
+        handler: base.RepositoryReader,
+        ctx: base.PluginContext,
+        credentials: dict[str, str],
+    ) -> str | None:
+        if ref is not None:
+            return (
+                await handler.resolve_committish(ctx, credentials, ref)
+            ).sha
+        refs = await handler.list_refs(ctx, credentials, kind='default')
+        return refs[0].sha if refs else None
+
+    return await read_repository(readers, url, read, missing)
+
+
 async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
     """Return the commit of an external plugin's repository.
 
@@ -481,21 +515,8 @@ async def resolve_commit(readers: Readers, plugin: CatalogPlugin) -> str:
     elif ref is not None and (not isinstance(ref, str) or not ref):
         raise SyncError(f'invalid ref {ref!r}')
 
-    async def read(
-        handler: base.RepositoryReader,
-        ctx: base.PluginContext,
-        credentials: dict[str, str],
-    ) -> str | None:
-        if ref is not None:
-            # A sha resolves to itself only when the repository has it.
-            return (
-                await handler.resolve_committish(ctx, credentials, ref)
-            ).sha
-        refs = await handler.list_refs(ctx, credentials, kind='default')
-        return refs[0].sha if refs else None
-
-    found = await read_repository(
-        readers, str(plugin.repository_url), read, 'commit not found'
+    found = await resolve_ref(
+        readers, str(plugin.repository_url), ref, 'commit not found'
     )
     if sha is not None and found != sha:
         raise SyncError(f'sha {sha} is not in the repository')
@@ -512,7 +533,14 @@ type _Attempt = tuple[
 ]
 
 
-def _attempts(
+def _attempts(readers: Readers, url: str) -> list[_Attempt]:
+    """The readers to try for ``url``: the preferred one first."""
+    found = list(_all_attempts(readers, url))
+    preferred = readers.preferred.get(url)
+    return sorted(found, key=lambda attempt: attempt[0] != preferred)
+
+
+def _all_attempts(
     readers: Readers, url: str
 ) -> collections.abc.Iterator[_Attempt]:
     for integration in readers.integrations:
@@ -541,8 +569,9 @@ async def read_repository[T](
 ) -> T:
     """Read from a repository through the organization's readers.
 
-    Each integration is tried in turn, then each credential-free reader
-    that a plugin offers for ``url``. An integration for another host
+    The reader that last read ``url`` is tried first. Then each
+    integration is tried in turn, then each credential-free reader that
+    a plugin offers for ``url``. An integration for another host
     cannot resolve the URL and is skipped. ``read`` returns ``None``
     when the reader cannot find what it reads; then the next reader is
     tried.
@@ -568,6 +597,7 @@ async def read_repository[T](
             not_found = True
             errors.append(f'{label}: {missing}')
             continue
+        readers.preferred[url] = label
         return result
     if not errors:
         raise SyncError(

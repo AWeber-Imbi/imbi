@@ -13,7 +13,6 @@ person activates the new version.
 
 import datetime
 import pathlib
-import re
 import typing
 import uuid
 
@@ -21,10 +20,13 @@ import fastapi
 import pydantic
 import slugify
 
-from imbi.api import harness, swarms, teams
+from imbi.api import harness, swarms
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import swarms as swarms_api
-from imbi.api.endpoints._helpers import conflict_on_unique_violation
+from imbi.api.endpoints._helpers import (
+    conflict_on_unique_violation,
+    fetch_or_404,
+)
 from imbi.api.swarms import sources, validation
 from imbi.common import graph
 
@@ -147,22 +149,10 @@ class SourceTest(pydantic.BaseModel):
     directories: list[sources.SourceDirectory]
 
 
-async def _responses(
-    db: graph.Graph, org_id: str, rows: list[Row]
-) -> list[Row]:
-    found = await teams.by_id(
-        db, org_id, sorted({r['owner_team_id'] for r in rows})
-    )
-    return [{**r, 'owner_team': found.get(r['owner_team_id'])} for r in rows]
-
-
 async def _source(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
-    row = await store.source(org_id, slug)
-    if row is None:
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'Source {slug!r} not found'
-        )
-    return row
+    return await fetch_or_404(
+        store.source, org_id, slug, detail=f'Source {slug!r} not found'
+    )
 
 
 async def _detail(
@@ -170,7 +160,7 @@ async def _detail(
 ) -> Row:
     row = await _source(store, org_id, slug)
     return {
-        **(await _responses(db, org_id, [row]))[0],
+        **(await swarms_api.with_owner_teams(db, org_id, [row]))[0],
         'swarms': await store.source_swarms(org_id, row['id']),
     }
 
@@ -180,7 +170,9 @@ async def list_swarm_sources(
     org_id: OrgId, db: graph.Pool, store: swarms.Store, _: ReadAuth
 ) -> list[Row]:
     """Return the sources of the organization, by name."""
-    return await _responses(db, org_id, await store.sources(org_id))
+    return await swarms_api.with_owner_teams(
+        db, org_id, await store.sources(org_id)
+    )
 
 
 @swarm_sources_router.post('/test', response_model=SourceTest)
@@ -201,11 +193,11 @@ async def test_swarm_source(
 
     """
     try:
-        snapshot = await sources.test(
-            db,
-            runners,
-            org_slug,
-            {'organization_id': org_id, **data.model_dump(mode='json')},
+        snapshot = await sources.read(
+            await sources.context(db, runners, org_slug, org_id),
+            str(data.repository_url),
+            data.ref,
+            data.path,
         )
     except sources.SyncError as err:
         raise swarms_api.source_unreadable(err) from err
@@ -234,8 +226,8 @@ async def create_swarm_source(
             the org.
 
     """
-    slug = data.slug or slugify.slugify(data.name)
-    if not re.fullmatch(validation.SLUG_PATTERN, slug):
+    slug = validation.slug(data.slug or slugify.slugify(data.name))
+    if not validation.check_slug(slug):
         raise fastapi.HTTPException(
             status_code=422, detail=f'Slug {slug!r} is not valid'
         )
@@ -257,7 +249,8 @@ async def create_swarm_source(
                 'created_by': auth.principal_name,
             }
         )
-    await sources.sync(db, store, runners, org_slug, row, auth.principal_name)
+    ctx = await sources.context(db, runners, org_slug, org_id)
+    await sources.sync(store, ctx, row, auth.principal_name)
     return await _detail(db, store, org_id, slug)
 
 
@@ -288,7 +281,8 @@ async def sync_swarm_source(
 
     """
     row = await _source(store, org_id, slug)
-    await sources.sync(db, store, runners, org_slug, row, auth.principal_name)
+    ctx = await sources.context(db, runners, org_slug, org_id)
+    await sources.sync(store, ctx, row, auth.principal_name)
     return await _detail(db, store, org_id, slug)
 
 

@@ -246,8 +246,9 @@ class SwarmStore:
         definitions."""
         return await self._all(
             'SELECT version, state, size, created_by, created_at,'
-            ' updated_at, activated_by, activated_at, source_commit_sha,'
-            ' source_path, source_tree_sha FROM swarms.swarm_versions'
+            ' updated_at, activated_by, activated_at, source_url,'
+            ' source_commit_sha, source_path, source_tree_sha'
+            ' FROM swarms.swarm_versions'
             ' WHERE organization_id = %s AND swarm_id = %s'
             ' ORDER BY version DESC',
             (organization_id, swarm_id),
@@ -371,17 +372,15 @@ class SwarmStore:
         )
 
     @contextlib.asynccontextmanager
-    async def sweep_lock(
-        self, key: str = 'swarms.sweep'
-    ) -> abc.AsyncIterator[bool]:
-        """Hold the lock ``key`` while the block runs; ``False`` when
+    async def sweep_lock(self) -> abc.AsyncIterator[bool]:
+        """Hold the sweep lock while the block runs; ``False`` when
         another imbi-api replica holds it."""
         async with self._pool.connection() as conn, conn.transaction():
             row = await _one(
                 conn,
                 'SELECT pg_try_advisory_xact_lock(hashtextextended(%s, 0))'
                 ' AS locked',
-                (key,),
+                ('swarms.sweep',),
             )
             yield bool(row and row['locked'])
 
@@ -778,13 +777,16 @@ class SwarmStore:
             _SELECT_SOURCE + ' AND src.slug = %s', (organization_id, slug)
         )
 
-    async def source_by_id(
+    async def source_exists(
         self, organization_id: str, source_id: str
-    ) -> Row | None:
-        """Return a source by the id that ``swarms.origin`` holds."""
-        return await self._one(
-            _SELECT_SOURCE + ' AND src.id::text = %s',
-            (organization_id, source_id),
+    ) -> bool:
+        """Whether the source that ``swarms.origin`` names exists."""
+        return bool(
+            await self._one(
+                'SELECT 1 AS found FROM swarms.swarm_sources'
+                ' WHERE organization_id = %s AND id::text = %s',
+                (organization_id, source_id),
+            )
         )
 
     async def create_source(self, values: Row) -> Row:
@@ -856,12 +858,16 @@ class SwarmStore:
                 ),
             )
 
-    async def due_sources(self, seconds: float) -> list[Row]:
-        """Return the sources, in every organization, with no sync
-        attempt in the last ``seconds``."""
+    async def claim_due_sources(self, seconds: float) -> list[Row]:
+        """Claim the sources, in every organization, with no sync attempt
+        in the last ``seconds``: set ``attempted_at`` and return them. A
+        row that another replica claims at the same time is skipped."""
         return await self._all(
-            'SELECT * FROM swarms.swarm_sources WHERE attempted_at IS NULL'
-            ' OR attempted_at < NOW() - make_interval(secs => %s)',
+            'UPDATE swarms.swarm_sources SET attempted_at = NOW()'
+            ' WHERE id IN (SELECT id FROM swarms.swarm_sources'
+            ' WHERE attempted_at IS NULL OR attempted_at < NOW()'
+            ' - make_interval(secs => %s) FOR UPDATE SKIP LOCKED)'
+            ' RETURNING *',
             (seconds,),
         )
 
@@ -878,7 +884,8 @@ class SwarmStore:
         number of the newest version.
         """
         org_id = source['organization_id']
-        definition = version.definition
+        name = str(version.definition.get('name') or slug)[:200]
+        description = str(version.definition.get('description') or '')[:4000]
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, org_id)
             await conn.execute(
@@ -901,8 +908,8 @@ class SwarmStore:
                         swarm['id'],
                         org_id,
                         slug,
-                        str(definition.get('name') or slug)[:200],
-                        str(definition.get('description') or '')[:4000],
+                        name,
+                        description,
                         source['owner_team_id'],
                         source['agent_id'],
                         swarm['origin'],
@@ -937,7 +944,7 @@ class SwarmStore:
                     org_id,
                     swarm['id'],
                     number,
-                    pg_json.Jsonb(definition),
+                    pg_json.Jsonb(version.definition),
                     git['size'],
                     version.author,
                     git['url'],
@@ -949,11 +956,7 @@ class SwarmStore:
             await conn.execute(
                 'UPDATE swarms.swarms SET name = %s, description = %s,'
                 ' updated_at = NOW() WHERE id = %s',
-                (
-                    str(definition.get('name') or slug)[:200],
-                    str(definition.get('description') or '')[:4000],
-                    swarm['id'],
-                ),
+                (name, description, swarm['id']),
             )
         return 'new', number
 

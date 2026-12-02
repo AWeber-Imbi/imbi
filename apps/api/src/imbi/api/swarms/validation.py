@@ -5,6 +5,7 @@ library (``imbi.swarm.models``). Every save and every activation calls
 :func:`validate`.
 """
 
+import re
 import typing
 
 from imbi.swarm import validation as swarm_validation
@@ -14,8 +15,19 @@ from imbi.swarm.models import workflow
 MAX_FILE_BYTES = 1024 * 1024
 MAX_VERSION_BYTES = 10 * 1024 * 1024
 
-#: The slug of a swarm.
+#: The slug of a swarm or a source.
 SLUG_PATTERN = r'^[a-z0-9][a-z0-9-]*$'
+
+
+def slug(name: str) -> str:
+    """The slug of a name, as the CLI makes it of a directory name: in
+    lower case, with ``_`` changed to ``-``."""
+    return name.lower().replace('_', '-')
+
+
+def check_slug(value: str) -> bool:
+    """Whether ``value`` is a valid slug."""
+    return re.fullmatch(SLUG_PATTERN, value) is not None
 
 
 class InvalidDefinition(ValueError):

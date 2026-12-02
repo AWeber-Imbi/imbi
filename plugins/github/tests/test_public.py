@@ -78,17 +78,6 @@ class PublicRepositoryTests(unittest.IsolatedAsyncioTestCase):
             f'/anthropics/plugins/{SHA}/my%20plugin/.mcp.json'.encode(),
         )
 
-
-class WebhookSignatureTests(unittest.TestCase):
-    def test_signature_is_the_webhook_secret(self) -> None:
-        from imbi.plugins.github.plugin import GitHubWebhookActions
-
-        signature = GitHubWebhookActions.signature()
-        self.assertEqual(
-            (signature.header, signature.prefix, signature.secret),
-            ('x-hub-signature-256', 'sha256=', 'webhook'),
-        )
-
     @respx.mock
     async def test_list_tree(self) -> None:
         route = respx.get(f'{API}/git/trees/{SHA}').respond(
@@ -115,3 +104,14 @@ class WebhookSignatureTests(unittest.TestCase):
         route.respond(json={'tree': [], 'truncated': True})
         with self.assertRaisesRegex(ValueError, 'too large'):
             await reader.list_tree(None, {}, SHA)
+
+
+class WebhookSignatureTests(unittest.TestCase):
+    def test_signature_is_the_webhook_secret(self) -> None:
+        from imbi.plugins.github.plugin import GitHubWebhookActions
+
+        signature = GitHubWebhookActions.signature()
+        self.assertEqual(
+            (signature.header, signature.prefix, signature.secret),
+            ('x-hub-signature-256', 'sha256=', 'webhook'),
+        )

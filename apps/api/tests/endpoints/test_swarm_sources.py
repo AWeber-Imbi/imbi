@@ -12,7 +12,7 @@ import typing
 from unittest import mock
 
 from apps.api.tests.endpoints import test_swarms
-from imbi.api.harness import marketplaces
+from imbi.api.harness import marketplaces, platform
 from imbi.common.plugins import base
 
 URL = 'https://github.com/acme/swarms'
@@ -33,6 +33,8 @@ class FakeRepository:
         self.head = ''
         self.fail = False
         self.error = 'GitHub is down'
+        #: The tree and file reads, in order.
+        self.reads: list[str] = []
 
     def commit(self, files: dict[str, str]) -> str:
         self.head = _sha(repr(sorted(files.items())))
@@ -59,16 +61,14 @@ class FakeRepository:
             raise ValueError(f'no ref {ref}')
         return base.Ref(name=ref, kind='branch', sha=sha)
 
-    async def list_tree(
-        self, _ctx: object, _credentials: object, sha: str, /
-    ) -> list[base.TreeEntry]:
-        self._check()
-        files = self.commits[sha]
+    @staticmethod
+    def _entries(files: dict[str, str]) -> list[base.TreeEntry]:
         dirs: dict[str, list[str]] = {}
         for path, text in files.items():
             parent = posixpath.dirname(path)
             while parent:
-                dirs.setdefault(parent, []).append(f'{path}:{text}')
+                rest = path[len(parent) + 1 :]
+                dirs.setdefault(parent, []).append(f'{rest}:{text}')
                 parent = posixpath.dirname(parent)
         return [
             base.TreeEntry(path=p, type='tree', sha=_sha(repr(sorted(c))))
@@ -80,10 +80,32 @@ class FakeRepository:
             for p, t in files.items()
         ]
 
+    async def list_tree(
+        self, _ctx: object, _credentials: object, sha: str, /
+    ) -> list[base.TreeEntry]:
+        """List a commit, or a tree of a commit (paths relative to it)."""
+        self._check()
+        self.reads.append(f'tree {sha}')
+        if sha in self.commits:
+            return self._entries(self.commits[sha])
+        for files in self.commits.values():
+            for entry in self._entries(files):
+                if entry.type == 'tree' and entry.sha == sha:
+                    prefix = entry.path + '/'
+                    return self._entries(
+                        {
+                            p[len(prefix) :]: t
+                            for p, t in files.items()
+                            if p.startswith(prefix)
+                        }
+                    )
+        raise ValueError(f'no tree {sha}')
+
     async def get_file(
         self, _ctx: object, _credentials: object, path: str, ref: str, /
     ) -> str | None:
         self._check()
+        self.reads.append(f'file {path}')
         return self.commits[ref].get(path)
 
 
@@ -223,6 +245,28 @@ class SyncTests(SourceTestCase):
         # The draft that no one activated is retired.
         self.assertEqual(states, {1: 'retired', 2: 'draft'})
 
+    async def test_the_same_commit_is_not_read_again(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        self.repo.reads.clear()
+        source = await self.sync()
+        self.assertEqual(self.repo.reads, [])
+        self.assertEqual(source['directories'][0]['result'], 'unchanged')
+
+    async def test_an_unchanged_tree_is_not_read_again(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION,
+                'swarms/new/workflow.toml': DEFINITION,
+            }
+        )
+        self.repo.reads.clear()
+        await self.sync()
+        files = [r for r in self.repo.reads if r.startswith('file ')]
+        self.assertEqual(files, ['file swarms/new/workflow.toml'])
+
     async def test_a_failed_sync_keeps_the_last_commit(self) -> None:
         sha = self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         await self.add()
@@ -313,6 +357,35 @@ class SyncTests(SourceTestCase):
 
 
 class VersionTests(SourceTestCase):
+    async def test_activation_validates_with_the_current_config(
+        self,
+    ) -> None:
+        """A sync keeps the result of an unchanged tree, so it does not
+        see a marketplace that is no longer allowed; the activation
+        does."""
+        config = platform.AgentPlatformConfig(allowed_marketplaces=['ours'])
+        load = mock.AsyncMock(return_value=(1, config))
+        patcher = mock.patch.object(platform, 'load', load)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.repo.commit(
+            {
+                'swarms/bump/workflow.toml': DEFINITION
+                + '[plugins.enabled_plugins]\n"tool@ours" = true\n'
+            }
+        )
+        source = await self.add()
+        self.assertEqual(source['directories'][0]['result'], 'new')
+
+        load.return_value = (2, platform.AgentPlatformConfig())
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'invalid_definition'
+        )
+
     async def test_diff_marks_new_capabilities(self) -> None:
         self.repo.commit(
             {

@@ -9,15 +9,20 @@ the directory makes a new draft version, which a person activates after
 a review of :func:`diff`. The other files of a sourced version stay in
 git.
 
+A commit that the last good sync read, and a directory whose tree did
+not change, are not read again. So a change to the allowed marketplaces
+shows on a directory at its next commit; activation validates again
+with the current configuration.
+
 The reads use the repository readers of the plugin marketplaces
 (:mod:`imbi.api.harness.marketplaces`): each GitHub integration of the
 organization, then a credential-free reader of a public repository.
 """
 
+import asyncio
 import difflib
 import json
 import posixpath
-import re
 import tomllib
 import typing
 from collections import abc
@@ -37,6 +42,8 @@ Row = swarm_store.Row
 WORKFLOW_FILE = 'workflow.toml'
 #: The name of the definition file before ``workflow.toml``.
 OLD_FILE = 'config.toml'
+#: The repository reads that run at one time.
+_CONCURRENCY = 8
 
 SyncError = marketplaces.SyncError
 
@@ -55,49 +62,56 @@ class SourceDirectory(pydantic.BaseModel):
     #: The newest version of the swarm after the sync.
     version: int | None = None
 
+    def unchanged(self) -> SourceDirectory:
+        """This directory, found again with the same tree."""
+        return self.model_copy(
+            update={
+                'result': 'unchanged' if self.result == 'new' else self.result
+            }
+        )
+
 
 class Snapshot(typing.NamedTuple):
     sha: str
     directories: list[SourceDirectory]
-    #: The definition and the size of each valid directory, by path.
+    #: The definition and the size of each directory to save, by path.
     definitions: dict[str, tuple[Row, int]]
 
 
-def slug_for(directory: str) -> str:
-    """The slug of a swarm directory, as the CLI makes it."""
-    return posixpath.basename(directory).lower().replace('_', '-')
+class Context(typing.NamedTuple):
+    """What a read needs from the organization, looked up once."""
+
+    readers: marketplaces.Readers
+    allowed_marketplaces: list[str]
 
 
-async def resolve(
-    readers: marketplaces.Readers, url: str, ref: str | None
-) -> str:
-    """Return the commit of ``ref``, or of the default branch.
+async def context(
+    db: graph.Graph,
+    runners: harness.HarnessStore,
+    org_slug: str,
+    organization_id: str,
+) -> Context:
+    readers = await marketplaces.organization_readers(db, org_slug)
+    _, config = await platform.load(runners, organization_id)
+    return Context(readers, config.allowed_marketplaces)
 
-    Raises:
-        SyncError: No reader could resolve it.
 
-    """
+async def _gather[T](reads: abc.Iterable[abc.Awaitable[T]]) -> list[T]:
+    """Await ``reads``, at most :data:`_CONCURRENCY` at one time."""
+    limit = asyncio.Semaphore(_CONCURRENCY)
 
-    async def read(
-        handler: base.RepositoryReader,
-        ctx: base.PluginContext,
-        credentials: dict[str, str],
-    ) -> str | None:
-        if ref:
-            return (
-                await handler.resolve_committish(ctx, credentials, ref)
-            ).sha
-        refs = await handler.list_refs(ctx, credentials, kind='default')
-        return refs[0].sha if refs else None
+    async def one(read: abc.Awaitable[T]) -> T:
+        async with limit:
+            return await read
 
-    return await marketplaces.read_repository(
-        readers, url, read, f'ref {ref or "(default branch)"} not found'
-    )
+    return await asyncio.gather(*(one(read) for read in reads))
 
 
 async def _tree(
     readers: marketplaces.Readers, url: str, sha: str
 ) -> list[base.TreeEntry]:
+    """List the tree of a commit, or of a tree (paths relative to it)."""
+
     async def read(
         handler: base.RepositoryReader,
         ctx: base.PluginContext,
@@ -106,7 +120,7 @@ async def _tree(
         return await handler.list_tree(ctx, credentials, sha)
 
     return await marketplaces.read_repository(
-        readers, url, read, f'commit {sha} not found'
+        readers, url, read, f'tree {sha} not found'
     )
 
 
@@ -122,60 +136,99 @@ def _parse(text: str, allowed_marketplaces: list[str]) -> Row | list[str]:
         return [f'{WORKFLOW_FILE}: {message}' for message in error.errors]
 
 
+def _children(
+    entries: list[base.TreeEntry], root: str
+) -> dict[str, list[base.TreeEntry]]:
+    """The blobs under each child directory of ``root``, by its path."""
+    prefix = f'{root}/' if root else ''
+    found: dict[str, list[base.TreeEntry]] = {}
+    for entry in entries:
+        if entry.type != 'blob' or not entry.path.startswith(prefix):
+            continue
+        child, slash, _ = entry.path[len(prefix) :].partition('/')
+        if slash:
+            found.setdefault(prefix + child, []).append(entry)
+    return found
+
+
+def _check(
+    found: SourceDirectory, files: list[base.TreeEntry]
+) -> SourceDirectory:
+    """Add the errors that need no file read: the slug and the sizes."""
+    if not validation.check_slug(found.slug):
+        found.errors.append(
+            f'{found.path}: the directory name does not make a valid '
+            'slug (letters, digits, - and _)'
+        )
+    found.errors.extend(
+        f'{e.path}: the file is larger than 1 MiB'
+        for e in files
+        if (e.size or 0) > validation.MAX_FILE_BYTES
+    )
+    return found
+
+
 async def read(
-    readers: marketplaces.Readers,
+    ctx: Context,
     url: str,
     ref: str | None,
     path: str,
-    allowed_marketplaces: list[str],
+    head_sha: str | None = None,
+    known: abc.Sequence[SourceDirectory] = (),
 ) -> Snapshot:
     """Read and validate each swarm directory of a repository: each
     child directory of ``path`` with a ``workflow.toml``, or with only
     a ``config.toml`` (reported as an error).
 
+    ``head_sha`` and ``known`` are the result of the last good sync:
+    at the same commit nothing is read again, and a directory with the
+    same tree keeps its result.
+
     Raises:
         SyncError: The repository, the ref, or ``path`` cannot be read.
 
     """
-    sha = await resolve(readers, url, ref)
+    readers = ctx.readers
+    sha = await marketplaces.resolve_ref(
+        readers, url, ref, f'ref {ref or "(default branch)"} not found'
+    )
+    if sha == head_sha:
+        return Snapshot(sha, [d.unchanged() for d in known], {})
     entries = await _tree(readers, url, sha)
-    trees = {e.path: e for e in entries if e.type == 'tree'}
-    blobs = {e.path: e for e in entries if e.type == 'blob'}
+    trees = {e.path: e.sha for e in entries if e.type == 'tree'}
     root = path.strip('/')
     if root and root not in trees:
         raise SyncError(f'{root} is not a directory at {sha[:7]}')
-    read_file = marketplaces.file_reader(readers, url, sha)
+    before = {d.path: d for d in known}
     directories: list[SourceDirectory] = []
-    definitions: dict[str, tuple[Row, int]] = {}
-    for dir_path, entry in sorted(trees.items()):
-        if posixpath.dirname(dir_path) != root:
+    pending: list[tuple[SourceDirectory, str, list[base.TreeEntry]]] = []
+    for dir_path, files in sorted(_children(entries, root).items()):
+        names = {e.path[len(dir_path) + 1 :] for e in files}
+        old = before.get(dir_path)
+        if old and old.tree_sha == trees[dir_path]:
+            directories.append(old.unchanged())
             continue
         found = SourceDirectory(
-            path=dir_path, slug=slug_for(dir_path), tree_sha=entry.sha
+            path=dir_path,
+            slug=validation.slug(posixpath.basename(dir_path)),
+            tree_sha=trees[dir_path],
         )
-        definition_path = f'{dir_path}/{WORKFLOW_FILE}'
-        if definition_path not in blobs:
-            if f'{dir_path}/{OLD_FILE}' in blobs:
+        if WORKFLOW_FILE not in names:
+            if OLD_FILE in names:
                 found.errors.append(
                     f'{OLD_FILE}: rename it to {WORKFLOW_FILE}'
                 )
                 directories.append(found)
             continue
-        directories.append(found)
-        if not re.fullmatch(validation.SLUG_PATTERN, found.slug):
-            found.errors.append(
-                f'{dir_path}: the directory name does not make a valid '
-                'slug (letters, digits, - and _)'
-            )
-        files = [e for p, e in blobs.items() if p.startswith(dir_path + '/')]
-        found.errors.extend(
-            f'{e.path}: the file is larger than 1 MiB'
-            for e in files
-            if (e.size or 0) > validation.MAX_FILE_BYTES
-        )
-        parsed = _parse(
-            await read_file(definition_path) or '', allowed_marketplaces
-        )
+        directories.append(_check(found, files))
+        pending.append((found, f'{dir_path}/{WORKFLOW_FILE}', files))
+    read_file = marketplaces.file_reader(readers, url, sha)
+    texts = await _gather(read_file(p) for _, p, _ in pending)
+    definitions: dict[str, tuple[Row, int]] = {}
+    for (found, definition_path, files), text in zip(
+        pending, texts, strict=True
+    ):
+        parsed = _parse(text or '', ctx.allowed_marketplaces)
         if isinstance(parsed, list):
             found.errors.extend(parsed)
             continue
@@ -184,46 +237,15 @@ async def read(
         )
         if size > validation.MAX_VERSION_BYTES:
             found.errors.append(
-                f'{dir_path}: the version is larger than 10 MiB'
+                f'{found.path}: the version is larger than 10 MiB'
             )
         if not found.errors:
-            definitions[dir_path] = (parsed, size)
+            definitions[found.path] = (parsed, size)
     return Snapshot(sha, directories, definitions)
 
 
-async def test(
-    db: graph.Graph,
-    runners: harness.HarnessStore,
-    org_slug: str,
-    source: abc.Mapping[str, typing.Any],
-) -> Snapshot:
-    """Read and validate the directories of a source, and save nothing.
-
-    ``source`` has ``organization_id``, ``repository_url``, ``ref``, and
-    ``path``.
-
-    Raises:
-        SyncError: The repository, the ref, or the path cannot be read.
-
-    """
-    readers = await marketplaces.organization_readers(db, org_slug)
-    _, config = await platform.load(runners, source['organization_id'])
-    return await read(
-        readers,
-        source['repository_url'],
-        source['ref'],
-        source['path'],
-        config.allowed_marketplaces,
-    )
-
-
 async def sync(
-    db: graph.Graph,
-    store: swarm_store.SwarmStore,
-    runners: harness.HarnessStore,
-    org_slug: str,
-    source: Row,
-    author: str,
+    store: swarm_store.SwarmStore, ctx: Context, source: Row, author: str
 ) -> None:
     """Sync a source and record the result on its row.
 
@@ -231,7 +253,14 @@ async def sync(
     good sync, and sets ``sync_error``.
     """
     try:
-        snapshot = await test(db, runners, org_slug, source)
+        snapshot = await read(
+            ctx,
+            source['repository_url'],
+            source['ref'],
+            source['path'],
+            source['head_sha'],
+            [SourceDirectory.model_validate(d) for d in source['directories']],
+        )
     except SyncError as error:
         await store.set_source_sync(
             source['id'],
@@ -283,7 +312,7 @@ class _Files(typing.NamedTuple):
 async def _files(readers: marketplaces.Readers, version: Row) -> _Files:
     """The files of a version: the rows of a version that Imbi owns
     (with the definition as JSON for ``workflow.toml``), or the git
-    tree of a sourced version.
+    tree of the directory of a sourced version.
 
     Raises:
         SyncError: The git tree cannot be read.
@@ -301,14 +330,16 @@ async def _files(readers: marketplaces.Readers, version: Row) -> _Files:
             return texts.get(path)
 
         return _Files(texts, read_text)
-    url, sha = version['source_url'], version['source_commit_sha']
-    prefix = version['source_path'] + '/'
+    url = version['source_url']
     keys = {
-        e.path.removeprefix(prefix): e.sha
-        for e in await _tree(readers, url, sha)
-        if e.type == 'blob' and e.path.startswith(prefix)
+        e.path: e.sha
+        for e in await _tree(readers, url, version['source_tree_sha'])
+        if e.type == 'blob'
     }
-    read_file = marketplaces.file_reader(readers, url, sha)
+    read_file = marketplaces.file_reader(
+        readers, url, version['source_commit_sha']
+    )
+    prefix = version['source_path'] + '/'
 
     async def read_git(path: str) -> str | None:
         return await read_file(prefix + path)
@@ -325,15 +356,12 @@ async def files(readers: marketplaces.Readers, version: Row) -> dict[str, str]:
 
     """
     found = await _files(readers, version)
-    out: dict[str, str] = {}
-    for path in found.keys:
-        if path == WORKFLOW_FILE:
-            continue
-        text = await found.read(path)
+    paths = [p for p in found.keys if p != WORKFLOW_FILE]
+    texts = await _gather(found.read(p) for p in paths)
+    for path, text in zip(paths, texts, strict=True):
         if text is None:
             raise SyncError(f'{path} not found')
-        out[path] = text
-    return out
+    return {p: t for p, t in zip(paths, texts, strict=True) if t is not None}
 
 
 def capabilities(definition: Row) -> list[str]:
@@ -363,6 +391,14 @@ def _status(before: str | None, after: str | None) -> str:
     return 'removed' if after is None else 'changed'
 
 
+async def _read_pair(
+    old: _Files | None, new: _Files, path: str
+) -> tuple[str | None, str | None]:
+    before = await old.read(path) if old and path in old.keys else None
+    after = await new.read(path) if path in new.keys else None
+    return before, after
+
+
 async def diff(
     readers: marketplaces.Readers, base_version: Row | None, head: Row
 ) -> Row:
@@ -380,16 +416,23 @@ async def diff(
     new = await _files(readers, head)
     old = await _files(readers, base_version) if base_version else None
     old_keys = old.keys if old else {}
-    changed: list[Row] = []
-    for path in sorted(
-        old_keys.keys() | new.keys.keys(),
-        key=lambda p: (p != WORKFLOW_FILE, p),
-    ):
-        if old_keys.get(path) == new.keys.get(path):
-            continue
-        before = await old.read(path) if old and path in old_keys else None
-        after = await new.read(path) if path in new.keys else None
-        changed.append(
+    paths = [
+        path
+        for path in sorted(
+            old_keys.keys() | new.keys.keys(),
+            key=lambda p: (p != WORKFLOW_FILE, p),
+        )
+        if old_keys.get(path) != new.keys.get(path)
+    ]
+    pairs = await _gather(_read_pair(old, new, p) for p in paths)
+    had = (
+        set(capabilities(base_version['definition']))
+        if base_version
+        else set[str]()
+    )
+    return {
+        'base_version': base_version['version'] if base_version else None,
+        'files': [
             {
                 'path': path,
                 'status': _status(before, after),
@@ -402,15 +445,8 @@ async def diff(
                     )
                 ),
             }
-        )
-    had = (
-        set(capabilities(base_version['definition']))
-        if base_version
-        else set[str]()
-    )
-    return {
-        'base_version': base_version['version'] if base_version else None,
-        'files': changed,
+            for path, (before, after) in zip(paths, pairs, strict=True)
+        ],
         'capabilities': [
             {'label': label, 'new': label not in had}
             for label in capabilities(head['definition'])

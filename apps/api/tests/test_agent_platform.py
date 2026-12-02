@@ -211,10 +211,26 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(head.text, '{}')
         handler.get_file.side_effect = [None, None]
+        # gh2 read the URL last, so it is tried first.
         with self.assertRaisesRegex(
-            marketplaces.NotFoundError, 'gh1: .*not found; gh2: '
+            marketplaces.NotFoundError, 'gh2: .*not found; gh1: '
         ):
             await marketplaces.fetch(readers, 'https://github.com/acme/tools')
+
+    async def test_the_last_reader_of_a_url_is_tried_first(self) -> None:
+        handler = mock.AsyncMock(spec=base.DeploymentCapability)
+        handler.get_file.side_effect = [None, '{}', '{}']
+        readers = await _readers(
+            handler,
+            {'slug': 'gh1', 'plugin': 'github'},
+            {'slug': 'gh2', 'plugin': 'github'},
+        )
+        read = marketplaces.file_reader(readers, 'https://h/a', SHA)
+        self.assertEqual(await read('a'), '{}')
+        self.assertEqual(readers.preferred, {'https://h/a': 'gh2'})
+        # gh1 is not asked again.
+        self.assertEqual(await read('b'), '{}')
+        self.assertEqual(handler.get_file.await_count, 3)
 
     async def test_resolves_an_external_plugin_commit(self) -> None:
         handler = mock.AsyncMock(spec=base.DeploymentCapability)

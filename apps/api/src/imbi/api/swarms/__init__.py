@@ -6,8 +6,8 @@ on every start. The store lifespan also registers the change hook that
 ends a project run when its ticket closes, and runs the sweep that
 reconciles each run that starts project runs
 (:func:`imbi.api.swarms.service.reconcile`) and the loop that syncs the
-sources (:func:`imbi.api.swarms.sources.sync`), each on one replica at a
-time.
+sources (:func:`imbi.api.swarms.sources.sync`). The sweep runs on one
+replica at a time; each replica claims the sources that it syncs.
 """
 
 import asyncio
@@ -82,20 +82,18 @@ class _Hook:
 
 
 async def _every(
-    store: SwarmStore,
-    key: str,
+    name: str,
     seconds: float,
     work: abc.Callable[[graph.Graph], abc.Awaitable[None]],
     stop: asyncio.Event,
 ) -> None:
-    """Run ``work`` every ``seconds``, on one replica at a time."""
+    """Run ``work`` every ``seconds``."""
     while not stop.is_set():
         try:
-            async with store.sweep_lock(key) as locked:
-                if locked and (db := _graph()) is not None:
-                    await work(db)
+            if (db := _graph()) is not None:
+                await work(db)
         except Exception:  # noqa: BLE001 - the next pass retries
-            LOGGER.warning('%s failed', key, exc_info=True)
+            LOGGER.warning('%s failed', name, exc_info=True)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), seconds)
 
@@ -107,20 +105,17 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     from imbi.api import harness
     from imbi.api.endpoints import harness as harness_endpoints
 
-    due = await store.due_sources(SOURCE_SYNC_SECONDS)
-    slugs = await harness_endpoints.organization_slugs(
-        db, sorted({row['organization_id'] for row in due})
-    )
+    due = await store.claim_due_sources(SOURCE_SYNC_SECONDS)
+    by_org: dict[str, list[Row]] = {}
     for row in due:
-        if org_slug := slugs.get(row['organization_id']):
-            await sources.sync(
-                db,
-                store,
-                harness.get_store(),
-                org_slug,
-                row,
-                row['created_by'],
-            )
+        by_org.setdefault(row['organization_id'], []).append(row)
+    slugs = await harness_endpoints.organization_slugs(db, sorted(by_org))
+    for org_id, rows in by_org.items():
+        if (org_slug := slugs.get(org_id)) is None:
+            continue
+        ctx = await sources.context(db, harness.get_store(), org_slug, org_id)
+        for row in rows:
+            await sources.sync(store, ctx, row, row['created_by'])
 
 
 @contextlib.asynccontextmanager
@@ -137,18 +132,20 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         stop = asyncio.Event()
 
         async def reconcile(db: graph.Graph) -> None:
-            for run in await store.dispatching_runs():
-                await service.reconcile(
-                    db, store, tasks, run['id'], run['organization_id']
-                )
+            async with store.sweep_lock() as locked:
+                if not locked:
+                    return
+                for run in await store.dispatching_runs():
+                    await service.reconcile(
+                        db, store, tasks, run['id'], run['organization_id']
+                    )
 
         loops = [
             asyncio.create_task(
-                _every(store, 'swarms.sweep', SWEEP_SECONDS, reconcile, stop)
+                _every('swarms.sweep', SWEEP_SECONDS, reconcile, stop)
             ),
             asyncio.create_task(
                 _every(
-                    store,
                     'swarms.sources',
                     SOURCE_CHECK_SECONDS,
                     lambda db: _sync_sources(db, store),
