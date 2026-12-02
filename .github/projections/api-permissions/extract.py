@@ -8,10 +8,11 @@ FastAPI decorators and `permissions.require_permission(...)` /
 it does not import the app. A route's requirements include its router's
 dependencies, the `dependencies=` of each `include_router` that mounts the
 router, and those of the parent routers. A route path is the router's own
-prefix plus the decorator path: mount prefixes are not resolved. Each
-route also lists the `Depends(...)` targets it uses (or the mount's
-dependency expression), so a route that checks no permission shows how it
-is guarded instead.
+prefix plus the decorator path. A route keeps its requirements separately
+for each mount, keyed by the prefixes of the mount chain, because one
+router can be mounted with different dependencies. Each route also lists
+the `Depends(...)` targets it uses (or the mount's dependency expression),
+so a route that checks no permission shows how it is guarded instead.
 """
 
 import ast
@@ -141,7 +142,7 @@ for module, (_rel, tree, _aliases) in modules.items():
                 if (origin, name.name) in routers:
                     names[name.asname or name.name] = (origin, name.name)
 
-mounts = {}  # child router -> [(parent router or None, deps, module)]
+mounts = {}  # child router -> [(parent router or None, deps, module, prefix)]
 for module, (_rel, tree, _aliases) in modules.items():
     names = visible[module]
     for node in tree.body:
@@ -153,37 +154,49 @@ for module, (_rel, tree, _aliases) in modules.items():
                 ) as call
             ) if child in names:
                 parent_key = names.get(getattr(parent, 'id', None))
+                prefix = kwarg(call, 'prefix')
                 mounts.setdefault(names[child], []).append(
-                    (parent_key, kwarg(call, 'dependencies'), module)
+                    (
+                        parent_key,
+                        kwarg(call, 'dependencies'),
+                        module,
+                        prefix.value
+                        if isinstance(prefix, ast.Constant)
+                        else '',
+                    )
                 )
+
+type Requirements = tuple[set[str], bool, set[str]]
+
+
+def merge(a: Requirements, b: Requirements) -> Requirements:
+    return a[0] | b[0], a[1] or b[1], a[2] | b[2]
 
 
 def router_requirements(
     key: tuple[str, str], seen: tuple[tuple[str, str], ...] = ()
-) -> tuple[set[str], bool, set[str]]:
-    """Requirements of a router: its own, its mounts' and its parents'."""
-    perms, dyn, guards = required(routers[key][1], modules[key[0]][2])
-    for parent, deps, where in mounts.get(key, []):
+) -> dict[str, Requirements]:
+    """Requirements of a router for each mount, keyed by mount prefixes.
+
+    Each value holds the router's own requirements, the mount's and the
+    parent mount's, so two mounts of one router stay separate.
+    """
+    own = required(routers[key][1], modules[key[0]][2])
+    by_prefix = {}
+    for parent, deps, where, prefix in mounts.get(key, []):
         found = (set(), False, set())
         if deps is not None:
             found = required([deps], modules[where][2])
             if not (found[0] or found[2]):  # e.g. `org_auth.PROJECT_MEMBER`
                 found = (found[0], found[1], {dotted(deps)})
+        parents = {'': (set(), False, set())}
         if parent is not None and parent not in seen:
-            p_perms, p_dyn, p_guards = router_requirements(
-                parent, (*seen, key)
-            )
-            found = (
-                found[0] | p_perms,
-                found[1] or p_dyn,
-                found[2] | p_guards,
-            )
-        perms, dyn, guards = (
-            perms | found[0],
-            dyn or found[1],
-            guards | found[2],
-        )
-    return perms, dyn, guards
+            parents = router_requirements(parent, (*seen, key))
+        for p_prefix, p_found in parents.items():
+            label = p_prefix + prefix
+            reqs = merge(own, merge(found, p_found))
+            by_prefix[label] = merge(by_prefix.get(label, reqs), reqs)
+    return by_prefix or {'': own}
 
 
 inherited = {key: router_requirements(key) for key in routers}
@@ -210,13 +223,12 @@ for module, (_rel, tree, aliases) in modules.items():
             prefix = routers[home, router][0]
             method = deco.func.attr.upper()
             path = prefix + deco.args[0].value
-            perms, dyn, guards = required([node.args, deco], aliases)
-            r_perms, r_dyn, r_guards = inherited[home, router]
-            perms, dyn, guards = (
-                perms | r_perms,
-                dyn or r_dyn,
-                guards | r_guards,
-            )
+            route_reqs = required([node.args, deco], aliases)
+            by_mount = {
+                label: merge(route_reqs, reqs)
+                for label, reqs in inherited[home, router].items()
+            }
+            perms = set().union(*(reqs[0] for reqs in by_mount.values()))
             # ponytail: one entity per router, not per route; the graph
             # renderer shows at most 500 entities and there are ~600 routes.
             router_id = f'router:{home}.{router}'
@@ -231,9 +243,16 @@ for module, (_rel, tree, aliases) in modules.items():
             )
             entity['data']['routes'][f'{method} {path}'] = {
                 'handler': f'{module}.{node.name}',
-                'permissions': sorted(perms),
-                'dynamicPermission': dyn,
-                'guards': sorted(guards),
+                'mounts': {
+                    label: {
+                        'permissions': sorted(m_perms),
+                        'dynamicPermission': m_dyn,
+                        'guards': sorted(m_guards),
+                    }
+                    for label, (m_perms, m_dyn, m_guards) in sorted(
+                        by_mount.items()
+                    )
+                },
             }
             for perm in perms:
                 resource = perm.split(':', 1)[0]
