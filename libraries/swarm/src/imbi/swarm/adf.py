@@ -113,6 +113,8 @@ _BLOCK_TAGS = frozenset(
 )
 
 _IGNORED_TAGS = frozenset({'thead', 'tbody', 'tfoot'})
+# Nodes whose content is blocks only: text and breaks go in a paragraph.
+_CONTAINER_TYPES = frozenset({'listItem', 'tableCell', 'tableHeader'})
 
 _HEADING_MAP: dict[str, int] = {
     'h1': 1,
@@ -228,7 +230,7 @@ class _HTMLToADFParser(html.parser.HTMLParser):
             return
         current = self._stack[-1]
         content = current.setdefault('content', [])
-        if current['type'] in ('listItem', 'tableCell', 'tableHeader'):
+        if current['type'] in _CONTAINER_TYPES:
             if content and content[-1].get('type') == 'paragraph':
                 content[-1]['content'].append(self._text_node(data))
             else:
@@ -258,6 +260,11 @@ class _HTMLToADFParser(html.parser.HTMLParser):
             return
         current = self._stack[-1]
         content = current.setdefault('content', [])
+        if current['type'] in _CONTAINER_TYPES:
+            # These nodes hold blocks only: put the break in a paragraph.
+            if not content or content[-1].get('type') != 'paragraph':
+                content.append({'type': 'paragraph', 'content': []})
+            content = content[-1]['content']
         content.append({'type': 'hardBreak'})
 
     @staticmethod
@@ -287,6 +294,11 @@ class _HTMLToADFParser(html.parser.HTMLParser):
         return {'type': 'paragraph', 'content': []}
 
     def _finish_block(self, node: dict[str, typing.Any]) -> None:
+        if node['type'] in ('tableCell', 'tableHeader') and not node.get(
+            'content'
+        ):
+            # ADF requires at least one block in a table cell.
+            node['content'] = [{'type': 'paragraph', 'content': []}]
         if self._stack:
             parent = self._stack[-1]
             parent_content = parent.setdefault('content', [])

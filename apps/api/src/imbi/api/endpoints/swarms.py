@@ -223,8 +223,8 @@ class SwarmRunStart(pydantic.BaseModel):
 class SwarmRun(pydantic.BaseModel):
     id: uuid.UUID
     version: int
-    target: dict[str, typing.Any]
-    options: dict[str, typing.Any]
+    target: SwarmRunTarget
+    options: SwarmRunOptions
     state: typing.Literal[
         'selecting', 'running', 'paused', 'finished', 'cancelled', 'failed'
     ]

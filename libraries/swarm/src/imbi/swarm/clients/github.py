@@ -12,6 +12,7 @@ remote file checking.
 
 import logging
 import typing
+import urllib.parse
 
 import httpx
 
@@ -181,17 +182,25 @@ class GitHub(http.BaseURLHTTPClient):
         base_path = self._repository_base_path(org=org, repo_name=repo)
 
         try:
-            response = await self.get(f'{base_path}/environments')
-            response.raise_for_status()
-
-            data = response.json()
-            environments = []
-
-            if 'environments' in data:
-                for env_data in data['environments']:
-                    environments.append(
-                        models.GitHubEnvironment.model_validate(env_data)
-                    )
+            environments: list[models.GitHubEnvironment] = []
+            page = 1
+            while True:
+                response = await self.get(
+                    f'{base_path}/environments',
+                    params={'per_page': 100, 'page': page},
+                )
+                response.raise_for_status()
+                data = response.json()
+                batch = data.get('environments', [])
+                environments.extend(
+                    models.GitHubEnvironment.model_validate(env_data)
+                    for env_data in batch
+                )
+                if not batch or len(environments) >= data.get(
+                    'total_count', 0
+                ):
+                    break
+                page += 1
 
             LOGGER.debug(
                 'Found %d environments for repository %s/%s: %s',
@@ -236,7 +245,8 @@ class GitHub(http.BaseURLHTTPClient):
 
         try:
             response = await self.put(
-                f'{base_path}/environments/{environment_name}'
+                f'{base_path}/environments/'
+                f'{urllib.parse.quote(environment_name, safe="")}'
             )
             response.raise_for_status()
             LOGGER.info(
@@ -277,7 +287,8 @@ class GitHub(http.BaseURLHTTPClient):
 
         try:
             response = await self.delete(
-                f'{base_path}/environments/{environment_name}'
+                f'{base_path}/environments/'
+                f'{urllib.parse.quote(environment_name, safe="")}'
             )
             response.raise_for_status()
 
@@ -458,11 +469,20 @@ class GitHub(http.BaseURLHTTPClient):
 
         """
         base_path = self._repository_base_path(org=org, repo_name=repo_name)
-        response = await self.get(f'{base_path}/actions/runs/{run_id}/jobs')
-        response.raise_for_status()
-
-        data = response.json()
-        return data.get('jobs', [])
+        jobs: list[dict] = []
+        page = 1
+        while True:
+            response = await self.get(
+                f'{base_path}/actions/runs/{run_id}/jobs',
+                params={'per_page': 100, 'page': page},
+            )
+            response.raise_for_status()
+            data = response.json()
+            batch = data.get('jobs', [])
+            jobs.extend(batch)
+            if not batch or len(jobs) >= data.get('total_count', 0):
+                return jobs
+            page += 1
 
     async def _get_job_logs(
         self, org: str, repo_name: str, job_id: int, job_name: str
@@ -693,6 +713,7 @@ class GitHub(http.BaseURLHTTPClient):
         Raises:
             ValueError: If no GitHub repository in context
             httpx.HTTPError: If API request fails
+            RuntimeError: If GitHub truncated the tree
 
         """
         if not context.github_repository:
@@ -714,6 +735,11 @@ class GitHub(http.BaseURLHTTPClient):
             response.raise_for_status()
 
             tree_data = response.json()
+            # A truncated tree omits paths: absence would not be proven
+            if tree_data.get('truncated'):
+                raise RuntimeError(
+                    f'Repository tree for {org}/{repo} is truncated'
+                )
             tree_entries = tree_data.get('tree', [])
 
             # Extract file paths (exclude directories)

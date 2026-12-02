@@ -34,6 +34,10 @@ class ImbiActionsTestCase(base.AsyncTestCase):
         self.mock_registry.translate_environments = mock.MagicMock(
             return_value=['development', 'staging']
         )
+        self.mock_registry.cache_data.environments = [
+            models.ImbiEnvironment(name='Development', slug='development'),
+            models.ImbiEnvironment(name='Staging', slug='staging'),
+        ]
 
         self.imbi_project = factories.make_project(
             id='proj_123',
@@ -290,6 +294,24 @@ class ImbiActionsTestCase(base.AsyncTestCase):
         )
         client.set_project_environments.assert_awaited_once_with(
             project_id='proj_123', env_slugs=['development', 'staging']
+        )
+
+    @mock.patch('imbi.swarm.clients.Imbi.get_instance')
+    async def test_set_environments_updates_context(
+        self, mock_get_instance: mock.MagicMock
+    ) -> None:
+        mock_get_instance.return_value = mock.AsyncMock()
+        await self.imbi_executor.execute(
+            models.WorkflowImbiAction(
+                name='set-envs',
+                type='imbi',
+                command='set_environments',
+                values=['Development', 'Staging'],
+            )
+        )
+        self.assertEqual(
+            [env.slug for env in self.context.imbi_project.environments],
+            ['development', 'staging'],
         )
 
     # -- add_project_link ---------------------------------------------

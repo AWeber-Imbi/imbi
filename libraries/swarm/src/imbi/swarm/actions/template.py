@@ -51,8 +51,9 @@ class TemplateAction(mixins.WorkflowLoggerMixin):
                 utils.path_to_resource_url(self.context, source_path),
                 utils.path_to_resource_url(self.context, destination_path),
             )
-            with destination_path.open('w', encoding='utf-8') as fh:
-                fh.write(prompts.render(self.context, source_path))
+            # Render first: a failed render must not empty the destination.
+            content = prompts.render(self.context, source_path)
+            destination_path.write_text(content, encoding='utf-8')
             self.logger.info(
                 '%s [%s/%s] %s rendered template from %s to %s',
                 self.context.imbi_project.slug,
@@ -84,8 +85,8 @@ class TemplateAction(mixins.WorkflowLoggerMixin):
                 relative_path = template_file.relative_to(source_path)
                 dest_file = destination_path / relative_path
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
-                with dest_file.open('w', encoding='utf-8') as fh:
-                    fh.write(prompts.render(self.context, template_file))
+                content = prompts.render(self.context, template_file)
+                dest_file.write_text(content, encoding='utf-8')
                 file_count += 1
 
         self.logger.info(

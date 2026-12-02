@@ -28,7 +28,7 @@ LOGGER = logging.getLogger(__name__)
 
 def render(
     context: models.WorkflowContext | None = None,
-    source: models.ResourceUrl | pathlib.Path | str | None = None,
+    source: models.ResourceUrl | pathlib.Path | None = None,
     template: str | None = None,
     *,
     finalize: typing.Callable[[typing.Any], typing.Any] | None = None,
@@ -39,7 +39,8 @@ def render(
 
     Args:
         context: Workflow context for global variables and path resolution.
-        source: Template source as URL, path, or string content.
+        source: Template source as URL or path. For string content, use
+            ``template``.
         template: Template string to use instead of a source file.
         finalize: Jinja2 finalize callable for each ``{{ }}`` value.
         filters: Additional Jinja2 filters.
@@ -206,6 +207,10 @@ def _parse_version_with_build(
         build_number = int(build_match.group(2))
         return semver.Version.parse(base_version), build_number
 
+    # A full version keeps its prerelease (e.g. "3.0.0-rc.1")
+    if semver.Version.is_valid(cleaned):
+        return semver.Version.parse(cleaned), None
+
     # Handle partial versions (e.g., "3.9" -> "3.9.0")
     parts = cleaned.split('.')
     while len(parts) < 3:
@@ -309,10 +314,10 @@ def _clean_version_spec(version_spec: str) -> str:
     Returns:
         Clean version string without prefixes or range specifiers.
     """
-    # Take first part if there's a comma (range constraint)
-    version = version_spec.split(',')[0].strip()
-    # Strip common prefixes
-    return re.sub(r'^[\^~>=<]+', '', version)
+    # Strip common prefixes, then take the first part of a range that
+    # uses commas or spaces as separators.
+    version = re.sub(r'^[\^~>=<\s]+', '', version_spec)
+    return re.split(r'[,\s]+', version)[0]
 
 
 def _extract_from_package_json(path: pathlib.Path, component: str) -> str:
@@ -347,8 +352,13 @@ def _parse_pep508_name(dep_string: str) -> str:
         Package name portion.
     """
     # PEP 508: name followed by optional extras, then version specifiers
-    match = re.match(r'^([a-zA-Z0-9_-]+)', dep_string)
+    match = re.match(r'^([a-zA-Z0-9][a-zA-Z0-9._-]*)', dep_string.strip())
     return match.group(1) if match else dep_string
+
+
+def _normalize_name(name: str) -> str:
+    """Return the PEP 503 normalized form of a distribution name."""
+    return re.sub(r'[-_.]+', '-', name).lower()
 
 
 def _parse_pep508_version(dep_string: str) -> str:
@@ -387,10 +397,11 @@ def _extract_from_pyproject(path: pathlib.Path, component: str) -> str:
         ValueError: If component not found in any dependency section.
     """
     data = tomllib.loads(path.read_text(encoding='utf-8'))
+    name = _normalize_name(component)
 
     # Check PEP 508 format: project.dependencies
     for dep in data.get('project', {}).get('dependencies', []):
-        if _parse_pep508_name(dep).lower() == component.lower():
+        if _normalize_name(_parse_pep508_name(dep)) == name:
             return _parse_pep508_version(dep)
 
     # Check optional dependencies
@@ -398,7 +409,7 @@ def _extract_from_pyproject(path: pathlib.Path, component: str) -> str:
         data.get('project', {}).get('optional-dependencies', {}).values()
     ):
         for dep in deps:
-            if _parse_pep508_name(dep).lower() == component.lower():
+            if _normalize_name(_parse_pep508_name(dep)) == name:
                 return _parse_pep508_version(dep)
 
     # Check Poetry format: tool.poetry.dependencies

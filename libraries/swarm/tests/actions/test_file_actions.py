@@ -161,6 +161,46 @@ class FileActionsTestCase(base.AsyncTestCase):
         self.assertTrue(backup_path.is_dir())
         self.assertTrue((backup_path / 'main.py').exists())
 
+    async def test_execute_append_bytes(self) -> None:
+        """Bytes are appended as is, with no decode."""
+        target = self.working_directory / 'data.bin'
+        target.write_bytes(b'\x00')
+        action = models.WorkflowFileAction(
+            name='append-bytes',
+            type='file',
+            command='append',
+            path=pathlib.Path('data.bin'),
+            content=b'\xff\xfe',
+        )
+
+        await self.file_executor.execute(action)
+
+        self.assertEqual(target.read_bytes(), b'\x00\xff\xfe')
+
+    def _copy_glob(self, source: str) -> models.WorkflowFileAction:
+        return models.WorkflowFileAction(
+            name='copy-glob',
+            type='file',
+            command='copy',
+            source=pathlib.Path(source),
+            destination=pathlib.Path('out'),
+        )
+
+    async def test_execute_copy_glob_wildcard_directory(self) -> None:
+        await self.file_executor.execute(self._copy_glob('*/main.py'))
+
+        self.assertTrue((self.working_directory / 'out' / 'main.py').exists())
+
+    async def test_execute_copy_glob_duplicate_names(self) -> None:
+        (self.working_directory / 'docs' / 'main.py').write_text('x\n')
+        with self.assertRaisesRegex(RuntimeError, 'two files named main.py'):
+            await self.file_executor.execute(self._copy_glob('*/main.py'))
+        self.assertFalse((self.working_directory / 'out').exists())
+
+    async def test_execute_copy_glob_directories_only(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, 'No files match'):
+            await self.file_executor.execute(self._copy_glob('s*'))
+
     async def test_execute_copy_source_not_exists(self) -> None:
         """Test copy operation with non-existent source."""
         action = models.WorkflowFileAction(
