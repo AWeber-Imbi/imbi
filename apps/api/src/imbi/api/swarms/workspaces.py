@@ -53,23 +53,10 @@ async def delete(client: StorageClient, keys: list[str]) -> list[str]:
     return deleted
 
 
-async def purge(store: swarm_store.SwarmStore) -> None:
+async def purge(store: swarm_store.SwarmStore, client: StorageClient) -> None:
     """Delete the expired archives, then their manifests."""
     rows = await store.expired_workspaces()
-    if not rows:
-        return
-    # imbi.api.storage imports the lifespans, which import this module.
-    from imbi.api.storage import StorageClient
-
-    # ponytail: a client for each purge that finds archives; the sweep
-    # cannot see the storage lifespan. An S3 lifecycle rule on the
-    # prefix could replace this purge.
-    client = StorageClient()
-    await client.initialize()
-    try:
-        deleted = await delete(client, [row['key'] for row in rows])
-    finally:
-        await client.aclose()
+    deleted = await delete(client, [row['key'] for row in rows])
     await store.clear_workspaces(
         [row['id'] for row in rows if row['key'] in deleted]
     )

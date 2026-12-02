@@ -102,16 +102,21 @@ not be copied.
   no condition check. The actions before it do not run again. It keeps
   the recorded branch heads, so a branch that changed since the failure
   gives `conflict`. An archive of another archive format (a later
-  engine) is refused (`workspace_format`): use "Retry failed".
+  engine) is refused (`workspace_format`): use "Retry failed". The
+  runner also fails the attempt when the swarm version of the archive
+  is not the version of the run (`workspace_swarm_version`), or when the
+  pushed and deleted branch heads of the archive are not the recorded
+  heads (`workspace_branch_heads`).
 - **Re-run followup** needs the last attempt of the project, ended, with
-  a pull request URL in its result, and a version with a followup
+  a pull request number in its result, and a version with a followup
   action. The new attempt (mode `rerun_followup`) clones the pull
   request branch, reads the pull request, and runs the followup stage.
   It reads the branch heads again, so it takes the commits that people
   pushed to the pull request.
 
-The extraction refuses links, device files, absolute paths, `..`, and
-an archive over the size and file limits. Both actions are refused
+The archive keeps the links in the repository. The extraction refuses a
+link or a path out of the working directory, a device file, and an
+archive over the size and file limits. Both actions are refused
 while the run is paused, cancelled, or failed (`run_not_open`), and when
 the project has a later attempt or an open project run
 (`not_last_attempt`). An agent token cannot call them.

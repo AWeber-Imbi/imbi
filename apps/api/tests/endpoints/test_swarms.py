@@ -39,11 +39,16 @@ class FakeStorage:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
 
-    async def upload(self, key: str, data: bytes, content_type: str) -> None:
-        self.objects[key] = data
+    async def upload(
+        self, key: str, data: bytes | typing.BinaryIO, content_type: str
+    ) -> None:
+        self.objects[key] = data if isinstance(data, bytes) else data.read()
 
     async def download(self, key: str) -> bytes:
         return self.objects[key]
+
+    async def stream(self, key: str) -> typing.AsyncIterator[bytes]:
+        yield self.objects[key]
 
     async def delete(self, key: str) -> None:
         self.objects.pop(key, None)
@@ -852,6 +857,7 @@ class WorkspaceTests(SwarmTestCase):
             structured_output={
                 'result': 'succeeded',
                 'pull_request_url': 'https://github.com/o/r/pull/5',
+                'pull_request_number': 5,
             },
         )
         # No archive; no followup action in the version.
@@ -907,8 +913,7 @@ class WorkspaceTests(SwarmTestCase):
         deleted: list[str] = []
         client = mock.AsyncMock()
         client.delete.side_effect = deleted.append
-        with mock.patch('imbi.api.storage.StorageClient', return_value=client):
-            await workspaces.purge(self.swarms)
+        await workspaces.purge(self.swarms, client)
         self.assertEqual(
             deleted, [workspaces.key(self.org, uuid.UUID(first['id']))]
         )
@@ -960,6 +965,7 @@ class WorkspaceTests(SwarmTestCase):
             structured_output={
                 'result': 'succeeded',
                 'pull_request_url': 'https://github.com/o/r/pull/5',
+                'pull_request_number': 5,
             },
         )
         await self.close(second['short_id'])

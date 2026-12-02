@@ -267,6 +267,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             context.pr_branch = pr.head['ref']
             result.outcome = models.ProjectRunOutcome.pull_request
             result.pull_request_url = pr.html_url
+            result.pull_request_number = pr.number
         if not archived:
             await self._clone(context, clone_url, context.pr_branch)
         return await self._followup(
@@ -308,6 +309,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 self.tracker.incr('pull_requests_created')
                 result.outcome = models.ProjectRunOutcome.pull_request
                 result.pull_request_url = pr.html_url
+                result.pull_request_number = pr.number
             else:
                 result.outcome = models.ProjectRunOutcome.pushed
                 result.pushed_commit = await self._push(

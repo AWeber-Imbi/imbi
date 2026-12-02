@@ -13,6 +13,7 @@ import asyncio
 import contextlib
 import logging
 import pathlib
+import time
 import typing
 from collections import abc
 
@@ -31,12 +32,17 @@ from imbi.api.tickets import TicketStore, create_pool
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, lifespan, relational
 
+if typing.TYPE_CHECKING:
+    from imbi.api.storage import StorageClient
+
 LOGGER = logging.getLogger(__name__)
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
 #: Seconds between two sweeps of the open runs.
 SWEEP_SECONDS = 30.0
+#: Seconds between two purges of the expired workspace archives.
+PURGE_SECONDS = 3600.0
 
 
 async def initialize() -> None:
@@ -54,6 +60,12 @@ def _graph() -> graph.Graph | None:
     from imbi.api import lifespans
 
     return lifespans.get_graph()
+
+
+def _storage() -> StorageClient | None:
+    from imbi.api import lifespans
+
+    return lifespans.get_storage()
 
 
 class _Hook:
@@ -76,6 +88,7 @@ class _Hook:
 async def _sweep(
     store: SwarmStore, tasks: TicketStore, stop: asyncio.Event
 ) -> None:
+    purged = -PURGE_SECONDS
     while not stop.is_set():
         try:
             async with store.sweep_lock() as locked:
@@ -84,7 +97,11 @@ async def _sweep(
                         await service.reconcile(
                             db, store, tasks, run['id'], run['organization_id']
                         )
-                    await workspaces.purge(store)
+                    now = time.monotonic()
+                    client = _storage()
+                    if client and now - purged >= PURGE_SECONDS:
+                        purged = now
+                        await workspaces.purge(store, client)
         except Exception:  # noqa: BLE001 - the next sweep retries
             LOGGER.warning('Swarm sweep failed', exc_info=True)
         with contextlib.suppress(TimeoutError):

@@ -246,6 +246,11 @@ resume_from = "UUID"
 # owns: the storage key, size, SHA-256, archive format, engine version,
 # resume point, branch heads, and expiry. NULL: no archive.
 workspace = "JSONB"
+# Where a `resume` or `rerun_followup` attempt starts (a ResumePoint of
+# imbi.swarm), and, for `resume`, the manifest of the archive to
+# download. add_attempt copies them from the attempt `resume_from`.
+resume = "JSONB"
+archive = "JSONB"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 ended_at = "TIMESTAMP WITH TIME ZONE"

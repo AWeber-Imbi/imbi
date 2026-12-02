@@ -66,7 +66,7 @@ describe('swarm run helpers', () => {
     } as ProjectRun['workspace']
     const failed = { result: null, state: 'failed', workspace: kept }
     const pr = {
-      result: { pull_request_url: 'https://x/pull/1' },
+      result: { pull_request_number: 1, pull_request_url: 'https://x/pull/1' },
       state: 'succeeded',
       workspace: null,
     }

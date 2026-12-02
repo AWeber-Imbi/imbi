@@ -156,7 +156,10 @@ describe('SwarmsManagement', () => {
     })
     vi.mocked(endpoints.listSwarmProjectRuns).mockResolvedValue([
       projectRun({
-        result: { pull_request_url: 'https://github.com/o/r/pull/1' },
+        result: {
+          pull_request_number: 1,
+          pull_request_url: 'https://github.com/o/r/pull/1',
+        },
       }),
       projectRun({
         id: 'pr-2',

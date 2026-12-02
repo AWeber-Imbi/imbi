@@ -83,14 +83,14 @@ class StorageClient:
     async def upload(
         self,
         key: str,
-        data: bytes,
+        data: bytes | typing.BinaryIO,
         content_type: str,
     ) -> None:
-        """Upload bytes to S3.
+        """Upload bytes, or a file read from its position, to S3.
 
         Args:
             key: S3 object key
-            data: File content as bytes
+            data: File content as bytes, or a binary file
             content_type: MIME type of the file
 
         """
@@ -102,7 +102,7 @@ class StorageClient:
             Body=data,
             ContentType=content_type,
         )
-        LOGGER.debug('Uploaded %s (%d bytes)', key, len(data))
+        LOGGER.debug('Uploaded %s', key)
 
     async def download(self, key: str) -> bytes:
         """Download bytes from S3.
@@ -124,6 +124,20 @@ class StorageClient:
             data: bytes = await body.read()
         LOGGER.debug('Downloaded %s (%d bytes)', key, len(data))
         return data
+
+    async def stream(
+        self, key: str, chunk_size: int = 1024 * 1024
+    ) -> typing.AsyncIterator[bytes]:
+        """Yield the content of an object in chunks."""
+        if self._s3 is None:
+            raise RuntimeError('StorageClient not initialized')
+        response = await self._s3.get_object(
+            Bucket=self._settings.bucket,
+            Key=key,
+        )
+        async with response['Body'] as body:
+            while chunk := await body.read(chunk_size):
+                yield chunk
 
     async def delete(self, key: str) -> None:
         """Delete an object from S3.

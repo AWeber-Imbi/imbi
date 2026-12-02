@@ -1034,8 +1034,9 @@ async def _add_attempt(
     run: Row,
     project_run: Row,
     mode: swarm_store.AttemptMode,
+    resume: Row | None = None,
 ) -> Row:
-    if not await store.add_attempt(project_run, mode):
+    if not await store.add_attempt(project_run, mode, resume):
         raise conflict(
             'not_last_attempt',
             'The project has a later attempt or an open project run',
@@ -1120,11 +1121,19 @@ async def rerun_swarm_project_run_followup(
     )
     if project_run['state'] in swarm_store.OPEN_STATES:
         raise conflict('project_run_open', 'The attempt has not ended')
-    if service.pull_request_number(project_run) is None:
+    result: Row = project_run['result'] or {}
+    number = result.get('pull_request_number')
+    if number is None:
         raise conflict('no_pull_request', 'The attempt opened no pull request')
     version = await store.version(org_id, swarm['id'], run['version'])
     if not validation.has_followup((version or {}).get('definition') or {}):
         raise conflict('no_followup', 'The version has no followup action')
     return await _add_attempt(
-        db, store, tasks, run, project_run, 'rerun_followup'
+        db,
+        store,
+        tasks,
+        run,
+        project_run,
+        'rerun_followup',
+        {'stage': 'followup', 'pull_request_number': number},
     )

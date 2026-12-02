@@ -1,6 +1,7 @@
 """Tests for the workspace archive, resume, and the followup re-run."""
 
 import io
+import os
 import pathlib
 import shlex
 import tarfile
@@ -19,13 +20,14 @@ def _archive(path: pathlib.Path, *members: tarfile.TarInfo) -> None:
             tar.addfile(member, io.BytesIO(data) if data else None)
 
 
-def _member(name: str, kind: bytes = tarfile.REGTYPE) -> tarfile.TarInfo:
+def _member(
+    name: str, kind: bytes = tarfile.REGTYPE, link: str = ''
+) -> tarfile.TarInfo:
     member = tarfile.TarInfo(name)
     member.type = kind
+    member.linkname = link
     if kind == tarfile.REGTYPE:
         member.size = 3
-    if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
-        member.linkname = 'repository/a'
     return member
 
 
@@ -38,32 +40,40 @@ class WorkspaceTestCase(unittest.TestCase):
         self.dest = self.tmp / 'dest'
         self.dest.mkdir()
 
-    def test_round_trip_skips_the_workflow_link(self) -> None:
+    def test_round_trip_keeps_links_and_skips_the_workflow_link(
+        self,
+    ) -> None:
         source = self.tmp / 'source'
         (source / 'repository').mkdir(parents=True)
         (source / 'repository' / 'a').write_text('a')
+        (source / 'repository' / 'link').symlink_to('a')
         (source / 'workflow').symlink_to(self.tmp)
         workspace.create(source, self.archive)
         workspace.extract(self.archive, self.dest)
-        self.assertEqual((self.dest / 'repository' / 'a').read_text(), 'a')
+        link = self.dest / 'repository' / 'link'
+        self.assertEqual(link.readlink(), pathlib.Path('a'))
+        self.assertEqual(link.read_text(), 'a')
         self.assertFalse((self.dest / 'workflow').exists())
 
-    def test_create_refuses_a_link(self) -> None:
+    def test_create_stops_at_the_size_limit(self) -> None:
         source = self.tmp / 'source'
-        (source / 'repository').mkdir(parents=True)
-        (source / 'repository' / 'link').symlink_to('a')
-        with self.assertRaises(workspace.UnsafeArchiveError):
+        source.mkdir()
+        (source / 'big').write_bytes(os.urandom(64 * 1024))
+        with (
+            mock.patch.object(workspace, 'MAX_ARCHIVE_BYTES', 1024),
+            self.assertRaises(workspace.UnsafeArchiveError),
+        ):
             workspace.create(source, self.archive)
         self.assertFalse(self.archive.exists())
 
     def test_extract_refuses(self) -> None:
         for member in (
-            _member('repository/link', tarfile.SYMTYPE),
-            _member('repository/hard', tarfile.LNKTYPE),
+            _member('repository/out', tarfile.SYMTYPE, '../../outside'),
+            _member('repository/abs', tarfile.SYMTYPE, '/etc/passwd'),
+            _member('repository/hard', tarfile.LNKTYPE, '../outside'),
             _member('dev', tarfile.CHRTYPE),
             _member('fifo', tarfile.FIFOTYPE),
             _member('../escape'),
-            _member('/absolute'),
             _member('workflow/definition.toml'),
         ):
             with self.subTest(member.name):
@@ -178,6 +188,7 @@ class ResumeTestCase(te.RunProjectBase):
         )
         self.assertEqual(result.outcome, models.ProjectRunOutcome.pull_request)
         self.assertEqual(result.pull_request_url, pr.html_url)
+        self.assertEqual(result.pull_request_number, 7)
         self.assertEqual(get.call_args.args[2], 7)
         # The primary action did not run; the followup commit is pushed
         # to the pull request branch.

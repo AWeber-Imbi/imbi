@@ -24,7 +24,6 @@ Two kinds of ticket have the origin kind ``swarm_run``:
 
 import asyncio
 import datetime
-import hashlib
 import logging
 import pathlib
 import shlex
@@ -82,6 +81,17 @@ def is_swarm(claim: Body) -> bool:
     return origin.get('kind') == ORIGIN_KIND
 
 
+def _writes(project_run: Body) -> Body:
+    """The branch heads that a push or a delete recorded. A clone of a
+    later pod of the same attempt can add other heads."""
+    heads: Body = project_run.get('branch_heads') or {}
+    return {
+        name: head
+        for name, head in heads.items()
+        if head.get('by') in {'push', 'delete'}
+    }
+
+
 def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
     """The ticket outcome and the structured output of a project run
     result (``imbi.swarm.models.ProjectRunResult``)."""
@@ -90,6 +100,7 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
     output: Body = {
         'result': state,
         'pull_request_url': result.get('pull_request_url'),
+        'pull_request_number': result.get('pull_request_number'),
         'pushed_commit': result.get('pushed_commit'),
         'no_change': kind == 'no_change',
         'detail': result.get('error') or result.get('diff_stat'),
@@ -258,7 +269,7 @@ class SwarmRun(task.TaskRun):
         archive = None
         if project_run.get('mode') == 'resume':
             archive = home / 'tmp' / RESUME_ARCHIVE
-            await self._download(project_run.get('archive') or {}, archive)
+            await self._download(project_run, archive)
         proxy_url = await self.start_model_proxy()
         host = self._github_host(repository)
         git = swarm_broker.Git(self.proxy_env, task.SHARED_TMP)
@@ -345,18 +356,26 @@ class SwarmRun(task.TaskRun):
             raise task.Failed('github_app_binding_missing')
         return str(host)
 
-    async def _download(self, manifest: Body, path: pathlib.Path) -> None:
-        """Write the archive that a resume starts from, as ``agent``."""
+    async def _download(self, project_run: Body, path: pathlib.Path) -> None:
+        """Write the archive that a resume starts from to a file of
+        ``agent``. Refuse an archive of another format or swarm version,
+        or one whose branch heads are not the recorded heads."""
+        manifest: Body = project_run.get('archive') or {}
         if manifest.get('format') != workspace.FORMAT:
             raise task.Failed('workspace_format')
+        if manifest.get('swarm_version') != self.ticket.get('version'):
+            raise task.Failed('workspace_swarm_version')
+        if _writes(manifest) != _writes(project_run):
+            raise task.Failed('workspace_branch_heads')
+        with privilege.effective(privilege.AGENT):
+            out = path.open('wb')
         try:
-            data = await self.api.swarm_workspace()
+            with out:
+                digest = await self.api.swarm_workspace(out)
         except api.Refused as error:
             raise task.Failed('workspace_missing') from error
-        if hashlib.sha256(data).hexdigest() != manifest.get('sha256'):
+        if digest != manifest.get('sha256'):
             raise task.Failed('workspace_checksum')
-        with privilege.effective(privilege.AGENT):
-            path.write_bytes(data)
 
     async def _keep(self, resume: Body) -> None:
         """Upload the archive of a run that failed in an action. A
@@ -366,10 +385,13 @@ class SwarmRun(task.TaskRun):
             return
         try:
             with privilege.effective(privilege.AGENT):
-                data = pathlib.Path(kept).read_bytes()
-            await self.api.swarm_workspace_upload(
-                data, resume, imbi.swarm.__version__, workspace.FORMAT
-            )
+                # Sync: the euid change is for the whole process. The
+                # next ``with`` closes the file.
+                archive = pathlib.Path(kept).open('rb')  # noqa: ASYNC230, SIM115
+            with archive:
+                await self.api.swarm_workspace_upload(
+                    archive, resume, imbi.swarm.__version__, workspace.FORMAT
+                )
         except (OSError, api.Refused) as error:
             self.recorder.notice(f'The workspace was not kept: {error}')
             return

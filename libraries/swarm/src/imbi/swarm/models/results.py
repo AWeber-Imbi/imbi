@@ -91,6 +91,7 @@ class ProjectRunResult(pydantic.BaseModel):
     state: ProjectRunState
     outcome: ProjectRunOutcome | None = None
     pull_request_url: str | None = None
+    pull_request_number: int | None = None
     pushed_commit: str | None = None
     patch: str | None = None
     diff_stat: str | None = None

@@ -17,7 +17,6 @@ the ticket's agent, in the chain of the token.
   downloads the archive of the attempt that it resumes.
 """
 
-import asyncio
 import datetime
 import hashlib
 import typing
@@ -25,6 +24,7 @@ import uuid
 
 import fastapi
 import pydantic
+from fastapi import responses
 
 from imbi.api import storage, swarms, tickets
 from imbi.api.endpoints import tickets as tickets_api
@@ -46,6 +46,8 @@ swarm_harness_router = fastapi.APIRouter(tags=['Swarms'])
 
 #: The most rows in one selection post.
 MAX_ROWS = 500
+#: The read size of a workspace archive upload.
+CHUNK_BYTES = 1024 * 1024
 
 
 class Candidates(pydantic.BaseModel):
@@ -200,32 +202,6 @@ def _planner(found: tuple[Row, Row, Row | None]) -> Row:
     return run
 
 
-async def _start(store: swarms.SwarmStore, project_run: Row) -> Row:
-    """Add where a ``resume`` or ``rerun_followup`` attempt starts: the
-    resume point, and the manifest of the archive to download."""
-    if project_run['mode'] == 'run':
-        return project_run
-    source = await store.project_run(
-        project_run['organization_id'],
-        project_run['run_id'],
-        project_run['resume_from'],
-    )
-    if source is None:  # pragma: no cover - a run deletes its rows
-        return project_run
-    if project_run['mode'] == 'rerun_followup':
-        number = service.pull_request_number(source)
-        return {
-            **project_run,
-            'resume': {'stage': 'followup', 'pull_request_number': number},
-        }
-    manifest = source['workspace']
-    return {
-        **project_run,
-        'resume': manifest and manifest['resume'],
-        'archive': manifest,
-    }
-
-
 def _project_run(found: tuple[Row, Row, Row | None]) -> Row:
     """The project run of a ticket, or 409 ``not_project_run``."""
     project_run = found[2]
@@ -275,7 +251,7 @@ async def get_swarm_ticket(
         'accountable': run['accountable'],
         'candidates': run['candidates'],
         'settings': settings.model_dump(mode='json'),
-        'project_run': project_run and await _start(store, project_run),
+        'project_run': project_run,
     }
 
 
@@ -459,22 +435,24 @@ async def upload_swarm_workspace(
         raise conflict(
             'workspace_not_kept', 'The run does not keep failed workspaces'
         )
-    data = await archive.read(workspaces.MAX_BYTES + 1)
-    if len(data) > workspaces.MAX_BYTES:
-        raise fastapi.HTTPException(
-            status_code=413, detail='The archive is more than 100 MiB'
-        )
+    digest, size = hashlib.sha256(), 0
+    while chunk := await archive.read(CHUNK_BYTES):
+        size += len(chunk)
+        if size > workspaces.MAX_BYTES:
+            raise fastapi.HTTPException(
+                status_code=413, detail='The archive is more than 100 MiB'
+            )
+        digest.update(chunk)
+    await archive.seek(0)
     key = workspaces.key(project_run['organization_id'], project_run['id'])
     now = datetime.datetime.now(datetime.UTC)
-    await storage_client.upload(key, data, workspaces.CONTENT_TYPE)
+    await storage_client.upload(key, archive.file, workspaces.CONTENT_TYPE)
     await store.set_workspace(
         project_run['id'],
         {
             'key': key,
-            'size': len(data),
-            'sha256': (
-                await asyncio.to_thread(hashlib.sha256, data)
-            ).hexdigest(),
+            'size': size,
+            'sha256': digest.hexdigest(),
             'format': archive_format,
             'engine_version': engine_version,
             'swarm_version': run['version'],
@@ -488,14 +466,12 @@ async def upload_swarm_workspace(
 
 @swarm_harness_router.get(
     '/{short_id}/swarm/workspace',
-    response_class=fastapi.Response,
+    response_class=responses.StreamingResponse,
     responses={200: {'content': {workspaces.CONTENT_TYPE: {}}}},
 )
 async def download_swarm_workspace(
-    found: SwarmTicketRow,
-    store: swarms.Store,
-    storage_client: storage.InjectStorageClient,
-) -> fastapi.Response:
+    found: SwarmTicketRow, storage_client: storage.InjectStorageClient
+) -> responses.StreamingResponse:
     """Return the workspace archive that a ``resume`` attempt starts from.
 
     Raises:
@@ -505,7 +481,7 @@ async def download_swarm_workspace(
         409: ``task_closed`` or ``not_project_run``.
 
     """
-    archive = (await _start(store, _project_run(found))).get('archive')
+    archive = _project_run(found)['archive']
     if workspaces.expired(archive):
         raise fastapi.HTTPException(
             status_code=404,
@@ -515,7 +491,7 @@ async def download_swarm_workspace(
             },
         )
     assert archive is not None  # noqa: S101 - expired() checks it
-    return fastapi.Response(
-        await storage_client.download(archive['key']),
+    return responses.StreamingResponse(
+        storage_client.stream(archive['key']),
         media_type=workspaces.CONTENT_TYPE,
     )

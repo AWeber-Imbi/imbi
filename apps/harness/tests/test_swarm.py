@@ -378,25 +378,41 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_resume_downloads_the_archive(self) -> None:
         path = self.tmp / 'resume.tar.gz'
         data = b'archive'
+        pushed = {'imbi/bump': {'head': 'a', 'by': 'push'}}
         manifest = {
             'format': workspace.FORMAT,
             'sha256': hashlib.sha256(data).hexdigest(),
+            'swarm_version': 2,
+            'branch_heads': pushed,
         }
-        self.subject.api.swarm_workspace.return_value = data
-        await self.subject._download(manifest, path)
+        self.subject.ticket = {'kind': 'swarm', 'version': 2}
+
+        async def download(out: typing.BinaryIO) -> str:
+            out.write(data)
+            return hashlib.sha256(data).hexdigest()
+
+        self.subject.api.swarm_workspace.side_effect = download
+        # A clone record of a later pod is not a change of the heads.
+        cloned = pushed | {'main': {'head': 'c', 'by': 'clone'}}
+        run = {'archive': manifest, 'branch_heads': cloned}
+        await self.subject._download(run, path)
         self.assertEqual(path.read_bytes(), data)
         for bad, reason in (
-            (manifest | {'format': workspace.FORMAT + 1}, 'workspace_format'),
-            (manifest | {'sha256': '0' * 64}, 'workspace_checksum'),
+            ({'format': workspace.FORMAT + 1}, 'workspace_format'),
+            ({'swarm_version': 1}, 'workspace_swarm_version'),
+            ({'branch_heads': {}}, 'workspace_branch_heads'),
+            ({'sha256': '0' * 64}, 'workspace_checksum'),
         ):
             with self.assertRaises(task.Failed) as raised:
-                await self.subject._download(bad, path)
+                await self.subject._download(
+                    run | {'archive': manifest | bad}, path
+                )
             self.assertEqual(raised.exception.reason, reason)
         self.subject.api.swarm_workspace.side_effect = api.Refused(
             404, 'workspace_missing'
         )
         with self.assertRaises(task.Failed) as raised:
-            await self.subject._download(manifest, path)
+            await self.subject._download(run, path)
         self.assertEqual(raised.exception.reason, 'workspace_missing')
 
     def test_spec_of_a_resume(self) -> None:
@@ -435,8 +451,13 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         }
         done = await self.subject._finish({'exit_code': 0})
         self.assertEqual(done, ('failed_external', 'swarm_failed'))
-        self.subject.api.swarm_workspace_upload.assert_awaited_once_with(
-            b'archive', resume, imbi.swarm.__version__, workspace.FORMAT
+        upload = self.subject.api.swarm_workspace_upload
+        upload.assert_awaited_once()
+        archive, *rest = upload.await_args.args
+        self.assertEqual(archive.name, str(kept))
+        self.assertTrue(archive.closed)
+        self.assertEqual(
+            rest, [resume, imbi.swarm.__version__, workspace.FORMAT]
         )
         self.assertIn('kept for 7 days', str(self.subject.recorder.pending))
 

@@ -59,6 +59,7 @@ export interface ProjectRunResult {
   diff_stat?: null | string
   no_change?: boolean
   patch?: null | string
+  pull_request_number?: null | number
   pull_request_url?: null | string
   pushed_commit?: null | string
   result?: string
@@ -86,7 +87,7 @@ export function attemptActions(
   return {
     rerunFollowup:
       hasFollowup &&
-      !!result?.pull_request_url &&
+      result?.pull_request_number != null &&
       row.state !== 'active' &&
       row.state !== 'pending',
     resume:

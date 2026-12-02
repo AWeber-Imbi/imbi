@@ -1,3 +1,5 @@
+import hashlib
+import io
 import json
 import unittest
 
@@ -217,6 +219,20 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(httpx.ConnectError):
             await self.api.heartbeat('r', 't')
+
+    async def test_download_streams_to_a_file(self) -> None:
+        self.mock.get('/archive').respond(200, content=b'archive')
+        out = io.BytesIO()
+        digest = await self.api.download('/archive', 't', out, 5.0)
+        self.assertEqual(out.getvalue(), b'archive')
+        self.assertEqual(digest, hashlib.sha256(b'archive').hexdigest())
+
+        self.mock.get('/missing').respond(
+            404, json={'detail': {'error': 'workspace_missing'}}
+        )
+        with self.assertRaises(api.Refused) as ctx:
+            await self.api.download('/missing', 't', io.BytesIO(), 5.0)
+        self.assertEqual(ctx.exception.code, 'workspace_missing')
 
 
 class TaskApiTestCase(unittest.IsolatedAsyncioTestCase):

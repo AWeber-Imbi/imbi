@@ -68,11 +68,13 @@ result = await entrypoints.run_project(
 - `resume=ResumePoint(stage='followup', pull_request_number=N)` with no
   archive is a followup re-run: a new clone of the pull request branch,
   then the followup stage.
-- `imbi.swarm.workspace` makes and extracts the archive. It holds
-  regular files and directories only. The extraction refuses links,
-  device files, absolute paths, `..`, the `workflow` path, and an
-  archive over the size and member limits. Change `workspace.FORMAT`
-  when the archive layout or the meaning of `ResumePoint` changes.
+- `imbi.swarm.workspace` makes and extracts the archive. It keeps the
+  links in the working directory. `create` stops when the compressed
+  archive gets to the size limit. `extract` uses the `data` filter of
+  `tarfile`: it refuses a link or a path out of the directory and a
+  device file. It also refuses the `workflow` path, and an archive over
+  the size and member limits. Change `workspace.FORMAT` when the archive
+  layout or the meaning of `ResumePoint` changes.
 
 ## Broker wire protocol
 

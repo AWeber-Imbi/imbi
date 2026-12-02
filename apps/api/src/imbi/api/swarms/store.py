@@ -708,12 +708,15 @@ class SwarmStore:
             (organization_id, run_id, project_run_id),
         )
 
-    async def add_attempt(self, source: Row, mode: AttemptMode) -> bool:
+    async def add_attempt(
+        self, source: Row, mode: AttemptMode, resume: Row | None = None
+    ) -> bool:
         """Add a pending attempt after ``source`` in ``mode`` and open
-        its run again. A resume keeps the recorded branch heads; a
-        followup re-run starts from the remote heads. Return False when
-        ``source`` is not the last attempt of its project, or the swarm
-        has an open project run for the project."""
+        its run again. A resume copies the resume point and the archive
+        manifest of ``source``, and keeps the recorded branch heads; a
+        followup re-run starts at ``resume`` from the remote heads.
+        Return False when ``source`` is not the last attempt of its
+        project, or the swarm has an open project run for the project."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(
                 conn, source['organization_id']
@@ -721,15 +724,22 @@ class SwarmStore:
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
                 ' run_id, swarm_id, project_id, project_slug, attempt,'
-                ' branch_heads, mode, resume_from) SELECT'
+                ' branch_heads, mode, resume_from, resume, archive) SELECT'
                 ' gen_random_uuid(), organization_id, run_id, swarm_id,'
-                ' project_id, project_slug, attempt + 1, CASE WHEN %s'
-                " THEN branch_heads ELSE '{}'::jsonb END, %s, id"
-                ' FROM swarms.project_runs AS p WHERE id = %s AND NOT'
+                ' project_id, project_slug, attempt + 1, CASE WHEN %(keep)s'
+                " THEN branch_heads ELSE '{}'::jsonb END, %(mode)s, id,"
+                " COALESCE(%(resume)s::jsonb, workspace -> 'resume'),"
+                ' CASE WHEN %(keep)s THEN workspace END'
+                ' FROM swarms.project_runs AS p WHERE id = %(id)s AND NOT'
                 ' EXISTS (SELECT 1 FROM swarms.project_runs AS n WHERE'
                 ' n.run_id = p.run_id AND n.project_id = p.project_id AND'
                 ' n.attempt > p.attempt) ON CONFLICT DO NOTHING',
-                (mode == 'resume', mode, source['id']),
+                {
+                    'keep': mode == 'resume',
+                    'mode': mode,
+                    'resume': resume and pg_json.Jsonb(resume),
+                    'id': source['id'],
+                },
             )
             if cur.rowcount:
                 await _reopen(conn, source['run_id'])

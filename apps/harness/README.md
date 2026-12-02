@@ -102,10 +102,13 @@ A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
    outcome.
 8. A `resume` attempt downloads the archive with
    `GET .../swarm/workspace` into `<task dir>/tmp/resume.tar.gz`, as
-   `agent`. The runner refuses an archive of another format
-   (`workspace_format`) or with another SHA-256 than the manifest
-   (`workspace_checksum`). The engine extracts it (regular files and
-   directories only) and continues at the failed action. A
+   `agent`, as it arrives. The runner refuses an archive of another
+   format (`workspace_format`), of another swarm version
+   (`workspace_swarm_version`), with other pushed or deleted branch heads
+   than the project run (`workspace_branch_heads`), or with another
+   SHA-256 than the manifest (`workspace_checksum`). The engine extracts
+   it (no link or path out of the working directory, no device file) and
+   continues at the failed action. A
    `rerun_followup` attempt needs no archive: the engine clones the pull
    request branch from the mirror.
 

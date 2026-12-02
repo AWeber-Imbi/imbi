@@ -1,5 +1,6 @@
 """The imbi-api routes that the runner and the executor call."""
 
+import hashlib
 import http
 import json
 import typing
@@ -60,6 +61,40 @@ class Refused(Exception):
         return f'{self.code} ({self.reason})' if self.reason else self.code
 
 
+def _raise_for(response: httpx.Response) -> None:
+    """Raise :class:`Refused` for an error response."""
+    if not response.is_error:
+        return
+    code = str(response.status_code)
+    try:
+        decoded = response.json()
+    except ValueError:
+        decoded = None
+    detail = (
+        typing.cast('Body', decoded).get('detail')
+        if isinstance(decoded, dict)
+        else None
+    )
+    hint = reason = ''
+    message = detail if isinstance(detail, str) else ''
+    if isinstance(detail, list):
+        # A validation error (422): say which field and why.
+        message = '; '.join(
+            _validation_error(typing.cast('Body', item))
+            for item in typing.cast('list[object]', detail)
+            if isinstance(item, dict)
+        )
+    if isinstance(detail, dict):
+        fields = typing.cast('Body', detail)
+        code = str(fields.get('error', code))
+        hint = str(fields.get('hint') or '')
+        reason = str(fields.get('reason') or '')
+        message = str(fields.get('message') or '')
+    refused = Refused(response.status_code, code, hint, reason)
+    refused.message = message
+    raise refused
+
+
 class Api:
     def __init__(self, base_url: str, timeout: float = 10.0) -> None:
         self.http = httpx.AsyncClient(base_url=base_url, timeout=timeout)
@@ -78,36 +113,32 @@ class Api:
             headers={'Authorization': f'Bearer {token}'},
             **kwargs,
         )
-        if response.is_error:
-            code = str(response.status_code)
-            try:
-                decoded = response.json()
-            except ValueError:
-                decoded = None
-            detail = (
-                typing.cast('Body', decoded).get('detail')
-                if isinstance(decoded, dict)
-                else None
-            )
-            hint = reason = ''
-            message = detail if isinstance(detail, str) else ''
-            if isinstance(detail, list):
-                # A validation error (422): say which field and why.
-                message = '; '.join(
-                    _validation_error(typing.cast('Body', item))
-                    for item in typing.cast('list[object]', detail)
-                    if isinstance(item, dict)
-                )
-            if isinstance(detail, dict):
-                fields = typing.cast('Body', detail)
-                code = str(fields.get('error', code))
-                hint = str(fields.get('hint') or '')
-                reason = str(fields.get('reason') or '')
-                message = str(fields.get('message') or '')
-            refused = Refused(response.status_code, code, hint, reason)
-            refused.message = message
-            raise refused
+        _raise_for(response)
         return response
+
+    async def download(
+        self,
+        path: str,
+        token: str,
+        out: typing.BinaryIO,
+        timeout: float,  # noqa: ASYNC109 - an httpx timeout
+    ) -> str:
+        """Write the response body of a GET to ``out`` as it arrives;
+        return its SHA-256 (hex)."""
+        digest = hashlib.sha256()
+        async with self.http.stream(
+            'GET',
+            path,
+            headers={'Authorization': f'Bearer {token}'},
+            timeout=timeout,
+        ) as response:
+            if response.is_error:
+                await response.aread()
+                _raise_for(response)
+            async for chunk in response.aiter_bytes():
+                digest.update(chunk)
+                out.write(chunk)
+        return digest.hexdigest()
 
     async def pool_token(self, client_id: str, client_secret: str) -> str:
         """Exchange the pool credential for an access token."""
@@ -382,18 +413,19 @@ class TaskApi:
             'PUT', '/branch-heads', {'branch': branch, 'head': head, 'by': by}
         )
 
-    async def swarm_workspace(self) -> bytes:
-        """The workspace archive that a ``resume`` attempt starts from."""
-        response = await self.client.request(
-            'GET',
-            f'{self.path}/swarm/workspace',
-            self.token,
-            timeout=WORKSPACE_TIMEOUT,
+    async def swarm_workspace(self, out: typing.BinaryIO) -> str:
+        """Write the workspace archive that a ``resume`` attempt starts
+        from to ``out``; return its SHA-256 (hex)."""
+        return await self.client.download(
+            f'{self.path}/swarm/workspace', self.token, out, WORKSPACE_TIMEOUT
         )
-        return response.content
 
     async def swarm_workspace_upload(
-        self, archive: bytes, resume: Body, engine_version: str, fmt: int
+        self,
+        archive: typing.BinaryIO,
+        resume: Body,
+        engine_version: str,
+        fmt: int,
     ) -> None:
         """Store the workspace archive of a failed project run."""
         await self.client.request(
