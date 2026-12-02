@@ -12,6 +12,7 @@ from imbi.mcp import server
 _LOGGER = logging.getLogger(__name__)
 
 Transport = t.Literal['stdio', 'http', 'sse', 'streamable-http']
+Mode = t.Literal['code', 'tools']
 
 cli = typer.Typer(no_args_is_help=True)
 
@@ -58,6 +59,16 @@ def serve(  # noqa: PLR0913 - CLI options map 1:1 to parameters
             envvar='IMBI_MCP_AUTH_SERVER_URL',
         ),
     ] = None,
+    mode: t.Annotated[
+        Mode,
+        typer.Option(
+            help='Tools of a request that does not ask for a mode: '
+            '"code" (search and execute Python) or "tools" (one tool '
+            'for each API operation). A client asks with ?mode= or the '
+            'X-Imbi-MCP-Mode header.',
+            envvar='IMBI_MCP_MODE',
+        ),
+    ] = 'code',
 ) -> None:
     """Run the Imbi MCP server."""
     init_sentry()
@@ -66,6 +77,7 @@ def serve(  # noqa: PLR0913 - CLI options map 1:1 to parameters
             api_url,
             public_url=public_url,
             auth_server_url=auth_server_url,
+            mode=mode,
         )
     except Exception as err:
         raise typer.BadParameter(

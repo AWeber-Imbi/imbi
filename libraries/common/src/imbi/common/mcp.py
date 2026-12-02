@@ -423,6 +423,10 @@ class AccessLogContextMiddleware(fastmcp.server.middleware.Middleware):
     :mod:`imbi.common.access_log` reads, rendering it as
     ``... 200 (tool:list_projects)``.
 
+    The first tool of a request is kept: a code mode ``exec_read`` or
+    ``exec_write`` calls more tools inside the same request, and the
+    line names the tool the client called.
+
     A no-op under the stdio transport, where there is no HTTP request
     (and no access log) to annotate.
     """
@@ -438,8 +442,9 @@ class AccessLogContextMiddleware(fastmcp.server.middleware.Middleware):
         except RuntimeError:
             return await call_next(context)
         existing = getattr(request.state, 'imbi_common_access_log', None) or {}
-        request.state.imbi_common_access_log = {
-            **existing,
-            'tool': context.message.name,
-        }
+        if 'tool' not in existing:
+            request.state.imbi_common_access_log = {
+                **existing,
+                'tool': context.message.name,
+            }
         return await call_next(context)

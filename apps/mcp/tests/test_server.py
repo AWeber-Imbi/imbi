@@ -205,7 +205,7 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
         self, mock_get: mock.Mock
     ) -> None:
         mock_get.return_value = self.mock_response
-        mcp = server.create_server('http://localhost:8000')
+        mcp = server.create_server('http://localhost:8000', mode='tools')
         async with fastmcp.Client(mcp) as client:
             tools = await client.list_tools()
         names = {t.name for t in tools}
@@ -224,7 +224,7 @@ class CreateServerExcludesConfigTests(unittest.IsolatedAsyncioTestCase):
         only consume ``tools/*``, which left the toolset mutation-only.
         """
         mock_get.return_value = self.mock_response
-        mcp = server.create_server('http://localhost:8000')
+        mcp = server.create_server('http://localhost:8000', mode='tools')
         async with fastmcp.Client(mcp) as client:
             names = {tool.name for tool in await client.list_tools()}
             resources = await client.list_resources()

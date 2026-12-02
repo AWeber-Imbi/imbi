@@ -10,7 +10,7 @@ authors = [
 ]
 classifiers = []
 dependencies = [
-  "fastmcp>=4.2.3",
+  "fastmcp[code-mode]>=4.2.3",
   "httpx2>=2.16.2",
   "imbi-common[mcp]==2.70.0",
   "pydantic~=2.12",

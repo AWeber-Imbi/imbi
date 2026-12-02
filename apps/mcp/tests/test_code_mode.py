@@ -1,0 +1,686 @@
+import asyncio
+import json
+import typing
+import unittest
+from unittest import mock
+
+import fastmcp
+import httpx2
+from fastmcp import exceptions
+from fastmcp import tools as fastmcp_tools
+from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
+from mcp import types as mcp_types
+from starlette import middleware as starlette_middleware
+
+from imbi.common import access_log
+from imbi.mcp import code_mode, server
+
+API_URL = 'http://api'
+ADMIN = 'Bearer admin'
+READER = 'Bearer reader'
+
+
+def _spec() -> dict[str, typing.Any]:
+    ok = {'200': {'description': 'OK'}}
+    project_id = {
+        'name': 'project_id',
+        'in': 'path',
+        'required': True,
+        'schema': {'type': 'string'},
+    }
+    return {
+        'openapi': '3.1.0',
+        'info': {'title': 'Imbi', 'version': '2.0.0'},
+        'paths': {
+            '/users/me': {
+                'get': {'operationId': 'profile', 'responses': ok},
+            },
+            '/projects/': {
+                'get': {
+                    'operationId': 'list_projects',
+                    'summary': 'List projects',
+                    'tags': ['Projects'],
+                    'x-imbi-permission': ['project:read'],
+                    'responses': ok,
+                },
+            },
+            '/projects/{project_id}/archive': {
+                'post': {
+                    'operationId': 'archive_project',
+                    'summary': 'Archive a project',
+                    'tags': ['Projects'],
+                    'x-imbi-permission': ['project:write'],
+                    'parameters': [project_id],
+                    'responses': ok,
+                },
+            },
+            '/slow': {
+                'get': {
+                    'operationId': 'slow_report',
+                    'summary': 'A slow report',
+                    'tags': ['Reports'],
+                    'responses': ok,
+                },
+            },
+        },
+    }
+
+
+class _FakeApi:
+    """imbi-api: an admin, a reader with ``project:read``, and records."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        credential = request.headers.get('authorization')
+        if path == '/users/me':
+            if credential == READER:
+                return httpx2.Response(
+                    200,
+                    json={'is_admin': False, 'permissions': ['project:read']},
+                )
+            return httpx2.Response(200, json={'is_admin': True})
+        if path == '/slow':
+            await asyncio.sleep(5)
+        if not path.startswith(('/projects/', '/slow')):
+            return httpx2.Response(200, json=[])
+        self.calls.append(f'{request.method} {path}')
+        if 'forbidden' in path:
+            return httpx2.Response(403, json={'detail': 'Forbidden'})
+        return httpx2.Response(200, json={'path': path})
+
+
+def _build(api: _FakeApi, mode: code_mode.Mode) -> fastmcp.FastMCP:
+    transport = httpx2.MockTransport(api)
+    real_client = httpx2.AsyncClient
+
+    def client(**kwargs: typing.Any) -> httpx2.AsyncClient:
+        return real_client(transport=transport, **kwargs)
+
+    spec = httpx2.Response(
+        200,
+        content=json.dumps(_spec()).encode(),
+        request=httpx2.Request('GET', f'{API_URL}/openapi.json'),
+    )
+    with (
+        mock.patch.object(server.httpx2, 'get', return_value=spec),
+        mock.patch.object(server.httpx2, 'AsyncClient', client),
+    ):
+        return server.create_server(API_URL, mode=mode)
+
+
+class _TestCase(unittest.IsolatedAsyncioTestCase):
+    mode: code_mode.Mode = 'code'
+
+    def setUp(self) -> None:
+        self.api = _FakeApi()
+        self.mcp = _build(self.api, self.mode)
+
+    async def call(
+        self, client: fastmcp.Client[typing.Any], name: str, code: str
+    ) -> typing.Any:
+        return await client.call_tool(
+            name, {'code': code}, raise_on_error=False
+        )
+
+    async def run_code(self, name: str, code: str) -> typing.Any:
+        async with fastmcp.Client(self.mcp) as client:
+            return await self.call(client, name, code)
+
+
+def _text(result: typing.Any) -> str:
+    return ''.join(getattr(content, 'text', '') for content in result.content)
+
+
+class CodeModeServerTestCase(_TestCase):
+    async def test_lists_the_code_mode_tools(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        self.assertEqual(
+            {'tags', 'search', 'get_schema', 'exec_read', 'exec_write'},
+            set(tools),
+        )
+        read = tools['exec_read'].annotations
+        write = tools['exec_write'].annotations
+        self.assertTrue(read and read.readOnlyHint)
+        self.assertTrue(read and not read.destructiveHint)
+        self.assertTrue(write and not write.readOnlyHint)
+        self.assertTrue(write and write.destructiveHint)
+
+    async def test_descriptions_point_to_each_other(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        self.assertIn('exec_write', tools['exec_read'].description or '')
+        self.assertIn('exec_read', tools['exec_write'].description or '')
+        self.assertIn('search', tools['exec_read'].description or '')
+
+    async def test_search_and_get_schema(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            found = await client.call_tool('search', {'query': 'archive'})
+            schema = await client.call_tool(
+                'get_schema', {'tools': ['archive_project']}
+            )
+        self.assertIn('archive_project', _text(found))
+        self.assertIn('project_id', _text(schema))
+
+    async def test_tags_lists_the_api_tags(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool('tags', {})
+        self.assertIn('Projects (2 tools)', _text(result))
+        self.assertIn('Reports (1 tool)', _text(result))
+
+    async def test_exec_read_calls_a_read_tool(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            "r = await call_tool('list_projects', {})\nreturn r['path']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual('/projects/', _text(result))
+        self.assertEqual(['GET /projects/'], self.api.calls)
+
+    async def test_exec_read_refuses_a_write_tool(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            "return await call_tool('archive_project', {'project_id': 'p'})",
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('exec_write', _text(result))
+        self.assertEqual([], self.api.calls)
+
+    async def test_exec_read_refusal_can_be_caught(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            'try:\n'
+            "    await call_tool('archive_project', {'project_id': 'p'})\n"
+            'except Exception as error:\n'
+            "    return 'refused: ' + str(error)\n",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertIn('refused', _text(result))
+        self.assertEqual([], self.api.calls)
+
+    async def test_exec_write_calls_a_write_tool(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            "return await call_tool('archive_project', {'project_id': 'p'})",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual(['POST /projects/p/archive'], self.api.calls)
+
+    async def test_exec_write_also_reads(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            "r = await call_tool('list_projects', {})\nreturn r['path']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual(['GET /projects/'], self.api.calls)
+
+    async def test_chained_and_parallel_calls(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            'import asyncio\n'
+            "ids = ['a', 'b', 'c']\n"
+            'done = await asyncio.gather(*[\n'
+            "    call_tool('archive_project', {'project_id': i})\n"
+            '    for i in ids\n'
+            '])\n'
+            "return [d['path'] for d in done]",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual(
+            sorted(f'POST /projects/{i}/archive' for i in 'abc'),
+            sorted(self.api.calls),
+        )
+        self.assertIn('/projects/c/archive', _text(result))
+
+    async def test_api_error_is_reported(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            "return await call_tool('archive_project', "
+            "{'project_id': 'forbidden'})",
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('archive_project', _text(result))
+        self.assertIn('403', _text(result))
+
+    async def test_missing_argument_is_reported(self) -> None:
+        result = await self.run_code(
+            'exec_write', "return await call_tool('archive_project', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('project_id', _text(result))
+        self.assertEqual([], self.api.calls)
+
+    async def test_unknown_tool(self) -> None:
+        result = await self.run_code(
+            'exec_read', "return await call_tool('nope', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('Unknown tool', _text(result))
+
+    async def test_sandbox_has_no_host_access(self) -> None:
+        for code in (
+            'import os\nreturn os.environ',
+            "return open('/etc/passwd').read()",
+            'import subprocess\nreturn 1',
+            'import enum\nreturn 1',
+        ):
+            with self.subTest(code=code):
+                result = await self.run_code('exec_write', code)
+                self.assertTrue(result.is_error, _text(result))
+
+    async def test_syntax_error(self) -> None:
+        result = await self.run_code('exec_read', 'def (:\n  pass')
+        self.assertTrue(result.is_error)
+
+    async def test_direct_call_of_an_operation_still_works(self) -> None:
+        """Code mode lists only the meta tools; a client that knows an
+        operation's name can still call it, with the same checks."""
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool('list_projects', {})
+        self.assertFalse(result.is_error)
+        self.assertEqual(['GET /projects/'], self.api.calls)
+
+
+class LimitsTestCase(_TestCase):
+    def setUp(self) -> None:
+        patches = [
+            mock.patch.object(code_mode, 'MAX_TOOL_CALLS', 3),
+            mock.patch.object(code_mode, 'WALL_CLOCK_SECONDS', 0.5),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        super().setUp()
+
+    async def test_tool_call_limit(self) -> None:
+        for tool in ('exec_read', 'exec_write'):
+            with self.subTest(tool=tool):
+                self.api.calls.clear()
+                result = await self.run_code(
+                    tool,
+                    'for i in range(4):\n'
+                    "    await call_tool('list_projects', {})\n"
+                    'return 1',
+                )
+                self.assertTrue(result.is_error)
+                self.assertIn('limit', _text(result))
+                self.assertEqual(3, len(self.api.calls))
+
+    async def test_limit_is_per_run(self) -> None:
+        code = (
+            'for i in range(3):\n'
+            "    await call_tool('list_projects', {})\n"
+            'return 1'
+        )
+        async with fastmcp.Client(self.mcp) as client:
+            first = await self.call(client, 'exec_read', code)
+            second = await self.call(client, 'exec_read', code)
+        self.assertFalse(first.is_error, _text(first))
+        self.assertFalse(second.is_error, _text(second))
+
+    async def test_wall_clock_limit_covers_tool_calls(self) -> None:
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        result = await self.run_code(
+            'exec_read', "return await call_tool('slow_report', {})"
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('wall-clock', _text(result))
+        self.assertLess(loop.time() - started, 3)
+
+
+class ToolsModeServerTestCase(_TestCase):
+    mode: code_mode.Mode = 'tools'
+
+    async def test_lists_one_tool_for_each_operation(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            names = {tool.name for tool in await client.list_tools()}
+            result = await client.call_tool('list_projects', {})
+        self.assertEqual(
+            {'profile', 'list_projects', 'archive_project', 'slow_report'},
+            names,
+        )
+        self.assertFalse(result.is_error)
+
+    async def test_code_mode_tools_cannot_be_called(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool_mcp(
+                'exec_write',
+                {
+                    'code': "return await call_tool('archive_project', "
+                    "{'project_id': 'p'})"
+                },
+            )
+        self.assertTrue(result.isError)
+        self.assertEqual([], self.api.calls)
+
+    async def test_operations_keep_their_annotations(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            tools = {tool.name: tool for tool in await client.list_tools()}
+        listed = tools['list_projects'].annotations
+        archive = tools['archive_project'].annotations
+        self.assertTrue(listed and listed.readOnlyHint)
+        self.assertTrue(archive and not archive.readOnlyHint)
+
+
+class HttpTestCase(unittest.IsolatedAsyncioTestCase):
+    """Over streamable HTTP, as clients and the harness relay call it."""
+
+    mode: code_mode.Mode = 'code'
+
+    def setUp(self) -> None:
+        self.api = _FakeApi()
+        self.mcp = _build(self.api, self.mode)
+        self.app = self.mcp.http_app(
+            stateless_http=True,
+            json_response=True,
+            middleware=[
+                starlette_middleware.Middleware(access_log.AccessLogMiddleware)
+            ],
+        )
+        self.ids = 0
+
+    async def rpc(
+        self,
+        method: str,
+        params: dict[str, typing.Any] | None = None,
+        *,
+        credential: str | None = ADMIN,
+        path: str = '/mcp',
+        headers: dict[str, str] | None = None,
+    ) -> dict[str, typing.Any]:
+        self.ids += 1
+        sent = {'accept': 'application/json, text/event-stream'}
+        if credential:
+            sent['authorization'] = credential
+        async with self.app.router.lifespan_context(self.app):
+            async with httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=self.app),
+                base_url='http://mcp',
+            ) as client:
+                response = await client.post(
+                    path,
+                    json={
+                        'jsonrpc': '2.0',
+                        'id': self.ids,
+                        'method': method,
+                        'params': params or {},
+                    },
+                    headers={**sent, **(headers or {})},
+                )
+        self.assertEqual(200, response.status_code, response.text)
+        body: dict[str, typing.Any] = response.json()
+        return body
+
+    async def names(self, **kwargs: typing.Any) -> set[str]:
+        body = await self.rpc('tools/list', **kwargs)
+        return {tool['name'] for tool in body['result']['tools']}
+
+    async def tool(
+        self, name: str, arguments: dict[str, typing.Any], **kwargs: typing.Any
+    ) -> tuple[bool, str]:
+        body = await self.rpc(
+            'tools/call', {'name': name, 'arguments': arguments}, **kwargs
+        )
+        if 'error' in body:
+            return True, json.dumps(body['error'])
+        result = body['result']
+        text = ''.join(c.get('text', '') for c in result.get('content', []))
+        return bool(result.get('isError')), text
+
+    async def archive(self, tool: str, credential: str) -> tuple[bool, str]:
+        return await self.tool(
+            tool,
+            {
+                'code': "return await call_tool('archive_project', "
+                "{'project_id': 'p'})"
+            },
+            credential=credential,
+        )
+
+
+class ModeOverHttpTestCase(HttpTestCase):
+    async def test_default_is_code_mode(self) -> None:
+        names = await self.names()
+        self.assertIn('exec_read', names)
+        self.assertNotIn('list_projects', names)
+
+    async def test_query_parameter_asks_for_tools(self) -> None:
+        names = await self.names(path='/mcp?mode=tools')
+        self.assertIn('list_projects', names)
+        self.assertNotIn('exec_read', names)
+
+    async def test_header_asks_for_tools(self) -> None:
+        names = await self.names(headers={'X-Imbi-MCP-Mode': 'Tools'})
+        self.assertIn('list_projects', names)
+
+    async def test_unknown_mode_is_the_default(self) -> None:
+        names = await self.names(path='/mcp?mode=everything')
+        self.assertIn('exec_read', names)
+
+    async def test_tools_mode_cannot_call_exec_read(self) -> None:
+        is_error, _ = await self.tool(
+            'exec_read', {'code': 'return 1'}, path='/mcp?mode=tools'
+        )
+        self.assertTrue(is_error)
+
+    async def test_mode_is_per_request(self) -> None:
+        self.assertIn('exec_read', await self.names())
+        self.assertIn(
+            'list_projects', await self.names(path='/mcp?mode=tools')
+        )
+        self.assertIn('exec_read', await self.names())
+
+
+class ToolsDefaultOverHttpTestCase(HttpTestCase):
+    mode: code_mode.Mode = 'tools'
+
+    async def test_default_is_tools_mode(self) -> None:
+        self.assertIn('list_projects', await self.names())
+
+    async def test_query_parameter_asks_for_code(self) -> None:
+        names = await self.names(path='/mcp?mode=code')
+        self.assertEqual(
+            {'tags', 'search', 'get_schema', 'exec_read', 'exec_write'}, names
+        )
+
+
+class PermissionsOverHttpTestCase(HttpTestCase):
+    async def test_reader_cannot_call_a_hidden_tool(self) -> None:
+        is_error, text = await self.archive('exec_write', READER)
+        self.assertTrue(is_error)
+        self.assertIn('Unknown tool', text)
+        self.assertEqual([], self.api.calls)
+
+    async def test_reader_can_read(self) -> None:
+        is_error, text = await self.tool(
+            'exec_read',
+            {'code': "return (await call_tool('list_projects', {}))['path']"},
+            credential=READER,
+        )
+        self.assertFalse(is_error, text)
+        self.assertEqual(['GET /projects/'], self.api.calls)
+
+    async def test_reader_search_and_schema_hide_the_tool(self) -> None:
+        _, found = await self.tool(
+            'search', {'query': 'archive projects'}, credential=READER
+        )
+        self.assertNotIn('archive_project', found)
+        self.assertIn('list_projects', found)
+        _, schema = await self.tool(
+            'get_schema', {'tools': ['archive_project']}, credential=READER
+        )
+        self.assertNotIn('project_id', schema)
+
+    async def test_cached_catalog_does_not_leak_between_callers(self) -> None:
+        is_error, text = await self.archive('exec_write', ADMIN)
+        self.assertFalse(is_error, text)
+        is_error, text = await self.archive('exec_write', READER)
+        self.assertTrue(is_error)
+        self.assertIn('Unknown tool', text)
+        is_error, text = await self.archive('exec_write', ADMIN)
+        self.assertFalse(is_error, text)
+        self.assertEqual(['POST /projects/p/archive'] * 2, self.api.calls)
+
+    async def test_reader_catalog_cached_first_does_not_limit_admin(
+        self,
+    ) -> None:
+        await self.archive('exec_write', READER)
+        is_error, text = await self.archive('exec_write', ADMIN)
+        self.assertFalse(is_error, text)
+
+
+class AccessLogOverHttpTestCase(HttpTestCase):
+    async def test_line_names_the_tool_the_client_called(self) -> None:
+        with self.assertLogs('imbi.common.access', level='INFO') as logs:
+            is_error, text = await self.tool(
+                'exec_read',
+                {
+                    'code': "await call_tool('list_projects', {})\n"
+                    "await call_tool('list_projects', {})\n"
+                    'return 1'
+                },
+            )
+        self.assertFalse(is_error, text)
+        lines = [record.getMessage() for record in logs.records]
+        self.assertTrue(any('(tool:exec_read)' in line for line in lines))
+        self.assertFalse(any('tool:list_projects' in line for line in lines))
+
+
+class RequestedModeTestCase(unittest.TestCase):
+    def mode(
+        self,
+        default: code_mode.Mode,
+        query: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> code_mode.Mode:
+        request = mock.Mock()
+        request.query_params = query or {}
+        request.headers = headers or {}
+        with mock.patch.object(
+            code_mode.dependencies, 'get_http_request', return_value=request
+        ):
+            return code_mode.requested_mode(default)
+
+    def test_no_http_request_uses_the_default(self) -> None:
+        with mock.patch.object(
+            code_mode.dependencies,
+            'get_http_request',
+            side_effect=RuntimeError('no request'),
+        ):
+            self.assertEqual('tools', code_mode.requested_mode('tools'))
+
+    def test_query_wins_over_the_header(self) -> None:
+        self.assertEqual(
+            'code',
+            self.mode(
+                'tools', {'mode': 'code'}, {code_mode.MODE_HEADER: 'tools'}
+            ),
+        )
+
+    def test_header(self) -> None:
+        self.assertEqual(
+            'tools',
+            self.mode('code', headers={code_mode.MODE_HEADER: 'tools'}),
+        )
+
+    def test_value_is_trimmed_and_case_insensitive(self) -> None:
+        self.assertEqual('tools', self.mode('code', {'mode': ' TOOLS '}))
+
+    def test_unknown_value_uses_the_default(self) -> None:
+        self.assertEqual('code', self.mode('code', {'mode': 'other'}))
+        self.assertEqual('tools', self.mode('tools', {'mode': ''}))
+
+
+class CatalogCacheTestCase(unittest.IsolatedAsyncioTestCase):
+    async def catalog(
+        self, transform: code_mode.ImbiCodeMode, credential: str | None
+    ) -> typing.Any:
+        headers = {'authorization': credential} if credential else {}
+        with mock.patch.object(
+            code_mode.dependencies, 'get_http_headers', return_value=headers
+        ):
+            return await transform.get_tool_catalog(mock.Mock())
+
+    async def test_cached_for_each_credential(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = mock.AsyncMock(side_effect=lambda *_a, **_k: [object()])
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            first = await self.catalog(transform, 'Bearer a')
+            again = await self.catalog(transform, 'Bearer a')
+            other = await self.catalog(transform, 'Bearer b')
+        self.assertIs(first, again)
+        self.assertIsNot(first, other)
+        self.assertEqual(2, inner.await_count)
+
+    async def test_not_cached_without_a_credential(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = mock.AsyncMock(return_value=[])
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            await self.catalog(transform, None)
+            await self.catalog(transform, None)
+        self.assertEqual(2, inner.await_count)
+
+    async def test_expires(self) -> None:
+        inner = mock.AsyncMock(side_effect=lambda *_a, **_k: [object()])
+        with (
+            mock.patch.object(
+                fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+            ),
+            mock.patch.object(code_mode, 'CATALOG_TTL_SECONDS', 0),
+        ):
+            transform = code_mode.ImbiCodeMode()
+            await self.catalog(transform, 'Bearer a')
+            await asyncio.sleep(0.01)
+            await self.catalog(transform, 'Bearer a')
+        self.assertEqual(2, inner.await_count)
+
+    async def test_the_credential_is_not_a_key(self) -> None:
+        transform = code_mode.ImbiCodeMode()
+        inner = mock.AsyncMock(return_value=[])
+        with mock.patch.object(
+            fastmcp_code_mode.CodeMode, 'get_tool_catalog', inner
+        ):
+            await self.catalog(transform, 'Bearer secret-token')
+        keys = list(transform._catalogs._entries)
+        self.assertTrue(keys)
+        self.assertFalse(any('secret-token' in key for key in keys))
+
+
+class ReadOnlyFindToolTestCase(unittest.TestCase):
+    def tool(self, name: str, *, read_only: bool | None) -> fastmcp_tools.Tool:
+        def noop() -> None:
+            """Do nothing."""
+
+        return fastmcp_tools.Tool.from_function(
+            noop,
+            name=name,
+            annotations=None
+            if read_only is None
+            else mcp_types.ToolAnnotations(read_only_hint=read_only),
+        )
+
+    def test_read_tool_is_found(self) -> None:
+        tools = [self.tool('list_projects', read_only=True)]
+        found = code_mode._ReadOnly._find_tool('list_projects', tools)
+        self.assertIs(tools[0], found)
+
+    def test_missing_tool_is_none(self) -> None:
+        self.assertIsNone(code_mode._ReadOnly._find_tool('x', []))
+
+    def test_write_tool_is_refused(self) -> None:
+        tools = [self.tool('archive_project', read_only=False)]
+        with self.assertRaisesRegex(exceptions.ToolError, 'exec_write'):
+            code_mode._ReadOnly._find_tool('archive_project', tools)
+
+    def test_tool_without_annotations_is_refused(self) -> None:
+        tools = [self.tool('unknown_kind', read_only=None)]
+        with self.assertRaises(exceptions.ToolError):
+            code_mode._ReadOnly._find_tool('unknown_kind', tools)

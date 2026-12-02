@@ -713,6 +713,27 @@ class AccessLogContextMiddlewareTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(200, response.status_code)
         self.assertIn('(tool:ping)', logs.records[0].getMessage())
 
+    async def test_first_tool_of_the_request_is_kept(self) -> None:
+        """A tool called inside another tool does not rename the line."""
+        middleware = mcp.AccessLogContextMiddleware()
+        request = unittest.mock.Mock()
+        request.state.imbi_common_access_log = {'principal': 'p'}
+
+        async def call_next(_context: typing.Any) -> str:
+            return 'ok'
+
+        with unittest.mock.patch.object(
+            mcp, 'get_http_request', return_value=request
+        ):
+            for name in ('exec_read', 'list_projects'):
+                context = unittest.mock.Mock()
+                context.message.name = name
+                await middleware.on_call_tool(context, call_next)
+        self.assertEqual(
+            {'principal': 'p', 'tool': 'exec_read'},
+            request.state.imbi_common_access_log,
+        )
+
     async def test_no_http_request_is_a_noop(self) -> None:
         """Under stdio there is no request to annotate; the call runs."""
         middleware = mcp.AccessLogContextMiddleware()

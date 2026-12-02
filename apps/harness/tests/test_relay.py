@@ -23,6 +23,7 @@ from imbi.harness import relay, safeguards
 SEEN: list[str] = []
 CALLS: list[tuple[str, dict[str, typing.Any]]] = []
 CLIENTS: list[str] = []
+MODES: list[str] = []
 
 
 def _server() -> mcpserver.MCPServer:
@@ -74,6 +75,7 @@ class _Headers:
         if scope['type'] == 'http':
             headers = dict(scope['headers'])
             SEEN.append(headers.get(b'authorization', b'').decode())
+            MODES.append(headers.get(b'x-imbi-mcp-mode', b'').decode())
 
         chunks: list[bytes] = []
 
@@ -134,6 +136,7 @@ class _ServerTestCase(unittest.IsolatedAsyncioTestCase):
         SEEN.clear()
         CALLS.clear()
         CLIENTS.clear()
+        MODES.clear()
 
 
 class RelayTestCase(_ServerTestCase):
@@ -178,6 +181,7 @@ class RelayTestCase(_ServerTestCase):
         self.assertIsNone(hints['update_project'])
         self.assertTrue(all(h == f'Bearer {self.token}' for h in SEEN))
         self.assertEqual(CLIENTS, ['imbi-harness'])
+        self.assertEqual(set(MODES), {'tools'})
 
     async def test_call_is_untrusted_and_audited(self) -> None:
         await self.relay.start()

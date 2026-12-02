@@ -955,6 +955,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0f/58/822329b5537fa069605c2210a57b17e4ffba34d447698927662a6be11633/fastmcp-4.2.3-py3-none-any.whl", hash = "sha256:82fde5c1db2a6d865015726b15502a2657205e4549295dc1357fcb7b1c521a4d", size = 8246, upload-time = "2026-11-20T04:17:11.876Z" },
 ]
 
+[package.optional-dependencies]
+code-mode = [
+    { name = "fastmcp-slim", extra = ["code-mode"] },
+]
+
 [[package]]
 name = "fastmcp-slim"
 version = "4.2.3"
@@ -983,6 +988,9 @@ client = [
     { name = "opentelemetry-api" },
     { name = "py-key-value-aio", extra = ["filetree", "memory"] },
     { name = "starlette" },
+]
+code-mode = [
+    { name = "pydantic-monty" },
 ]
 server = [
     { name = "authlib" },
@@ -1782,7 +1790,7 @@ name = "imbi-mcp"
 version = "2.70.0"
 source = { editable = "apps/mcp" }
 dependencies = [
-    { name = "fastmcp" },
+    { name = "fastmcp", extra = ["code-mode"] },
     { name = "httpx2" },
     { name = "imbi-common", extra = ["mcp"] },
     { name = "pydantic" },
@@ -1792,7 +1800,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastmcp", specifier = ">=4.2.3" },
+    { name = "fastmcp", extras = ["code-mode"], specifier = ">=4.2.3" },
     { name = "httpx2", specifier = ">=2.16.2" },
     { name = "imbi-common", extras = ["mcp"], editable = "libraries/common" },
     { name = "pydantic", specifier = "~=2.12" },
