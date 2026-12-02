@@ -53,6 +53,7 @@ export function ConditionModeField({
     <div className="flex flex-col gap-2">
       <SegmentedControl
         ariaLabel={label}
+        className="self-start"
         id={id}
         onValueChange={(mode) => choose(conditionMode({ mode }))}
         value={conditionMode(params)}
