@@ -8274,6 +8274,10 @@ export interface paths {
          * Export Swarm Version
          * @description Return the directory of a version as a ``.tar.gz``: its
          *     ``workflow.toml`` and its other files, under ``<slug>/``.
+         *
+         *     Raises:
+         *         404: The swarm or the version is not found.
+         *         422: A value of the definition has no TOML form.
          */
         get: operations["export_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__export_get"];
         put?: never;
