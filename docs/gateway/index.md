@@ -167,6 +167,11 @@ A plugin that reads no id gives no `metadata.delivery_id`. Then these
 actions skip the delivery, unless the rule sets `delivery_id_selector` to
 a JSON pointer at another id in the event.
 
+The id must be a string of 1 to 128 characters from `A-Z`, `a-z`, `0-9`,
+`.`, `_`, `:` and `-`. The actions skip a delivery with a different id.
+A number, for example `123`, is not a string, so a pointer at a number
+also skips the delivery.
+
 ## Attribution
 
 The gateway reads the external user id with the **User Subject Selector**.

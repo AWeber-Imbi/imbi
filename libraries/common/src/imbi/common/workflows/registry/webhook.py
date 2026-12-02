@@ -4,7 +4,10 @@ import typing
 
 import pydantic
 
+from imbi.common import json_pointer
 from imbi.common.workflows import step_type
+
+_POINTER = pydantic.TypeAdapter(json_pointer.JsonPointer)
 
 
 class Params(pydantic.BaseModel):
@@ -21,6 +24,16 @@ class Params(pydantic.BaseModel):
         description='A JSON pointer to the id of the delivery. Leave it '
         'empty to use the id that the integration reads from the request.',
     )
+
+    @pydantic.field_validator('delivery_id_selector')
+    @classmethod
+    def _check_pointer(cls, value: str | None) -> str | None:
+        # The gateway refuses a pointer that is not valid. Refuse it here
+        # too, so that the binding does not sync a rule that skips all
+        # deliveries. An empty value keeps the default id.
+        if value:
+            _POINTER.validate_python(value)
+        return value
 
 
 class Output(pydantic.BaseModel):
