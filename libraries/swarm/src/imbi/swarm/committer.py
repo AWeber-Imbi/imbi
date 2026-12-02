@@ -102,22 +102,15 @@ class Committer(mixins.WorkflowLoggerMixin):
             **client.prompt_kwargs,
         )
 
+        repo_dir = context.working_directory / 'repository'
+        head_before = await git.get_head_commit(repo_dir)
         result = await client.agent_query(prompt)
 
-        # Check if agent indicated no changes to commit
-        if result.message:
-            for phrase in ['no changes to commit', 'working tree is clean']:
-                if phrase in result.message.lower():
-                    return False
+        if result.message and 'commit failed' in result.message.lower():
+            raise RuntimeError(f'Claude Code commit failed: {result.message}')
 
-            # Check if commit failed
-            if 'commit failed' in result.message.lower():
-                raise RuntimeError(
-                    f'Claude Code commit failed: {result.message}'
-                )
-
-        # Otherwise assume success
-        return True
+        # The repository, not the agent message, tells if a commit was made
+        return await git.get_head_commit(repo_dir) != head_before
 
     async def _manual_commit(
         self, context: models.WorkflowContext, action: models.WorkflowAction

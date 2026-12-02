@@ -10,45 +10,9 @@ from unittest import mock
 import anthropic
 import claude_agent_sdk
 import httpx
-import pydantic
 
 from imbi.swarm import claude, models
 from libraries.swarm.tests import base, factories
-
-
-def _test_response_validator(message: str) -> str:
-    """Test helper function that validates agent responses.
-
-    Validates against ClaudeAgentPlanningResult, ClaudeAgentTaskResult,
-    or ClaudeAgentValidationResult schemas.
-    """
-    try:
-        payload = json.loads(message)
-    except json.JSONDecodeError:
-        return 'Payload not validate as JSON'
-
-    # Try ClaudeAgentPlanningResult first (planning agents)
-    try:
-        models.ClaudeAgentPlanningResult.model_validate(payload)
-        return 'Response is valid'
-    except pydantic.ValidationError:
-        pass
-
-    # Try ClaudeAgentTaskResult (task agents)
-    try:
-        models.ClaudeAgentTaskResult.model_validate(payload)
-        return 'Response is valid'
-    except pydantic.ValidationError:
-        pass
-
-    # Try ClaudeAgentValidationResult (validation agents)
-    try:
-        models.ClaudeAgentValidationResult.model_validate(payload)
-        return 'Response is valid'
-    except pydantic.ValidationError as exc:
-        return str(exc)
-
-    return 'Response is valid'
 
 
 def _create_mock_result_message_usage() -> dict:
@@ -62,77 +26,6 @@ def _create_mock_result_message_usage() -> dict:
         'service_tier': 'default',
         'server_tool_use': {},
     }
-
-
-class ResponseValidatorTestCase(unittest.TestCase):
-    """Test cases for the response_validator function logic."""
-
-    def test_response_validator_valid_json_task_result(self) -> None:
-        """Test response_validator with valid TaskResult JSON."""
-        valid_payload = {'message': 'Test successful'}
-        json_message = json.dumps(valid_payload)
-
-        result = _test_response_validator(json_message)
-
-        self.assertEqual(result, 'Response is valid')
-
-    def test_response_validator_valid_json_validation_result(self) -> None:
-        """Test response_validator with valid ValidationResult JSON."""
-        valid_payload = {'validated': True, 'errors': []}
-        json_message = json.dumps(valid_payload)
-
-        result = _test_response_validator(json_message)
-
-        self.assertEqual(result, 'Response is valid')
-
-    def test_response_validator_invalid_json(self) -> None:
-        """Test response_validator with invalid JSON."""
-        invalid_json = '{"invalid": json syntax'
-
-        result = _test_response_validator(invalid_json)
-
-        self.assertEqual(result, 'Payload not validate as JSON')
-
-    def test_response_validator_invalid_schema(self) -> None:
-        """Test response_validator with invalid AgentRun schema."""
-        invalid_payload = {'wrong_field': 'invalid', 'missing_result': True}
-        json_message = json.dumps(invalid_payload)
-
-        result = _test_response_validator(json_message)
-
-        self.assertIn('validation error', result)
-
-    def test_response_validator_planning_agent_response(self) -> None:
-        """Test response_validator accepts planning agent responses."""
-        planning_payload = {
-            'plan': ['Task 1', 'Task 2', 'Task 3'],
-            'analysis': 'Detailed analysis',
-        }
-        json_message = json.dumps(planning_payload)
-
-        result = _test_response_validator(json_message)
-
-        self.assertEqual(result, 'Response is valid')
-
-    def test_response_validator_planning_agent_structured_analysis(
-        self,
-    ) -> None:
-        """Test response_validator with structured analysis."""
-        planning_payload = {
-            'plan': ['Task 1', 'Task 2'],
-            'analysis': json.dumps(
-                {
-                    'original_base_image': 'python:3.9-slim',
-                    'target_base_image': 'python:3.12-slim',
-                    'apk_packages': ['musl-dev', 'gcc'],
-                }
-            ),
-        }
-        json_message = json.dumps(planning_payload)
-
-        result = _test_response_validator(json_message)
-
-        self.assertEqual(result, 'Response is valid')
 
 
 class ClaudePluginModelTestCase(unittest.TestCase):
@@ -1031,12 +924,135 @@ class ClaudeTestCase(base.AsyncTestCase):
             requests,
         )
 
-        result = await claude_instance.anthropic_query(
-            'Summarize this', model='claude-sonnet-5-5'
-        )
+        result = await claude_instance.anthropic_query('Summarize this')
 
         self.assertEqual(result, '')
-        self.assertEqual(requests[0]['model'], 'claude-sonnet-5-5')
+        self.assertEqual(requests[0]['model'], self.config.model.model)
+
+    def _claude(self) -> claude.Claude:
+        with mock.patch('claude_agent_sdk.ClaudeSDKClient'):
+            return claude.Claude(config=self.config, context=self.context)
+
+    async def _registered_tool(
+        self, instance: claude.Claude
+    ) -> claude_agent_sdk.SdkMcpTool:
+        """Return the submit_agent_response tool that the client registers."""
+        with mock.patch.object(
+            claude_agent_sdk, 'create_sdk_mcp_server'
+        ) as create_server:
+            instance._create_client()
+        (tool,) = create_server.call_args.args[2]
+        return tool
+
+    async def test_response_tool_accepts_role_responses(self) -> None:
+        instance = self._claude()
+        tool = await self._registered_tool(instance)
+        self.assertEqual(tool.name, 'submit_agent_response')
+        for agent_type, payload in (
+            (models.ClaudeAgentType.planning, {'plan': ['a'], 'analysis': ''}),
+            (models.ClaudeAgentType.planning, {'skip_task': True}),
+            (models.ClaudeAgentType.task, {'message': 'done'}),
+            (models.ClaudeAgentType.validation, {'validated': False}),
+        ):
+            with self.subTest(agent_type=agent_type, payload=payload):
+                instance._agent_type = agent_type
+                instance._submitted_response = None
+                result = await tool.handler(payload)
+                self.assertNotIn('is_error', result)
+                self.assertEqual(
+                    instance._submitted_response,
+                    models.ClaudeAgentResponse(**payload),
+                )
+
+    async def test_response_tool_rejects_invalid_responses(self) -> None:
+        instance = self._claude()
+        tool = await self._registered_tool(instance)
+        for agent_type, payload in (
+            (None, {'wrong_field': 'x'}),
+            (models.ClaudeAgentType.task, {'validated': True}),
+            (models.ClaudeAgentType.validation, {'message': 'looks fine'}),
+        ):
+            with self.subTest(agent_type=agent_type, payload=payload):
+                instance._agent_type = agent_type
+                instance._submitted_response = None
+                result = await tool.handler(payload)
+                self.assertTrue(result['is_error'])
+                self.assertIsNone(instance._submitted_response)
+
+    def _sdk_client(self, messages: list, raises: Exception | None = None):
+        client = mock.MagicMock()
+        client.connect = mock.AsyncMock()
+        client.query = mock.AsyncMock()
+        client.disconnect = mock.AsyncMock()
+
+        async def receive():
+            for message in messages:
+                yield message
+            if raises:
+                raise raises
+
+        client.receive_response = receive
+        return client
+
+    def _result_message(
+        self, is_error: bool
+    ) -> claude_agent_sdk.ResultMessage:
+        return claude_agent_sdk.ResultMessage(
+            subtype='error_during_execution' if is_error else 'success',
+            duration_ms=1,
+            duration_api_ms=1,
+            is_error=is_error,
+            num_turns=1,
+            session_id='s',
+            total_cost_usd=None,
+            usage=None,
+            result='boom' if is_error else 'ok',
+        )
+
+    async def test_execute_sdk_query_disconnects_on_receive_error(
+        self,
+    ) -> None:
+        instance = self._claude()
+        instance._client = self._sdk_client([], raises=ValueError('lost'))
+        with self.assertRaises(ValueError):
+            await instance._execute_sdk_query('prompt')
+        instance._client.disconnect.assert_awaited_once()
+
+    async def test_execute_sdk_query_raises_after_error_result(self) -> None:
+        instance = self._claude()
+        instance._client = self._sdk_client([self._result_message(True)])
+        instance._submitted_response = None
+
+        async def submit_then_fail(prompt: str) -> None:
+            instance._submitted_response = models.ClaudeAgentResponse(
+                message='done'
+            )
+
+        instance._client.query = submit_then_fail
+        with self.assertRaisesRegex(RuntimeError, 'boom'):
+            await instance._execute_sdk_query('prompt')
+
+    async def test_custom_tool_session_timeout_covers_plugin_install(
+        self,
+    ) -> None:
+        instance = self._claude()
+
+        async def slow_install() -> None:
+            await asyncio.sleep(10)
+
+        with (
+            mock.patch.object(
+                instance, '_ensure_plugins_installed', slow_install
+            ),
+            self.assertRaises(TimeoutError),
+        ):
+            await instance.custom_tool_session(
+                'prompt',
+                mcp_server_name='x',
+                mcp_server={},
+                allowed_tools=[],
+                timeout='1ms',
+            )
 
 
 class InstallPluginsTestCase(base.AsyncTestCase):
@@ -1091,6 +1107,42 @@ class InstallPluginsTestCase(base.AsyncTestCase):
         self.assertTrue(expected_path.is_symlink())
         self.assertEqual(expected_path.resolve(), plugin_source.resolve())
         self.assertEqual(result, [str(expected_path)])
+
+    async def test_install_plugins_reuses_plugin_without_manifest(
+        self,
+    ) -> None:
+        """A linked plugin without plugin.json is reused on a second run."""
+        marketplace_path = self._create_marketplace_with_manifest(
+            'test-marketplace',
+            [{'name': 'local-plugin', 'source': './plugins/local-plugin'}],
+        )
+        (marketplace_path / 'plugins' / 'local-plugin').mkdir(parents=True)
+        expected = [
+            str(self.installed_dir / 'test-marketplace' / 'local-plugin')
+        ]
+        for _ in range(2):
+            result = await claude._install_plugins(
+                {'local-plugin@test-marketplace': True}, self.plugins_dir
+            )
+            self.assertEqual(result, expected)
+
+    async def test_install_marketplace_replaces_dangling_link(self) -> None:
+        """A directory marketplace link to a removed path is replaced."""
+        source = self.plugins_dir / 'source'
+        source.mkdir()
+        link = self.marketplaces_dir / 'local'
+        self.marketplaces_dir.mkdir(parents=True)
+        link.symlink_to(self.plugins_dir / 'gone')
+        marketplace = models.ClaudeMarketplace(
+            source=models.ClaudeMarketplaceSource(
+                source=models.ClaudeMarketplaceSourceType.directory,
+                path=str(source),
+            )
+        )
+        await claude._install_marketplace(
+            'local', marketplace, self.plugins_dir
+        )
+        self.assertEqual(link.resolve(), source.resolve())
 
     async def test_install_plugins_directory_source_not_found(self) -> None:
         """Test error when directory source path doesn't exist."""

@@ -193,6 +193,15 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
 
         if followup_actions:
             await self._execute_followup_stage(context, followup_actions)
+            # Followup commits are pushed as they are made
+            if (
+                context.has_repository_changes
+                and result.outcome != models.ProjectRunOutcome.pull_request
+            ):
+                result.outcome = models.ProjectRunOutcome.pushed
+                result.pushed_commit = await git.get_head_commit(
+                    context.working_directory / 'repository'
+                )
         return result
 
     async def _dry_run_result(
@@ -579,9 +588,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             return False
 
         if not self.condition_checker.check(
-            context,
-            self.workflow.configuration.condition_type,
-            action.conditions,
+            context, action.condition_type, action.conditions
         ):
             self.tracker.incr('actions_condition_skipped')
             self.tracker.incr(f'actions_condition_skipped_{action.type}')
@@ -592,9 +599,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             )
             return False
         elif not await self.condition_checker.check_remote(
-            context,
-            self.workflow.configuration.condition_type,
-            action.conditions,
+            context, action.condition_type, action.conditions
         ):
             self.tracker.incr('actions_remote_condition_skipped')
             self.tracker.incr(
@@ -833,7 +838,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         )
 
         try:
-            await self._execute_action(context, handler, stage_name)
+            executed = await self._execute_action(context, handler, stage_name)
         except (errors.Cancelled, errors.BranchConflict):
             raise
         except Exception as handler_exc:  # noqa: BLE001
@@ -845,6 +850,13 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             )
             self.tracker.incr('error_handlers_failed')
             self.tracker.incr(f'error_handler_failed_{handler.name}')
+            return 'failed'
+        if not executed:
+            self.logger.error(
+                '%s error handler "%s" was skipped; no recovery',
+                context.imbi_project.slug,
+                handler.name,
+            )
             return 'failed'
 
         self.logger.info(

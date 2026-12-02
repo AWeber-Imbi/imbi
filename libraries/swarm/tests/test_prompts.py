@@ -190,7 +190,7 @@ class RenderTestCase(PromptsTestBase):
     def test_render_with_string_source_raises_runtime_error(self) -> None:
         """Test render with string source raises RuntimeError."""
         with self.assertRaises(RuntimeError) as cm:
-            prompts.render(self.context, source='invalid-string')
+            prompts.render(self.context, source='invalid-string')  # type: ignore
         self.assertIn('source is not a Path object', str(cm.exception))
 
     def test_render_with_extract_package_name_no_args(self) -> None:
@@ -547,4 +547,49 @@ class TemplateFunctionIntegrationTestCase(PromptsTestBase):
             ),
         )
 
+        self.assertEqual(result, 'True')
+
+
+class VersionParsingTestCase(unittest.TestCase):
+    """Tests for version spec and PEP 508 parsing helpers."""
+
+    def test_clean_version_spec_ranges(self) -> None:
+        for spec, expected in (
+            ('^18.2.0', '18.2.0'),
+            ('>=1.2.0, <2', '1.2.0'),
+            ('>=1.2.0 <2.0.0', '1.2.0'),
+            ('>= 1.2.0', '1.2.0'),
+        ):
+            with self.subTest(spec=spec):
+                self.assertEqual(prompts._clean_version_spec(spec), expected)
+
+    def test_compare_semver_keeps_dotted_prerelease(self) -> None:
+        result = prompts.compare_semver('3.0.0-rc.1', '3.0.0-rc.2')
+        self.assertTrue(result['is_older'])
+
+    def test_parse_pep508_name_with_dots(self) -> None:
+        self.assertEqual(
+            prompts._parse_pep508_name('zope.interface>=5.0'),
+            'zope.interface',
+        )
+
+
+class SpaceSeparatedRangeTestCase(PromptsTestBase):
+    """A space-separated npm range works in a comparison template."""
+
+    def test_compare_with_space_separated_range(self) -> None:
+        repo_dir = self.working_dir / 'repository'
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        (repo_dir / 'package.json').write_text(
+            '{"dependencies": {"react": ">=18.2.0 <19.0.0"}}',
+            encoding='utf-8',
+        )
+        result = prompts.render(
+            self.context,
+            template=(
+                '{{ compare_semver('
+                "get_component_version('repository:///package.json', "
+                "'react'), '19.0.0').is_older }}"
+            ),
+        )
         self.assertEqual(result, 'True')

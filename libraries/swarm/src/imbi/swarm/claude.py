@@ -139,7 +139,10 @@ async def _install_marketplace(
                 f'Marketplace directory does not exist: {source.path}'
             )
 
-        # Create symlink so plugins can be found
+        # Create symlink so plugins can be found. Replace an old link,
+        # which can dangle or point at a previous source path.
+        if marketplace_path.is_symlink():
+            marketplace_path.unlink()
         if not marketplace_path.exists():
             marketplace_path.symlink_to(source_path.resolve())
             LOGGER.debug(
@@ -163,8 +166,8 @@ async def _install_plugins(
     plugin sources, then clones plugins to
     plugins_dir/installed/<marketplace>/<plugin>. Namespacing by marketplace
     prevents cache collisions when two marketplaces expose a plugin with the
-    same name. Checks for existing plugin.json (at root or .claude-plugin/)
-    to skip already-installed plugins.
+    same name. Skips a plugin whose install path exists already (a plugin
+    does not need a plugin.json manifest).
 
     Args:
         enabled_plugins: Map of "plugin@marketplace" to enabled state
@@ -200,14 +203,10 @@ async def _install_plugins(
         marketplace_install_dir = installed_dir / marketplace_name
         marketplace_install_dir.mkdir(parents=True, exist_ok=True)
 
-        # Check if plugin already cloned (manifest can be at root or
-        # .claude-plugin/). Plugins installed to installed_dir, not marketplace
+        # Check if plugin already cloned or linked. Plugins installed to
+        # installed_dir, not marketplace
         plugin_path = marketplace_install_dir / plugin_name
-        plugin_manifest = plugin_path / 'plugin.json'
-        alt_manifest = plugin_path / '.claude-plugin' / 'plugin.json'
-        if plugin_path.exists() and (
-            plugin_manifest.exists() or alt_manifest.exists()
-        ):
+        if plugin_path.exists():
             LOGGER.debug(
                 'Plugin %s already installed at %s', plugin_name, plugin_path
             )
@@ -265,6 +264,8 @@ async def _install_plugins(
                 raise RuntimeError(
                     f'Plugin directory does not exist: {local_path}'
                 )
+            if plugin_path.is_symlink():  # A dangling link
+                plugin_path.unlink()
             plugin_path.symlink_to(local_path.resolve())
             installed_paths.append(str(plugin_path))
             LOGGER.info('Linked local plugin: %s', plugin_name)
@@ -386,6 +387,16 @@ def _merge_plugin_configs(
 
 AgentResult = models.ClaudeAgentResponse
 
+# The response field that each agent role must set
+_REQUIRED_RESPONSE_FIELD: dict[models.ClaudeAgentType | None, str] = {
+    models.ClaudeAgentType.task: 'message',
+    models.ClaudeAgentType.validation: 'validated',
+}
+
+
+def _tool_error(text: str) -> dict[str, typing.Any]:
+    return {'content': [{'type': 'text', 'text': text}], 'is_error': True}
+
 
 class Claude(mixins.WorkflowLoggerMixin):
     """Claude Code client for executing AI-powered code transformations."""
@@ -423,6 +434,8 @@ class Claude(mixins.WorkflowLoggerMixin):
         self._plugins_installed = False
         self._pending_plugin_config: models.ClaudePluginConfig | None = None
         self._client: claude_agent_sdk.ClaudeSDKClient | None = None
+        self._agent_type: models.ClaudeAgentType | None = None
+        self._result_error: str | None = None
         # Initialize working directory and agents now, defer client creation
         self._settings_path = self._initialize_working_directory()
 
@@ -445,7 +458,10 @@ class Claude(mixins.WorkflowLoggerMixin):
         return agent_def.prompt
 
     async def agent_query(
-        self, prompt: str, timeout: str = '1h'
+        self,
+        prompt: str,
+        timeout: str = '1h',
+        agent_type: models.ClaudeAgentType | None = None,
     ) -> AgentResult | None:
         """Execute an agent query and return unified response via MCP tool.
 
@@ -453,6 +469,8 @@ class Claude(mixins.WorkflowLoggerMixin):
             prompt: The prompt to send to the agent
             timeout: Maximum execution time in Go duration format (e.g., "30m",
                 "1h", "90s")
+            agent_type: The agent role. The response tool rejects a
+                response without the required field of this role.
 
         Returns:
             ClaudeAgentResponse with fields populated by the agent
@@ -468,7 +486,8 @@ class Claude(mixins.WorkflowLoggerMixin):
         # Execute SDK interaction with timeout wrapper
         try:
             result = await asyncio.wait_for(
-                self._execute_sdk_query(prompt), timeout=timeout_seconds
+                self._execute_sdk_query(prompt, agent_type),
+                timeout=timeout_seconds,
             )
             return result
         except TimeoutError:
@@ -530,20 +549,28 @@ class Claude(mixins.WorkflowLoggerMixin):
                 )
                 raise
 
-    async def _execute_sdk_query(self, prompt: str) -> AgentResult | None:
+    async def _execute_sdk_query(
+        self,
+        prompt: str,
+        agent_type: models.ClaudeAgentType | None = None,
+    ) -> AgentResult | None:
         """Execute SDK query and capture tool-based response.
 
         Args:
             prompt: The prompt to send to the agent
+            agent_type: The agent role, for the response tool
 
         Returns:
             ClaudeAgentResponse populated by the agent via MCP tool
 
         Raises:
-            RuntimeError: If agent didn't call submit_agent_response tool
+            RuntimeError: If agent didn't call submit_agent_response tool,
+                or if the SDK run ended with an error result
 
         """
         self._submitted_response: AgentResult | None = None
+        self._agent_type = agent_type
+        self._result_error = None
 
         # Install plugins before creating client so we know the paths
         await self._ensure_plugins_installed()
@@ -553,11 +580,20 @@ class Claude(mixins.WorkflowLoggerMixin):
             self._client = self._create_client()
 
         await self._client.connect()
-        await self._client.query(prompt)
-        async for message in self._client.receive_response():
-            self._parse_message(message)
-        await self._client.disconnect()
+        try:
+            await self._client.query(prompt)
+            async for message in self._client.receive_response():
+                self._parse_message(message)
+        finally:
+            try:
+                await self._client.disconnect()
+            except Exception as exc:  # noqa: BLE001
+                LOGGER.debug('SDK disconnect failed: %s', exc)
 
+        if self._result_error is not None:
+            raise RuntimeError(
+                f'Claude Code run ended with an error: {self._result_error}'
+            )
         if self._submitted_response is None:
             raise RuntimeError(
                 'No response received from Claude Code - agent must call '
@@ -583,35 +619,33 @@ class Claude(mixins.WorkflowLoggerMixin):
         validation agent structure — the prompt is submitted directly.
         """
         timeout_seconds = utils.parse_timeout(timeout)
-
-        await self._ensure_plugins_installed()
-
         mcp_servers: dict[str, typing.Any] = {mcp_server_name: mcp_server}
 
-        sdk_plugins: list[types.SdkPluginConfig] = [
-            types.SdkPluginConfig(type='local', path=plugin.path)
-            for plugin in self._merged_local_plugins
-        ]
-        for plugin_path in self._installed_plugin_paths:
-            sdk_plugins.append(
-                types.SdkPluginConfig(type='local', path=plugin_path)
-            )
-
-        options = claude_agent_sdk.ClaudeAgentOptions(
-            allowed_tools=allowed_tools,
-            cwd=cwd or self.context.working_directory,
-            effort=self.configuration.claude.effort,
-            mcp_servers=mcp_servers,
-            model=self.configuration.model.model,
-            env=self._sdk_env(),
-            plugins=sdk_plugins,
-            settings=str(self._settings_path),
-            setting_sources=['local'],
-            permission_mode='bypassPermissions',
-        )
-        client = claude_agent_sdk.ClaudeSDKClient(options)
-
         async def run() -> None:
+            # Inside the timeout: plugin installation can clone repos.
+            await self._ensure_plugins_installed()
+            sdk_plugins: list[types.SdkPluginConfig] = [
+                types.SdkPluginConfig(type='local', path=plugin.path)
+                for plugin in self._merged_local_plugins
+            ]
+            for plugin_path in self._installed_plugin_paths:
+                sdk_plugins.append(
+                    types.SdkPluginConfig(type='local', path=plugin_path)
+                )
+            client = claude_agent_sdk.ClaudeSDKClient(
+                claude_agent_sdk.ClaudeAgentOptions(
+                    allowed_tools=allowed_tools,
+                    cwd=cwd or self.context.working_directory,
+                    effort=self.configuration.claude.effort,
+                    mcp_servers=mcp_servers,
+                    model=self.configuration.model.model,
+                    env=self._sdk_env(),
+                    plugins=sdk_plugins,
+                    settings=str(self._settings_path),
+                    setting_sources=['local'],
+                    permission_mode='bypassPermissions',
+                )
+            )
             await client.connect()
             try:
                 await client.query(prompt)
@@ -625,12 +659,13 @@ class Claude(mixins.WorkflowLoggerMixin):
 
         await asyncio.wait_for(run(), timeout=timeout_seconds)
 
-    async def anthropic_query(
-        self, prompt: str, model: str | None = None
-    ) -> str:
-        """Use the Anthropic API to run one-off tasks"""
+    async def anthropic_query(self, prompt: str) -> str:
+        """Use the Anthropic API to run one-off tasks.
+
+        Uses the model that the runner pinned for this run (D17).
+        """
         message = await self.anthropic.messages.create(
-            model=model or self.configuration.model.model,
+            model=self.configuration.model.model,
             max_tokens=8192,
             messages=[{'role': 'user', 'content': prompt}],
         )
@@ -641,6 +676,31 @@ class Claude(mixins.WorkflowLoggerMixin):
             message.content[0].__class__,
         )
         return ''
+
+    def _submit_response(
+        self, args: dict[str, typing.Any]
+    ) -> dict[str, typing.Any]:
+        """Validate and keep a response from the submit_agent_response tool.
+
+        Rejects a response without the required field of the active agent
+        role, so the agent can submit again.
+        """
+        LOGGER.debug('submit_agent_response tool invoked with: %r', args)
+        try:
+            response = models.ClaudeAgentResponse.model_validate(args)
+        except pydantic.ValidationError as err:
+            return _tool_error(f'Error: invalid response - {err}')
+        field = _REQUIRED_RESPONSE_FIELD.get(self._agent_type)
+        if field and getattr(response, field) is None:
+            return _tool_error(
+                f'Error: the {self._agent_type.value} agent must set "{field}"'
+            )
+        self._submitted_response = response
+        return {
+            'content': [
+                {'type': 'text', 'text': 'Response submitted successfully'}
+            ]
+        }
 
     def _sdk_env(self) -> dict[str, str]:
         """Send the model calls of Claude Code to the model proxy."""
@@ -663,26 +723,7 @@ class Claude(mixins.WorkflowLoggerMixin):
             args: dict[str, typing.Any],
         ) -> dict[str, typing.Any]:
             """Submit unified agent response via MCP tool."""
-            LOGGER.debug('submit_agent_response tool invoked with: %r', args)
-            try:
-                self._submitted_response = (
-                    models.ClaudeAgentResponse.model_validate(args)
-                )
-            except pydantic.ValidationError as err:
-                return {
-                    'content': [
-                        {
-                            'type': 'text',
-                            'text': f'Error: invalid response - {err}',
-                        }
-                    ],
-                    'is_error': True,
-                }
-            return {
-                'content': [
-                    {'type': 'text', 'text': 'Response submitted successfully'}
-                ]
-            }
+            return self._submit_response(args)
 
         agent_tools = claude_agent_sdk.create_sdk_mcp_server(
             'agent_tools', '1.0.0', [submit_agent_response]
@@ -1001,6 +1042,7 @@ class Claude(mixins.WorkflowLoggerMixin):
                 self.session_id = message.session_id
             self.tracker.add_claude_run(message)
             if message.is_error:
+                self._result_error = message.result or message.subtype
                 LOGGER.error('Claude Error: %s', message.result)
             else:
                 LOGGER.debug(
