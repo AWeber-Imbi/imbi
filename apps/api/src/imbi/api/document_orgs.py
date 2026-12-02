@@ -73,10 +73,6 @@ _READ_TABLES: tuple[str, ...] = (
     'document_read_events',
     'document_read_sessions',
 )
-_ORGS: typing.LiteralString = (
-    'MATCH (o:Organization) WHERE o.id IS NOT NULL'
-    ' RETURN o.slug AS slug, o.id AS id'
-)
 
 
 async def clickhouse_backfill(db: graph.Graph) -> int:
@@ -86,11 +82,7 @@ async def clickhouse_backfill(db: graph.Graph) -> int:
     A row of an organization that no longer has its slug keeps no
     ``org_id``.
     """
-    records = await db.execute(_ORGS, {}, ['slug', 'id'])
-    pairs = [
-        (str(graph.parse_agtype(r['slug'])), str(graph.parse_agtype(r['id'])))
-        for r in records
-    ]
+    pairs = await clickhouse_orgs.org_slug_ids(db)
     changed = 0
     for table in _READ_TABLES:
         changed += await clickhouse_orgs.fill(

@@ -1072,8 +1072,8 @@ async def delete_organization(
     deletes only rows that have the organization ID, in the tables of
     ``imbi.api.org_purge.TABLES`` and ``score_latest_org_data``. A row
     with no organization ID, and a table with no organization column
-    (``document_versions``, the release components,
-    ``scheduler_runs``), stay. One exception: in
+    (``document_versions``, the release components),
+    stay. One exception: in
     ``score_latest_org_data`` it deletes all rows of each project whose
     latest score is of the organization, also the aggregate states of
     that project for other or empty organization IDs. A row that

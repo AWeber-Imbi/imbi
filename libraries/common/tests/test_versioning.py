@@ -1,6 +1,7 @@
 """Unit tests for the version format validators and release ranking."""
 
 import datetime
+import time
 import typing
 import unittest
 
@@ -447,6 +448,27 @@ class MatchesTagFormatsTestCase(unittest.TestCase):
 
     def test_invalid_pattern_treated_as_non_match(self) -> None:
         self.assertFalse(versioning.matches_tag_formats('1.2.3', ['(']))
+
+    def test_catastrophic_pattern_runs_in_linear_time(self) -> None:
+        # Backtracking engines take exponential time on this input; RE2
+        # does not backtrack.
+        started = time.monotonic()
+        self.assertFalse(
+            versioning.matches_tag_formats('a' * 100 + '!', [r'(a+)+$'])
+        )
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_tag_longer_than_limit_matches_nothing(self) -> None:
+        tag = 'v' * (versioning.MAX_TAG_LENGTH + 1)
+        self.assertFalse(versioning.matches_tag_formats(tag, [r'v+']))
+
+    def test_calver_pattern_keeps_separator_consistent(self) -> None:
+        pattern = [versioning.CALVER_TAG_PATTERN]
+        self.assertTrue(versioning.matches_tag_formats('2026.09.17', pattern))
+        self.assertTrue(
+            versioning.matches_tag_formats('2026-09-17-0', pattern)
+        )
+        self.assertFalse(versioning.matches_tag_formats('2026.09-17', pattern))
 
 
 class ReleaseVersionKeyTestCase(unittest.TestCase):

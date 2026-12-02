@@ -3008,15 +3008,20 @@ export const draftReleaseNotes = (
   )
 }
 
-/** The tag formats a release or promote tag is validated against. */
+/**
+ * The tag formats a release or promote tag is validated against. With
+ * `inherited`, the formats the project falls back to without its own
+ * override.
+ */
 export const getTagFormats = (
   orgSlug: string,
   projectId: string,
   signal?: AbortSignal,
+  inherited = false,
 ): Promise<TagFormat[]> =>
   apiClient.get<TagFormat[]>(
     `${deploymentsBase(orgSlug, projectId)}/tag-formats`,
-    undefined,
+    inherited ? { inherited: true } : undefined,
     signal,
   )
 
