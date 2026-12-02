@@ -84,11 +84,30 @@ const VERSION: SwarmVersionDetail = {
 
 const SCHEMA = {
   $defs: {
+    WorkflowCallableAction: {
+      properties: {
+        callable: { type: 'string' },
+        name: { type: 'string' },
+        type: { type: 'string' },
+      },
+    },
     WorkflowShellAction: {
       properties: {
         command: { title: 'Command', type: 'string' },
         name: { type: 'string' },
         type: { type: 'string' },
+      },
+    },
+  },
+  properties: {
+    actions: {
+      items: {
+        discriminator: {
+          mapping: {
+            callable: '#/$defs/WorkflowCallableAction',
+            shell: '#/$defs/WorkflowShellAction',
+          },
+        },
       },
     },
   },
@@ -149,8 +168,8 @@ describe('SwarmEditor', () => {
         'bump',
         expect.objectContaining({
           agent: 'bot',
-          definition: expect.objectContaining({ name: 'Bump 2' }),
           files: { 'prompts/a.md': 'Hi' },
+          name: 'Bump 2',
           owner_team: 'platform',
         }),
       ),
@@ -160,6 +179,8 @@ describe('SwarmEditor', () => {
     expect(
       await screen.findByText('actions.0.command: Field required'),
     ).toBeInTheDocument()
+    // The type fields come from the model of the discriminator.
+    expect(screen.getByLabelText(/command/i)).toHaveValue('make')
   })
 
   it('blocks activation that pushes without the permission', async () => {

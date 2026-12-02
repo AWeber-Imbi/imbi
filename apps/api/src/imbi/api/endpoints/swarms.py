@@ -432,8 +432,17 @@ async def _version(
     data: SwarmWrite,
     auth: permissions.AuthContext,
 ) -> swarms.Version:
-    """Validate the definition; return the draft to write, or raise 422."""
-    definition = await _validated(runners, org_id, data.definition)
+    """Validate the definition; return the draft to write, or raise 422.
+    The name and description of the definition are the swarm's."""
+    definition = await _validated(
+        runners,
+        org_id,
+        {
+            **data.definition,
+            'name': data.name,
+            'description': data.description or None,
+        },
+    )
     version = swarms.Version(definition, data.files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
         raise _unprocessable('The version is larger than 10 MiB')
@@ -505,7 +514,8 @@ async def create_swarm(
 
     """
     slug = (data.slug or slugify.slugify(data.name)).lower().replace('_', '-')
-    if not re.fullmatch(_SLUG, slug):
+    # `schema` is a route, and `new` is the editor page of the UI.
+    if not re.fullmatch(_SLUG, slug) or slug in {'new', 'schema'}:
         raise _unprocessable(f'Slug {slug!r} is not valid')
     fields = await _fields(db, org_id, data, auth)
     version = await _version(runners, org_id, data, auth)

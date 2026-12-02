@@ -5057,7 +5057,8 @@ export async function exportSwarmVersion(
     }),
   )
   if (!response.ok) {
-    throw new ApiError(response.status, response.statusText, undefined)
+    const data: unknown = await response.json().catch(() => undefined)
+    throw new ApiError(response.status, response.statusText, data)
   }
   return response.blob()
 }

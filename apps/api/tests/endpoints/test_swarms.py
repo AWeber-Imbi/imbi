@@ -98,8 +98,9 @@ class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
                 )
 
     def assert_normalized(self, definition: dict[str, typing.Any]) -> None:
-        """The stored definition is the JSON of the engine model."""
-        self.assertEqual(definition['name'], 'bump')
+        """The stored definition is the JSON of the engine model, with
+        the name of the swarm."""
+        self.assertEqual(definition['name'], 'Bump')
         self.assertIs(definition['github']['create_pull_request'], True)
         self.assertIs(definition['git']['clone'], True)
 
@@ -249,7 +250,12 @@ class DefinitionTests(SwarmTestCase):
             )
             toml = archive.extractfile('bump/workflow.toml')
             assert toml is not None
-            self.assertEqual(tomllib.load(toml)['name'], 'bump')
+            self.assertEqual(tomllib.load(toml)['name'], 'Bump')
+
+    async def test_reserved_slugs(self) -> None:
+        for slug in ('new', 'schema'):
+            response = await self.create_swarm(slug=slug)
+            self.assertEqual(response.status_code, 422, response.text)
 
     async def test_editor_schema_and_toml(self) -> None:
         response = await self.client.get(f'{self.base}/schema')

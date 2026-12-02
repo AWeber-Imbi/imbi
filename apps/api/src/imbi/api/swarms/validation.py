@@ -5,6 +5,7 @@ library (``imbi.swarm.models``). Every save and every activation calls
 :func:`validate`.
 """
 
+import functools
 import typing
 
 import tomli_w
@@ -86,6 +87,7 @@ def enabled_plugins(
     ]
 
 
+@functools.cache
 def json_schema() -> dict[str, typing.Any]:
     """Return the JSON Schema of a definition, for the editor."""
     return swarm_validation.json_schema()

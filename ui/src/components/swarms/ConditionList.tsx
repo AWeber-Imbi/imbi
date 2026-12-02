@@ -2,10 +2,19 @@ import { Plus, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { cn } from '@/lib/utils'
+
+import { SELECT } from './parts'
+
+/** A change of the conditions, of "match all or any", or of both. */
+export type ConditionPatch = {
+  condition_type?: string
+  conditions?: Condition[]
+}
 
 type Condition = Record<string, unknown>
 
-const SELECT = 'border-input bg-background h-9 rounded-md border px-2 text-sm'
+const SELECT_AUTO = cn(SELECT, 'w-auto')
 
 /** The kinds of a condition row: the key of the engine model that it sets. */
 const KINDS: { key: string; label: string }[] = [
@@ -23,11 +32,6 @@ const KINDS: { key: string; label: string }[] = [
   { key: 'when', label: 'Expression (Jinja2)' },
 ]
 
-/** The kind of a row: the first kind key that it has. */
-export function conditionKind(condition: Condition): string {
-  return KINDS.find((k) => condition[k.key] != null)?.key ?? 'file_exists'
-}
-
 /**
  * Condition rows (design 2) with "match all or any". A "contains" row
  * has the text or regex and the file that it checks.
@@ -41,21 +45,18 @@ export function ConditionList({
   conditions: Condition[]
   conditionType: string
   id: string
-  onChange: (conditions: Condition[], conditionType: string) => void
+  onChange: (patch: ConditionPatch) => void
 }) {
   const set = (i: number, next: Condition) =>
-    onChange(
-      conditions.map((c, j) => (j === i ? next : c)),
-      conditionType,
-    )
+    onChange({ conditions: conditions.map((c, j) => (j === i ? next : c)) })
   return (
     <div className="flex flex-col gap-2">
       <label className="flex items-center gap-2 text-sm">
         Match
         <select
           aria-label="Match"
-          className={SELECT}
-          onChange={(e) => onChange(conditions, e.target.value)}
+          className={SELECT_AUTO}
+          onChange={(e) => onChange({ condition_type: e.target.value })}
           value={conditionType}
         >
           <option value="all">all</option>
@@ -69,7 +70,7 @@ export function ConditionList({
           <div className="flex flex-wrap items-center gap-2" key={i}>
             <select
               aria-label={`Condition ${i + 1} kind`}
-              className={SELECT}
+              className={SELECT_AUTO}
               onChange={(e) =>
                 set(i, { [e.target.value]: condition[kind] ?? '' })
               }
@@ -109,10 +110,7 @@ export function ConditionList({
             <Button
               aria-label={`Remove condition ${i + 1}`}
               onClick={() =>
-                onChange(
-                  conditions.filter((_, j) => j !== i),
-                  conditionType,
-                )
+                onChange({ conditions: conditions.filter((_, j) => j !== i) })
               }
               size="icon"
               type="button"
@@ -126,7 +124,7 @@ export function ConditionList({
       <Button
         className="self-start"
         onClick={() =>
-          onChange([...conditions, { file_exists: '' }], conditionType)
+          onChange({ conditions: [...conditions, { file_exists: '' }] })
         }
         size="sm"
         type="button"
@@ -136,4 +134,9 @@ export function ConditionList({
       </Button>
     </div>
   )
+}
+
+/** The kind of a row: the first kind key that it has. */
+function conditionKind(condition: Condition): string {
+  return KINDS.find((k) => condition[k.key] != null)?.key ?? 'file_exists'
 }

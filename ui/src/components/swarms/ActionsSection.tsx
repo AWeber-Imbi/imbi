@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react'
 
@@ -20,31 +20,16 @@ import {
   type Action,
   ACTION_TYPES,
   actionBadges,
+  actionModels,
   actionSummary,
-  COMMON_KEYS,
+  type ActionType,
   moveAction,
   newAction,
   stageOf,
   STAGES,
 } from './editorModel'
+import { ErrorList, Part, SELECT } from './parts'
 import { SchemaForm } from './SchemaForm'
-
-/** The `$defs` model of each action type. */
-const MODEL: Record<string, string> = {
-  callable: 'WorkflowCallableAction',
-  claude: 'WorkflowClaudeAction',
-  docker: 'WorkflowDockerAction',
-  file: 'WorkflowFileAction',
-  git: 'WorkflowGitAction',
-  github: 'WorkflowGitHubAction',
-  imbi: 'WorkflowImbiAction',
-  jira: 'WorkflowJiraAction',
-  shell: 'WorkflowShellAction',
-  template: 'WorkflowTemplateAction',
-}
-
-const SELECT =
-  'border-input bg-background h-9 w-full rounded-md border px-2 text-sm'
 
 /**
  * The actions in three groups (Primary, Followup, On error), and the
@@ -67,7 +52,8 @@ export function ActionsSection({
   const action = selected === null ? undefined : actions[selected]
   const update = (next: Action) =>
     onChange(actions.map((a, i) => (i === selected ? next : a)))
-  const add = (type: (typeof ACTION_TYPES)[number]['type']) => {
+  const models = useMemo(() => actionModels(schema), [schema])
+  const add = (type: ActionType) => {
     onChange([...actions, newAction(type, actions)])
     setSelected(actions.length)
   }
@@ -83,39 +69,42 @@ export function ActionsSection({
           return (
             <div className="flex flex-col gap-1.5" key={stage.id}>
               <h3 className="text-tertiary text-xs">{stage.label}</h3>
-              {rows.map(({ a, index }, n) => (
-                <button
-                  aria-pressed={selected === index}
-                  className={cn(
-                    'flex flex-col gap-1 rounded-md border border-tertiary p-2 text-left',
-                    selected === index && 'border-amber-border',
-                    errors.has(index) && 'border-danger',
-                  )}
-                  key={index}
-                  onClick={() => setSelected(index)}
-                  type="button"
-                >
-                  <span className="flex items-center gap-2 text-sm">
-                    <span className="text-tertiary font-mono text-xs">
-                      {n + 1}
+              {rows.map(({ a, index }, n) => {
+                const badges = actionBadges(a)
+                return (
+                  <button
+                    aria-pressed={selected === index}
+                    className={cn(
+                      'flex flex-col gap-1 rounded-md border border-tertiary p-2 text-left',
+                      selected === index && 'border-amber-border',
+                      errors.has(index) && 'border-danger',
+                    )}
+                    key={index}
+                    onClick={() => setSelected(index)}
+                    type="button"
+                  >
+                    <span className="flex items-center gap-2 text-sm">
+                      <span className="text-tertiary font-mono text-xs">
+                        {n + 1}
+                      </span>
+                      <Badge variant="neutral">{a.type}</Badge>
+                      <span className="font-medium">{a.name}</span>
                     </span>
-                    <Badge variant="neutral">{a.type}</Badge>
-                    <span className="font-medium">{a.name}</span>
-                  </span>
-                  <span className="text-secondary truncate font-mono text-xs">
-                    {actionSummary(a)}
-                  </span>
-                  {actionBadges(a).length > 0 && (
-                    <span className="flex flex-wrap gap-1">
-                      {actionBadges(a).map((b) => (
-                        <Badge key={b} variant="outline">
-                          {b}
-                        </Badge>
-                      ))}
+                    <span className="text-secondary truncate font-mono text-xs">
+                      {actionSummary(a)}
                     </span>
-                  )}
-                </button>
-              ))}
+                    {badges.length > 0 && (
+                      <span className="flex flex-wrap gap-1">
+                        {badges.map((b) => (
+                          <Badge key={b} variant="outline">
+                            {b}
+                          </Badge>
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
             </div>
           )
         })}
@@ -139,11 +128,13 @@ export function ActionsSection({
       {action && selected !== null ? (
         <ActionDetail
           action={action}
+          common={models.common}
           errors={errors.get(selected) ?? []}
           handlers={actions
             .filter((a) => stageOf(a) === 'on_error')
             .map((a) => a.name)}
           key={selected}
+          model={models.model[action.type]}
           onChange={update}
           onDelete={() => {
             onChange(actions.filter((_, i) => i !== selected))
@@ -175,8 +166,10 @@ export function ActionsSection({
 
 function ActionDetail({
   action,
+  common,
   errors,
   handlers,
+  model,
   onChange,
   onDelete,
   onDuplicate,
@@ -185,8 +178,10 @@ function ActionDetail({
   schema,
 }: {
   action: Action
+  common: string[]
   errors: string[]
   handlers: string[]
+  model: string
   onChange: (action: Action) => void
   onDelete: () => void
   onDuplicate: () => void
@@ -194,12 +189,15 @@ function ActionDetail({
   orgSlug: string
   schema: JsonSchema
 }) {
-  const model = MODEL[action.type]
   const onError = stageOf(action) === 'on_error'
   const id = `action-${action.name}`
   const set = (patch: Record<string, unknown>) =>
     onChange({ ...action, ...patch } as Action)
-  const form = (props: { json?: string[]; pick: string[] }) => (
+  const form = (props: {
+    json?: string[]
+    omit?: string[]
+    pick?: string[]
+  }) => (
     <SchemaForm
       idPrefix={id}
       model={model}
@@ -216,46 +214,26 @@ function ActionDetail({
       <div className="flex items-center gap-1">
         <Badge variant="neutral">{action.type}</Badge>
         <span className="flex-1" />
-        <Button
-          aria-label="Move up"
-          onClick={() => onMove(-1)}
-          size="icon"
-          variant="ghost"
-        >
-          <ArrowUp />
-        </Button>
-        <Button
-          aria-label="Move down"
-          onClick={() => onMove(1)}
-          size="icon"
-          variant="ghost"
-        >
-          <ArrowDown />
-        </Button>
-        <Button
-          aria-label="Duplicate"
-          onClick={onDuplicate}
-          size="icon"
-          variant="ghost"
-        >
-          <Copy />
-        </Button>
-        <Button
-          aria-label="Delete"
-          onClick={onDelete}
-          size="icon"
-          variant="ghost"
-        >
-          <Trash2 />
-        </Button>
+        {(
+          [
+            ['Move up', ArrowUp, () => onMove(-1)],
+            ['Move down', ArrowDown, () => onMove(1)],
+            ['Duplicate', Copy, onDuplicate],
+            ['Delete', Trash2, onDelete],
+          ] as const
+        ).map(([label, Icon, onClick]) => (
+          <Button
+            aria-label={label}
+            key={label}
+            onClick={onClick}
+            size="icon"
+            variant="ghost"
+          >
+            <Icon />
+          </Button>
+        ))}
       </div>
-      {errors.length > 0 && (
-        <ul className="text-danger text-sm">
-          {errors.map((e) => (
-            <li key={e}>{e}</li>
-          ))}
-        </ul>
-      )}
+      <ErrorList errors={errors} />
       <div className="grid grid-cols-2 gap-3">
         <FormField htmlFor={`${id}-name`} label="Name" required>
           <Input
@@ -280,17 +258,7 @@ function ActionDetail({
         </FormField>
       </div>
 
-      <Part title={`${action.type} fields`}>
-        <SchemaForm
-          idPrefix={id}
-          model={model}
-          omit={COMMON_KEYS}
-          onChange={(v) => onChange(v as Action)}
-          orgSlug={orgSlug}
-          schema={schema}
-          value={action}
-        />
-      </Part>
+      <Part title={`${action.type} fields`}>{form({ omit: common })}</Part>
 
       <Part title="When it runs">
         <ConditionList
@@ -301,9 +269,7 @@ function ActionDetail({
           }
           conditionType={String(action.condition_type ?? 'all')}
           id={`${id}-conditions`}
-          onChange={(conditions, conditionType) =>
-            set({ condition_type: conditionType, conditions })
-          }
+          onChange={set}
         />
         {form({ json: ['filter'], pick: ['filter'] })}
       </Part>
@@ -341,20 +307,5 @@ function ActionDetail({
         </>
       )}
     </div>
-  )
-}
-
-function Part({
-  children,
-  title,
-}: {
-  children: React.ReactNode
-  title: string
-}) {
-  return (
-    <section className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium">{title}</h3>
-      {children}
-    </section>
   )
 }

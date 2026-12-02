@@ -1,20 +1,21 @@
 import { useState } from 'react'
 
+import { useQuery } from '@tanstack/react-query'
 import { Plus, Trash2, X } from 'lucide-react'
 
+import { getAgentPlatformConfig } from '@/api/endpoints'
 import { Button } from '@/components/ui/button'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import type { JsonSchema } from '@/components/workflows/types'
+import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Agent, Team } from '@/types'
 
 import type { Definition, Draft } from './editorModel'
+import { Part, SELECT } from './parts'
 import { SchemaForm } from './SchemaForm'
-
-const SELECT =
-  'border-input bg-background h-9 w-full rounded-md border px-2 text-sm'
 
 type Plugin = { marketplace: string; plugin: string }
 
@@ -114,17 +115,21 @@ export function FilesSection({
  */
 export function PluginsSection({
   agentPlugins,
-  allowedMarketplaces,
   definition,
   onChange,
-  orgPlugins,
+  orgSlug,
 }: {
   agentPlugins: Plugin[]
-  allowedMarketplaces: string[]
   definition: Definition
   onChange: (definition: Definition) => void
-  orgPlugins: Plugin[]
+  orgSlug: string
 }) {
+  const platform = useQuery({
+    queryFn: ({ signal }) => getAgentPlatformConfig(orgSlug, signal),
+    queryKey: queryKeys.agentPlatformConfig(orgSlug),
+  })
+  const allowedMarketplaces = platform.data?.config.allowed_marketplaces ?? []
+  const orgPlugins = platform.data?.config.default_plugins ?? []
   const config = (definition.plugins ?? {}) as Record<string, unknown>
   const enabled = (config.enabled_plugins ?? {}) as Record<string, boolean>
   const rows = Object.keys(enabled).map((key) => {
@@ -148,8 +153,7 @@ export function PluginsSection({
 
   return (
     <div className="flex max-w-2xl flex-col gap-6">
-      <section className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Swarm plugins</h3>
+      <Part title="Swarm plugins">
         {allowedMarketplaces.length === 0 && (
           <p className="text-tertiary text-sm">
             The organization allows no marketplaces. An admin adds them on the
@@ -207,7 +211,7 @@ export function PluginsSection({
             <Plus /> Add plugin
           </Button>
         )}
-      </section>
+      </Part>
       <ReadOnlyPlugins plugins={agentPlugins} title="Agent plugins" />
       <ReadOnlyPlugins plugins={orgPlugins} title="Organization plugins" />
     </div>
@@ -227,10 +231,7 @@ export function RepositorySection({
   schema: JsonSchema
 }) {
   const part = (key: 'git' | 'github', model: string) => (
-    <section className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium">
-        {key === 'git' ? 'Git' : 'GitHub'}
-      </h3>
+    <Part title={key === 'git' ? 'Git' : 'GitHub'}>
       <SchemaForm
         idPrefix={`swarm-${key}`}
         model={model}
@@ -239,7 +240,7 @@ export function RepositorySection({
         schema={schema}
         value={(definition[key] ?? {}) as Record<string, unknown>}
       />
-    </section>
+    </Part>
   )
   const github = (definition.github ?? {}) as Record<string, unknown>
   return (
@@ -374,8 +375,7 @@ function ReadOnlyPlugins({
   title: string
 }) {
   return (
-    <section className="flex flex-col gap-1">
-      <h3 className="text-sm font-medium">{title}</h3>
+    <Part title={title}>
       {plugins.length ? (
         plugins.map((p) => (
           <span
@@ -388,6 +388,6 @@ function ReadOnlyPlugins({
       ) : (
         <span className="text-tertiary text-sm">None</span>
       )}
-    </section>
+    </Part>
   )
 }

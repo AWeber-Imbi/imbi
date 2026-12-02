@@ -1,3 +1,5 @@
+import type { JsonSchema } from '@/components/workflows/types'
+
 // The editor state of a swarm and the pure helpers of the editor
 // (design 2). The definition is the parsed workflow.toml, as JSON.
 
@@ -63,27 +65,32 @@ export const ACTION_TYPES = [
   { note: 'Render a template into the repository', type: 'template' },
 ] as const
 
-/** The keys that every action has. The rest are the fields of its type. */
-export const COMMON_KEYS = [
-  'ai_commit',
-  'commit_message',
-  'committable',
-  'condition_type',
-  'conditions',
-  'data',
-  'error_filter',
-  'filter',
-  'ignore_errors',
-  'max_retry_attempts',
-  'name',
-  'on_error',
-  'on_success',
-  'recovery_behavior',
-  'stage',
-  'timeout',
-  'trailers',
-  'type',
-]
+/**
+ * The `$defs` model of each action type, from the discriminator of
+ * `actions`, and the keys that all action models share. The other keys
+ * of a model are the fields of its type.
+ */
+export function actionModels(schema: JsonSchema): {
+  common: string[]
+  model: Record<string, string>
+} {
+  const items = schema.properties?.actions?.items as
+    | undefined
+    | { discriminator?: { mapping?: Record<string, string> } }
+  const model = Object.fromEntries(
+    Object.entries(items?.discriminator?.mapping ?? {}).map(([type, ref]) => [
+      type,
+      ref.replace('#/$defs/', ''),
+    ]),
+  )
+  const keys = Object.values(model).map((m) =>
+    Object.keys(schema.$defs?.[m]?.properties ?? {}),
+  )
+  const common = keys.length
+    ? keys[0].filter((k) => keys.every((ks) => ks.includes(k)))
+    : []
+  return { common, model }
+}
 
 /** The section of each top-level key of the definition. */
 const SECTION_OF: Record<string, Section> = {

@@ -10,7 +10,6 @@ import {
   activateSwarm,
   createSwarm,
   exportSwarmVersion,
-  getAgentPlatformConfig,
   getSwarmSchema,
   renderSwarmToml,
   saveSwarm,
@@ -27,6 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import type { JsonSchema } from '@/components/workflows/types'
 import { useDirtyState } from '@/hooks/useDirtyState'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -52,7 +52,7 @@ import {
   RepositorySection,
   SettingsSection,
 } from './EditorSections'
-import { Crumbs, PageState } from './parts'
+import { Crumbs, ErrorList, PageState } from './parts'
 import { capabilities } from './runs'
 import { SchemaForm } from './SchemaForm'
 import { useSwarm, useSwarmVersion } from './swarmQueries'
@@ -90,7 +90,8 @@ export function SwarmEditor({
   )
   const schema = useQuery({
     queryFn: ({ signal }) => getSwarmSchema(orgSlug, signal),
-    queryKey: queryKeys.swarms(orgSlug, 'schema'),
+    // Not under the swarms key: a save does not refetch the schema.
+    queryKey: ['swarm-schema', orgSlug],
     staleTime: Infinity,
   })
   const agents = useAgentList(orgSlug)
@@ -98,23 +99,22 @@ export function SwarmEditor({
   const back = slug ? agentsPath('swarms', slug) : agentsPath('swarms')
   const error = swarm.error ?? version.error ?? schema.error ?? agents.error
   const loading =
-    (slug !== null && (!s || (version.isLoading && !version.data))) ||
+    (slug !== null && (!s || version.isLoading)) ||
     !schema.data ||
     !agents.data ||
     !teams.data
 
-  if (error || loading) {
-    return error ? (
+  if (error) {
+    return (
       <PageState
         back={back}
         backLabel="Back"
         error={error}
         title="Failed to load the editor"
       />
-    ) : (
-      <div className="text-tertiary p-8 text-sm">Loading…</div>
     )
   }
+  if (loading) return <div className="text-tertiary p-8 text-sm">Loading…</div>
   const initial: Draft = s
     ? {
         agent: agents.data!.find((a) => a.id === s.agent_id)?.slug ?? '',
@@ -173,7 +173,7 @@ function ActivateDialog({
   const v = version.data
   const actions = (v?.definition.actions ?? []) as { type?: string }[]
   const runsCode = actions.some(
-    (a) => a.type === 'shell' || (a.type ?? 'callable') === 'callable',
+    (a) => a.type === 'shell' || a.type === 'callable',
   )
   const pushes = v?.pushes_default_branch ?? false
 
@@ -265,20 +265,12 @@ function EditorForm({
   const [section, setSection] = useState<Section>('settings')
   const [dialog, setDialog] = useState<'activate' | 'toml' | null>(null)
   const [created, setCreated] = useState<null | string>(null)
-  const platform = useQuery({
-    queryFn: ({ signal }) => getAgentPlatformConfig(orgSlug, signal),
-    queryKey: queryKeys.agentPlatformConfig(orgSlug),
-  })
 
   const save = useMutation({
     mutationFn: () => {
       const body = {
         agent: draft.agent,
-        definition: {
-          ...draft.definition,
-          description: draft.description || undefined,
-          name: draft.name,
-        },
+        definition: draft.definition,
         description: draft.description,
         files: draft.files,
         name: draft.name,
@@ -356,13 +348,7 @@ function EditorForm({
             }
             conditionType={String(definition.condition_type ?? 'all')}
             id="swarm-conditions"
-            onChange={(conditions, conditionType) =>
-              setDefinition({
-                ...definition,
-                condition_type: conditionType,
-                conditions,
-              })
-            }
+            onChange={(patch) => setDefinition({ ...definition, ...patch })}
           />
         )
       case 'files':
@@ -395,12 +381,9 @@ function EditorForm({
         return (
           <PluginsSection
             agentPlugins={agent?.settings?.plugins ?? []}
-            allowedMarketplaces={
-              platform.data?.config.allowed_marketplaces ?? []
-            }
             definition={definition}
             onChange={setDefinition}
-            orgPlugins={platform.data?.config.default_plugins ?? []}
+            orgSlug={orgSlug}
           />
         )
       case 'repository':
@@ -504,19 +487,22 @@ function EditorForm({
           ))}
         </nav>
         <fieldset className="min-w-0" disabled={readOnly}>
-          {sectionErrors.length > 0 && section !== 'actions' && (
-            <ul className="text-danger mb-4 text-sm">
-              {sectionErrors.map((e) => (
-                <li key={e}>{e}</li>
-              ))}
-            </ul>
+          {section !== 'actions' && (
+            <div className="mb-4">
+              <ErrorList errors={sectionErrors} />
+            </div>
           )}
           {body}
         </fieldset>
       </div>
       {dialog === 'toml' && (
         <TomlDialog
-          definition={definition}
+          definition={{
+            ...definition,
+            // As the API saves it: the name and description are the swarm's.
+            description: draft.description || undefined,
+            name: draft.name,
+          }}
           onClose={() => setDialog(null)}
           orgSlug={orgSlug}
         />
@@ -557,9 +543,7 @@ function TomlDialog({
           </DialogDescription>
         </DialogHeader>
         {toml.error ? (
-          <p className="text-danger text-sm">
-            {extractApiErrorDetail(toml.error)}
-          </p>
+          <ErrorBanner error={toml.error} title="Failed to render the TOML" />
         ) : (
           <pre className="bg-secondary max-h-[60vh] overflow-auto rounded-md p-3 font-mono text-xs">
             {toml.data?.toml ?? 'Loading…'}
