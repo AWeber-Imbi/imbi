@@ -9,14 +9,11 @@ import { toast } from 'sonner'
 import {
   activateSwarm,
   duplicateSwarm,
-  getSwarm,
-  getSwarmSource,
   getSwarmVersionDiff,
-  listSwarmVersions,
-  swarmSourceKeys,
-  type SwarmVersion,
 } from '@/api/swarmSources'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { useSwarm, useSwarmVersions } from '@/components/swarms/swarmQueries'
+import type { SwarmVersion } from '@/components/swarms/types'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -33,6 +30,7 @@ import { Input } from '@/components/ui/input'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
+import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 
 import { shortSha } from './shortSha'
@@ -61,18 +59,8 @@ export function SourcedSwarm({
   const canWrite = useHasPermission('swarm:write', orgSlug)
   const [reviewing, setReviewing] = useState<null | number>(null)
   const [duplicating, setDuplicating] = useState(false)
-  const swarm = useQuery({
-    queryFn: ({ signal }) => getSwarm(orgSlug, slug, signal),
-    queryKey: swarmSourceKeys.swarm(orgSlug, slug),
-  })
-  const versions = useQuery({
-    queryFn: ({ signal }) => listSwarmVersions(orgSlug, slug, signal),
-    queryKey: swarmSourceKeys.versions(orgSlug, slug),
-  })
-  const source = useQuery({
-    queryFn: ({ signal }) => getSwarmSource(orgSlug, sourceSlug, signal),
-    queryKey: swarmSourceKeys.source(orgSlug, sourceSlug),
-  })
+  const swarm = useSwarm(orgSlug, slug)
+  const versions = useSwarmVersions(orgSlug, slug)
 
   const error = swarm.error ?? versions.error
   if (error) {
@@ -88,7 +76,7 @@ export function SourcedSwarm({
   const rows = versions.data
   const shown =
     rows.find((v) => v.version === swarm.data.active_version) ?? rows[0]
-  const url = source.data?.repository_url
+  const url = shown?.source_url
   return (
     <div className="flex flex-col gap-4 p-8">
       <div className="flex items-start gap-3">
@@ -97,7 +85,7 @@ export function SourcedSwarm({
             className="text-tertiary text-xs hover:underline"
             to={agentsPath('swarm-sources', sourceSlug)}
           >
-            {source.data?.name ?? sourceSlug}
+            {sourceSlug}
           </Link>
           <h1 className="text-lg font-medium">{swarm.data.name}</h1>
           {swarm.data.description && (
@@ -267,17 +255,14 @@ function ReviewDialog({
   const diff = useQuery({
     queryFn: ({ signal }) =>
       getSwarmVersionDiff(orgSlug, slug, version, signal),
-    queryKey: swarmSourceKeys.diff(orgSlug, slug, version),
+    queryKey: queryKeys.swarms(orgSlug, slug, 'versions', version, 'diff'),
   })
   const activate = useMutation({
     mutationFn: () => activateSwarm(orgSlug, slug, version),
     onError,
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: swarmSourceKeys.versions(orgSlug, slug),
-      })
-      void queryClient.invalidateQueries({
-        queryKey: swarmSourceKeys.swarm(orgSlug, slug),
+        queryKey: queryKeys.swarms(orgSlug, slug),
       })
       toast.success(`Version ${version} is active`)
       onClose()

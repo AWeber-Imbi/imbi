@@ -8,12 +8,10 @@ import { toast } from 'sonner'
 import {
   createSwarmSource,
   type SourceTest,
-  swarmSourceKeys,
   testSwarmSource,
 } from '@/api/swarmSources'
 import { useAgentList } from '@/components/agents/agentQueries'
 import { agentsPath } from '@/components/agents/agentsNav'
-import { Field } from '@/components/agents/OverviewTab'
 import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -33,6 +32,7 @@ import {
 } from '@/components/ui/select'
 import { useTeams } from '@/hooks/useOrgResources'
 import { extractApiErrorDetail } from '@/lib/apiError'
+import { queryKeys } from '@/lib/queryKeys'
 
 import { shortSha } from './shortSha'
 
@@ -84,7 +84,7 @@ export function AddSourceDialog({
     onError: (err) => toast.error(extractApiErrorDetail(err)),
     onSuccess: (row) => {
       void queryClient.invalidateQueries({
-        queryKey: swarmSourceKeys.sources(orgSlug),
+        queryKey: queryKeys.swarmSources(orgSlug),
       })
       if (row.sync_error) toast.error(`The sync failed: ${row.sync_error}`)
       navigate(agentsPath('swarm-sources', row.slug))
@@ -107,25 +107,25 @@ export function AddSourceDialog({
             create.mutate()
           }}
         >
-          <Field htmlFor="source-name" label="Name">
+          <FormField htmlFor="source-name" label="Name">
             <Input
               id="source-name"
               onChange={(e) => set({ name: e.target.value })}
               placeholder="Imbi workflows"
               value={form.name}
             />
-          </Field>
-          <Field htmlFor="source-url" label="Repository URL">
+          </FormField>
+          <FormField htmlFor="source-url" label="Repository URL">
             <Input
               id="source-url"
               onChange={(e) => set({ repository_url: e.target.value })}
               placeholder="https://github.com/aweber/imbi-workflows"
               value={form.repository_url}
             />
-          </Field>
+          </FormField>
           <div className="grid grid-cols-2 gap-3">
-            <Field
-              help="Empty: the default branch"
+            <FormField
+              description="Empty: the default branch"
               htmlFor="source-ref"
               label="Ref"
             >
@@ -135,9 +135,9 @@ export function AddSourceDialog({
                 placeholder="main"
                 value={form.ref}
               />
-            </Field>
-            <Field
-              help="The directory of the swarm directories"
+            </FormField>
+            <FormField
+              description="The directory of the swarm directories"
               htmlFor="source-path"
               label="Path"
             >
@@ -147,10 +147,10 @@ export function AddSourceDialog({
                 placeholder="workflows"
                 value={form.path}
               />
-            </Field>
+            </FormField>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Owner team">
+            <FormField label="Owner team">
               <Select
                 onValueChange={(owner_team) => set({ owner_team })}
                 value={form.owner_team}
@@ -166,8 +166,8 @@ export function AddSourceDialog({
                   ))}
                 </SelectContent>
               </Select>
-            </Field>
-            <Field label="Agent">
+            </FormField>
+            <FormField label="Agent">
               <Select
                 onValueChange={(agent) => set({ agent })}
                 value={form.agent}
@@ -183,7 +183,7 @@ export function AddSourceDialog({
                   ))}
                 </SelectContent>
               </Select>
-            </Field>
+            </FormField>
           </div>
           <Alert variant="warning">
             A source is trusted. A person who can merge to the repository can

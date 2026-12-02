@@ -10,7 +10,6 @@ export type SwarmSource = Schemas['SwarmSourceResponse']
 export type SwarmSourceCreate = Schemas['SourceCreate']
 export type SwarmSourceDetail = Schemas['SwarmSourceDetail']
 export type SwarmSummary = Schemas['Swarm']
-export type SwarmVersion = Schemas['SwarmVersion']
 export type SwarmVersionDiff = Schemas['SwarmVersionDiff']
 type Schemas = components['schemas']
 
@@ -18,17 +17,6 @@ const sources = (orgSlug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/swarm-sources`
 const swarm = (orgSlug: string, slug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/swarms/${encodeURIComponent(slug)}`
-
-export const swarmSourceKeys = {
-  diff: (orgSlug: string, slug: string, version: number) =>
-    ['swarmVersionDiff', orgSlug, slug, version] as const,
-  source: (orgSlug: string, slug: string) =>
-    ['swarmSource', orgSlug, slug] as const,
-  sources: (orgSlug: string) => ['swarmSources', orgSlug] as const,
-  swarm: (orgSlug: string, slug: string) => ['swarm', orgSlug, slug] as const,
-  versions: (orgSlug: string, slug: string) =>
-    ['swarmVersions', orgSlug, slug] as const,
-}
 
 export const listSwarmSources = (orgSlug: string, signal?: AbortSignal) =>
   apiClient.get<SwarmSource[]>(`${sources(orgSlug)}/`, undefined, signal)
@@ -57,20 +45,6 @@ export const syncSwarmSource = (orgSlug: string, slug: string) =>
 
 export const deleteSwarmSource = (orgSlug: string, slug: string) =>
   apiClient.delete<void>(`${sources(orgSlug)}/${encodeURIComponent(slug)}`)
-
-export const getSwarm = (orgSlug: string, slug: string, signal?: AbortSignal) =>
-  apiClient.get<SwarmSummary>(swarm(orgSlug, slug), undefined, signal)
-
-export const listSwarmVersions = (
-  orgSlug: string,
-  slug: string,
-  signal?: AbortSignal,
-) =>
-  apiClient.get<SwarmVersion[]>(
-    `${swarm(orgSlug, slug)}/versions`,
-    undefined,
-    signal,
-  )
 
 export const getSwarmVersionDiff = (
   orgSlug: string,

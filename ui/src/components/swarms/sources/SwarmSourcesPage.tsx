@@ -12,7 +12,6 @@ import {
   listSwarmSources,
   type SourceDirectory,
   type SwarmSource,
-  swarmSourceKeys,
   syncSwarmSource,
 } from '@/api/swarmSources'
 import { agentsPath } from '@/components/agents/agentsNav'
@@ -26,6 +25,7 @@ import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { formatRelativeDate } from '@/lib/formatDate'
+import { queryKeys } from '@/lib/queryKeys'
 
 import { AddSourceDialog } from './AddSourceDialog'
 import { shortSha } from './shortSha'
@@ -77,7 +77,7 @@ function DirectoryRow({
   directory: SourceDirectory
   sourceSlug: string
 }) {
-  const saved = directory.version != null && directory.result !== 'slug_in_use'
+  const saved = directory.version != null
   return (
     <li className="px-5 py-2.5">
       <div className="flex items-center gap-3">
@@ -125,15 +125,19 @@ function SourceDetail({ orgSlug, slug }: { orgSlug: string; slug: string }) {
   const [removing, setRemoving] = useState(false)
   const source = useQuery({
     queryFn: ({ signal }) => getSwarmSource(orgSlug, slug, signal),
-    queryKey: swarmSourceKeys.source(orgSlug, slug),
+    queryKey: queryKeys.swarmSources(orgSlug, slug),
   })
   const sync = useMutation({
     mutationFn: () => syncSwarmSource(orgSlug, slug),
     onError,
     onSuccess: (row) => {
-      queryClient.setQueryData(swarmSourceKeys.source(orgSlug, slug), row)
+      queryClient.setQueryData(queryKeys.swarmSources(orgSlug, slug), row)
       void queryClient.invalidateQueries({
-        queryKey: swarmSourceKeys.sources(orgSlug),
+        exact: true,
+        queryKey: queryKeys.swarmSources(orgSlug),
+      })
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.swarms(orgSlug),
       })
       if (row.sync_error) toast.error(`The sync failed: ${row.sync_error}`)
       else toast.success(`Synced at ${shortSha(row.head_sha)}`)
@@ -144,7 +148,7 @@ function SourceDetail({ orgSlug, slug }: { orgSlug: string; slug: string }) {
     onError,
     onSuccess: () => {
       void queryClient.invalidateQueries({
-        queryKey: swarmSourceKeys.sources(orgSlug),
+        queryKey: queryKeys.swarmSources(orgSlug),
       })
       navigate(agentsPath('swarm-sources'))
     },
@@ -247,7 +251,7 @@ function SourceList({ orgSlug }: { orgSlug: string }) {
   const [adding, setAdding] = useState(false)
   const sources = useQuery({
     queryFn: ({ signal }) => listSwarmSources(orgSlug, signal),
-    queryKey: swarmSourceKeys.sources(orgSlug),
+    queryKey: queryKeys.swarmSources(orgSlug),
   })
   const rows = sources.data ?? []
 
