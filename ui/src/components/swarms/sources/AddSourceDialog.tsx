@@ -100,6 +100,11 @@ export function AddSourceDialog({
   })
   const ready =
     form.name && form.repository_url && form.owner_team && form.agent
+  // A failed lookup with no data leaves a selector empty.
+  const failed = [
+    { label: 'teams', query: teams },
+    ...(canReadAgents ? [{ label: 'agents', query: agents }] : []),
+  ].filter(({ query }) => query.isError && !query.data)
 
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
@@ -201,6 +206,23 @@ export function AddSourceDialog({
               </Select>
             </FormField>
           </div>
+          {failed.map(({ label, query }) => (
+            <Alert key={label} variant="danger">
+              <div className="flex flex-1 items-center justify-between gap-3">
+                <span>
+                  Cannot load the {label}: {extractApiErrorDetail(query.error)}
+                </span>
+                <Button
+                  onClick={() => void query.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  Retry
+                </Button>
+              </div>
+            </Alert>
+          ))}
           <Alert variant="warning">
             A source is trusted. A person who can merge to the repository can
             change what runs in each selected repository, after a person

@@ -1889,17 +1889,13 @@ class SafeTextTests(unittest.TestCase):
             "a 'https://u:p@host/x?t=1' b": "a 'https://host/x' b",
             "a 'https://u:pa'ss@host/x', b": "a 'https://host/x', b",
             # Adjacent URLs with no space between them.
-            "'https://a:pw@x','https://b:pw2@y'": (
-                "'https://x','https://***@y'"
-            ),
-            'https://a:pw@x,https://b:pw2@y': 'https://x,https://***@y',
+            "'https://a:pw@x','https://b:pw2@y'": ("'https://x','https://y'"),
+            'https://a:pw@x,https://b:pw2@y': 'https://x,https://y',
             '(https://a:pw@x)': '(https://x)',
-            '(https://a:pw@x)(https://b:pw2@y)': (
-                '(https://x)(https://***@y)'
-            ),
+            '(https://a:pw@x)(https://b:pw2@y)': ('(https://x)(https://y)'),
             # Adjacent quoted URLs with an apostrophe in each password.
             "'https://a:p'w@x','https://b:p'w2@y'": (
-                "'https://x','https://***@y'"
+                "'https://x','https://y'"
             ),
             # A / in a password.
             'https://u:pa/ss@host/x': 'https://***@host/x',
@@ -1907,6 +1903,13 @@ class SafeTextTests(unittest.TestCase):
             'GET https://registry/@scope/pkg failed': (
                 'GET https://***@scope/pkg failed'
             ),
+            # Adjacent URLs, with a ? in the user information of the
+            # second one.
+            'https://one/x,https://u:se?cret@two/y': (
+                'https://one/x,https://two/y'
+            ),
+            # A URL in the query is removed with the query.
+            'https://host/x?next=https://o&token=t': 'https://host/x',
             'no url here': 'no url here',
         }
         for text, expected in cases.items():

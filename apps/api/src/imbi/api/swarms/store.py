@@ -1055,6 +1055,19 @@ class SwarmStore:
                 ),
             )
 
+    @contextlib.asynccontextmanager
+    async def source_lock(
+        self, source_id: uuid.UUID
+    ) -> abc.AsyncIterator[None]:
+        """Hold the lock of a source while the block runs: wait while
+        another sync of the source, in any imbi-api replica, holds it."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+                (f'swarms.source:{source_id}',),
+            )
+            yield
+
     async def claim_due_sources(self, seconds: float) -> list[Row]:
         """Claim the sources, in every organization, with no sync attempt
         in the last ``seconds``: set ``attempted_at`` and return them. A
@@ -1101,10 +1114,11 @@ class SwarmStore:
                 (source['id'],),
             ):
                 return 'source_gone', None
+            # Lock the swarm before its draft, in the order of activate.
             swarm = await _one(
                 conn,
                 'SELECT id, origin FROM swarms.swarms'
-                ' WHERE organization_id = %s AND slug = %s',
+                ' WHERE organization_id = %s AND slug = %s FOR UPDATE',
                 (org_id, slug),
             )
             if swarm is None:
