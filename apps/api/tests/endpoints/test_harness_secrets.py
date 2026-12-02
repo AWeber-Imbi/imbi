@@ -376,6 +376,33 @@ class RouteTests(SecretRunnerTestCase):
             response.json()['detail']['error'], 'secret_access_denied'
         )
 
+    async def test_swarm_purpose_needs_a_swarm_task(self) -> None:
+        swarm_read = {
+            'purpose': 'swarm_read',
+            'delivery': {'mode': 'file_descriptor', 'target': '3'},
+        }
+        response = await self.create(**swarm_read)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['reason'], 'swarm_purpose_not_allowed'
+        )
+        # The route takes the task kind from the origin of the task.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET origin_kind = %s,'
+                ' origin = %s::JSONB WHERE id = %s',
+                (
+                    task_store.SWARM_RUN_ORIGIN,
+                    '{"task_kind": "swarm_planner"}',
+                    self.task['id'],
+                ),
+            )
+        response = await self.create(**swarm_read)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertNotEqual(
+            response.json()['detail']['reason'], 'swarm_purpose_not_allowed'
+        )
+
     async def test_agent_token_cannot_materialize_or_release(self) -> None:
         created = await self.created()
         for credential in (self.token, self.runner['runner_token']):

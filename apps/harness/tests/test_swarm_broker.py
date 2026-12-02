@@ -83,14 +83,37 @@ class GitHubScopeTestCase(unittest.TestCase):
             ),
             'swarm_write',
         )
-        admin = PROJECT._replace(admin=True)
-        for method, path in (
-            ('PUT', '/repos/acme/app/environments/prod'),
-            ('DELETE', '/repos/acme/app/environments/prod'),
-            ('PATCH', '/repos/acme/app'),
-        ):
+        environments = PROJECT._replace(environments=True)
+        for method in ('PUT', 'DELETE'):
             self.assertEqual(
-                swarm_broker.github_purpose(method, path, admin), 'swarm_admin'
+                swarm_broker.github_purpose(
+                    method, '/repos/acme/app/environments/prod', environments
+                ),
+                'swarm_admin',
+            )
+        attributes = PROJECT._replace(repository_attributes={'private': None})
+        self.assertEqual(
+            swarm_broker.github_purpose(
+                'PATCH', '/repos/acme/app', attributes
+            ),
+            'swarm_admin',
+        )
+
+    def test_admin_writes_need_their_action(self) -> None:
+        # sync_environments only: no PATCH.
+        environments = PROJECT._replace(environments=True)
+        self.assertIsNone(
+            swarm_broker.github_purpose(
+                'PATCH', '/repos/acme/app', environments
+            )
+        )
+        # update_repository only: no environment write.
+        attributes = PROJECT._replace(repository_attributes={'private': None})
+        for method in ('PUT', 'DELETE'):
+            self.assertIsNone(
+                swarm_broker.github_purpose(
+                    method, '/repos/acme/app/environments/prod', attributes
+                )
             )
 
     def test_planner_reads_any_repository_and_writes_nothing(self) -> None:
@@ -104,7 +127,12 @@ class GitHubScopeTestCase(unittest.TestCase):
         ):
             self.assertIsNone(
                 swarm_broker.github_purpose(
-                    method, path, PLANNER._replace(admin=True)
+                    method,
+                    path,
+                    PLANNER._replace(
+                        environments=True,
+                        repository_attributes={'private': None},
+                    ),
                 )
             )
 
@@ -257,7 +285,6 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_patch_sets_only_the_declared_attributes(self) -> None:
         broker = self.broker(
             PROJECT._replace(
-                admin=True,
                 repository_attributes={
                     'visibility': frozenset({'"internal"'}),
                     'description': None,
@@ -283,6 +310,23 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(status, 403, body)
         self.assertEqual(len(self.sent), 2)
+
+    async def test_environment_put_has_no_settings(self) -> None:
+        broker = self.broker(PROJECT._replace(environments=True))
+        target = '/github/repos/acme/app/environments/production'
+        for body in (b'', b'{}'):
+            status, _, _ = await broker.reply('PUT', target, {}, body)
+            self.assertEqual(status, 201, body)
+        status, _, content = await broker.reply(
+            'PUT', target, {}, b'{"reviewers": []}'
+        )
+        self.assertEqual(status, 403)
+        self.assertEqual(
+            json.loads(content)['error'], 'environment_settings_not_allowed'
+        )
+        status, _, _ = await broker.reply('DELETE', target, {}, b'')
+        self.assertEqual(status, 201)
+        self.assertEqual(len(self.sent), 3)
 
     async def test_dry_run_answers_202_and_sends_nothing(self) -> None:
         subject = self.broker(PROJECT._replace(dry_run=True))

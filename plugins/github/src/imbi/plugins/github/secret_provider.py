@@ -698,7 +698,10 @@ class GitHubApp(secrets.SecretProvider):
         none with an empty list (the runner always names one).
         The other purposes use the verified repository ids of all the
         task's projects (:meth:`project_repository_ids`). A project with
-        no verified repository adds none.
+        no verified repository adds none. An
+        :data:`INSTALLATION_PURPOSES` purpose of a task with no project
+        gets the repositories that the binding lists, else each
+        repository of the installation.
 
         Raises:
             BrokerError: The purpose is unknown, the task has no
@@ -746,7 +749,10 @@ class GitHubApp(secrets.SecretProvider):
             and bool(locator.get('installation_id'))
         )
         if installation_wide:
-            # The swarm planner checks the repositories of many projects.
+            # The swarm planner checks the repositories of many projects:
+            # those that the binding lists, else each repository of the
+            # installation.
+            repositories = list(locator.get('repositories', []))
             repository_ids = None
         # An empty list never reaches GitHub: no repositories would give
         # a token for every repository of the installation.
