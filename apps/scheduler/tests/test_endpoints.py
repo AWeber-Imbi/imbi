@@ -1173,6 +1173,25 @@ class OrganizationScopeTests(EndpointTestCase):
             ],
         )
         self.assertEqual(422, response.status_code)
+        # A patch of the query or the body keeps the path of an older
+        # task.
+        legacy = await self.given_task(
+            slug='legacy',
+            target={**api, 'path': "/organizations/{{ 'acme' }}/projects"},
+        )
+        for field, value in (('query', {'x': '1'}), ('body', {'y': 2})):
+            with self.subTest(field=field):
+                response = await self.client.patch(
+                    f'/api/tasks/{legacy.slug}',
+                    json=[
+                        {
+                            'op': 'replace',
+                            'path': f'/target/{field}',
+                            'value': value,
+                        }
+                    ],
+                )
+                self.assertEqual(200, response.status_code, response.text)
         # A task with no organization calls the root path, so it can.
         self.in_scope({}, everything=True)
         body = task_body(

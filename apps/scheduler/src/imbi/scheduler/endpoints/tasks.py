@@ -237,10 +237,12 @@ async def patch_task(
             detail='slug identifies the task and cannot be patched',
         )
     # Only when the patch changes the path or the organization, so an
-    # older task with such a path can still be changed in other ways.
-    if (updated.organization, updated.target) != (
+    # older task with such a path can still be changed in other ways (its
+    # query or body, for example). A change of kind changes the path: a
+    # gateway target has none.
+    if (updated.organization, getattr(updated.target, 'path', None)) != (
         task.organization,
-        task.target,
+        getattr(task.target, 'path', None),
     ):
         reason = models.org_path_error(updated.organization, updated.target)
         if reason is not None:
