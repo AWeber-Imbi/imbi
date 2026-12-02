@@ -5,12 +5,16 @@ bearer handling, the same graph-resolved permissions, the same
 ``require_permission`` as imbi-api. What is local to this member is
 authorization *over a task*, which the PRD states as: a caller manages the
 tasks they created, and anything else needs ``scheduled_task:admin``.
+A caller sees only the tasks of the organizations that they are a member
+of (:class:`Scope`).
 """
 
+import dataclasses
 import typing
 
 import fastapi
 
+from imbi.common import graph
 from imbi.common.auth import permissions
 from imbi.scheduler import lifespans, models, store
 
@@ -26,7 +30,7 @@ ADMIN = 'scheduled_task:admin'
 # Each injected resource is declared beside the lifespan hook that opens it,
 # so there is one dependency identity per resource. A second alias here would
 # mean a test overriding one of them silently misses routes wired to the other.
-Tasks = store.TaskStore
+# `Tasks` (below) is `store.TaskStore` limited to the caller's organizations.
 Engine = lifespans.EngineDependency
 
 AuthContext = permissions.AuthContext
@@ -47,10 +51,6 @@ def requires(permission: str) -> typing.Any:
 # `authorize`. Spelled out rather than built by a helper because a helper
 # returning `Any` is invisible to the type checker, which would leave every
 # route's `auth` parameter untyped.
-RequiresRead = typing.Annotated[
-    permissions.AuthContext,
-    fastapi.Depends(permissions.require_permission(READ)),
-]
 RequiresCreate = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission(CREATE)),
@@ -58,14 +58,6 @@ RequiresCreate = typing.Annotated[
 RequiresWrite = typing.Annotated[
     permissions.AuthContext,
     fastapi.Depends(permissions.require_permission(WRITE)),
-]
-RequiresDelete = typing.Annotated[
-    permissions.AuthContext,
-    fastapi.Depends(permissions.require_permission(DELETE)),
-]
-RequiresRun = typing.Annotated[
-    permissions.AuthContext,
-    fastapi.Depends(permissions.require_permission(RUN)),
 ]
 
 
@@ -106,6 +98,210 @@ def authorize(auth: AuthContext, task: models.Task) -> None:
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class Scope:
+    """The organizations whose tasks a caller can see and make, and the
+    permissions of the caller in each one."""
+
+    auth: AuthContext
+    #: Slug to ID of each organization of the caller. Empty when
+    #: :attr:`everything` is set.
+    organizations: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: A platform admin or one of Imbi's own services, with a token
+    #: that is not bound to one organization: the caller sees all
+    #: tasks, also the tasks with no organization.
+    everything: bool = False
+    #: The permissions of the caller in each organization, by ID: those
+    #: of their role there, limited to ``auth.permissions``.
+    grants: dict[str, set[str]] = dataclasses.field(default_factory=dict)
+    #: Finds an organization by its slug when :attr:`everything` is set.
+    db: graph.Graph | None = None
+
+    @property
+    def readable(self) -> list[str]:
+        """Return the IDs of the organizations where the caller has
+        ``scheduled_task:read`` (see :meth:`has`)."""
+        return [
+            org_id
+            for org_id in self.organizations.values()
+            if self.has(READ, org_id)
+        ]
+
+    def allows(self, organization_id: str | None) -> bool:
+        """Return whether the caller can see a task or run of
+        `organization_id`."""
+        return self.everything or (
+            organization_id in self.organizations.values()
+        )
+
+    def require(
+        self, permission: str, organization_id: str | None
+    ) -> AuthContext:
+        """Return the caller with only their permissions in
+        `organization_id`.
+
+        A permission of the caller in a different organization does not
+        count, so it is not possible to manage the tasks of an
+        organization with a role that the caller has in a different one.
+
+        Raises:
+            403: The caller does not have `permission` there.
+
+        """
+        if not self.has(permission, organization_id):
+            raise fastapi.HTTPException(
+                status_code=403,
+                detail=f'{permission} is required in the organization',
+            )
+        if self.everything:
+            return self.auth
+        return self.auth.model_copy(
+            update={
+                'permissions': self.grants.get(organization_id or '', set())
+            }
+        )
+
+    def has(self, permission: str, organization_id: str | None) -> bool:
+        """Return whether the caller has `permission` in
+        `organization_id` (see :meth:`require`)."""
+        return (
+            self.everything
+            or self.auth.is_admin
+            or permissions.holds(
+                permission, self.grants.get(organization_id or '', set())
+            )
+        )
+
+    async def resolve(self, slug: str | None) -> str | None:
+        """Return the ID of the organization `slug` for a new or moved
+        task.
+
+        Raises:
+            403: The caller is not a member of the organization.
+            422: No organization, and the caller must give one; or no
+                organization has the slug.
+
+        """
+        if slug is None:
+            if self.everything:
+                return None
+            raise fastapi.HTTPException(
+                status_code=422, detail='organization is required'
+            )
+        if not self.everything:
+            if slug not in self.organizations:
+                raise fastapi.HTTPException(
+                    status_code=403,
+                    detail=f'Not a member of organization {slug!r}',
+                )
+            return self.organizations[slug]
+        assert self.db is not None  # noqa: S101 -- `scope` sets it
+        records = await self.db.execute(_ORG_ID, {'slug': slug}, ['id'])
+        if not records:
+            raise fastapi.HTTPException(
+                status_code=422, detail=f'No organization {slug!r}'
+            )
+        return str(graph.parse_agtype(records[0]['id']))
+
+
+_ORG_ID: typing.LiteralString = (
+    'MATCH (o:Organization {{slug: {slug}}}) WHERE o.id IS NOT NULL'
+    ' RETURN o.id AS id'
+)
+
+
+async def scope(
+    db: graph.Pool,
+    auth: typing.Annotated[
+        AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> Scope:
+    """Return the organizations of the caller.
+
+    A platform admin, and the service accounts of imbi-scheduler and
+    imbi-workflows, see all tasks. imbi-workflows keeps the tasks of the
+    schedule triggers of all organizations. A token bound to one
+    organization works only in it, also the token of a platform admin.
+    """
+    account = auth.service_account.slug if auth.service_account else None
+    # A delegated request (`on_behalf_of`) takes the limits of the
+    # accountable principal, so it never sees everything.
+    if (
+        auth.organization_slug is None
+        and auth.on_behalf_of is None
+        and (auth.is_admin or account in permissions.INTERNAL_ACCOUNTABLE)
+    ):
+        return Scope(auth, everything=True, db=db)
+    organizations = await permissions.member_organizations(
+        db, auth, org_slug=auth.organization_slug
+    )
+    return Scope(
+        auth,
+        organizations,
+        grants={
+            org_id: await _grants(db, auth, slug)
+            for slug, org_id in organizations.items()
+        },
+    )
+
+
+async def _grants(
+    db: graph.Graph, auth: AuthContext, org_slug: str
+) -> set[str]:
+    """Return the permissions of the caller in the organization
+    `org_slug`. For a scheduler request, only those that the principal
+    accountable for the task has there too."""
+    if auth.user is not None:
+        granted = await permissions.load_principal_permissions(
+            db, 'User', 'email', auth.user.email, org_slug=org_slug
+        )
+    else:
+        assert auth.service_account is not None  # noqa: S101 -- a member
+        granted = await permissions.load_principal_permissions(
+            db,
+            'ServiceAccount',
+            'slug',
+            auth.service_account.slug,
+            org_slug=org_slug,
+        )
+    # `auth.permissions` has the limits of an API key or a client
+    # credential, which the roles do not have.
+    granted &= auth.permissions
+    if auth.on_behalf_of is not None:
+        granted &= await permissions.load_principal_permissions(
+            db, *auth.on_behalf_of, org_slug=org_slug
+        )
+    return granted
+
+
+Scoped = typing.Annotated[Scope, fastapi.Depends(scope)]
+
+
+async def _scoped_tasks(tasks: store.TaskStore, scope: Scoped) -> store.Tasks:
+    """Return the task store, limited to the organizations of the
+    caller. A route cannot read a task of a different organization."""
+    if scope.everything:
+        return tasks
+    return tasks.scoped(scope.organizations.values())
+
+
+async def _readable_tasks(
+    tasks: store.TaskStore, scope: Scoped
+) -> store.Tasks:
+    """Return the task store, limited to the organizations where the
+    caller has ``scheduled_task:read``."""
+    if scope.everything:
+        return tasks
+    return tasks.scoped(scope.readable)
+
+
+#: For the routes that change a task. Each one checks its permission in
+#: the organization of the task (:meth:`Scope.require`).
+Tasks = typing.Annotated[store.Tasks, fastapi.Depends(_scoped_tasks)]
+#: For the routes that only read.
+ReadableTasks = typing.Annotated[store.Tasks, fastapi.Depends(_readable_tasks)]
+
+
 async def load(tasks: store.Tasks, slug: str) -> models.Task:
     """Return the task with `slug`, or raise 404."""
     task = await tasks.get(slug)
@@ -117,15 +313,17 @@ async def load(tasks: store.Tasks, slug: str) -> models.Task:
 
 
 async def load_for_management(
-    tasks: store.Tasks, slug: str, auth: AuthContext
+    tasks: store.Tasks, slug: str, scope: Scope, permission: str
 ) -> models.Task:
-    """Return the task with `slug`, enforcing the ownership rule.
+    """Return the task with `slug`, enforcing the ownership rule and
+    `permission` in the organization of the task.
 
     Existence is checked first, so a caller who cannot manage a task still
     learns it exists. That is the same disclosure every route here makes to
-    anyone holding ``scheduled_task:read`` -- which the ownership rule does
-    not restrict, since reading the schedule is not managing it.
+    anyone holding ``scheduled_task:read`` in the organization of the task
+    -- which the ownership rule does not restrict, since reading the
+    schedule is not managing it.
     """
     task = await load(tasks, slug)
-    authorize(auth, task)
+    authorize(scope.require(permission, task.organization_id), task)
     return task

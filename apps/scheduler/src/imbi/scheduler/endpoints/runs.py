@@ -11,6 +11,11 @@ is not just the schedule: `response_excerpt` carries part of what the target
 sent back, which the definition never exposes. Two consequences worth keeping
 straight -- a caller can therefore read a task it cannot get the runs of, and
 tightening this side did not tighten that one.
+
+Both sides show only the tasks and runs of the organizations of the caller
+(`dependencies.Tasks` is limited to them). The by-ID run routes read the
+task from the unscoped store, so that a task that moved to a different
+organization is authorized against its organization now.
 """
 
 import typing
@@ -19,6 +24,7 @@ import uuid
 import fastapi
 import pydantic
 
+from imbi.scheduler import models, store
 from imbi.scheduler import runs as runs_module
 from imbi.scheduler.endpoints import dependencies
 
@@ -42,6 +48,33 @@ class CancelResult(pydantic.BaseModel):
     detail: str
 
 
+async def _load_with_task(
+    tasks: store.Tasks, run_id: str, scope: dependencies.Scope
+) -> tuple[runs_module.Run, models.Task | None, str | None]:
+    """Return the run, its task (``None`` when deleted), and the
+    organization ID to authorize against.
+
+    `tasks` must not be scoped: a scoped store also returns ``None`` for
+    a task that moved to a different organization after the run, and the
+    organization of the run would then let a caller of the old
+    organization act on it without the owner check.
+
+    Raises:
+        404: No such run, or the caller cannot see its organization.
+
+    """
+    run = await _load(run_id)
+    task = await tasks.get_by_id(uuid.UUID(run.task_id))
+    organization_id = (
+        run.organization_id if task is None else task.organization_id
+    )
+    if not scope.allows(organization_id):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'No such run: {run_id}'
+        )
+    return run, task, organization_id
+
+
 async def _load(run_id: str) -> runs_module.Run:
     """Return the run with `run_id`, or raise 404."""
     run = await runs_module.get(run_id)
@@ -56,12 +89,13 @@ async def _load(run_id: str) -> runs_module.Run:
     '/tasks/{slug}/runs',
     summary='List a task run history',
     operation_id='listTaskRuns',
+    dependencies=[dependencies.requires(dependencies.READ)],
 )
 async def list_task_runs(
     *,
-    tasks: dependencies.Tasks,
+    tasks: dependencies.ReadableTasks,
     slug: str,
-    auth: dependencies.RequiresRead,
+    scope: dependencies.Scoped,
     limit: typing.Annotated[
         int, fastapi.Query(ge=1, le=MAX_HISTORY_LIMIT)
     ] = DEFAULT_HISTORY_LIMIT,
@@ -74,8 +108,9 @@ async def list_task_runs(
     part of the target's reply -- so ownership is enforced here even though
     ``GET /tasks/{slug}`` deliberately does not enforce it.
     """
-    task = await dependencies.load(tasks, slug)
-    dependencies.authorize(auth, task)
+    task = await dependencies.load_for_management(
+        tasks, slug, scope, dependencies.READ
+    )
     return await runs_module.for_task(task.id, limit=limit, offset=offset)
 
 
@@ -83,33 +118,43 @@ async def list_task_runs(
     '/runs/{run_id}',
     summary='Fetch a single run',
     operation_id='getRun',
+    dependencies=[dependencies.requires(dependencies.READ)],
 )
 async def get_run(
     *,
-    tasks: dependencies.Tasks,
+    tasks: store.TaskStore,
     run_id: str,
-    auth: dependencies.RequiresRead,
+    scope: dependencies.Scoped,
 ) -> runs_module.Run:
     """Return one run with its response excerpt and timings.
 
     Authorized against the run's task, so a run cannot be read by id to get
     around :func:`list_task_runs`.
 
-    A run whose task has since been deleted is readable only by an admin.
+    A run whose task has since been deleted is readable only by an admin
+    who can see the organization of the run.
     This is deliberately stricter than `cancel_run`, which allows it to
     anyone holding ``scheduled_task:run``: leaving a job nobody can stop is
     worse than the disclosure, while for a read there is no such necessity
     and no owner left to check.
     """
-    run = await _load(run_id)
-    task = await tasks.get_by_id(uuid.UUID(run.task_id))
+    run, task, organization_id = await _load_with_task(tasks, run_id, scope)
     if task is None:
-        if not dependencies.is_admin(auth):
+        # 404, not 403, so that the route does not show that the run
+        # exists.
+        if not (
+            scope.has(dependencies.READ, organization_id)
+            and dependencies.is_admin(
+                scope.require(dependencies.READ, organization_id)
+            )
+        ):
             raise fastapi.HTTPException(
                 status_code=404, detail=f'No such run: {run_id}'
             )
     else:
-        dependencies.authorize(auth, task)
+        dependencies.authorize(
+            scope.require(dependencies.READ, organization_id), task
+        )
     return run
 
 
@@ -117,13 +162,14 @@ async def get_run(
     '/runs/{run_id}/cancel',
     summary='Cancel an in-flight run',
     operation_id='cancelRun',
+    dependencies=[dependencies.requires(dependencies.RUN)],
 )
 async def cancel_run(
     *,
-    tasks: dependencies.Tasks,
+    tasks: store.TaskStore,
     engine: dependencies.Engine,
     run_id: str,
-    auth: dependencies.RequiresRun,
+    scope: dependencies.Scoped,
 ) -> CancelResult:
     """Ask the replica running `run_id` to stop it.
 
@@ -131,10 +177,11 @@ async def cancel_run(
     needs the same ``scheduled_task:admin`` as editing it. A run whose task
     has since been deleted is cancellable by anyone holding
     ``scheduled_task:run``: there is no owner left to check, and refusing
-    would leave a job nobody can stop.
+    would leave a job nobody can stop. A run of an organization that the
+    caller cannot see is 404.
     """
-    run = await _load(run_id)
-    task = await tasks.get_by_id(uuid.UUID(run.task_id))
+    run, task, organization_id = await _load_with_task(tasks, run_id, scope)
+    auth = scope.require(dependencies.RUN, organization_id)
     if task is not None:
         dependencies.authorize(auth, task)
     if run.is_terminal:
