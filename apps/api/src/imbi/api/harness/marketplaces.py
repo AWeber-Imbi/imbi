@@ -670,8 +670,15 @@ _URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s"<>]+', re.IGNORECASE)
 
 #: User information after any scheme. Adjacent URLs with no space
 #: between them can make one :data:`_URL` match, and :func:`safe_url`
-#: then removes the user information of only one of them.
-_USERINFO = re.compile(r'([a-z][a-z0-9+.-]*://)[^\s/@\'"<>]*@', re.IGNORECASE)
+#: then removes the user information of only one of them. The match is
+#: greedy: it runs to the last ``@`` before the next scheme or space, so
+#: a password that holds an apostrophe or a ``/`` is removed too. When
+#: the path holds an ``@`` (``https://registry/@scope/pkg``), the host
+#: and path before it are removed too. That is acceptable for error text.
+_USERINFO = re.compile(
+    r'([a-z][a-z0-9+.-]*://)(?:(?![a-z][a-z0-9+.-]*://)[^\s"<>])*@',
+    re.IGNORECASE,
+)
 
 
 def _safe_match(match: re.Match[str]) -> str:

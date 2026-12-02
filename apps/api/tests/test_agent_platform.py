@@ -1876,7 +1876,8 @@ class SafeTextTests(unittest.TestCase):
             'https://host?token=t': 'https://host',
             # An @ in the path or query is not user information.
             'https://host/x?token=a@secret': 'https://host/x',
-            'https://u:p@host/a@b?c=d@e': 'https://host/a@b',
+            # The @ in the path makes the second pass remove too much.
+            'https://u:p@host/a@b?c=d@e': 'https://***@b',
             # A ? or # before the last @ is ambiguous: remove to that @.
             'https://u:se#cret@host/x#f': 'https://host/x',
             'https://host?token=a@secret': 'https://secret',
@@ -1895,6 +1896,16 @@ class SafeTextTests(unittest.TestCase):
             '(https://a:pw@x)': '(https://x)',
             '(https://a:pw@x)(https://b:pw2@y)': (
                 '(https://x)(https://***@y)'
+            ),
+            # Adjacent quoted URLs with an apostrophe in each password.
+            "'https://a:p'w@x','https://b:p'w2@y'": (
+                "'https://x','https://***@y'"
+            ),
+            # A / in a password.
+            'https://u:pa/ss@host/x': 'https://***@host/x',
+            # An @ in the path: too much is removed, as expected.
+            'GET https://registry/@scope/pkg failed': (
+                'GET https://***@scope/pkg failed'
             ),
             'no url here': 'no url here',
         }
