@@ -2561,6 +2561,11 @@ async def create_harness_secret_resolution(
                 project_ids=tuple(p['project_id'] for p in task['projects']),
                 task_id=task['id'],
                 runner_id=str(grant.runner_id),
+                swarm_task_kind=(
+                    str(task['origin'].get('task_kind'))
+                    if task['origin_kind'] == ticket_store.SWARM_RUN_ORIGIN
+                    else None
+                ),
             ),
             broker.ResolutionRequest(
                 reference=data.reference,
