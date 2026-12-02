@@ -9258,9 +9258,11 @@ export interface paths {
          * Get Tag Formats
          * @description The tag formats a release or promote tag is validated against.
          *
-         *     The same cascade the write endpoints enforce (project type, then
-         *     organization; see :func:`_resolve_tag_formats`), so the UI can
-         *     validate a tag before submitting it.  Empty means no policy.
+         *     The same cascade the write endpoints enforce (project, then project
+         *     type, then organization; see :func:`_resolve_tag_formats`), so the
+         *     UI can validate a tag before submitting it.  Empty means no policy.
+         *     With ``inherited``, the project's own override is left out, which
+         *     gives what the project falls back to without it.
          */
         get: operations["get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get"];
         put?: never;
@@ -24655,9 +24657,11 @@ export interface components {
          *     A tag is accepted when it matches *any* configured ``TagFormat`` --
          *     see ``imbi.common.versioning.matches_tag_formats``.
          *
-         *     Patterns are matched with :func:`re.fullmatch` and validated as
-         *     compilable at assignment time so an invalid expression is rejected at
-         *     the API boundary rather than at deploy/release time.
+         *     Patterns are matched with RE2 (no backreferences or lookarounds; see
+         *     ``imbi.common.versioning.compile_tag_pattern``) and validated as
+         *     compilable at assignment time, so an invalid expression is rejected
+         *     at the API boundary rather than at deploy/release time.  An earlier
+         *     spelling of a built-in pattern is rewritten to the current one.
          *
          *     ``scheme`` is an optional calver.org scheme such as ``YY.0M.MICRO``.
          *     When it is set, ``pattern`` is derived from it (any ``pattern`` sent
@@ -26788,6 +26792,11 @@ export interface components {
              * @enum {string}
              */
             delivery_mode: "project-type" | "deployable" | "releasable" | "disabled";
+            /**
+             * Tag Formats
+             * @default []
+             */
+            tag_formats: components["schemas"]["TagFormat"][];
             /** @default null */
             relationships: components["schemas"]["ProjectRelationships"] | null;
         };
@@ -26855,6 +26864,11 @@ export interface components {
              * @enum {string}
              */
             delivery_mode: "project-type" | "deployable" | "releasable" | "disabled";
+            /**
+             * Tag Formats
+             * @default []
+             */
+            tag_formats: components["schemas"]["TagFormat"][];
             /** @default null */
             relationships: components["schemas"]["ProjectRelationships"] | null;
         };
@@ -41486,7 +41500,9 @@ export interface operations {
     };
     get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get: {
         parameters: {
-            query?: never;
+            query?: {
+                inherited?: boolean;
+            };
             header?: never;
             path: {
                 org_slug: string;
