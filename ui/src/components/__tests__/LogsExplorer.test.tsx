@@ -12,15 +12,15 @@ vi.mock('@/contexts/ThemeContext', () => ({
 
 const NOW = new Date('2026-12-02T12:00:00.000Z')
 
+function entry(message: string, level = 'ERROR', raw = {}) {
+  return { level, message, raw, timestamp: '2026-12-02T11:59:00.000Z' }
+}
+
 function page(
   entries: LogResultResponse['entries'],
   next_cursor: null | string = null,
 ): LogResultResponse {
   return { entries, next_cursor, total: null }
-}
-
-function entry(message: string, level = 'ERROR', raw = {}) {
-  return { level, message, raw, timestamp: '2026-12-02T11:59:00.000Z' }
 }
 
 function renderExplorer(fetchLogs: ReturnType<typeof vi.fn>) {
