@@ -130,10 +130,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    that start with `organizations/<org_id>/uploads/`. Existing files
    keep their keys; no S3 object is copied.
 
-   Deploy imbi-api and the UI together. Then run **Link Uploads to
-   their Organization** (`upload-org-backfill`) one time from
-   **Admin > Global Admin > Maintenance**. Until it runs, the icons and
-   avatars uploaded before the upgrade do not show. For each upload it
+   Deploy imbi-api and the UI together. Right after the deploy, run
+   **Link Uploads to their Organization** (`upload-org-backfill`) one
+   time from **Admin > Global Admin > Maintenance**. Until it runs, the
+   icons and avatars uploaded before the upgrade do not show: their
+   stored `/uploads/<id>` values point to the removed routes. Caddy
+   (and the Vite dev server) no longer send `/uploads/*` to imbi-api. For each upload it
    finds the objects that show it (an `icon`, or the `avatar_url` of a
    service account), links the upload to their organization, and
    changes their value from `/uploads/<id>` to
