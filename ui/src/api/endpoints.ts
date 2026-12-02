@@ -249,13 +249,7 @@ import type {
   CreateThreadBody,
 } from '@/types/comments'
 
-import {
-  apiClient,
-  ApiError,
-  apiUrl,
-  refreshAccessToken,
-  withAuthRetry,
-} from './client'
+import { apiClient, ApiError, apiUrl, refreshAccessToken } from './client'
 
 // Re-export for backward compatibility with modules that import from here.
 export type { PatchOperation }
@@ -5044,21 +5038,8 @@ export const renderSwarmToml = (
   )
 
 /** The directory of a version as a .tar.gz. */
-export async function exportSwarmVersion(
+export const exportSwarmVersion = (
   orgSlug: string,
   slug: string,
   version: number,
-): Promise<Blob> {
-  const path = `${swarmPath(orgSlug, slug)}/versions/${version}/export`
-  const response = await withAuthRetry(path, (token) =>
-    fetch(apiUrl(path), {
-      credentials: 'include',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    }),
-  )
-  if (!response.ok) {
-    const data: unknown = await response.json().catch(() => undefined)
-    throw new ApiError(response.status, response.statusText, data)
-  }
-  return response.blob()
-}
+) => apiClient.getBlob(`${swarmPath(orgSlug, slug)}/versions/${version}/export`)
