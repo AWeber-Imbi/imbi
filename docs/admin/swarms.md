@@ -154,8 +154,10 @@ fails in an action (with no recovery) keeps its workspace. The runner
 uploads it as a gzip tar archive, and Imbi stores it in object storage
 with a manifest on the project run: size, SHA-256, archive format,
 engine version, swarm version, the failed action and stage, the pull
-request, and the branch heads. Imbi deletes the archive 7 days after the
-upload, and when the swarm is deleted. The limit is 100 MiB. A failure
+request, and the branch heads. The archive expires 7 days after the upload, and
+an hourly purge deletes it after that time. A cleanup backlog can delay
+the delete. Imbi also deletes the archive when the swarm is deleted.
+The limit is 100 MiB. A failure
 out of an action (the clone, the primary push, the pull request) keeps
 no archive. When the archive is too large or the upload fails, the
 runner adds a notice to the ticket and the attempt has no archive, so
