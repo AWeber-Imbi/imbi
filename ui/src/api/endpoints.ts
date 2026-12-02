@@ -5020,8 +5020,17 @@ export const createSwarm = (orgSlug: string, body: SwarmCreate) =>
 export const saveSwarm = (orgSlug: string, slug: string, body: SwarmWrite) =>
   apiClient.put<Swarm>(swarmPath(orgSlug, slug), body)
 
-export const activateSwarm = (orgSlug: string, slug: string, version: number) =>
-  apiClient.post<Swarm>(`${swarmPath(orgSlug, slug)}/activate`, { version })
+/** `updatedAt` is the revision of the draft that the caller reviewed. */
+export const activateSwarm = (
+  orgSlug: string,
+  slug: string,
+  version: number,
+  updatedAt: string,
+) =>
+  apiClient.post<Swarm>(`${swarmPath(orgSlug, slug)}/activate`, {
+    updated_at: updatedAt,
+    version,
+  })
 
 /** The JSON Schema of a definition (the engine models), for the editor. */
 export const getSwarmSchema = (orgSlug: string, signal?: AbortSignal) =>

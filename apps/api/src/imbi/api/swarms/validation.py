@@ -61,9 +61,18 @@ def validate(
         for spec in plugins.enabled_plugins
         if not all(spec.rpartition('@')[::2])
     )
+    normalized = result.model_dump(mode='json')
+    # TOML has no null and an array cannot leave an item out, so the
+    # export could not write these args.
+    errors.extend(
+        f'actions.{index}.args: null has no TOML form'
+        for index, action in enumerate(normalized.get('actions') or [])
+        if action.get('type') == 'callable'
+        and _has_none(action.get('args') or [])
+    )
     if errors:
         raise InvalidDefinition(errors)
-    return result.model_dump(mode='json')
+    return normalized
 
 
 def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
@@ -102,6 +111,17 @@ def to_toml(definition: dict[str, typing.Any]) -> str:
 
     """
     return tomli_w.dumps(_without_none(definition))
+
+
+def _has_none(value: typing.Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, dict):
+        value = list(typing.cast(dict[str, typing.Any], value).values())
+    if isinstance(value, list):
+        values = typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
+        return any(_has_none(v) for v in values)
+    return False
 
 
 def _without_none(value: typing.Any) -> typing.Any:

@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router-dom'
 
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@/api/client'
@@ -23,6 +24,8 @@ vi.mock('@/api/endpoints', () => ({
   renderSwarmToml: vi.fn(),
   saveSwarm: vi.fn(),
 }))
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -78,7 +81,7 @@ const VERSION: SwarmVersionDetail = {
   source_path: null,
   source_tree_sha: null,
   state: 'draft',
-  updated_at: '',
+  updated_at: '2026-12-01T00:00:00Z',
   version: 1,
 }
 
@@ -205,8 +208,40 @@ describe('SwarmEditor', () => {
     const buttons = screen.getAllByRole('button', { name: 'Activate' })
     fireEvent.click(buttons[buttons.length - 1])
     await waitFor(() =>
-      expect(endpoints.activateSwarm).toHaveBeenCalledWith('acme', 'bump', 1),
+      expect(endpoints.activateSwarm).toHaveBeenCalledWith(
+        'acme',
+        'bump',
+        1,
+        '2026-12-01T00:00:00Z',
+      ),
     )
+  })
+
+  it('reloads the draft when it changed after the review', async () => {
+    auth.user.organizations[0].permissions.push('swarm:push_default_branch')
+    vi.mocked(endpoints.activateSwarm).mockRejectedValue(
+      new ApiError(409, 'Conflict', {
+        detail: { error: 'draft_changed', message: 'changed' },
+      }),
+    )
+    renderAt('/agents/swarms/bump/edit')
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate' }))
+    fireEvent.click(await screen.findByRole('checkbox'))
+    const loads = vi.mocked(endpoints.getSwarmVersion).mock.calls.length
+    const buttons = screen.getAllByRole('button', { name: 'Activate' })
+    fireEvent.click(buttons[buttons.length - 1])
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'The draft changed. Review it again.',
+      ),
+    )
+    await waitFor(() =>
+      expect(
+        vi.mocked(endpoints.getSwarmVersion).mock.calls.length,
+      ).toBeGreaterThan(loads),
+    )
+    // The reloaded draft needs the confirmation again.
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
   })
 
   it('is read-only for a sourced swarm', async () => {

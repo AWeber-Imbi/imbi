@@ -8312,7 +8312,8 @@ export interface paths {
          *             ``swarm:push_default_branch``.
          *         404: No such swarm or version.
          *         409: ``not_draft``: the version is not the draft, or a save
-         *             changed it while the gates ran.
+         *             changed it while the gates ran. ``draft_changed``: a save
+         *             changed the draft after the caller read ``updated_at``.
          *         422: ``invalid_definition``: the definition is not valid now
          *             (for example a marketplace is no longer allowed), or a plugin
          *             cannot be pinned.
@@ -25379,6 +25380,12 @@ export interface components {
              * @description The draft version.
              */
             version: number;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description The ``updated_at`` of the draft that the caller reviewed. A save after that read makes the activation fail with 409.
+             */
+            updated_at: string;
         };
         /** SwarmCreate */
         SwarmCreate: {

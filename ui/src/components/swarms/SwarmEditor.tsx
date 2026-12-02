@@ -170,9 +170,20 @@ function ActivateDialog({
   const version = useSwarmVersion(orgSlug, swarm.slug, swarm.draft_version)
   const [confirmed, setConfirmed] = useState(false)
   const activate = useMutation({
-    mutationFn: () => activateSwarm(orgSlug, swarm.slug, swarm.draft_version!),
-    onError: (error) =>
-      toast.error(`Failed to activate: ${extractApiErrorDetail(error)}`),
+    // The revision makes the API refuse a draft that changed after this read.
+    mutationFn: (updatedAt: string) =>
+      activateSwarm(orgSlug, swarm.slug, swarm.draft_version!, updatedAt),
+    onError: (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        toast.error('The draft changed. Review it again.')
+        setConfirmed(false)
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.swarms(orgSlug, swarm.slug),
+        })
+        return
+      }
+      toast.error(`Failed to activate: ${extractApiErrorDetail(error)}`)
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.swarms(orgSlug),
@@ -245,7 +256,7 @@ function ActivateDialog({
             disabled={
               !v || activate.isPending || (pushes && (!canPush || !confirmed))
             }
-            onClick={() => activate.mutate()}
+            onClick={() => v && activate.mutate(v.updated_at)}
           >
             Activate
           </Button>

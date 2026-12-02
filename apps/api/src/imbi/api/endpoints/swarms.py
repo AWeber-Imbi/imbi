@@ -169,6 +169,12 @@ class SwarmVersionDetail(SwarmVersion):
 
 class SwarmActivate(pydantic.BaseModel):
     version: int = pydantic.Field(ge=1, description='The draft version.')
+    updated_at: datetime.datetime = pydantic.Field(
+        description=(
+            'The ``updated_at`` of the draft that the caller reviewed. A '
+            'save after that read makes the activation fail with 409.'
+        )
+    )
 
 
 class SwarmRunTarget(pydantic.BaseModel):
@@ -747,7 +753,8 @@ async def activate_swarm(
             ``swarm:push_default_branch``.
         404: No such swarm or version.
         409: ``not_draft``: the version is not the draft, or a save
-            changed it while the gates ran.
+            changed it while the gates ran. ``draft_changed``: a save
+            changed the draft after the caller read ``updated_at``.
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
@@ -761,13 +768,20 @@ async def activate_swarm(
         )
     if row['state'] != 'draft':
         raise conflict('not_draft', f'Version {data.version} is not a draft')
+    if row['updated_at'] != data.updated_at:
+        raise conflict(
+            'draft_changed',
+            f'Version {data.version} changed since you read it; review it '
+            'again',
+        )
     await _check_runnable(db, runners, org_id, swarm, row, auth)
+    # The store compares ``updated_at`` again in its transaction.
     if not await store.activate(
         org_id,
         swarm['id'],
         data.version,
         auth.principal_name,
-        row['updated_at'],
+        data.updated_at,
     ):
         raise conflict(
             'not_draft',
