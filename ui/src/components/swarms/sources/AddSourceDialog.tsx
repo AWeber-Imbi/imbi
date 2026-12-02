@@ -61,7 +61,7 @@ export function AddSourceDialog({
   const canReadAgents = useHasPermission('agent:read', orgSlug)
   const agents = useAgentList(orgSlug)
   const [form, setForm] = useState(EMPTY)
-  // A test result, with the location that it is for.
+  // A test result, with the organization and location that it is for.
   const [result, setResult] = useState<null | {
     key: string
     test: SourceTest
@@ -73,13 +73,14 @@ export function AddSourceDialog({
     ref: form.ref || null,
     repository_url: form.repository_url,
   }
-  const key = JSON.stringify(location)
+  const key = JSON.stringify([orgSlug, location])
   const tested = result?.key === key ? result.test : null
   const test = useMutation({
-    mutationFn: (loc: typeof location) => testSwarmSource(orgSlug, loc),
+    mutationFn: ({ loc, org }: { loc: typeof location; org: string }) =>
+      testSwarmSource(org, loc),
     onError: (err) => toast.error(extractApiErrorDetail(err)),
-    onSuccess: (found, loc) =>
-      setResult({ key: JSON.stringify(loc), test: found }),
+    onSuccess: (found, { loc, org }) =>
+      setResult({ key: JSON.stringify([org, loc]), test: found }),
   })
   const create = useMutation({
     mutationFn: () =>
@@ -256,7 +257,7 @@ export function AddSourceDialog({
         <DialogFooter>
           <Button
             disabled={!form.repository_url || test.isPending}
-            onClick={() => test.mutate(location)}
+            onClick={() => test.mutate({ loc: location, org: orgSlug })}
             variant="outline"
           >
             {test.isPending ? 'Testing…' : 'Test'}

@@ -9,8 +9,8 @@ export type SourceTest = Schemas['SourceTest']
 export type SwarmSource = Schemas['SwarmSourceResponse']
 export type SwarmSourceCreate = Schemas['SourceCreate']
 export type SwarmSourceDetail = Schemas['SwarmSourceDetail']
-export type SwarmSummary = Schemas['Swarm']
-export type SwarmVersionDiff = Schemas['SwarmVersionDiff']
+type SwarmSummary = Schemas['Swarm']
+type SwarmVersionDiff = Schemas['SwarmVersionDiff']
 type Schemas = components['schemas']
 
 const sources = (orgSlug: string) =>
@@ -57,9 +57,6 @@ export const getSwarmVersionDiff = (
     undefined,
     signal,
   )
-
-export const activateSwarm = (orgSlug: string, slug: string, version: number) =>
-  apiClient.post<SwarmSummary>(`${swarm(orgSlug, slug)}/activate`, { version })
 
 export const duplicateSwarm = (
   orgSlug: string,
