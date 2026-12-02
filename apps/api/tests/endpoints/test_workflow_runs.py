@@ -17,7 +17,7 @@ from slack_sdk import errors as slack_errors
 from valkey import asyncio as valkey_asyncio
 
 from apps.api.tests import support
-from imbi.api import email, harness, models, tickets, workflows
+from imbi.api import email, harness, models, swarms, tickets, workflows
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import project_deployments, workflow_runs
 from imbi.api.workflows import manual
@@ -188,6 +188,8 @@ class WorkflowRunTestCase(support.SharedAppAsyncTestCase):
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
+        # Activation reads the swarm store for a run_swarm step.
+        overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
         overrides[workflows.run_store] = lambda: self.runs
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),

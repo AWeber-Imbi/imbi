@@ -539,6 +539,20 @@ class SwarmStore:
             (organization_id, run_id),
         )
 
+    async def counts(self, run_id: uuid.UUID) -> dict[str, int]:
+        """Return the ``counts`` of :meth:`totals` for one run, with no
+        cost: a workflow step polls them."""
+        return {
+            row['state']: int(row['n'])
+            for row in await self._all(
+                'SELECT state, count(*) AS n FROM (SELECT DISTINCT ON'
+                ' (project_id) state FROM swarms.project_runs WHERE'
+                ' run_id = %s ORDER BY project_id, attempt DESC) AS p'
+                ' GROUP BY state',
+                (run_id,),
+            )
+        }
+
     async def totals(self, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, Row]:
         """Return the ``counts`` and the ``cost`` of each run.
 

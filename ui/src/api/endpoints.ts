@@ -27,6 +27,7 @@ import type {
   SideEffectResolve,
   StaleSideEffect,
   StepType,
+  SwarmSummary,
   TestRunResult,
   ValidationResult,
   Workflow,
@@ -4903,3 +4904,11 @@ export const listSecretAuditEvents = (
     Object.fromEntries(Object.entries(filter).filter(([, v]) => v && v.length)),
     signal,
   )
+
+// Swarms (org-scoped, ADR 0029). A run of a swarm selects projects and
+// makes one project run for each.
+const swarmPath = (orgSlug: string, slug = '') =>
+  `/organizations/${encodeURIComponent(orgSlug)}/swarms/${encodeURIComponent(slug)}`
+
+export const listSwarms = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<SwarmSummary[]>(swarmPath(orgSlug), undefined, signal)

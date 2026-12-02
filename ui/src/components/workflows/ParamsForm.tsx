@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
@@ -455,17 +455,29 @@ function FieldControl({
           workflowSlug={workflowSlug}
         />
       )
-    case 'sourceList':
+    case 'sourceList': {
+      const items = Array.isArray(value) ? value.map(String) : []
       return (
-        <SourceListField
+        <ListField
           id={id}
+          newItem={() => ''}
           onChange={onChange}
-          orgSlug={orgSlug}
-          source={field.source}
-          value={Array.isArray(value) ? value.map(String) : []}
-          webhookProject={webhookProject}
+          onRemove={(i) => onChange(items.filter((_, j) => j !== i))}
+          renderItem={(item, set, i) => (
+            <SourceField
+              id={`${id}-${i}`}
+              onChange={(next) => set(next ?? '')}
+              optional={false}
+              orgSlug={orgSlug}
+              source={field.source}
+              value={item}
+              webhookProject={webhookProject}
+            />
+          )}
+          value={items}
         />
       )
+    }
     case 'text':
       return (
         <TemplateInput
@@ -547,17 +559,29 @@ function JsonField({
   )
 }
 
+/** A list of strings. `renderItem` replaces the text input of an item,
+ * and `newItem` gives the value of an added item. */
 function ListField({
   id,
+  newItem = (count) => `Option ${count + 1}`,
   onChange,
   onRemove,
+  renderItem,
   value,
 }: {
   id: string
+  newItem?: (count: number) => string
   onChange: (value: string[]) => void
   onRemove: (index: number) => void
+  renderItem?: (
+    item: string,
+    set: (next: string) => void,
+    i: number,
+  ) => ReactNode
   value: string[]
 }) {
+  const setter = (i: number) => (next: string) =>
+    onChange(value.map((v, j) => (j === i ? next : v)))
   return (
     <div className="flex flex-col gap-2" id={id}>
       {value.map((item, i) => (
@@ -565,14 +589,18 @@ function ListField({
           <span className="text-tertiary w-5.5 text-center font-mono text-xs">
             {i + 1}
           </span>
-          <Input
-            aria-label={`Item ${i + 1}`}
-            className="h-8.5"
-            onChange={(e) =>
-              onChange(value.map((v, j) => (j === i ? e.target.value : v)))
-            }
-            value={item}
-          />
+          {renderItem ? (
+            <div className="min-w-0 flex-1">
+              {renderItem(item, setter(i), i)}
+            </div>
+          ) : (
+            <Input
+              aria-label={`Item ${i + 1}`}
+              className="h-8.5"
+              onChange={(e) => setter(i)(e.target.value)}
+              value={item}
+            />
+          )}
           <button
             aria-label={`Remove item ${i + 1}`}
             className="text-secondary hover:bg-secondary flex size-7 shrink-0 items-center justify-center rounded-md"
@@ -585,7 +613,7 @@ function ListField({
       ))}
       <button
         className="border-input text-secondary hover:border-amber-border hover:text-primary flex h-8.5 items-center justify-center gap-1.5 rounded-md border border-dashed text-sm"
-        onClick={() => onChange([...value, `Option ${value.length + 1}`])}
+        onClick={() => onChange([...value, newItem(value.length)])}
         type="button"
       >
         <Plus className="size-3.5" />
@@ -772,61 +800,6 @@ function SourceField({
         </p>
       )}
     </>
-  )
-}
-
-/** A list of live records, such as the projects of a swarm run. */
-function SourceListField({
-  id,
-  onChange,
-  orgSlug,
-  source,
-  value,
-  webhookProject,
-}: {
-  id: string
-  onChange: (value: string[]) => void
-  orgSlug: string
-  source: FieldSource
-  value: string[]
-  webhookProject: boolean
-}) {
-  return (
-    <div className="flex flex-col gap-2" id={id}>
-      {value.map((item, i) => (
-        <div className="flex items-center gap-1.5" key={i}>
-          <div className="min-w-0 flex-1">
-            <SourceField
-              id={`${id}-${i}`}
-              onChange={(next) =>
-                onChange(value.map((v, j) => (j === i ? (next ?? '') : v)))
-              }
-              optional={false}
-              orgSlug={orgSlug}
-              source={source}
-              value={item}
-              webhookProject={webhookProject}
-            />
-          </div>
-          <button
-            aria-label={`Remove item ${i + 1}`}
-            className="text-secondary hover:bg-secondary flex size-7 shrink-0 items-center justify-center rounded-md"
-            onClick={() => onChange(value.filter((_, j) => j !== i))}
-            type="button"
-          >
-            <X className="size-3.5" />
-          </button>
-        </div>
-      ))}
-      <button
-        className="border-input text-secondary hover:border-amber-border hover:text-primary flex h-8.5 items-center justify-center gap-1.5 rounded-md border border-dashed text-sm"
-        onClick={() => onChange([...value, ''])}
-        type="button"
-      >
-        <Plus className="size-3.5" />
-        Add
-      </button>
-    </div>
   )
 }
 

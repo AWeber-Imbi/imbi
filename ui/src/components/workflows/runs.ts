@@ -1,4 +1,4 @@
-import { AGENTS_BASE_PATH, agentsPath } from '@/components/agents/agentsNav'
+import { agentsPath } from '@/components/agents/agentsNav'
 
 import { portsOf, type StepTypes } from './graph'
 import type {
@@ -86,13 +86,7 @@ export function swarmRun(
     .join(' · ')
   return {
     counts,
-    // The run page of the swarms area (ADR 0029).
-    path: [
-      AGENTS_BASE_PATH,
-      ...['swarms', out.swarm, 'runs', out.run_id].map((part) =>
-        encodeURIComponent(String(part)),
-      ),
-    ].join('/'),
+    path: agentsPath('swarms', String(out.swarm), 'runs', String(out.run_id)),
   }
 }
 

@@ -33,6 +33,8 @@ const PAGES: Record<AgentsSection, ReactNode> = {
       <SecretsManagement />
     </div>
   ),
+  // The swarms area (P4) is not here yet; its nav item is not either.
+  swarms: null,
   workflows: <WorkflowsManagement />,
 }
 

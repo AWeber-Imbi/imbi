@@ -35,6 +35,7 @@ export type AgentsSection =
   | 'platform'
   | 'runners'
   | 'secrets'
+  | 'swarms'
   | 'workflows'
 
 export const AGENTS_BASE_PATH = '/agents'

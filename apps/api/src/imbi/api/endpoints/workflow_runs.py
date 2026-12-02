@@ -822,6 +822,39 @@ async def _step_owner(
     return activator
 
 
+async def _pinned_params(
+    store: workflows.WorkflowStore,
+    org_id: str,
+    slug: str,
+    run: workflows.Row,
+    step: workflows.Row,
+) -> dict[str, typing.Any]:
+    """Return the params of the node of ``step`` in the run's version,
+    as saved: run input cannot change them."""
+    wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
+    # The step of an item of a for_each step has the params of its node.
+    node_id = walk.node_of(step['node_id'], wf_graph)
+    node = next((n for n in wf_graph.nodes if n.id == node_id), None)
+    return node.params if node is not None else {}
+
+
+def _trigger_project(run: workflows.Row) -> str:
+    """Return the project of ``{{ trigger.project }}``: the project in
+    the run's origin, which only the gateway sets.
+
+    Raises:
+        422: ``trigger_project_missing``: the origin has no project.
+
+    """
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    project: str | None = origin.get('project_id')
+    if not project:
+        raise fastapi.HTTPException(
+            status_code=422, detail={'error': 'trigger_project_missing'}
+        )
+    return project
+
+
 class _PinnedIds(typing.NamedTuple):
     agent_id: str
     project_id: str | None
@@ -857,22 +890,14 @@ async def _pinned_agent_ids(
             is empty or not a short id.
 
     """
-    wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
-    # The step of an item of a for_each step has the params of its node.
-    node_id = walk.node_of(step['node_id'], wf_graph)
-    node = next((n for n in wf_graph.nodes if n.id == node_id), None)
-    params = node.params if node is not None else {}
+    params = await _pinned_params(store, org_id, slug, run, step)
     agent_id, project_id = params.get('agent_id'), params.get('project_id')
     if not isinstance(agent_id, str) or _is_template(agent_id):
         raise fastapi.HTTPException(
             status_code=422, detail={'error': 'agent_params_not_literal'}
         )
     if project_id == agent_step.TRIGGER_PROJECT:
-        project_id = run['origin'].get('project_id')
-        if not project_id:
-            raise fastapi.HTTPException(
-                status_code=422, detail={'error': 'trigger_project_missing'}
-            )
+        project_id = _trigger_project(run)
     elif isinstance(project_id, str) and _is_template(project_id):
         step_input: dict[str, typing.Any] = step['input'] or {}
         rendered = step_input.get('project_id')
@@ -2528,7 +2553,6 @@ _CHILD_REFUSALS: dict[str, int] = {
     'step_not_running': 409,
     'swarm_not_found': 404,
     'swarm_not_active': 409,
-    'trigger_project_missing': 422,
 }
 
 
@@ -2539,15 +2563,15 @@ def _child_refused(code: str, message: str) -> fastapi.HTTPException:
     )
 
 
-async def _run_workflow_step(
+async def _typed_step(
     runs: workflows.RunStore,
     workflow: workflows.Row,
     run_id: uuid.UUID,
     node_id: str,
-    node_type: str = run_workflow_step.STEP.type,
+    node_type: str,
 ) -> tuple[workflows.Row, workflows.Row, str]:
-    """Return the run, its ``run_workflow`` (or ``node_type``) step, and
-    the idempotency key of the step's child run, ``<run_id>:<node_key>``, and
+    """Return the run, its ``node_type`` step, and the idempotency key
+    of the work that the step starts, ``<run_id>:<node_key>``, and
     ``<run_id>:<node_key>:r<n>`` after operator retry ``n`` reopened
     the step (:func:`_task_key`).
 
@@ -2737,7 +2761,9 @@ async def step_run_workflow(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    run, step, key = await _run_workflow_step(runs, workflow, run_id, node_id)
+    run, step, key = await _typed_step(
+        runs, workflow, run_id, node_id, run_workflow_step.STEP.type
+    )
     child = await runs.child_run(org_id, run_id, key)
     if child is None:
         if step['status'] != 'running':
@@ -2786,7 +2812,9 @@ async def cancel_step_run_workflow(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    key = (await _run_workflow_step(runs, workflow, run_id, node_id))[2]
+    _run_row, _step_row, key = await _typed_step(
+        runs, workflow, run_id, node_id, run_workflow_step.STEP.type
+    )
     await runs.cancel_child(org_id, run_id, key)
 
 
@@ -2810,73 +2838,46 @@ def _swarm_run_id(org_id: str, key: str) -> uuid.UUID:
     return uuid.uuid5(_SWARM_RUN_NAMESPACE, f'{org_id}:{key}')
 
 
-async def _swarm_params(
+async def _swarm_start(
     store: workflows.WorkflowStore,
     org_id: str,
     slug: str,
     run: workflows.Row,
     step: workflows.Row,
-) -> run_swarm_step.Params:
-    """Return the params of a ``run_swarm`` step, as rendered.
+) -> tuple[str, swarms_api.SwarmRunStart]:
+    """Return the swarm slug and the start of the swarm run of a
+    ``run_swarm`` step, from its rendered input.
 
     A pinned :data:`run_swarm_step.TRIGGER_PROJECT` in ``project_ids``
-    is the project in the run's origin, which only the gateway sets.
+    is the project in the run's origin.
 
     Raises:
         HTTPException: ``trigger_project_missing``, ``invalid_inputs``.
 
     """
-    wf_graph, _ = await _version_graph(store, org_id, slug, run['version'])
-    node_id = walk.node_of(step['node_id'], wf_graph)
-    node = next((n for n in wf_graph.nodes if n.id == node_id), None)
-    pinned: list[typing.Any] = (node.params if node else {}).get(
-        'project_ids'
-    ) or []
+    pinned: list[typing.Any] = (
+        await _pinned_params(store, org_id, slug, run, step)
+    ).get('project_ids') or []
     rendered: dict[str, typing.Any] = dict(step['input'] or {})
     if run_swarm_step.TRIGGER_PROJECT in pinned:
-        origin: dict[str, typing.Any] = run['origin'] or {}
-        project = origin.get('project_id')
-        if not project:
-            raise _child_refused(
-                'trigger_project_missing', 'The run has no project'
-            )
+        project = _trigger_project(run)
         items: list[typing.Any] = rendered.get('project_ids') or []
         rendered['project_ids'] = [
             project if value == run_swarm_step.TRIGGER_PROJECT else item
             for value, item in zip(pinned, items, strict=False)
         ]
     try:
-        return run_swarm_step.Params.model_validate(rendered)
-    except pydantic.ValidationError as error:
-        raise _child_refused(
-            manual.InvalidInputs.code, str(error.errors()[0]['msg'])
-        ) from error
-
-
-def _run_start(params: run_swarm_step.Params) -> swarms_api.SwarmRunStart:
-    """Return the start of a swarm run from the params of the step.
-
-    Raises:
-        HTTPException: ``invalid_inputs``.
-
-    """
-    # The params name the target field as the target does: only it counts.
-    value = (
-        True
-        if params.target == 'all_projects'
-        else getattr(params, params.target)
-    )
-    target = {params.target: value}
-    try:
-        return swarms_api.SwarmRunStart(
-            target=swarms_api.SwarmRunTarget.model_validate(target),
-            options=swarms_api.SwarmRunOptions(
-                include_archived=params.include_archived,
-                dry_run=params.dry_run,
-                concurrency=params.concurrency,
-                exit_on_error=params.exit_on_error,
-                cost_limit=params.cost_limit,
-            ),
+        params = run_swarm_step.Params.model_validate(rendered)
+        # Only the field that the target names counts.
+        target = {
+            params.target: params.target == 'all_projects'
+            or getattr(params, params.target)
+        }
+        options = params.model_dump(
+            include=set(swarms_api.SwarmRunOptions.model_fields)
+        )
+        return params.swarm, swarms_api.SwarmRunStart.model_validate(
+            {'target': target, 'options': options}
         )
     except pydantic.ValidationError as error:
         raise _child_refused(
@@ -2921,10 +2922,10 @@ async def _start_swarm_run(
             :func:`swarms_api.start_run`.
 
     """
-    params = await _swarm_params(store, org_id, workflow['slug'], run, step)
-    swarm = await swarm_store.get(org_id, params.swarm)
+    slug, data = await _swarm_start(store, org_id, workflow['slug'], run, step)
+    swarm = await swarm_store.get(org_id, slug)
     if swarm is None:
-        raise _child_refused('swarm_not_found', f'No swarm {params.swarm!r}')
+        raise _child_refused('swarm_not_found', f'No swarm {slug!r}')
     version = (
         await swarm_store.version(org_id, swarm['id'], swarm['active_version'])
         if swarm['active_version'] is not None
@@ -2932,7 +2933,7 @@ async def _start_swarm_run(
     )
     if version is None or version['state'] != 'active':
         raise _child_refused(
-            'swarm_not_active', f'Swarm {params.swarm!r} has no active version'
+            'swarm_not_active', f'Swarm {slug!r} has no active version'
         )
     activator: str = run['activated_by']
     if not await can_run_swarms(db, org_slug, activator):
@@ -2954,7 +2955,7 @@ async def _start_swarm_run(
         org_slug,
         swarm,
         version,
-        _run_start(params),
+        data,
         await swarms_api.pinned_plugins(
             runners, org_id, version['definition']
         ),
@@ -3008,7 +3009,7 @@ async def step_swarm_run(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    run, step, key = await _run_workflow_step(
+    run, step, key = await _typed_step(
         runs, workflow, run_id, node_id, run_swarm_step.STEP.type
     )
     swarm_run_id = _swarm_run_id(org_id, key)
@@ -3038,13 +3039,12 @@ async def step_swarm_run(
             found = await swarm_store.run(org_id, swarm_run_id)
             if found is None:
                 raise
-    totals = await swarm_store.totals([swarm_run_id])
     step_input: dict[str, typing.Any] = step['input'] or {}
     return {
         'swarm': str(step_input.get('swarm') or ''),
         'run_id': swarm_run_id,
         'state': found['state'],
-        'counts': totals[swarm_run_id]['counts'],
+        'counts': await swarm_store.counts(swarm_run_id),
     }
 
 
@@ -3073,11 +3073,9 @@ async def cancel_step_swarm_run(
 
     """
     workflow = await _workflow(store, org_id, slug)
-    key = (
-        await _run_workflow_step(
-            runs, workflow, run_id, node_id, run_swarm_step.STEP.type
-        )
-    )[2]
+    _run_row, _step_row, key = await _typed_step(
+        runs, workflow, run_id, node_id, run_swarm_step.STEP.type
+    )
     found = await swarm_store.run(org_id, _swarm_run_id(org_id, key))
     if found is not None:
         await swarm_service.cancel(swarm_store, tasks, found)

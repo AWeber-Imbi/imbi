@@ -595,21 +595,6 @@ async def _run_workflow_problem(
     return None
 
 
-def swarm_store(
-    request: fastapi.Request,
-) -> abc.Callable[[], swarms.SwarmStore]:
-    """Return a getter of the swarm store: only an activation with a
-    ``run_swarm`` step reads it."""
-    return lambda: lifespan.get_lifespan(request).get_state(
-        swarms.store_lifespan
-    )
-
-
-SwarmStore = typing.Annotated[
-    abc.Callable[[], swarms.SwarmStore], fastapi.Depends(swarm_store)
-]
-
-
 async def _run_swarm_problem(
     swarm_store: swarms.SwarmStore, org_id: str, node: wf.Node
 ) -> tuple[str, str] | None:
@@ -634,7 +619,7 @@ async def _run_swarm_problem(
 async def _check_run_workflow_steps(
     db: graph.Graph,
     store: workflows.WorkflowStore,
-    swarm_store: abc.Callable[[], swarms.SwarmStore],
+    swarm_store: swarms.SwarmStore,
     org_id: str,
     slug: str,
     wf_graph: wf.Graph,
@@ -656,7 +641,7 @@ async def _check_run_workflow_steps(
                 db, store, org_id, slug, node, auth
             )
         elif node.type == run_swarm_step.STEP.type:
-            problem = await _run_swarm_problem(swarm_store(), org_id, node)
+            problem = await _run_swarm_problem(swarm_store, org_id, node)
         else:
             continue
         if problem is not None:
@@ -1462,7 +1447,7 @@ async def activate_workflow(
     slug: str,
     db: graph.Pool,
     store: workflows.Store,
-    swarm_store: SwarmStore,
+    swarm_store: swarms.Store,
     auth: WriteAuth,
     data: WorkflowActivate | None = None,
 ) -> dict[str, typing.Any]:

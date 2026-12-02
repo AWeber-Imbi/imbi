@@ -1,6 +1,5 @@
 import { queryOptions, useQuery } from '@tanstack/react-query'
 
-import { apiClient } from '@/api/client'
 import {
   getProjectsSlim,
   getWorkflow,
@@ -10,6 +9,7 @@ import {
   listEnvironments,
   listIntegrations,
   listProjectTypes,
+  listSwarms,
   listTeams,
   listWebhooks,
   listWorkflowOrgRuns,
@@ -24,12 +24,6 @@ import { queryKeys } from '@/lib/queryKeys'
 
 import { isOpen } from './runs'
 import { type FieldSource, hasTemplate } from './schemaFields'
-
-interface SwarmSummary {
-  active_version: null | number
-  name: string
-  slug: string
-}
 
 /** How often an open run refreshes. Live views read Postgres (ADR 0021). */
 const LIVE_MS = 2000
@@ -144,14 +138,8 @@ export function useSourceOptions(
   })
   const swarms = useQuery({
     enabled: source === 'swarm',
-    // The key and the rows of the swarms list (ADR 0029).
-    queryFn: ({ signal }) =>
-      apiClient.get<SwarmSummary[]>(
-        `/organizations/${encodeURIComponent(orgSlug)}/swarms/`,
-        undefined,
-        signal,
-      ),
-    queryKey: ['swarms', orgSlug],
+    queryFn: ({ signal }) => listSwarms(orgSlug, signal),
+    queryKey: queryKeys.swarms(orgSlug),
     select: (rows) =>
       rows
         .filter((swarm) => swarm.active_version !== null)

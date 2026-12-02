@@ -16,7 +16,6 @@ from apps.api.tests.endpoints.test_workflow_runs import _node
 from imbi.api import models, workflows
 from imbi.api.auth import organizations
 from imbi.api.endpoints import workflow_runs
-from imbi.api.endpoints import workflows as workflows_api
 from imbi.api.workflows import ticket_trigger
 from imbi.common.workflows.registry import run_swarm
 
@@ -32,7 +31,6 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         overrides[workflows._inject_store] = lambda: self.workflows
         overrides[workflows.run_store] = lambda: self.runs
         overrides[organizations.member_org_id] = lambda: self.org
-        overrides[workflows_api.swarm_store] = lambda: lambda: self.swarms
         self.addAsyncCleanup(self._drop_workflows)
         self.allowed = True
         patcher = mock.patch.object(
