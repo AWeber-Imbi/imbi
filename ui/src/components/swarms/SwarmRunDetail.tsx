@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 
 import { controlSwarmRun, getProjectsSlim } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
+import { formatCost } from '@/components/agents/taskEvents'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -292,13 +293,13 @@ export function SwarmRunDetail({
 
       <div className="text-secondary flex gap-5 text-sm">
         <span>
-          Cost <span className="font-mono">${Number(r.cost).toFixed(2)}</span>
+          Cost <span className="font-mono">{formatCost(Number(r.cost))}</span>
           {r.cost_limit !== null && (
             <>
               {' '}
               of{' '}
               <span className="font-mono">
-                ${Number(r.cost_limit).toFixed(2)}
+                {formatCost(Number(r.cost_limit))}
               </span>
             </>
           )}
@@ -365,9 +366,7 @@ export function SwarmRunDetail({
             key: 'cost',
             render: (p) => (
               <span className="font-mono text-sm">
-                {p.cost_total === null
-                  ? '—'
-                  : `$${Number(p.cost_total).toFixed(2)}`}
+                {p.cost_total === null ? '—' : formatCost(Number(p.cost_total))}
               </span>
             ),
           },
@@ -430,10 +429,10 @@ function SelectionSummary({
   const projects = useQuery({
     enabled: rows.some((s) => !s.selected),
     queryFn: ({ signal }) => getProjectsSlim(orgSlug, signal),
-    queryKey: ['projects', orgSlug, 'slim'],
+    queryKey: queryKeys.projectsSlim(orgSlug),
+    select: (list) => new Map(list.map((p) => [p.id, p.slug])),
   })
-  const slugOf = (id: string) =>
-    projects.data?.find((p) => p.id === id)?.slug ?? id
+  const slugOf = (id: string) => projects.data?.get(id) ?? id
   const notSelected = rows.filter((s) => !s.selected)
   const selected = rows.length - notSelected.length
   if (selecting) {

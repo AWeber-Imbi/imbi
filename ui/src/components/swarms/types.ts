@@ -2,11 +2,11 @@ import type { components } from '@/types/api-generated'
 
 // Swarm API types (ADR 0029), from the generated OpenAPI schema.
 
-export type ProjectRun = Schemas['ProjectRun']
-export type RunStart = Schemas['RunStart']
-export type Selection = Schemas['Selection']
+export type ProjectRun = Schemas['SwarmProjectRun']
+export type RunStart = Schemas['SwarmRunStart']
+export type Selection = Schemas['SwarmSelection']
 export type Swarm = Schemas['Swarm']
-export type SwarmRun = Schemas['imbi__api__endpoints__swarms__Run']
+export type SwarmRun = Schemas['SwarmRun']
 export type SwarmRunState = SwarmRun['state']
 export type SwarmVersion = Schemas['SwarmVersion']
 export type SwarmVersionDetail = Schemas['SwarmVersionDetail']

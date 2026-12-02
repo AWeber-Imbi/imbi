@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
+import { formatCost } from '@/components/agents/taskEvents'
 import { Badge } from '@/components/ui/badge'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
@@ -98,7 +99,7 @@ export function ProjectRunDetail({
           )}
           {row.cost_total !== null && (
             <span className="font-mono">
-              ${Number(row.cost_total).toFixed(2)}
+              {formatCost(Number(row.cost_total))}
             </span>
           )}
           {row.short_id && (
