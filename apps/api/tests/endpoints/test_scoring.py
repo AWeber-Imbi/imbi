@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 from unittest import mock
 
+import httpx2
 from fastapi.testclient import TestClient
 
 from apps.api.tests import support
@@ -293,104 +294,83 @@ class ScoringEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(response.json()['enqueued'], 1)
         args = self.mock_valkey.xadd.call_args.args
         self.assertEqual(args[1]['project_id'], 'proj-abc')
-        # An admin skips the membership check.
-        self.mock_db.execute.assert_not_called()
 
-    def test_rescore_single_project_requires_only_rescore_perm(self) -> None:
-        """Non-admin with ``scoring_policy:rescore`` can rescore one project.
-
-        The wider permission ``scoring_policy:rescore_all`` is not
-        required for the single-project case.
-        """
+    def test_rescore_by_project_id_requires_rescore_all(self) -> None:
+        """The global route needs ``rescore_all`` for one project too."""
         self.auth.user = self.user.model_copy(update={'is_admin': False})
         self.auth.permissions = {'scoring_policy:rescore'}
-        with (
-            mock.patch(
-                'imbi.api.endpoints.scoring._helpers'
-                '.lookup_project_organization_slug',
-                mock.AsyncMock(return_value='eng'),
-            ),
-            mock.patch.object(
-                org_auth,
-                'org_permissions',
-                mock.AsyncMock(return_value={'scoring_policy:rescore'}),
-            ),
-        ):
-            self.mock_db.execute = mock.AsyncMock(
-                return_value=[{'id': 'org-1', 'member': True}]
-            )
-            response = self.client.post(
-                '/scoring/rescore', json={'project_id': 'proj-abc'}
-            )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()['enqueued'], 1)
-
-    def test_rescore_single_project_refuses_a_non_member(self) -> None:
-        """A non-admin cannot rescore a project of an organization that
-        they are not a member of."""
-        self.auth.user = self.user.model_copy(update={'is_admin': False})
-        self.auth.permissions = {'scoring_policy:rescore'}
-        self.mock_db.execute = mock.AsyncMock(
-            return_value=[{'id': 'org-2', 'member': False}]
-        )
-        with mock.patch(
-            'imbi.api.endpoints.scoring._helpers'
-            '.lookup_project_organization_slug',
-            mock.AsyncMock(return_value='other'),
-        ):
-            response = self.client.post(
-                '/scoring/rescore', json={'project_id': 'proj-abc'}
-            )
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertIn('organization_forbidden', response.text)
-        self.mock_valkey.xadd.assert_not_called()
-
-    def test_rescore_single_project_needs_the_perm_in_that_org(self) -> None:
-        """The permission must come from the role in the project's
-        organization, not from a role in another organization."""
-        self.auth.user = self.user.model_copy(update={'is_admin': False})
-        self.auth.permissions = {'scoring_policy:rescore'}
-        self.mock_db.execute = mock.AsyncMock(
-            return_value=[{'id': 'org-1', 'member': True}]
-        )
-        with (
-            mock.patch(
-                'imbi.api.endpoints.scoring._helpers'
-                '.lookup_project_organization_slug',
-                mock.AsyncMock(return_value='eng'),
-            ),
-            mock.patch.object(
-                org_auth, 'org_permissions', mock.AsyncMock(return_value=set())
-            ),
-        ):
-            response = self.client.post(
-                '/scoring/rescore', json={'project_id': 'proj-abc'}
-            )
-        self.assertEqual(response.status_code, 403, response.text)
-        self.mock_valkey.xadd.assert_not_called()
-
-    def test_rescore_single_project_unknown_project(self) -> None:
-        self.auth.user = self.user.model_copy(update={'is_admin': False})
-        self.auth.permissions = {'scoring_policy:rescore'}
-        with mock.patch(
-            'imbi.api.endpoints.scoring._helpers'
-            '.lookup_project_organization_slug',
-            mock.AsyncMock(return_value=None),
-        ):
-            response = self.client.post(
-                '/scoring/rescore', json={'project_id': 'proj-abc'}
-            )
-        self.assertEqual(response.status_code, 404, response.text)
-
-    def test_rescore_single_project_rejects_without_perm(self) -> None:
-        """Non-admin with neither rescore permission is rejected (403)."""
-        self.auth.user = self.user.model_copy(update={'is_admin': False})
-        self.auth.permissions = set()
         response = self.client.post(
             '/scoring/rescore', json={'project_id': 'proj-abc'}
         )
         self.assertEqual(response.status_code, 403, response.text)
-        self.assertIn('scoring_policy:rescore', response.json()['detail'])
+        self.assertIn('scoring_policy:rescore_all', response.json()['detail'])
+        self.mock_valkey.xadd.assert_not_called()
+
+    def _rescore_project(
+        self, *, member: bool, org_permissions: set[str], is_admin: bool
+    ) -> httpx2.Response:
+        """POST the project rescore route with the real membership check.
+
+        The first graph read is the membership of ``eng``, the second
+        is the project in it. ``org_permissions`` is the caller's role
+        in ``eng``; outside it, they hold ``scoring_policy:rescore``.
+        """
+        del self.test_app.dependency_overrides[org_auth.member_org_id]
+        del self.test_app.dependency_overrides[org_auth.member_project_org_id]
+        self.auth.user = self.user.model_copy(update={'is_admin': is_admin})
+        self.auth.permissions = {'scoring_policy:rescore'}
+        self.mock_db.execute = mock.AsyncMock(
+            side_effect=[
+                [{'id': 'org-1', 'member': member}],
+                [{'id': 'proj-abc'}],
+            ]
+        )
+        with mock.patch.object(
+            org_auth,
+            'org_permissions',
+            mock.AsyncMock(return_value=org_permissions),
+        ):
+            return self.client.post(
+                '/organizations/eng/projects/proj-abc/score/rescore'
+            )
+
+    def test_rescore_project_as_member(self) -> None:
+        response = self._rescore_project(
+            member=True,
+            org_permissions={'scoring_policy:rescore'},
+            is_admin=False,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['enqueued'], 1)
+        args = self.mock_valkey.xadd.call_args.args
+        self.assertEqual(args[1]['project_id'], 'proj-abc')
+
+    def test_rescore_project_refuses_a_non_member(self) -> None:
+        response = self._rescore_project(
+            member=False,
+            org_permissions={'scoring_policy:rescore'},
+            is_admin=False,
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'organization_forbidden'
+        )
+        self.mock_valkey.xadd.assert_not_called()
+
+    def test_rescore_project_needs_the_perm_in_that_org(self) -> None:
+        """A role in another organization does not give the permission."""
+        response = self._rescore_project(
+            member=True, org_permissions=set(), is_admin=False
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.mock_valkey.xadd.assert_not_called()
+
+    def test_rescore_project_as_admin(self) -> None:
+        response = self._rescore_project(
+            member=True, org_permissions=set(), is_admin=True
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['enqueued'], 1)
 
     def test_rescore_wider_scope_requires_rescore_all(self) -> None:
         """``rescore`` alone is not enough for blueprint / policy scope."""

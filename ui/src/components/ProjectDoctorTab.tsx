@@ -68,8 +68,7 @@ export function ProjectDoctorTab({ project }: { project: Project }) {
   const isAdmin = user?.is_admin === true
   const canAnalyze =
     isAdmin || (user?.permissions ?? []).includes('project:write')
-  const canRescore =
-    isAdmin || (user?.permissions ?? []).includes('scoring_policy:rescore')
+  const canRescore = hasPermission(user, 'scoring_policy:rescore', orgSlug)
   // The deployment, commit-sync and PR-sync routes check the caller's role
   // in the path organization only.
   const canResyncDeployments = hasPermission(
@@ -123,7 +122,7 @@ export function ProjectDoctorTab({ project }: { project: Project }) {
   }, [analyzeMutation, noReportYet])
 
   const rescoreMutation = useMutation({
-    mutationFn: () => rescoreProject(project.id),
+    mutationFn: () => rescoreProject(orgSlug, project.id),
     onError: (err) =>
       toast.error(`Recompute failed: ${extractApiErrorDetail(err)}`),
     onSuccess: () => {
