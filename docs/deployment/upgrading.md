@@ -75,7 +75,7 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## Unreleased
+## 2.71.0
 
 1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and
    runs in the new `swarms` relational schema. imbi-api creates the
@@ -133,7 +133,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
 
-2. Release actions (cut, publish, blocker removal) of a releasable
+5. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.
    A deployable project (a service) gets no entry for a cut or a
    publish: its **Deployed** entry records the deployment. A blocker
@@ -154,7 +154,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    again. Until it runs, the **Releases** tile on the admin overview
    counts only the releases cut after the upgrade.
 
-3. Uploads (icons and avatars) now belong to one organization.
+6. Uploads (icons and avatars) now belong to one organization.
    **Breaking API change:** the upload routes move from `/uploads` to
    `/organizations/{org_slug}/uploads` (create, list, file, `meta`,
    `thumbnail`, delete). The old `/uploads` paths return 404. The
@@ -195,7 +195,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    user shows uploads again, only those of the caller's
    organizations.
 
-4. The slugs of teams, webhooks, link definitions, integrations, and
+7. The slugs of teams, webhooks, link definitions, integrations, and
    scheduled tasks are now unique in each organization, not in the
    install. Two organizations can use the same slug.
 
@@ -242,46 +242,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       before or with imbi-api. An older imbi-gateway gets `422` from
       the new imbi-api and does not attribute deliveries to users.
 
-## 2.70.0
-
-1. The analytics data of a deleted organization (its ClickHouse rows,
-   the `operations_log`, `email_audit`, and `secret_audit_events`
-   audit rows included) is now deleted
-   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
-   organization delete, by the new **Purge Deleted Organizations**
-   (`org-purge`) maintenance operation. Run `imbi-api
-   setup-permissions` after you deploy imbi-api: it adds the
-   `admin:maintenance:org-purge` permission and gives it to the
-   `imbi-scheduler` role. The new `org-purge` system task of
-   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
-   also purges each organization deleted before this release more
-   than the grace period ago. The purge finds rows by organization ID
-   only. It does not delete a row with no organization ID, so run
-   **Backfill Organization IDs to Project Analytics**
-   (`clickhouse-org-backfill`, 2.69.0 step 4) and **Backfill
-   Organization IDs to Document Analytics**
-   (`document-clickhouse-org-backfill`) before you delete an
-   organization. `organizations.deleted` gets the `purged_at` column at
-   the start of imbi-api.
-2. The analytics data of deleted projects and documents is now deleted
-   too, by the new **Purge Deleted Projects and Documents**
-   (`orphan-purge`) maintenance operation. It deletes the project rows
-   (events, pull requests and their reviews, commits, commit drift,
-   tags, scores, operations log, maintenance log, release components)
-   and the document rows (versions and reads) of each project or
-   document that the graph does not have,
-   `IMBI_PURGE_GRACE_DAYS` days after the first run that
-   found it. It also deletes rows with no organization ID, so it
-   reaches the rows that step 1 does not. The `setup-permissions` run
-   of step 1 also adds `admin:maintenance:orphan-purge` to the
-   `imbi-scheduler` role, and the new `orphan-purge` system task runs
-   the operation daily at 03:30 UTC. So the rows of the projects and
-   documents deleted before this release go about
-   `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
-   rows that have the ID of an organization deleted more than that
-   many days ago can go sooner, on the first `org-purge` run. The
-   `organizations.orphans` table is created at the start of imbi-api.
-3. Scheduled jobs are now per organization. A caller sees and changes
+8. Scheduled jobs are now per organization. A caller sees and changes
    only the jobs of the organizations that they are a member of, and
    must give the organization of the job when they make a job. The
    path of an API job of an organization is now always relative to
@@ -342,8 +303,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    of the job. Delete the job, then make it again in its organization.
    Do not change the slug of the job: the operation then gives the runs
    that the job made in the different organization to its organization.
-   The `org-purge` operation of step
-   1 now also deletes the `scheduler_runs` rows of a deleted
+   The `org-purge` operation of
+   2.70.0 step 1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before
    it ran, or of a job that it logged with no organization, so these
@@ -351,6 +312,46 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    Only the callers that see all jobs see these runs, and ClickHouse
    deletes them 90 days after they fired. To delete them before then,
    delete their rows from `scheduler_runs` in ClickHouse by `task_id`.
+
+## 2.70.0
+
+1. The analytics data of a deleted organization (its ClickHouse rows,
+   the `operations_log`, `email_audit`, and `secret_audit_events`
+   audit rows included) is now deleted
+   `IMBI_PURGE_GRACE_DAYS` days (default 30) after the
+   organization delete, by the new **Purge Deleted Organizations**
+   (`org-purge`) maintenance operation. Run `imbi-api
+   setup-permissions` after you deploy imbi-api: it adds the
+   `admin:maintenance:org-purge` permission and gives it to the
+   `imbi-scheduler` role. The new `org-purge` system task of
+   imbi-scheduler runs the operation daily at 03:15 UTC. The first run
+   also purges each organization deleted before this release more
+   than the grace period ago. The purge finds rows by organization ID
+   only. It does not delete a row with no organization ID, so run
+   **Backfill Organization IDs to Project Analytics**
+   (`clickhouse-org-backfill`, 2.69.0 step 4) and **Backfill
+   Organization IDs to Document Analytics**
+   (`document-clickhouse-org-backfill`) before you delete an
+   organization. `organizations.deleted` gets the `purged_at` column at
+   the start of imbi-api.
+2. The analytics data of deleted projects and documents is now deleted
+   too, by the new **Purge Deleted Projects and Documents**
+   (`orphan-purge`) maintenance operation. It deletes the project rows
+   (events, pull requests and their reviews, commits, commit drift,
+   tags, scores, operations log, maintenance log, release components)
+   and the document rows (versions and reads) of each project or
+   document that the graph does not have,
+   `IMBI_PURGE_GRACE_DAYS` days after the first run that
+   found it. It also deletes rows with no organization ID, so it
+   reaches the rows that step 1 does not. The `setup-permissions` run
+   of step 1 also adds `admin:maintenance:orphan-purge` to the
+   `imbi-scheduler` role, and the new `orphan-purge` system task runs
+   the operation daily at 03:30 UTC. So the rows of the projects and
+   documents deleted before this release go about
+   `IMBI_PURGE_GRACE_DAYS` days (30 by default) after the deploy. The
+   rows that have the ID of an organization deleted more than that
+   many days ago can go sooner, on the first `org-purge` run. The
+   `organizations.orphans` table is created at the start of imbi-api.
 
 ## 2.69.0
 
