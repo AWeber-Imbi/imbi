@@ -2,6 +2,7 @@
 
 import datetime
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -553,30 +554,30 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertIsNone(result)
 
-    @mock.patch('imbi.swarm.git._run_git_command')
+    @mock.patch('imbi.swarm.git._run_git_command_bytes')
     async def test_get_file_at_commit_success(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
         """Test successful file retrieval at commit."""
-        mock_run_git.return_value = (0, 'file content\nat commit\n', '')
+        mock_run_git.return_value = (0, b'file content\nat commit\n', '')
 
         result = await git.get_file_at_commit(
             self.working_directory, 'src/file.py', 'commit123'
         )
 
-        self.assertEqual(result, 'file content\nat commit\n')
+        self.assertEqual(result, b'file content\nat commit\n')
         mock_run_git.assert_called_once_with(
             ['git', 'show', 'commit123:src/file.py'],
             cwd=self.working_directory,
             timeout_seconds=30,
         )
 
-    @mock.patch('imbi.swarm.git._run_git_command')
+    @mock.patch('imbi.swarm.git._run_git_command_bytes')
     async def test_get_file_at_commit_file_not_exists(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
         """Test file retrieval when file doesn't exist at commit."""
-        mock_run_git.return_value = (128, '', 'fatal: path does not exist')
+        mock_run_git.return_value = (128, b'', 'fatal: path does not exist')
 
         result = await git.get_file_at_commit(
             self.working_directory, 'nonexistent.py', 'commit123'
@@ -584,12 +585,12 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertIsNone(result)
 
-    @mock.patch('imbi.swarm.git._run_git_command')
+    @mock.patch('imbi.swarm.git._run_git_command_bytes')
     async def test_get_file_at_commit_git_error(
         self, mock_run_git: mock.AsyncMock
     ) -> None:
         """Test file retrieval with git command error."""
-        mock_run_git.return_value = (128, '', 'fatal: invalid commit hash')
+        mock_run_git.return_value = (128, b'', 'fatal: invalid commit hash')
 
         with self.assertRaises(RuntimeError) as exc_context:
             await git.get_file_at_commit(
@@ -667,36 +668,25 @@ class GitModuleTestCase(base.AsyncTestCase):
 
         self.assertIn('Git log failed', str(exc_context.exception))
 
-    @mock.patch('imbi.swarm.git._run_git_command')
-    async def test_run_git_command_success(
-        self, mock_run_git: mock.AsyncMock
-    ) -> None:
-        """Test _run_git_command with successful execution."""
-        # This tests the actual _run_git_command function directly
-        mock_run_git.return_value = (0, 'success output', '')
-
+    async def test_run_git_command_success(self) -> None:
+        """Test _run_git_command runs git and returns its output."""
         returncode, stdout, stderr = await git._run_git_command(
-            ['git', 'status'], cwd=self.working_directory
+            ['git', '--version'], cwd=self.working_directory
         )
 
         self.assertEqual(returncode, 0)
-        self.assertEqual(stdout, 'success output')
+        self.assertTrue(stdout.startswith('git version'))
         self.assertEqual(stderr, '')
 
-    @mock.patch('imbi.swarm.git._run_git_command')
-    async def test_run_git_command_failure(
-        self, mock_run_git: mock.AsyncMock
-    ) -> None:
-        """Test _run_git_command with command failure."""
-        mock_run_git.return_value = (1, '', 'error output')
-
+    async def test_run_git_command_failure(self) -> None:
+        """Test _run_git_command returns the exit code of a failure."""
         returncode, stdout, stderr = await git._run_git_command(
             ['git', 'invalid-command'], cwd=self.working_directory
         )
 
-        self.assertEqual(returncode, 1)
+        self.assertNotEqual(returncode, 0)
         self.assertEqual(stdout, '')
-        self.assertEqual(stderr, 'error output')
+        self.assertIn('invalid-command', stderr)
 
 
 class GitCommitHistoryTestCase(base.AsyncTestCase):
@@ -722,22 +712,18 @@ class GitCommitHistoryTestCase(base.AsyncTestCase):
         mock_get_head.return_value = 'newcommit123'
 
         # Mock git log output with commits and file changes
-        commit1_line = (
-            'abc123|John Doe|john@example.com|John Doe|john@example.com|'
-            '1640995200|1640995200|Add new feature|Initial implementation'
-        )
-        commit2_line = (
-            'def456|Jane Smith|jane@example.com|Jane Smith|jane@example.com|'
-            '1640995260|1640995260|Fix bug in authentication|Bug fix'
-        )
         mock_stdout = (
-            f'{commit1_line}\n'
+            '\x1eabc123\x00John Doe\x00john@example.com\x00John Doe\x00'
+            'john@example.com\x001640995200\x001640995200\x00'
+            'Add new feature\x00Initial implementation\n\x00\n'
             'M\tsrc/feature.py\n'
             'A\ttests/test_feature.py\n'
             '\n'
-            f'{commit2_line}\n'
+            '\x1edef456\x00Jane Smith\x00jane@example.com\x00Jane Smith\x00'
+            'jane@example.com\x001640995260\x001640995260\x00'
+            'Fix bug in authentication\x00Bug fix\n\n'
             'Fixes: #123\n'
-            'Co-authored-by: Bob <bob@example.com>\n'
+            'Co-authored-by: Bob <bob@example.com>\n\x00\n'
             'M\tsrc/auth.py\n'
             'D\told_auth.py\n'
         )
@@ -761,9 +747,12 @@ class GitCommitHistoryTestCase(base.AsyncTestCase):
             log_call[0][0],
             [
                 'git',
+                '-c',
+                'core.quotePath=false',
                 'log',
                 'startcommit789..HEAD',
-                '--pretty=format:%H|%an|%ae|%cn|%ce|%at|%ct|%s|%b',
+                '--pretty=format:%x1e%H%x00%an%x00%ae%x00%cn%x00%ce%x00'
+                '%at%x00%ct%x00%s%x00%b%x00',
                 '--name-status',
             ],
         )
@@ -1009,7 +998,14 @@ class GitCommitHistoryTestCase(base.AsyncTestCase):
 
         # Verify git show command was called
         mock_run_git.assert_called_once_with(
-            ['git', 'show', '--format=', 'abc123'],
+            [
+                'git',
+                '-c',
+                'core.quotePath=false',
+                'show',
+                '--format=',
+                'abc123',
+            ],
             cwd=self.repository_dir,
             timeout_seconds=60,
         )
@@ -1093,7 +1089,7 @@ class GitExtractTestCase(base.AsyncTestCase):
     ) -> None:
         """Test successful file extraction with commit keyword."""
         mock_find_commit.return_value = 'abc1234567890'
-        mock_get_file.return_value = 'extracted file content\nline 2\n'
+        mock_get_file.return_value = b'extracted file content\nline 2\n'
 
         source_file = pathlib.Path('src/config.py')
         destination_file = self.working_directory / 'extracted/old-config.py'
@@ -1152,7 +1148,7 @@ class GitExtractTestCase(base.AsyncTestCase):
         self, mock_get_file: mock.AsyncMock
     ) -> None:
         """Test file extraction without keyword uses HEAD commit."""
-        mock_get_file.return_value = 'current file content\n'
+        mock_get_file.return_value = b'current file content\n'
 
         source_file = pathlib.Path('README.md')
         destination_file = (
@@ -1224,7 +1220,7 @@ class GitExtractTestCase(base.AsyncTestCase):
     ) -> None:
         """Test file extraction creates destination directory."""
         mock_find_commit.return_value = 'abc1234567890'
-        mock_get_file.return_value = 'file content\n'
+        mock_get_file.return_value = b'file content\n'
 
         source_file = pathlib.Path('src/deep/file.py')
         destination_file = (
@@ -1256,7 +1252,7 @@ class GitExtractTestCase(base.AsyncTestCase):
     ) -> None:
         """Test file extraction uses default strategy when not specified."""
         mock_find_commit.return_value = 'abc1234567890'
-        mock_get_file.return_value = 'file content\n'
+        mock_get_file.return_value = b'file content\n'
 
         source_file = pathlib.Path('config.json')
         destination_file = self.working_directory / 'extracted/config.json'
@@ -1387,6 +1383,94 @@ class WorkflowEngineGitTestCase(base.AsyncTestCase):
             commit_keyword='BREAKING',
             search_strategy='before_last_match',
         )
+
+
+class GitRealRepositoryTestCase(base.AsyncTestCase):
+    """Test git functions against a real repository, not mocks."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.repository_dir = pathlib.Path(self.temp_dir.name)
+        self._git('init', '--quiet', '--initial-branch=main')
+
+    def tearDown(self) -> None:
+        super().tearDown()
+        self.temp_dir.cleanup()
+
+    def _git(self, *args: str) -> str:
+        return subprocess.run(
+            [
+                'git',
+                '-c',
+                'user.name=A | B',
+                '-c',
+                'user.email=ab@example.com',
+                '-c',
+                'commit.gpgsign=false',
+                *args,
+            ],
+            cwd=self.repository_dir,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    async def test_get_commits_since_pipe_rename_and_space(self) -> None:
+        """A ``|`` in metadata and a renamed path with a space parse."""
+        (self.repository_dir / 'old name.txt').write_text('one\n')
+        self._git('add', '--all')
+        self._git('commit', '--quiet', '-m', 'first')
+        start = self._git('rev-parse', 'HEAD')
+        self._git('mv', 'old name.txt', 'new name.txt')
+        self._git(
+            'commit', '--quiet', '-m', 'Rename a | b', '-m', 'Body | text'
+        )
+
+        result = await git.get_commits_since(self.repository_dir, start)
+
+        self.assertEqual(result.total_commits, 1)
+        commit = result.commits[0]
+        self.assertEqual(commit.author_name, 'A | B')
+        self.assertEqual(commit.subject, 'Rename a | b')
+        self.assertEqual(commit.body, 'Body | text')
+        self.assertEqual(len(commit.files_changed), 1)
+        change = commit.files_changed[0]
+        self.assertEqual(change.file_path, 'new name.txt')
+        self.assertEqual(change.old_path, 'old name.txt')
+        self.assertIn('rename to new name.txt', change.diff or '')
+
+    async def test_extract_binary_file(self) -> None:
+        """A binary file is extracted byte for byte."""
+        content = bytes(range(256))
+        (self.repository_dir / 'image.bin').write_bytes(content)
+        self._git('add', '--all')
+        self._git('commit', '--quiet', '-m', 'binary')
+        destination = self.repository_dir / 'out' / 'image.bin'
+
+        result = await git.extract_file_from_commit(
+            self.repository_dir, pathlib.Path('image.bin'), destination
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(destination.read_bytes(), content)
+
+    async def test_diff_since_unborn_head(self) -> None:
+        """An empty clone with no commit gives an empty preview."""
+        self.assertEqual(
+            await git.diff_since(self.repository_dir, None), ('', '')
+        )
+
+    async def test_diff_since_empty_tree(self) -> None:
+        """With no starting commit, the diff starts at the empty tree."""
+        (self.repository_dir / 'a.txt').write_text('a\n')
+        self._git('add', '--all')
+        self._git('commit', '--quiet', '-m', 'first')
+
+        patch, stat = await git.diff_since(self.repository_dir, None)
+
+        self.assertIn('+a', patch)
+        self.assertIn('a.txt', stat)
 
 
 if __name__ == '__main__':

@@ -394,12 +394,12 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
         )
         self.assertTrue(result)
 
-    @mock.patch('imbi.swarm.clients.GitHub.get_file_contents')
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
     async def test_check_remote_file_exists_success(
-        self, mock_get_file: mock.AsyncMock
+        self, mock_tree: mock.AsyncMock
     ) -> None:
         """Test remote_file_exists condition with existing file."""
-        mock_get_file.return_value = 'file content'
+        mock_tree.return_value = ['package.json']
 
         condition = models.WorkflowCondition(remote_file_exists='package.json')
 
@@ -409,12 +409,12 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
 
         self.assertTrue(result)
 
-    @mock.patch('imbi.swarm.clients.GitHub.get_file_contents')
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
     async def test_check_remote_file_exists_failure(
-        self, mock_get_file: mock.AsyncMock
+        self, mock_tree: mock.AsyncMock
     ) -> None:
         """Test remote_file_exists condition with non-existent file."""
-        mock_get_file.return_value = None
+        mock_tree.return_value = ['package.json']
 
         condition = models.WorkflowCondition(
             remote_file_exists='nonexistent.txt'
@@ -426,12 +426,12 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
 
         self.assertFalse(result)
 
-    @mock.patch('imbi.swarm.clients.GitHub.get_file_contents')
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
     async def test_check_remote_file_not_exists_success(
-        self, mock_get_file: mock.AsyncMock
+        self, mock_tree: mock.AsyncMock
     ) -> None:
         """Test remote_file_not_exists condition with non-existent file."""
-        mock_get_file.return_value = None
+        mock_tree.return_value = ['package.json']
 
         condition = models.WorkflowCondition(
             remote_file_not_exists='nonexistent.txt'
@@ -443,12 +443,12 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
 
         self.assertTrue(result)
 
-    @mock.patch('imbi.swarm.clients.GitHub.get_file_contents')
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
     async def test_check_remote_file_not_exists_failure(
-        self, mock_get_file: mock.AsyncMock
+        self, mock_tree: mock.AsyncMock
     ) -> None:
         """Test remote_file_not_exists condition with existing file."""
-        mock_get_file.return_value = 'file content'
+        mock_tree.return_value = ['package.json']
 
         condition = models.WorkflowCondition(
             remote_file_not_exists='package.json'
@@ -586,15 +586,12 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
 
         self.assertFalse(result)
 
-    @mock.patch('imbi.swarm.clients.GitHub.get_file_contents')
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
     async def test_check_remote_condition_type_any(
-        self, mock_get_file: mock.AsyncMock
+        self, mock_tree: mock.AsyncMock
     ) -> None:
         """Test remote conditions with 'any' condition type."""
-        mock_get_file.side_effect = [
-            None,
-            'file content',
-        ]  # First call: None, Second call: content
+        mock_tree.return_value = ['existing.txt']
 
         conditions = [
             models.WorkflowCondition(
@@ -610,6 +607,43 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
         )
 
         self.assertTrue(result)  # One condition passes
+
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
+    async def test_any_defers_failed_remote_to_local(
+        self, mock_tree: mock.AsyncMock
+    ) -> None:
+        """With 'any', a failed remote check leaves the local one to run."""
+        mock_tree.return_value = []
+        conditions = [
+            models.WorkflowCondition(remote_file_exists='missing.txt'),
+            models.WorkflowCondition(file_exists='repository:///package.json'),
+        ]
+        any_type = models.WorkflowConditionType.any
+
+        self.assertTrue(
+            await self.checker.check_remote(self.context, any_type, conditions)
+        )
+        self.assertTrue(self.checker.check(self.context, any_type, conditions))
+
+    def test_check_any_with_only_remote_conditions(self) -> None:
+        """With 'any', the local check defers when it has nothing to check."""
+        conditions = [models.WorkflowCondition(remote_file_exists='x.txt')]
+
+        self.assertTrue(
+            self.checker.check(
+                self.context, models.WorkflowConditionType.any, conditions
+            )
+        )
+
+    def test_check_empty_when_is_false(self) -> None:
+        """An explicitly empty 'when' template evaluates as false."""
+        conditions = [models.WorkflowCondition(when='')]
+
+        self.assertFalse(
+            self.checker.check(
+                self.context, models.WorkflowConditionType.all, conditions
+            )
+        )
 
     def test_check_file_contains_helper_success(self) -> None:
         """Test _check_file_contains helper method."""
@@ -929,10 +963,6 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
         self.assertTrue(result)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class RemoteGlobTestCase(base.AsyncTestCase):
     """Glob patterns in remote_file_exists use the repository tree."""
 
@@ -944,11 +974,12 @@ class RemoteGlobTestCase(base.AsyncTestCase):
         tree = ['pyproject.toml', 'src/pkg/app.py']
         cases = (
             ('*.toml', tree, True),
+            ('*.py', tree, False),
+            ('src/*/app.py', tree, True),
             ('**/app.py', tree, True),
             ('**/pyproject.toml', tree, True),
             ('**/nope.py', tree, False),
             ('*.cfg', tree, False),
-            ('*.toml', RuntimeError('tree'), False),
         )
         for pattern, result, expected in cases:
             with (
@@ -970,3 +1001,20 @@ class RemoteGlobTestCase(base.AsyncTestCase):
                     ),
                     expected,
                 )
+
+    async def test_failed_tree_lookup_raises(self) -> None:
+        """A failed tree lookup is not proof that no file matches."""
+        config = base.configuration()
+        checker = condition_checker.ConditionChecker(config, False)
+        github = clients.GitHub.get_instance(config=config)
+        with (
+            mock.patch.object(
+                github, 'get_repository_tree', side_effect=RuntimeError('x')
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await checker._check_remote_file_glob(mock.Mock(), github, '*.py')
+
+
+if __name__ == '__main__':
+    unittest.main()

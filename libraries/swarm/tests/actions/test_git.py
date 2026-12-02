@@ -157,10 +157,14 @@ class GitActionsTestCase(base.AsyncTestCase):
             ignore_errors=True,
         )
 
-        # Should not raise
-        await self.git_executor.execute(action)
+        # Should not raise, and should not log a success
+        with self.assertLogs(level='DEBUG') as logs:
+            await self.git_executor.execute(action)
 
         mock_extract.assert_called_once()
+        messages = '\n'.join(logs.output)
+        self.assertIn('did not extract optional-file.py', messages)
+        self.assertNotIn('extracted optional-file.py to', messages)
 
     @mock.patch('imbi.swarm.git.extract_file_from_commit')
     async def test_execute_extract_before_first_match(

@@ -1,7 +1,7 @@
 # Moved from imbi-automations (ADR 0029): typed for mypy, not yet for
 # basedpyright.
 # pyright: reportInvalidTypeForm=false, reportUnknownParameterType=false
-# ruff: noqa: TC003, TRY300
+# ruff: noqa: TRY300
 """Workflow condition evaluation for local and remote repository checks.
 
 Evaluates workflow conditions including file existence, content matching,
@@ -9,12 +9,10 @@ and glob patterns, with support for both local (post-clone) and remote
 (GitHub API) checks for performance optimization.
 """
 
-import fnmatch
 import logging
 import pathlib
 import re
 
-import httpx
 import jinja2
 
 from imbi.swarm import clients, mixins, models, prompts, utils
@@ -80,8 +78,13 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                         file_path, condition.file_not_exists
                     )
                 )
-            elif condition.when:
+            elif condition.when is not None:
                 results.append(self._check_when(context, condition))
+
+        # If no local conditions checked, the remote check decides
+        if not results:
+            return True
+
         if condition_type == models.WorkflowConditionType.any:
             return any(results)
         return all(results)
@@ -99,6 +102,7 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
         self._set_workflow_logger(context.workflow)
 
         results = []
+        has_local = False
         for condition in conditions:
             self.logger.debug('%r', condition.model_dump())
 
@@ -109,6 +113,7 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                 or condition.file_not_exists
                 or condition.when
             ):
+                has_local = True
                 continue
 
             # Handle remote conditions
@@ -138,6 +143,21 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                     results.append(result)
                     continue
 
+                if condition.remote_file_exists:
+                    results.append(
+                        await self._remote_file_exists(
+                            context, client, file_path
+                        )
+                    )
+                    continue
+                if condition.remote_file_not_exists:
+                    results.append(
+                        not await self._remote_file_exists(
+                            context, client, file_path
+                        )
+                    )
+                    continue
+
                 # Regular file content check
                 content = await client.get_file_contents(context, file_path)
 
@@ -158,17 +178,14 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                             condition.remote_file_doesnt_contain, content
                         )
                     )
-                elif condition.remote_file_exists:
-                    results.append(content is not None)
-                elif condition.remote_file_not_exists:
-                    results.append(content is None)
 
         # If no remote conditions checked, defer to local check
         if not results:
             return True
 
         if condition_type == models.WorkflowConditionType.any:
-            return any(results)
+            # A local condition can still match: defer to the local check
+            return any(results) or has_local
         return all(results)
 
     @staticmethod
@@ -279,15 +296,14 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
     def _check_file_pattern_exists(
         file_path: pathlib.Path, resource_url: models.ResourceUrl
     ) -> bool:
-        """Check if a file exists using exact path, glob pattern, or regex.
+        """Check if a file exists using an exact path or a glob pattern.
 
         Args:
             file_path: Resolved file path from utils.resolve_path
             resource_url: Original ResourceUrl for pattern extraction
 
         Returns:
-            True if file exists (string), glob matches (pattern), or
-            regex matches any file (Pattern)
+            True if the file exists or the glob pattern matches a file
 
         """
         # Extract the path component from the ResourceUrl, dropping the
@@ -295,60 +311,47 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
         # always relative (pathlib rejects absolute glob patterns)
         file_str = str(resource_url).split('://', 1)[-1].lstrip('/')
 
-        if isinstance(file_str, str):
-            # Check if it's a glob pattern (contains *, ?, [, or **)
-            if any(char in file_str for char in ['*', '?', '[']):
-                # For glob patterns, we need to separate the base directory
-                # from the pattern. file_path includes the pattern
-                # components, so we need to find the base directory by
-                # removing pattern parts
+        # Check if it's a glob pattern (contains *, ?, [, or **)
+        if any(char in file_str for char in ['*', '?', '[']):
+            # For glob patterns, we need to separate the base directory
+            # from the pattern. file_path includes the pattern
+            # components, so we need to find the base directory by
+            # removing pattern parts
 
-                # Split the pattern to find the first component with glob chars
-                parts = file_str.split('/')
-                pattern_idx = 0
-                for i, part in enumerate(parts):
-                    if any(char in part for char in ['*', '?', '[']):
-                        pattern_idx = i
-                        break
+            # Split the pattern to find the first component with glob chars
+            parts = file_str.split('/')
+            pattern_idx = 0
+            for i, part in enumerate(parts):
+                if any(char in part for char in ['*', '?', '[']):
+                    pattern_idx = i
+                    break
 
-                # Get base directory by going up from file_path
-                # The number of times to go up depends on how many parts
-                # are in the pattern
-                base_path = file_path
-                for _ in range(len(parts) - pattern_idx):
-                    base_path = base_path.parent
+            # Get base directory by going up from file_path
+            # The number of times to go up depends on how many parts
+            # are in the pattern
+            base_path = file_path
+            for _ in range(len(parts) - pattern_idx):
+                base_path = base_path.parent
 
-                # Glob only the pattern components; base_path already holds
-                # the literal components before the first glob part
-                pattern = '/'.join(parts[pattern_idx:])
-                if pattern.startswith('**/'):
-                    # Recursive glob
-                    matches = base_path.rglob(pattern[3:])
-                else:
-                    # Regular glob
-                    matches = base_path.glob(pattern)
+            # Glob only the pattern components; base_path already holds
+            # the literal components before the first glob part
+            pattern = '/'.join(parts[pattern_idx:])
+            if pattern.startswith('**/'):
+                # Recursive glob
+                matches = base_path.rglob(pattern[3:])
+            else:
+                # Regular glob
+                matches = base_path.glob(pattern)
 
-                # Return True if any files match the pattern
-                try:
-                    next(matches)
-                    return True
-                except StopIteration:
-                    return False
-
-            # Regular file path check
-            return file_path.exists()
-
-        try:
-            pattern = re.compile(file_str)
-        except re.error as exc:
-            raise RuntimeError(f'Invalid regex pattern "{file_str}"') from exc
-
-        base_path = file_path.parent
-        for path in base_path.rglob('*'):
-            relative_path = path.relative_to(base_path)
-            if pattern.search(str(relative_path)):
+            # Return True if any files match the pattern
+            try:
+                next(matches)
                 return True
-        return False
+            except StopIteration:
+                return False
+
+        # Regular file path check
+        return file_path.exists()
 
     @staticmethod
     def _is_glob_pattern(file_path: str) -> bool:
@@ -381,34 +384,28 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
             content = await client.get_file_contents(context, pattern)
             return content is not None
 
-        try:
-            # Get repository tree
-            file_paths = await client.get_repository_tree(context)
+        # Let a failed lookup raise: absence is not proven by an error
+        file_paths = await client.get_repository_tree(context)
+        # full_match keeps '*' inside one path segment, as the local glob
+        # does; '**' matches any number of segments
+        return any(
+            pathlib.PurePosixPath(path).full_match(pattern)
+            for path in file_paths
+        )
 
-            # Match against glob pattern
-            if pattern.startswith('**/'):
-                # Recursive glob
-                pattern_suffix = pattern[3:]
-                for file_path in file_paths:
-                    if fnmatch.fnmatch(file_path, f'*/{pattern_suffix}'):
-                        return True
-                    if fnmatch.fnmatch(file_path, pattern_suffix):
-                        return True
-            else:
-                # Regular glob
-                for file_path in file_paths:
-                    if fnmatch.fnmatch(file_path, pattern):
-                        return True
+    @staticmethod
+    async def _remote_file_exists(
+        context: models.WorkflowContext,
+        client: clients.GitHub,
+        file_path: str,
+    ) -> bool:
+        """Check if a file exists in the repository tree.
 
-            return False
-
-        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-            self.logger.warning(
-                'failed to check glob pattern %s remotely: %s', pattern, exc
-            )
-            # Fall back to literal check
-            content = await client.get_file_contents(context, pattern)
-            return content is not None
+        The tree lists binary files too; reading the content would fail
+        to decode them.
+        """
+        path = str(file_path).lstrip('/')
+        return path in await client.get_repository_tree(context)
 
     async def _check_remote_client(
         self, condition: models.WorkflowCondition
