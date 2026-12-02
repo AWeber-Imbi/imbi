@@ -103,7 +103,7 @@ export function AddSourceDialog({
 
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="max-h-[calc(100vh-48px)] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add source</DialogTitle>
         </DialogHeader>

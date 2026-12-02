@@ -1883,6 +1883,10 @@ class SafeTextTests(unittest.TestCase):
             # An encoded @ is not a delimiter.
             'https://u%40x:p@host/x': 'https://host/x',
             'https://host/x?u=a%40b': 'https://host/x',
+            # An apostrophe in a password, and a URL in quotes.
+            "https://u:pa'ss@host/x": 'https://host/x',
+            "a 'https://u:p@host/x?t=1' b": "a 'https://host/x' b",
+            "a 'https://u:pa'ss@host/x', b": "a 'https://host/x', b",
             'no url here': 'no url here',
         }
         for text, expected in cases.items():

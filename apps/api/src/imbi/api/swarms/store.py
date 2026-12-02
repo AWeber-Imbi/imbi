@@ -965,7 +965,10 @@ class SwarmStore:
 
     async def save_sourced(
         self, source: Row, slug: str, version: Version, git: Row
-    ) -> tuple[typing.Literal['new', 'unchanged', 'slug_in_use'], int | None]:
+    ) -> tuple[
+        typing.Literal['new', 'unchanged', 'slug_in_use', 'source_gone'],
+        int | None,
+    ]:
         """Write a draft of the swarm ``slug`` of a source when the git
         tree of its directory changed; make the swarm on the first sync.
 
@@ -973,7 +976,8 @@ class SwarmStore:
         ``size`` (the bytes of the definition and of the files in git).
         A draft of an earlier commit that no one activated is retired, so
         each draft number stays one commit. Return the result and the
-        number of the newest version.
+        number of the newest version. ``source_gone``: the source was
+        removed during the sync, and nothing was written.
         """
         org_id = source['organization_id']
         name = str(version.definition.get('name') or slug)[:200]
@@ -984,6 +988,14 @@ class SwarmStore:
                 'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
                 (f'swarms.sourced:{org_id}:{slug}',),
             )
+            # The share lock holds off delete_source until this commits.
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.swarm_sources'
+                ' WHERE id = %s FOR SHARE',
+                (source['id'],),
+            ):
+                return 'source_gone', None
             swarm = await _one(
                 conn,
                 'SELECT id, origin FROM swarms.swarms'

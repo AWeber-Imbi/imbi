@@ -280,7 +280,7 @@ async def sync(
         if found.path not in snapshot.definitions:
             continue
         definition, size = snapshot.definitions[found.path]
-        found.result, found.version = await store.save_sourced(
+        result, version = await store.save_sourced(
             source,
             found.slug,
             swarm_store.Version(definition, {}, author),
@@ -292,6 +292,9 @@ async def sync(
                 'size': size,
             },
         )
+        if result == 'source_gone':
+            return  # A removed source records no sync.
+        found.result, found.version = result, version
         if found.result == 'slug_in_use':
             found.errors.append(
                 f'{found.path}: the org has a swarm {found.slug!r} that is '

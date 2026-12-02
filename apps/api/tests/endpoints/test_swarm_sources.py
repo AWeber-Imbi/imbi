@@ -12,6 +12,7 @@ import typing
 from unittest import mock
 
 from apps.api.tests.endpoints import test_swarms
+from imbi.api import swarms
 from imbi.api.harness import marketplaces, platform
 from imbi.common.plugins import base
 
@@ -369,6 +370,28 @@ class SyncTests(SourceTestCase):
         # A swarm of a removed source can be deleted.
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_a_removed_source_saves_nothing(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        await self.add()
+        source = await self.swarms.source(self.org, 'acme-swarms')
+        assert source is not None
+        await self.swarms.delete_source(self.org, 'acme-swarms')
+        # A sync that read the source before the removal writes nothing.
+        result = await self.swarms.save_sourced(
+            source,
+            'late',
+            swarms.Version({'name': 'Late'}, {}, 'tester'),
+            {
+                'url': URL,
+                'commit_sha': 'a' * 40,
+                'path': 'swarms/late',
+                'tree_sha': 'b' * 40,
+                'size': 10,
+            },
+        )
+        self.assertEqual(result, ('source_gone', None))
+        self.assertIsNone(await self.swarms.get(self.org, 'late'))
 
 
 class VersionTests(SourceTestCase):

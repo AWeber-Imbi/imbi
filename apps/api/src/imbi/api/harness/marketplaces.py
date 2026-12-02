@@ -664,14 +664,25 @@ def safe_url(url: str) -> str:
     return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
 
 
-#: A URL of any scheme, in any case.
-_URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s\'"<>]+', re.IGNORECASE)
+#: A URL of any scheme, in any case. An apostrophe can be in a password,
+#: so it does not end the match.
+_URL = re.compile(r'[a-z][a-z0-9+.-]*://[^\s"<>]+', re.IGNORECASE)
+
+
+def _safe_match(match: re.Match[str]) -> str:
+    url, tail = match.group(), ''
+    # In 'quotes', the URL ends at the last apostrophe.
+    if match.start() and match.string[match.start() - 1] == "'":
+        end = url.rfind("'")
+        if end > 0:
+            url, tail = url[:end], url[end:]
+    return safe_url(url) + tail
 
 
 def safe_text(text: str) -> str:
     """Return ``text`` with :func:`safe_url` applied to each URL in it,
     for an error message that is stored or shown."""
-    return _URL.sub(lambda match: safe_url(match.group()), text)
+    return _URL.sub(_safe_match, text)
 
 
 def _public_readers(
