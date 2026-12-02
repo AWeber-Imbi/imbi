@@ -79,6 +79,42 @@ with the plugins of the agent and the organization.
 | Resume | `POST .../runs/{id}/resume` | Project runs start again |
 | Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run |
 | Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
+| Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
+| Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
+
+## Resume and followup re-run
+
+With the run option `keep_workspace_on_failure`, a project run that
+fails in an action (with no recovery) keeps its workspace. The runner
+uploads it as a gzip tar archive, and Imbi stores it in object storage
+with a manifest on the project run: size, SHA-256, archive format,
+engine version, swarm version, the failed action and stage, the pull
+request, and the branch heads. Imbi deletes the archive 7 days after the
+upload, and when the swarm is deleted. The limit is 100 MiB. A failure
+out of an action (the clone, the push, the pull request) keeps no
+archive. An archive is a stored copy of the repository, with its
+uncommitted changes: do not use the option for a repository that must
+not be copied.
+
+- **Resume** needs the last attempt of the project, in the `failed`
+  state, with an archive that has not expired. The new attempt (mode
+  `resume`) extracts the archive and starts at the failed action, with
+  no condition check. The actions before it do not run again. It keeps
+  the recorded branch heads, so a branch that changed since the failure
+  gives `conflict`. An archive of another archive format (a later
+  engine) is refused (`workspace_format`): use "Retry failed".
+- **Re-run followup** needs the last attempt of the project, ended, with
+  a pull request URL in its result, and a version with a followup
+  action. The new attempt (mode `rerun_followup`) clones the pull
+  request branch, reads the pull request, and runs the followup stage.
+  It reads the branch heads again, so it takes the commits that people
+  pushed to the pull request.
+
+The extraction refuses links, device files, absolute paths, `..`, and
+an archive over the size and file limits. Both actions are refused
+while the run is paused, cancelled, or failed (`run_not_open`), and when
+the project has a later attempt or an open project run
+(`not_last_attempt`). An agent token cannot call them.
 
 A run pauses by itself when its cost reaches `cost_limit` (reason
 `cost_limit`), and when a ticket ends with `spend_cap` or

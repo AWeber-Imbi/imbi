@@ -10,6 +10,7 @@ branch delete, and write; the engine holds no credential. A dry run
 makes no external write and gives a patch and a diff stat.
 """
 
+import asyncio
 import logging
 import pathlib
 import tempfile
@@ -32,6 +33,7 @@ from imbi.swarm import (
     prompts,
     tracker,
     workflow_filter,
+    workspace,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -93,6 +95,8 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         self.error_handlers: dict[str, models.WorkflowActions] = {}
         self.global_handlers: list[models.WorkflowActions] = []
         self._build_error_handler_maps()
+        #: Where the run failed, when an action failed with no recovery.
+        self.resume_point: models.ResumePoint | None = None
 
         if not self.configuration.claude.enabled and (
             self._needs_claude_code
@@ -102,15 +106,25 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 'Workflow requires Claude Code, but it is not enabled'
             )
 
-    async def execute(
+    async def execute(  # noqa: PLR0913 - keyword-only resume options
         self,
         project: models.ImbiProject,
         github_repository: models.GitHubRepository | None = None,
         clone_url: str | None = None,
+        *,
+        resume: models.ResumePoint | None = None,
+        archive: pathlib.Path | None = None,
+        keep_workspace: pathlib.Path | None = None,
     ) -> models.ProjectRunResult:
         """Run the workflow for one project.
 
         ``clone_url`` overrides the HTTPS clone URL of the repository.
+        With ``resume``, the run starts at that point, with no condition
+        check: in the workspace of ``archive``, or (a followup re-run,
+        with no archive) in a new clone of the pull request branch. When
+        an action fails with no recovery and ``keep_workspace`` is set,
+        the workspace goes to that archive and ``resume_point`` tells
+        where the run failed.
 
         Raises an exception when an action fails with no handler, and
         ``errors.Cancelled`` or ``errors.BranchConflict``.
@@ -118,10 +132,35 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         with tempfile.TemporaryDirectory(
             dir=self.configuration.workspace_dir
         ) as working_directory:
+            path = pathlib.Path(working_directory)
+            if archive is not None:
+                await asyncio.to_thread(workspace.extract, archive, path)
             context = self._setup_workflow_run(
                 project, working_directory, github_repository
             )
-            return await self._execute(context, clone_url)
+            try:
+                if resume is None:
+                    return await self._execute(context, clone_url)
+                return await self._resume(
+                    context, resume, clone_url, archive is not None
+                )
+            except Exception:
+                await self._keep(path, keep_workspace)
+                raise
+
+    async def _keep(
+        self, directory: pathlib.Path, archive: pathlib.Path | None
+    ) -> None:
+        """Archive the workspace of a failed action, else clear
+        ``resume_point``: a resume needs the archive."""
+        if self.resume_point is None or archive is None:
+            self.resume_point = None
+            return
+        try:
+            await asyncio.to_thread(workspace.create, directory, archive)
+        except (OSError, workspace.UnsafeArchiveError) as error:
+            self.logger.warning('No workspace archive: %s', error)
+            self.resume_point = None
 
     async def _execute(
         self, context: models.WorkflowContext, clone_url: str | None
@@ -147,16 +186,11 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             )
 
         if self.workflow.configuration.git.clone:
-            context.starting_commit = await git.clone_repository(
-                context.working_directory,
-                clone_url or self._git_clone_url(context.github_repository),
+            await self._clone(
+                context,
+                clone_url,
                 self.workflow.configuration.git.starting_branch,
-                self.workflow.configuration.git.depth,
-                local_mirror=bool(
-                    clone_url and clone_url.startswith('file://')
-                ),
             )
-            self.tracker.incr('repositories_cloned')
 
         if not remote_matched and not self.condition_checker.check(
             context, condition_type, conditions
@@ -169,20 +203,92 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 state=models.ProjectRunState.skipped
             )
 
-        all_actions = list(enumerate(self.workflow.configuration.actions))
-        primary_actions = [
+        return await self._run_stages(context)
+
+    async def _clone(
+        self,
+        context: models.WorkflowContext,
+        clone_url: str | None,
+        branch: str | None,
+    ) -> None:
+        context.starting_commit = await git.clone_repository(
+            context.working_directory,
+            clone_url or self._git_clone_url(context.github_repository),
+            branch,
+            self.workflow.configuration.git.depth,
+            local_mirror=bool(clone_url and clone_url.startswith('file://')),
+        )
+        self.tracker.incr('repositories_cloned')
+
+    def _stage(
+        self, stage: models.WorkflowActionStage
+    ) -> list[tuple[int, models.WorkflowActions]]:
+        return [
             (i, a)
-            for i, a in all_actions
-            if a.stage == models.WorkflowActionStage.primary
+            for i, a in enumerate(self.workflow.configuration.actions)
+            if a.stage == stage
         ]
-        followup_actions = [
-            (i, a)
-            for i, a in all_actions
-            if a.stage == models.WorkflowActionStage.followup
-        ]
+
+    async def _resume(
+        self,
+        context: models.WorkflowContext,
+        point: models.ResumePoint,
+        clone_url: str | None,
+        archived: bool,
+    ) -> models.ProjectRunResult:
+        """Continue a run at ``point``. Only a followup stage can start
+        with no archive: in a new clone of its pull request branch."""
+        if not archived and (
+            point.stage != 'followup' or point.pull_request_number is None
+        ):
+            raise ValueError('Only a followup re-run starts with no archive')
+        context.starting_commit = point.starting_commit
+        context.has_repository_changes = point.has_repository_changes
+        self.logger.info(
+            '%s resuming the %s stage at action %s',
+            context.imbi_project.slug,
+            point.stage,
+            point.action_name or point.action_index,
+        )
+        if point.stage == 'primary':
+            return await self._run_stages(context, point.action_index)
+        result = models.ProjectRunResult(
+            state=models.ProjectRunState.succeeded,
+            outcome=models.ProjectRunOutcome.no_change,
+        )
+        if point.pull_request_number is not None:
+            if not context.github_repository:
+                raise ValueError('No GitHub repository in workflow context')
+            org, repo = context.github_repository.full_name.split('/', 1)
+            pr = await self.github.get_pull_request(
+                org, repo, point.pull_request_number
+            )
+            context.pull_request = pr
+            context.pr_branch = pr.head['ref']
+            result.outcome = models.ProjectRunOutcome.pull_request
+            result.pull_request_url = pr.html_url
+        if not archived:
+            await self._clone(context, clone_url, context.pr_branch)
+        return await self._followup(
+            context,
+            self._stage(models.WorkflowActionStage.followup),
+            result,
+        )
+
+    async def _run_stages(
+        self, context: models.WorkflowContext, start: int = 0
+    ) -> models.ProjectRunResult:
+        """Run the primary actions from the index ``start``, push or open
+        the pull request, then run the followup stage."""
+        primary_actions = self._stage(models.WorkflowActionStage.primary)
+        followup_actions = self._stage(models.WorkflowActionStage.followup)
         context.total_actions = len(primary_actions)
 
-        await self._run_actions(context, primary_actions, 'primary')
+        await self._run_actions(
+            context,
+            [(i, a) for i, a in primary_actions if i >= start],
+            'primary',
+        )
 
         if self.configuration.dry_run:
             return await self._dry_run_result(context, followup_actions)
@@ -212,7 +318,14 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 '%s no repository changes to push or create PR',
                 context.imbi_project.slug,
             )
+        return await self._followup(context, followup_actions, result)
 
+    async def _followup(
+        self,
+        context: models.WorkflowContext,
+        followup_actions: list[tuple[int, models.WorkflowActions]],
+        result: models.ProjectRunResult,
+    ) -> models.ProjectRunResult:
         if followup_actions:
             await self._execute_followup_stage(context, followup_actions)
             # Followup commits are pushed as they are made
@@ -427,11 +540,13 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                         exc,
                     )
                     exc.add_note(f'Raised by {stage} action "{action.name}"')
+                    self._failed_at(context, stage, idx, action)
                     raise
                 result = await self._execute_error_recovery(
                     context, action, handler, exc, stage
                 )
                 if result == 'failed':
+                    self._failed_at(context, stage, idx, action)
                     raise RuntimeError(
                         f'Error handler "{handler.name}" failed '
                         f'for action "{action.name}"'
@@ -439,6 +554,24 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 if result == 'skip':
                     list_idx += 1
         return made_commits
+
+    def _failed_at(
+        self,
+        context: models.WorkflowContext,
+        stage: Stage,
+        idx: int,
+        action: models.WorkflowActions,
+    ) -> None:
+        self.resume_point = models.ResumePoint(
+            stage=stage,
+            action_index=idx,
+            action_name=action.name,
+            starting_commit=context.starting_commit,
+            has_repository_changes=context.has_repository_changes,
+            pull_request_number=(
+                context.pull_request.number if context.pull_request else None
+            ),
+        )
 
     async def _commit(
         self,

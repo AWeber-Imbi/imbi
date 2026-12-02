@@ -208,6 +208,9 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     reporter: hooks.Reporter | None = None,
     cancel_check: hooks.CancelCheck | None = None,
     on_message: hooks.MessageHook | None = None,
+    resume: models.ResumePoint | None = None,
+    archive: pathlib.Path | None = None,
+    keep_workspace: pathlib.Path | None = None,
 ) -> models.ProjectRunResult:
     """Run the definition for one project.
 
@@ -217,6 +220,13 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     request, and followup cycle; when it returns True, the run stops
     with the ``cancelled`` state. ``on_message`` gets each message of the
     Claude sessions of the run.
+
+    ``resume`` starts the run at a point of an earlier run, with no
+    condition check: in the workspace of ``archive`` (made by an earlier
+    run with ``keep_workspace``), or, for the followup stage only, in a
+    new clone of the pull request branch. With ``keep_workspace``, a run
+    that fails in an action writes its workspace to that archive, and
+    its result has the ``resume`` point.
 
     This function does not raise for a failure of the run: the result
     has the ``failed`` state and the error.
@@ -232,17 +242,25 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
             project_id,
             clone_url,
             hooks.Session(reporter, cancel_check, on_message),
+            resume=resume,
+            archive=archive,
+            keep_workspace=keep_workspace,
         )
 
 
-async def _run_project(
+async def _run_project(  # noqa: PLR0913 - keyword-only resume options
     workflow: models.Workflow,
     configuration: models.Configuration,
     project_id: str,
     clone_url: str | None,
     session: hooks.Session,
+    *,
+    resume: models.ResumePoint | None,
+    archive: pathlib.Path | None,
+    keep_workspace: pathlib.Path | None,
 ) -> models.ProjectRunResult:
     token = hooks.session.set(session)
+    engine: workflow_engine.WorkflowEngine | None = None
     try:
         imbi = clients.Imbi.get_instance(config=configuration)
         project = await imbi.get_project(project_id)
@@ -253,7 +271,14 @@ async def _run_project(
         engine = workflow_engine.WorkflowEngine(
             configuration, workflow, registry=await _registry(configuration)
         )
-        return await engine.execute(project, repository, clone_url)
+        return await engine.execute(
+            project,
+            repository,
+            clone_url,
+            resume=resume,
+            archive=archive,
+            keep_workspace=keep_workspace,
+        )
     except errors.Cancelled as error:
         return models.ProjectRunResult(
             state=models.ProjectRunState.cancelled, error=str(error)
@@ -267,6 +292,7 @@ async def _run_project(
         return models.ProjectRunResult(
             state=models.ProjectRunState.failed,
             error=f'{type(error).__name__}: {error}',
+            resume=engine.resume_point if engine else None,
         )
     finally:
         hooks.session.reset(token)

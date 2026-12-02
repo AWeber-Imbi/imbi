@@ -51,6 +51,8 @@ DISPATCHING = ('selecting', 'running')
 RUN_END_STATES = ('finished', 'cancelled', 'failed')
 #: The project run states that "Retry failed" starts again.
 RETRY_STATES = ('failed', 'interrupted')
+#: The modes of an attempt that a person adds for one project run.
+type AttemptMode = typing.Literal['resume', 'rerun_followup']
 
 
 @dataclasses.dataclass(frozen=True)
@@ -691,15 +693,86 @@ class SwarmStore:
             )
             added = cur.rowcount
             if added:
-                await conn.execute(
-                    'UPDATE swarms.runs SET state = CASE WHEN'
-                    " selection_done_at IS NULL THEN 'selecting' ELSE"
-                    " 'running' END, reason = NULL, ended_at = NULL,"
-                    ' updated_at = NOW() WHERE id = %s AND state IN'
-                    " ('finished', 'running', 'selecting')",
-                    (run['id'],),
-                )
+                await _reopen(conn, run['id'])
         return added
+
+    async def project_run(
+        self,
+        organization_id: str,
+        run_id: uuid.UUID,
+        project_run_id: uuid.UUID,
+    ) -> Row | None:
+        return await self._one(
+            'SELECT * FROM swarms.project_runs WHERE organization_id = %s'
+            ' AND run_id = %s AND id = %s',
+            (organization_id, run_id, project_run_id),
+        )
+
+    async def add_attempt(self, source: Row, mode: AttemptMode) -> bool:
+        """Add a pending attempt after ``source`` in ``mode`` and open
+        its run again. A resume keeps the recorded branch heads; a
+        followup re-run starts from the remote heads. Return False when
+        ``source`` is not the last attempt of its project, or the swarm
+        has an open project run for the project."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, source['organization_id']
+            )
+            cur = await conn.execute(
+                'INSERT INTO swarms.project_runs (id, organization_id,'
+                ' run_id, swarm_id, project_id, project_slug, attempt,'
+                ' branch_heads, mode, resume_from) SELECT'
+                ' gen_random_uuid(), organization_id, run_id, swarm_id,'
+                ' project_id, project_slug, attempt + 1, CASE WHEN %s'
+                " THEN branch_heads ELSE '{}'::jsonb END, %s, id"
+                ' FROM swarms.project_runs AS p WHERE id = %s AND NOT'
+                ' EXISTS (SELECT 1 FROM swarms.project_runs AS n WHERE'
+                ' n.run_id = p.run_id AND n.project_id = p.project_id AND'
+                ' n.attempt > p.attempt) ON CONFLICT DO NOTHING',
+                (mode == 'resume', mode, source['id']),
+            )
+            if cur.rowcount:
+                await _reopen(conn, source['run_id'])
+            return bool(cur.rowcount)
+
+    async def set_workspace(
+        self, project_run_id: uuid.UUID, manifest: Row
+    ) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (pg_json.Jsonb(manifest), project_run_id),
+            )
+
+    async def expired_workspaces(self, limit: int = 100) -> list[Row]:
+        """Return the id and the storage key of expired archives."""
+        return await self._all(
+            "SELECT id, workspace ->> 'key' AS key FROM swarms.project_runs"
+            " WHERE workspace IS NOT NULL AND (workspace ->> 'expires_at')"
+            '::timestamptz < NOW() LIMIT %s',
+            (limit,),
+        )
+
+    async def workspace_keys(
+        self, organization_id: str, swarm_id: uuid.UUID
+    ) -> list[str]:
+        """Return the storage keys of the archives of a swarm."""
+        found = await self._all(
+            "SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
+            ' WHERE organization_id = %s AND swarm_id = %s'
+            ' AND workspace IS NOT NULL',
+            (organization_id, swarm_id),
+        )
+        return [row['key'] for row in found]
+
+    async def clear_workspaces(self, project_run_ids: list[uuid.UUID]) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = NULL,'
+                ' updated_at = NOW() WHERE id = ANY(%s)',
+                (project_run_ids,),
+            )
 
     async def finish_if_done(self, run_id: uuid.UUID) -> Row | None:
         """End a ``running`` run whose selection is done and whose
@@ -770,6 +843,18 @@ _SELECT_SWARM: typing.LiteralString = (
     " AND v.state = 'draft') AS draft_version"
     ' FROM swarms.swarms AS s WHERE s.organization_id = %s'
 )
+
+
+async def _reopen(conn: Conn, run_id: uuid.UUID) -> None:
+    """Open a run again after an attempt was added to it."""
+    await conn.execute(
+        'UPDATE swarms.runs SET state = CASE WHEN'
+        " selection_done_at IS NULL THEN 'selecting' ELSE"
+        " 'running' END, reason = NULL, ended_at = NULL,"
+        ' updated_at = NOW() WHERE id = %s AND state IN'
+        " ('finished', 'running', 'selecting')",
+        (run_id,),
+    )
 
 
 async def _one(

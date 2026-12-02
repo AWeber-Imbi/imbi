@@ -127,7 +127,13 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_project_run(self) -> None:
-        owner = Owner(self.spec('project'))
+        owner = Owner(
+            self.spec('project')
+            | {
+                'resume': {'stage': 'followup', 'pull_request_number': 3},
+                'keep_workspace': str(self.tmp / 'kept.tar.gz'),
+            }
+        )
 
         async def run_project(
             _workflow: models.Workflow,
@@ -137,6 +143,14 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         ) -> models.ProjectRunResult:
             self.assertEqual(project_id, 'p1')
             self.assertIsNotNone(configuration.broker)
+            self.assertEqual(
+                kwargs['resume'],
+                models.ResumePoint(stage='followup', pull_request_number=3),
+            )
+            self.assertIsNone(kwargs['archive'])
+            self.assertEqual(
+                kwargs['keep_workspace'], self.tmp / 'kept.tar.gz'
+            )
             self.assertFalse(await kwargs['cancel_check']())
             await kwargs['reporter'](
                 models.ProjectEvent(

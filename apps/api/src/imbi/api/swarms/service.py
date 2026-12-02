@@ -11,6 +11,7 @@ did not do; the store lifespan calls it for each open run.
 
 import decimal
 import logging
+import re
 import typing
 import uuid
 
@@ -78,6 +79,19 @@ def _output(ticket: Row) -> Row | None:
     """The structured output of a ticket, when it is an object."""
     output: typing.Any = ticket.get('structured_output')
     return typing.cast(Row, output) if isinstance(output, dict) else None
+
+
+#: As ``imbi.api.workflows.ticket_steps._PR_URL``, which this module
+#: cannot import (an import cycle).
+_PR_URL = re.compile(r'^https?://[^/]+/[^/]+/[^/]+/pull/(\d+)')
+
+
+def pull_request_number(project_run: Row) -> int | None:
+    """The number of the pull request in the result of a project run."""
+    result: Row = project_run.get('result') or {}
+    url = result.get('pull_request_url')
+    match = _PR_URL.match(url) if isinstance(url, str) else None
+    return int(match.group(1)) if match else None
 
 
 def project_run_state(ticket: Row) -> str:
@@ -218,6 +232,7 @@ async def dispatch(
                 extra={
                     'project_run_id': str(project_run['id']),
                     'attempt': project_run['attempt'],
+                    'mode': project_run['mode'],
                 },
             )
         except Exception as err:  # noqa: BLE001 - the project run ends

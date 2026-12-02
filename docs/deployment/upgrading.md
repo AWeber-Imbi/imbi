@@ -111,6 +111,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        purposes `swarm_read`, `swarm_write`, and `swarm_admin`, and the
        delivery mode `file_descriptor`. See
        [Swarm tasks](agent-runners.md#swarm-tasks).
+3. Swarms (ADR 0029, phase P7): "Resume" and "Re-run followup" of a
+   project run. imbi-api adds the columns `mode`, `resume_from`, and
+   `workspace` to `swarms.project_runs` at startup. With the run option
+   `keep_workspace_on_failure`, a failed project run stores its
+   workspace archive (up to 100 MiB) in the object storage bucket of
+   imbi-api, under `swarms/<organization>/workspaces/`, for 7 days.
+   Make sure that the ingress of imbi-api accepts a request body of
+   100 MiB on `PUT .../tickets/{short_id}/swarm/workspace`. Deploy
+   imbi-harness and imbi-api together.
 
 ## 2.70.0
 

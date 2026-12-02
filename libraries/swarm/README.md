@@ -29,9 +29,10 @@ selection = await entrypoints.select(
 result = await entrypoints.run_project(
     workflow, configuration, project_id,
     clone_url=None, reporter=None, cancel_check=None,
+    resume=None, archive=None, keep_workspace=None,
 )
 # -> ProjectRunResult(state, outcome, pull_request_url, pushed_commit,
-#                     patch, diff_stat, error)
+#                     patch, diff_stat, error, resume)
 ```
 
 - `reporter(event)` gets each `ProjectEvent`: `action_started`,
@@ -51,6 +52,27 @@ result = await entrypoints.run_project(
 - `cancel_check()` is called before each action, commit, push, pull
   request, and followup cycle. When it returns True, the run stops with
   the `cancelled` state.
+
+## Resume and followup re-run
+
+- With `keep_workspace=<path>`, a run that fails in an action (with no
+  recovery) writes its working directory to that gzip tar archive, and
+  the result has `resume`: a `ResumePoint` with the stage, the index and
+  name of the failed action, the starting commit, and the pull request
+  number. A failure out of an action (the clone, the push, the pull
+  request) gives no archive.
+- `resume=<point>, archive=<path>` extracts the archive into a new
+  working directory and continues with no condition check: at the
+  failed action of the `primary` stage, or with the whole `followup`
+  stage on the pull request.
+- `resume=ResumePoint(stage='followup', pull_request_number=N)` with no
+  archive is a followup re-run: a new clone of the pull request branch,
+  then the followup stage.
+- `imbi.swarm.workspace` makes and extracts the archive. It holds
+  regular files and directories only. The extraction refuses links,
+  device files, absolute paths, `..`, the `workflow` path, and an
+  archive over the size and member limits. Change `workspace.FORMAT`
+  when the archive layout or the meaning of `ResumePoint` changes.
 
 ## Broker wire protocol
 
@@ -141,4 +163,3 @@ body.
   `docker extract` uses `crane export`, so `crane` must be on the path.
 - The `mcp_servers` section of a definition: use a plugin that brings
   the MCP server (D16).
-- Resume and re-run of the followup stage.

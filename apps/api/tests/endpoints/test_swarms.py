@@ -11,14 +11,18 @@ import uuid
 from unittest import mock
 
 import httpx
+import orjson
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
-from imbi.api.swarms import service
+from imbi.api.storage import dependencies as storage_dependencies
+from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import validation as swarm_validation
 from imbi.api.tickets import store as ticket_store
 from imbi.common import models
+
+Row = dict[str, typing.Any]
 
 SWARM_PERMISSIONS = frozenset(
     {'swarm:read', 'swarm:write', 'swarm:run', 'project:read'}
@@ -29,6 +33,20 @@ DEFINITION: dict[str, typing.Any] = {
     'name': 'bump',
     'github': {'create_pull_request': True},
 }
+
+
+class FakeStorage:
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    async def upload(self, key: str, data: bytes, content_type: str) -> None:
+        self.objects[key] = data
+
+    async def download(self, key: str) -> bytes:
+        return self.objects[key]
+
+    async def delete(self, key: str) -> None:
+        self.objects.pop(key, None)
 
 
 class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
@@ -60,6 +78,10 @@ class SwarmTestCase(test_agent_task_harness.HarnessTestCase):
         self.addAsyncCleanup(self._drop_swarms)
         overrides = self.test_app.dependency_overrides
         overrides[swarms._inject_store] = lambda: self.swarms
+        self.storage = FakeStorage()
+        overrides[storage_dependencies._get_storage_client] = (
+            lambda: self.storage
+        )
         # The change hook of the lifespan, with the test graph.
         patcher = mock.patch.object(swarms, '_graph', lambda: self.graph)
         patcher.start()
@@ -750,6 +772,221 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             response.json()['project_run']['branch_heads'],
             pushed | {'main': {'head': 'b' * 40, 'by': 'clone'}},
+        )
+
+
+FOLLOWUP = {'name': 'check', 'type': 'shell', 'stage': 'followup'}
+RESUME = {'stage': 'primary', 'action_index': 1, 'action_name': 'flaky'}
+
+
+class WorkspaceTests(SwarmTestCase):
+    """Workspace archives, "Resume", and "Re-run followup"."""
+
+    async def upload(
+        self, short_id: str, data: bytes = b'archive'
+    ) -> httpx.Response:
+        self.act_as(self.account)
+        try:
+            return await self.client.put(
+                self.url(f'{short_id}/swarm/workspace'),
+                files={'archive': ('w.tar.gz', data, 'application/gzip')},
+                data={
+                    'resume': orjson.dumps(RESUME).decode(),
+                    'engine_version': '2.70.0',
+                    'format': str(workspaces.FORMAT),
+                },
+            )
+        finally:
+            self.act_as_user()
+
+    async def failed_run(self, **options: typing.Any) -> tuple[str, list[Row]]:
+        """Start a run of both projects; return its id and the project
+        runs, with the archive of the first."""
+        await self.active_swarm()
+        run = (
+            await self.start(
+                options={
+                    'concurrency': 2,
+                    'keep_workspace_on_failure': True,
+                }
+                | options
+            )
+        ).json()
+        await self.selected('T-2')
+        return run['id'], await self.project_runs(run['id'])
+
+    def action(self, run_id: str, project_run: Row, name: str) -> str:
+        return (
+            f'{self.base}/bump/runs/{run_id}/project-runs/'
+            f'{project_run["id"]}/{name}'
+        )
+
+    async def test_resume_from_the_archive(self) -> None:
+        run_id, (first, second) = await self.failed_run()
+        sha = 'a' * 40
+        response = await self.runner(
+            'PUT',
+            first['short_id'],
+            '/branch-heads',
+            {'branch': 'imbi/bump', 'head': sha, 'by': 'push'},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 204, response.text)
+        manifest = (await self.project_runs(run_id))[0]['workspace']
+        self.assertEqual(manifest['size'], 7)
+        self.assertEqual(manifest['resume']['action_name'], 'flaky')
+        self.assertEqual(manifest['swarm_version'], 1)
+        self.assertEqual(
+            manifest['branch_heads'],
+            {'imbi/bump': {'head': sha, 'by': 'push'}},
+        )
+
+        # An open attempt does not resume.
+        response = await self.client.post(self.action(run_id, first, 'resume'))
+        self.assertEqual(response.json()['detail']['error'], 'not_resumable')
+
+        await self.close(first['short_id'], outcome='failed_external')
+        await self.close(
+            second['short_id'],
+            structured_output={
+                'result': 'succeeded',
+                'pull_request_url': 'https://github.com/o/r/pull/5',
+            },
+        )
+        # No archive; no followup action in the version.
+        response = await self.client.post(
+            self.action(run_id, second, 'resume')
+        )
+        self.assertEqual(response.json()['detail']['error'], 'not_resumable')
+        response = await self.client.post(
+            self.action(run_id, second, 'rerun-followup')
+        )
+        self.assertEqual(response.json()['detail']['error'], 'no_followup')
+
+        response = await self.client.post(self.action(run_id, first, 'resume'))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['state'], 'running')
+        response = await self.client.post(self.action(run_id, first, 'resume'))
+        self.assertEqual(
+            response.json()['detail']['error'], 'not_last_attempt'
+        )
+        again = (await self.project_runs(run_id))[1]
+        self.assertEqual(
+            (again['attempt'], again['mode'], again['resume_from']),
+            (2, 'resume', first['id']),
+        )
+        self.assertEqual(again['branch_heads'], manifest['branch_heads'])
+
+        response = await self.runner('GET', again['short_id'], '')
+        ticket = response.json()['project_run']
+        self.assertEqual(ticket['resume']['action_name'], 'flaky')
+        self.assertEqual(ticket['archive']['sha256'], manifest['sha256'])
+        response = await self.runner('GET', again['short_id'], '/workspace')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, b'archive')
+
+    async def test_expired_archive_does_not_resume(self) -> None:
+        run_id, (first, _) = await self.failed_run()
+        await self.upload(first['short_id'])
+        await self.close(first['short_id'], outcome='failed_external')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = workspace ||'
+                ' %s WHERE id = %s',
+                (
+                    orjson.dumps(
+                        {'expires_at': '2020-01-01T00:00:00+00:00'}
+                    ).decode(),
+                    first['id'],
+                ),
+            )
+        response = await self.client.post(self.action(run_id, first, 'resume'))
+        self.assertEqual(response.json()['detail']['error'], 'not_resumable')
+
+        deleted: list[str] = []
+        client = mock.AsyncMock()
+        client.delete.side_effect = deleted.append
+        with mock.patch('imbi.api.storage.StorageClient', return_value=client):
+            await workspaces.purge(self.swarms)
+        self.assertEqual(
+            deleted, [workspaces.key(self.org, uuid.UUID(first['id']))]
+        )
+        self.assertIsNone((await self.project_runs(run_id))[0]['workspace'])
+
+    async def test_upload_needs_the_option_and_a_size(self) -> None:
+        _, (first, _) = await self.failed_run(keep_workspace_on_failure=False)
+        response = await self.upload(first['short_id'])
+        self.assertEqual(
+            response.json()['detail']['error'], 'workspace_not_kept'
+        )
+        response = await self.runner('GET', first['short_id'], '/workspace')
+        self.assertEqual(response.status_code, 404, response.text)
+
+    async def test_upload_size_limit(self) -> None:
+        _, (first, _) = await self.failed_run()
+        with mock.patch.object(workspaces, 'MAX_BYTES', 3):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 413, response.text)
+
+    async def test_rerun_followup(self) -> None:
+        response = await self.create_swarm(
+            definition=DEFINITION
+            | {'actions': [FOLLOWUP | {'command': 'true'}]}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        response = await self.client.post(
+            f'{self.base}/bump/activate', json={'version': 1}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        run_id = (await self.start(options={'concurrency': 2})).json()['id']
+        await self.selected('T-2')
+        first, second = await self.project_runs(run_id)
+        response = await self.runner(
+            'PUT',
+            first['short_id'],
+            '/branch-heads',
+            {'branch': 'imbi/bump', 'head': 'a' * 40, 'by': 'push'},
+        )
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.post(
+            self.action(run_id, first, 'rerun-followup')
+        )
+        self.assertEqual(
+            response.json()['detail']['error'], 'project_run_open'
+        )
+        await self.close(
+            first['short_id'],
+            structured_output={
+                'result': 'succeeded',
+                'pull_request_url': 'https://github.com/o/r/pull/5',
+            },
+        )
+        await self.close(second['short_id'])
+        response = await self.client.post(
+            self.action(run_id, second, 'rerun-followup')
+        )
+        self.assertEqual(response.json()['detail']['error'], 'no_pull_request')
+
+        response = await self.client.post(
+            self.action(run_id, first, 'rerun-followup')
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        again = (await self.project_runs(run_id))[1]
+        self.assertEqual(
+            (again['mode'], again['branch_heads']), ('rerun_followup', {})
+        )
+        response = await self.runner('GET', again['short_id'], '')
+        self.assertEqual(
+            response.json()['project_run']['resume'],
+            {
+                'stage': 'followup',
+                'action_index': 0,
+                'action_name': None,
+                'starting_commit': None,
+                'has_repository_changes': False,
+                'pull_request_number': 5,
+            },
         )
 
 

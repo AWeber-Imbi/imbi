@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { capabilities, lastAttempts, resultText, targetLabel } from '../runs'
+import {
+  attemptActions,
+  capabilities,
+  hasFollowup,
+  lastAttempts,
+  resultText,
+  targetLabel,
+} from '../runs'
 import type { ProjectRun } from '../types'
 
 describe('swarm run helpers', () => {
@@ -50,6 +57,37 @@ describe('swarm run helpers', () => {
     expect(
       lastAttempts([row('a', 1), row('a', 2), row('b', 1)]).map((r) => r.id),
     ).toEqual(['a2', 'b1'])
+  })
+
+  it('offers resume and followup re-run', () => {
+    const now = Date.parse('2026-12-01T00:00:00Z')
+    const kept = {
+      expires_at: '2026-12-02T00:00:00Z',
+    } as ProjectRun['workspace']
+    const failed = { result: null, state: 'failed', workspace: kept }
+    const pr = {
+      result: { pull_request_url: 'https://x/pull/1' },
+      state: 'succeeded',
+      workspace: null,
+    }
+    const run = (row: object, extra: object = {}) =>
+      attemptActions(
+        row as ProjectRun,
+        { hasFollowup: true, isLast: true, runState: 'finished', ...extra },
+        now,
+      )
+    expect(run(failed)).toEqual({ rerunFollowup: false, resume: true })
+    expect(run(pr)).toEqual({ rerunFollowup: true, resume: false })
+    expect(run(pr, { hasFollowup: false }).rerunFollowup).toBe(false)
+    expect(run({ ...pr, state: 'active' }).rerunFollowup).toBe(false)
+    expect(run(failed, { isLast: false }).resume).toBe(false)
+    expect(run(failed, { runState: 'cancelled' }).resume).toBe(false)
+    expect(
+      run({ ...failed, workspace: { expires_at: '2026-11-30T00:00:00Z' } })
+        .resume,
+    ).toBe(false)
+    expect(hasFollowup({ actions: [{ stage: 'followup' }] })).toBe(true)
+    expect(hasFollowup({ actions: [{}] })).toBe(false)
   })
 
   it('describes a result', () => {

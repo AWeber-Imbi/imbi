@@ -5005,3 +5005,16 @@ export const controlSwarmRun = (
   runId: string,
   action: 'cancel' | 'pause' | 'resume' | 'retry-failed',
 ) => apiClient.post<SwarmRun>(`${swarmRunPath(orgSlug, slug, runId)}/${action}`)
+
+/** Add an attempt that resumes a failed project run from its kept
+ * workspace, or runs its followup stage again on its pull request. */
+export const controlSwarmProjectRun = (
+  orgSlug: string,
+  slug: string,
+  runId: string,
+  projectRunId: string,
+  action: 'rerun-followup' | 'resume',
+) =>
+  apiClient.post<SwarmRun>(
+    `${swarmRunPath(orgSlug, slug, runId)}/project-runs/${encodeURIComponent(projectRunId)}/${action}`,
+  )

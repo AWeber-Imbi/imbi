@@ -8450,6 +8450,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/swarms/{slug}/runs/{run_id}/project-runs/{project_run_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Swarm Project Run
+         * @description Add an attempt that starts at the failed action, in the workspace
+         *     archive of this attempt. It keeps the recorded branch heads, so a
+         *     branch that changed since then gives ``conflict``.
+         *
+         *     Raises:
+         *         404: No such swarm, run, or project run.
+         *         409: ``run_not_open``; ``not_resumable``: the attempt did not
+         *             fail, or has no archive, or its archive expired;
+         *             ``workspace_format``: an engine of another archive format
+         *             made the archive; ``not_last_attempt``.
+         */
+        post: operations["resume_swarm_project_run_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs__project_run_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/swarms/{slug}/runs/{run_id}/project-runs/{project_run_id}/rerun-followup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rerun Swarm Project Run Followup
+         * @description Add an attempt that runs the followup stage again, on the pull
+         *     request of this ended attempt, in a new clone of its branch. It
+         *     reads the branch heads again, so it takes the commits that people
+         *     pushed to the pull request.
+         *
+         *     Raises:
+         *         404: No such swarm, run, or project run.
+         *         409: ``run_not_open``; ``project_run_open``;
+         *             ``no_pull_request``: the attempt opened none;
+         *             ``no_followup``: the version has no followup action;
+         *             ``not_last_attempt``.
+         */
+        post: operations["rerun_swarm_project_run_followup_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs__project_run_id__rerun_followup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/secret-providers/types": {
         parameters: {
             query?: never;
@@ -11124,6 +11183,47 @@ export interface paths {
          *         409: ``task_closed`` or ``not_project_run``.
          */
         put: operations["set_swarm_branch_head_api_organizations__org_slug__tickets__short_id__swarm_branch_heads_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/tickets/{short_id}/swarm/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Swarm Workspace
+         * @description Return the workspace archive that a ``resume`` attempt starts from.
+         *
+         *     Raises:
+         *         403: The caller is not the service account of the ticket's agent.
+         *         404: ``workspace_missing``: the ticket is not a ``resume``
+         *             attempt, or the archive expired.
+         *         409: ``task_closed`` or ``not_project_run``.
+         */
+        get: operations["download_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_get"];
+        /**
+         * Upload Swarm Workspace
+         * @description Store the workspace archive (gzip tar) of a project run that
+         *     failed in an action, and write its manifest. A "Resume" attempt
+         *     starts from it. Imbi deletes it 7 days after the upload. A repeat
+         *     replaces it.
+         *
+         *     Raises:
+         *         403: The caller is not the service account of the ticket's agent.
+         *         404: No such ticket, or it is not of a swarm run.
+         *         409: ``task_closed``, ``not_project_run``, or
+         *             ``workspace_not_kept``: the run option
+         *             ``keep_workspace_on_failure`` is off.
+         *         413: The archive is more than 100 MiB.
+         */
+        put: operations["upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -15354,6 +15454,17 @@ export interface components {
             code_verifier?: string | null;
             /** Refresh Token */
             refresh_token?: string | null;
+        };
+        /** Body_upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put */
+        Body_upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put: {
+            /** Archive */
+            archive: string;
+            /** Resume */
+            resume: string;
+            /** Engine Version */
+            engine_version: string;
+            /** Format */
+            format: number;
         };
         /** BranchHead */
         BranchHead: {
@@ -21567,6 +21678,13 @@ export interface components {
             project_id: string;
             /** Attempt */
             attempt: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "run" | "resume" | "rerun_followup";
+            resume?: components["schemas"]["ResumePoint"] | null;
+            archive?: components["schemas"]["SwarmWorkspace"] | null;
             /** External Write At */
             external_write_at: string | null;
             /** External Writes */
@@ -23339,6 +23457,39 @@ export interface components {
             /** Label */
             label: string | null;
             version: components["schemas"]["PromptVersionResponse"];
+        };
+        /**
+         * ResumePoint
+         * @description Where a project run starts again, after a failed action.
+         *
+         *     A ``primary`` resume starts at the failed action, in the workspace
+         *     of the failed run. A ``followup`` resume runs the followup stage
+         *     again, on the pull request ``pull_request_number``: in the workspace
+         *     of the failed run, or (a followup re-run) in a new clone of the
+         *     pull request branch.
+         */
+        ResumePoint: {
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "primary" | "followup";
+            /**
+             * Action Index
+             * @default 0
+             */
+            action_index: number;
+            /** Action Name */
+            action_name?: string | null;
+            /** Starting Commit */
+            starting_commit?: string | null;
+            /**
+             * Has Repository Changes
+             * @default false
+             */
+            has_repository_changes: boolean;
+            /** Pull Request Number */
+            pull_request_number?: number | null;
         };
         /**
          * Role
@@ -25361,6 +25512,14 @@ export interface components {
             project_slug: string;
             /** Attempt */
             attempt: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "run" | "resume" | "rerun_followup";
+            /** Resume From */
+            resume_from: string | null;
+            workspace: components["schemas"]["SwarmWorkspace"] | null;
             /** State */
             state: string;
             /** Short Id */
@@ -25769,6 +25928,39 @@ export interface components {
             files: components["schemas"]["SwarmFile"][];
             /** Pushes Default Branch */
             pushes_default_branch: boolean;
+        };
+        /**
+         * SwarmWorkspace
+         * @description The manifest of the workspace archive of a failed attempt. Imbi
+         *     writes it at the upload; the runner gives only the resume point and
+         *     the engine version.
+         */
+        SwarmWorkspace: {
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /** Format */
+            format: number;
+            /** Engine Version */
+            engine_version: string;
+            /** Swarm Version */
+            swarm_version: number;
+            resume: components["schemas"]["ResumePoint"];
+            /** Branch Heads */
+            branch_heads: {
+                [key: string]: components["schemas"]["BranchHeadState"];
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
         };
         /** SwarmWrite */
         SwarmWrite: {
@@ -41359,6 +41551,74 @@ export interface operations {
             };
         };
     };
+    resume_swarm_project_run_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs__project_run_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                project_run_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_swarm_project_run_followup_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs__project_run_id__rerun_followup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                run_id: string;
+                project_run_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SwarmRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_provider_types_api_organizations__org_slug__secret_providers_types_get: {
         parameters: {
             query?: never;
@@ -45644,6 +45904,72 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["BranchHead"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                short_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_swarm_workspace_api_organizations__org_slug__tickets__short_id__swarm_workspace_put"];
             };
         };
         responses: {

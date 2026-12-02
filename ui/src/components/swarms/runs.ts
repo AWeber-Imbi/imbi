@@ -65,6 +65,38 @@ export interface ProjectRunResult {
 }
 
 /**
+ * The attempts that a person can add after a project run: "Resume" (a
+ * failed attempt with a kept workspace) and "Re-run followup" (an ended
+ * attempt that opened a pull request). Only for the last attempt of a
+ * project, in a run that is not paused or ended by a cancel or a
+ * failure. The API checks the same rules.
+ */
+export function attemptActions(
+  row: ProjectRun,
+  {
+    hasFollowup,
+    isLast,
+    runState,
+  }: { hasFollowup: boolean; isLast: boolean; runState: SwarmRunState },
+  now = Date.now(),
+): { rerunFollowup: boolean; resume: boolean } {
+  if (!isLast || ['cancelled', 'failed', 'paused'].includes(runState))
+    return { rerunFollowup: false, resume: false }
+  const result = row.result as null | ProjectRunResult
+  return {
+    rerunFollowup:
+      hasFollowup &&
+      !!result?.pull_request_url &&
+      row.state !== 'active' &&
+      row.state !== 'pending',
+    resume:
+      row.state === 'failed' &&
+      !!row.workspace &&
+      Date.parse(row.workspace.expires_at) > now,
+  }
+}
+
+/**
  * What a definition can do, for the start dialog (design 3): the same
  * list as the activation confirmation. `pushesDefaultBranch` comes from
  * the API, which owns that rule (D6).
@@ -100,6 +132,16 @@ export function countOf(
   states: string[],
 ): number {
   return states.reduce((n, s) => n + (counts[s] ?? 0), 0)
+}
+
+/** Whether a definition has an action in the followup stage. */
+export function hasFollowup(definition: Record<string, unknown>): boolean {
+  return (
+    Array.isArray(definition.actions) &&
+    (definition.actions as { stage?: string }[]).some(
+      (a) => a.stage === 'followup',
+    )
+  )
 }
 
 export function isRunOpen(state: SwarmRunState): boolean {

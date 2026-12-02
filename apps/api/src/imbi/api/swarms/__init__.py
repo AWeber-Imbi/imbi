@@ -5,7 +5,8 @@ managed like ``tickets``: the declarative ``schemata.toml`` is applied
 on every start. The store lifespan also registers the change hook that
 ends a project run when its ticket closes, and runs the sweep that
 reconciles each run that starts project runs
-(:func:`imbi.api.swarms.service.reconcile`), on one replica at a time.
+(:func:`imbi.api.swarms.service.reconcile`) and deletes the expired
+workspace archives, on one replica at a time.
 """
 
 import asyncio
@@ -17,7 +18,7 @@ from collections import abc
 
 import fastapi
 
-from imbi.api.swarms import service
+from imbi.api.swarms import service, workspaces
 from imbi.api.swarms.store import (
     SCHEMA,
     Fields,
@@ -83,6 +84,7 @@ async def _sweep(
                         await service.reconcile(
                             db, store, tasks, run['id'], run['organization_id']
                         )
+                    await workspaces.purge(store)
         except Exception:  # noqa: BLE001 - the next sweep retries
             LOGGER.warning('Swarm sweep failed', exc_info=True)
         with contextlib.suppress(TimeoutError):

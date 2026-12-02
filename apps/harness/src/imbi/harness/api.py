@@ -1,6 +1,7 @@
 """The imbi-api routes that the runner and the executor call."""
 
 import http
+import json
 import typing
 import urllib.parse
 
@@ -10,6 +11,8 @@ type Body = dict[str, typing.Any]
 
 #: The most events that one :meth:`TaskApi.events` call returns.
 EVENTS_PAGE = 1000
+#: A workspace archive is up to 100 MiB.
+WORKSPACE_TIMEOUT = 300.0
 
 
 def items(body: Body, key: str) -> list[typing.Any]:
@@ -377,6 +380,35 @@ class TaskApi:
     ) -> None:
         await self._swarm(
             'PUT', '/branch-heads', {'branch': branch, 'head': head, 'by': by}
+        )
+
+    async def swarm_workspace(self) -> bytes:
+        """The workspace archive that a ``resume`` attempt starts from."""
+        response = await self.client.request(
+            'GET',
+            f'{self.path}/swarm/workspace',
+            self.token,
+            timeout=WORKSPACE_TIMEOUT,
+        )
+        return response.content
+
+    async def swarm_workspace_upload(
+        self, archive: bytes, resume: Body, engine_version: str, fmt: int
+    ) -> None:
+        """Store the workspace archive of a failed project run."""
+        await self.client.request(
+            'PUT',
+            f'{self.path}/swarm/workspace',
+            self.token,
+            files={
+                'archive': ('workspace.tar.gz', archive, 'application/gzip')
+            },
+            data={
+                'resume': json.dumps(resume),
+                'engine_version': engine_version,
+                'format': str(fmt),
+            },
+            timeout=WORKSPACE_TIMEOUT,
         )
 
     async def check_tool(self, tool_key: str) -> Body:

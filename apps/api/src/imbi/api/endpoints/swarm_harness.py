@@ -12,23 +12,33 @@ the ticket's agent, in the chain of the token.
   sends it, and the head of each branch that it clones or pushes. Both
   are stored on the project run, outside the pod, so a second attempt
   in a new pod reads them (P0 contract items 2 and 3).
+- A project run that failed in an action uploads its workspace archive
+  (run option ``keep_workspace_on_failure``); a ``resume`` attempt
+  downloads the archive of the attempt that it resumes.
 """
 
+import asyncio
 import datetime
+import hashlib
 import typing
 import uuid
 
 import fastapi
 import pydantic
 
-from imbi.api import swarms, tickets
+from imbi.api import storage, swarms, tickets
 from imbi.api.endpoints import tickets as tickets_api
-from imbi.api.endpoints.swarms import conflict
+from imbi.api.endpoints.swarms import (
+    BranchHeadState,
+    SwarmWorkspace,
+    conflict,
+)
 from imbi.api.endpoints.ticket_harness import HarnessTask
-from imbi.api.swarms import service
+from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
+from imbi.swarm.models import results
 
 Row = swarms.Row
 
@@ -106,15 +116,15 @@ class BranchHead(pydantic.BaseModel):
     )
 
 
-class BranchHeadState(pydantic.BaseModel):
-    head: str | None
-    by: typing.Literal['clone', 'push', 'delete']
-
-
 class ProjectRunState(pydantic.BaseModel):
     id: uuid.UUID
     project_id: str
     attempt: int
+    mode: typing.Literal['run', 'resume', 'rerun_followup']
+    #: Where a ``resume`` or ``rerun_followup`` attempt starts.
+    resume: results.ResumePoint | None = None
+    #: The archive that a ``resume`` attempt downloads.
+    archive: SwarmWorkspace | None = None
     external_write_at: datetime.datetime | None
     external_writes: list[dict[str, typing.Any]]
     branch_heads: dict[str, BranchHeadState]
@@ -190,6 +200,32 @@ def _planner(found: tuple[Row, Row, Row | None]) -> Row:
     return run
 
 
+async def _start(store: swarms.SwarmStore, project_run: Row) -> Row:
+    """Add where a ``resume`` or ``rerun_followup`` attempt starts: the
+    resume point, and the manifest of the archive to download."""
+    if project_run['mode'] == 'run':
+        return project_run
+    source = await store.project_run(
+        project_run['organization_id'],
+        project_run['run_id'],
+        project_run['resume_from'],
+    )
+    if source is None:  # pragma: no cover - a run deletes its rows
+        return project_run
+    if project_run['mode'] == 'rerun_followup':
+        number = service.pull_request_number(source)
+        return {
+            **project_run,
+            'resume': {'stage': 'followup', 'pull_request_number': number},
+        }
+    manifest = source['workspace']
+    return {
+        **project_run,
+        'resume': manifest and manifest['resume'],
+        'archive': manifest,
+    }
+
+
 def _project_run(found: tuple[Row, Row, Row | None]) -> Row:
     """The project run of a ticket, or 409 ``not_project_run``."""
     project_run = found[2]
@@ -239,7 +275,7 @@ async def get_swarm_ticket(
         'accountable': run['accountable'],
         'candidates': run['candidates'],
         'settings': settings.model_dump(mode='json'),
-        'project_run': project_run,
+        'project_run': project_run and await _start(store, project_run),
     }
 
 
@@ -386,4 +422,100 @@ async def set_swarm_branch_head(
     project_run = _project_run(found)
     await store.set_branch_head(
         project_run['id'], data.branch, data.head, data.by
+    )
+
+
+@swarm_harness_router.put('/{short_id}/swarm/workspace', status_code=204)
+async def upload_swarm_workspace(
+    found: SwarmTicketRow,
+    archive: fastapi.UploadFile,
+    resume: typing.Annotated[
+        pydantic.Json[results.ResumePoint], fastapi.Form()
+    ],
+    engine_version: typing.Annotated[
+        str, fastapi.Form(min_length=1, max_length=64)
+    ],
+    archive_format: typing.Annotated[int, fastapi.Form(alias='format')],
+    store: swarms.Store,
+    storage_client: storage.InjectStorageClient,
+) -> None:
+    """Store the workspace archive (gzip tar) of a project run that
+    failed in an action, and write its manifest. A "Resume" attempt
+    starts from it. Imbi deletes it 7 days after the upload. A repeat
+    replaces it.
+
+    Raises:
+        403: The caller is not the service account of the ticket's agent.
+        404: No such ticket, or it is not of a swarm run.
+        409: ``task_closed``, ``not_project_run``, or
+            ``workspace_not_kept``: the run option
+            ``keep_workspace_on_failure`` is off.
+        413: The archive is more than 100 MiB.
+
+    """
+    _, run, _ = found
+    project_run = _project_run(found)
+    if not run['options'].get('keep_workspace_on_failure'):
+        raise conflict(
+            'workspace_not_kept', 'The run does not keep failed workspaces'
+        )
+    data = await archive.read(workspaces.MAX_BYTES + 1)
+    if len(data) > workspaces.MAX_BYTES:
+        raise fastapi.HTTPException(
+            status_code=413, detail='The archive is more than 100 MiB'
+        )
+    key = workspaces.key(project_run['organization_id'], project_run['id'])
+    now = datetime.datetime.now(datetime.UTC)
+    await storage_client.upload(key, data, workspaces.CONTENT_TYPE)
+    await store.set_workspace(
+        project_run['id'],
+        {
+            'key': key,
+            'size': len(data),
+            'sha256': (
+                await asyncio.to_thread(hashlib.sha256, data)
+            ).hexdigest(),
+            'format': archive_format,
+            'engine_version': engine_version,
+            'swarm_version': run['version'],
+            'resume': resume.model_dump(mode='json'),
+            'branch_heads': project_run['branch_heads'],
+            'created_at': now.isoformat(),
+            'expires_at': (now + workspaces.RETENTION).isoformat(),
+        },
+    )
+
+
+@swarm_harness_router.get(
+    '/{short_id}/swarm/workspace',
+    response_class=fastapi.Response,
+    responses={200: {'content': {workspaces.CONTENT_TYPE: {}}}},
+)
+async def download_swarm_workspace(
+    found: SwarmTicketRow,
+    store: swarms.Store,
+    storage_client: storage.InjectStorageClient,
+) -> fastapi.Response:
+    """Return the workspace archive that a ``resume`` attempt starts from.
+
+    Raises:
+        403: The caller is not the service account of the ticket's agent.
+        404: ``workspace_missing``: the ticket is not a ``resume``
+            attempt, or the archive expired.
+        409: ``task_closed`` or ``not_project_run``.
+
+    """
+    archive = (await _start(store, _project_run(found))).get('archive')
+    if workspaces.expired(archive):
+        raise fastapi.HTTPException(
+            status_code=404,
+            detail={
+                'error': 'workspace_missing',
+                'message': 'No workspace archive to resume from',
+            },
+        )
+    assert archive is not None  # noqa: S101 - expired() checks it
+    return fastapi.Response(
+        await storage_client.download(archive['key']),
+        media_type=workspaces.CONTENT_TYPE,
     )

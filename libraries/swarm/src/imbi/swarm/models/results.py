@@ -60,11 +60,32 @@ class ProjectRunOutcome(enum.StrEnum):
     dry_run = 'dry_run'
 
 
+class ResumePoint(pydantic.BaseModel):
+    """Where a project run starts again, after a failed action.
+
+    A ``primary`` resume starts at the failed action, in the workspace
+    of the failed run. A ``followup`` resume runs the followup stage
+    again, on the pull request ``pull_request_number``: in the workspace
+    of the failed run, or (a followup re-run) in a new clone of the
+    pull request branch.
+    """
+
+    stage: typing.Literal['primary', 'followup']
+    #: The index of the failed action in the actions of the definition.
+    action_index: int = pydantic.Field(default=0, ge=0)
+    action_name: str | None = None
+    starting_commit: str | None = None
+    has_repository_changes: bool = False
+    pull_request_number: int | None = pydantic.Field(default=None, ge=1)
+
+
 class ProjectRunResult(pydantic.BaseModel):
     """The result of ``entrypoints.run_project``.
 
     A dry run gives ``patch`` and ``diff_stat`` (the committed changes
-    since the clone) and makes no external write.
+    since the clone) and makes no external write. A run that failed in
+    an action, with ``keep_workspace``, gives ``resume``: the archive
+    of its workspace and this point let a later run continue.
     """
 
     state: ProjectRunState
@@ -74,6 +95,7 @@ class ProjectRunResult(pydantic.BaseModel):
     patch: str | None = None
     diff_stat: str | None = None
     error: str | None = None
+    resume: ResumePoint | None = None
 
 
 class ProjectEventKind(enum.StrEnum):

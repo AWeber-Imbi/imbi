@@ -4,6 +4,7 @@ selection rows, engine events, GitHub tokens, and the clone heads."""
 import asyncio
 import contextlib
 import datetime
+import hashlib
 import pathlib
 import tempfile
 import typing
@@ -12,7 +13,9 @@ from unittest import mock
 
 import httpx
 
+import imbi.swarm
 from imbi.harness import api, ipc, privilege, redact, runner, swarm, task
+from imbi.swarm import workspace
 
 from . import test_task
 
@@ -371,6 +374,79 @@ class SwarmRunTestCase(unittest.IsolatedAsyncioTestCase):
         done = await self.subject._finish({'exit_code': 0})
         self.assertEqual(done, ('done_acted', None))
         self.assertEqual(self.subject.structured_output['pushed_commit'], 'a')
+
+    async def test_resume_downloads_the_archive(self) -> None:
+        path = self.tmp / 'resume.tar.gz'
+        data = b'archive'
+        manifest = {
+            'format': workspace.FORMAT,
+            'sha256': hashlib.sha256(data).hexdigest(),
+        }
+        self.subject.api.swarm_workspace.return_value = data
+        await self.subject._download(manifest, path)
+        self.assertEqual(path.read_bytes(), data)
+        for bad, reason in (
+            (manifest | {'format': workspace.FORMAT + 1}, 'workspace_format'),
+            (manifest | {'sha256': '0' * 64}, 'workspace_checksum'),
+        ):
+            with self.assertRaises(task.Failed) as raised:
+                await self.subject._download(bad, path)
+            self.assertEqual(raised.exception.reason, reason)
+        self.subject.api.swarm_workspace.side_effect = api.Refused(
+            404, 'workspace_missing'
+        )
+        with self.assertRaises(task.Failed) as raised:
+            await self.subject._download(manifest, path)
+        self.assertEqual(raised.exception.reason, 'workspace_missing')
+
+    def test_spec_of_a_resume(self) -> None:
+        resume = {'stage': 'primary', 'action_index': 2}
+        self.subject.ticket = {
+            'kind': 'swarm',
+            'swarm_slug': 'bump',
+            'options': {'keep_workspace_on_failure': True},
+            'project_run': {'mode': 'resume', 'resume': resume},
+        }
+        with mock.patch.object(self.subject, 'model_id', return_value='m'):
+            spec = self.subject._spec(
+                self.tmp,
+                'http://proxy',
+                'github.com',
+                {},
+                None,
+                'p',
+                None,
+                self.tmp / 'tmp/resume.tar.gz',
+            )
+        self.assertEqual(spec['resume'], resume)
+        self.assertEqual(spec['archive'], str(self.tmp / 'tmp/resume.tar.gz'))
+        self.assertEqual(
+            spec['keep_workspace'], str(self.tmp / 'tmp/kept.tar.gz')
+        )
+
+    async def test_a_failed_run_keeps_its_workspace(self) -> None:
+        kept = self.tmp / 'kept.tar.gz'
+        kept.write_bytes(b'archive')
+        resume = {'stage': 'primary', 'action_name': 'flaky'}
+        self.subject.ticket = {'kind': 'swarm'}
+        self.subject.engine_spec = {'keep_workspace': str(kept)}
+        self.subject.engine_result = {
+            'result': {'state': 'failed', 'error': 'boom', 'resume': resume}
+        }
+        done = await self.subject._finish({'exit_code': 0})
+        self.assertEqual(done, ('failed_external', 'swarm_failed'))
+        self.subject.api.swarm_workspace_upload.assert_awaited_once_with(
+            b'archive', resume, imbi.swarm.__version__, workspace.FORMAT
+        )
+        self.assertIn('kept for 7 days', str(self.subject.recorder.pending))
+
+        # A refused upload does not change the outcome.
+        self.subject.api.swarm_workspace_upload.side_effect = api.Refused(
+            413, '413'
+        )
+        done = await self.subject._finish({'exit_code': 0})
+        self.assertEqual(done, ('failed_external', 'swarm_failed'))
+        self.assertIn('was not kept', str(self.subject.recorder.pending))
 
     async def test_a_closed_task_stops_the_engine(self) -> None:
         self.subject.loop = asyncio.get_running_loop()
