@@ -231,6 +231,26 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             json={'name': 'Deploy guard', 'owner_team_slug': self.team} | body,
         )
 
+    async def test_star_and_unstar(self) -> None:
+        self.assertEqual((await self._create()).status_code, 201)
+        star = self.base + '/deploy-guard/star'
+
+        async def starred() -> bool:
+            (row,) = (await self.client.get(self.base + '/')).json()
+            return bool(row['starred'])
+
+        self.assertFalse(await starred())
+        for _ in range(2):  # Idempotent.
+            self.assertEqual((await self.client.put(star)).status_code, 204)
+        self.assertTrue(await starred())
+        for _ in range(2):
+            self.assertEqual((await self.client.delete(star)).status_code, 204)
+        self.assertFalse(await starred())
+
+    async def test_star_unknown_workflow_is_404(self) -> None:
+        response = await self.client.put(self.base + '/missing/star')
+        self.assertEqual(response.status_code, 404)
+
     async def test_create_save_and_versions(self) -> None:
         response = await self._create()
         self.assertEqual(response.status_code, 201, response.text)

@@ -111,6 +111,45 @@ class WorkflowStore:
             _SELECT + ' ORDER BY w.name, w.slug', (organization_id,)
         )
 
+    async def starred(self, organization_id: str, email: str) -> set[str]:
+        """Return the slugs of the workflows that the person starred."""
+        found = await self._all(
+            'SELECT w.slug FROM workflows.workflow_stars AS s'
+            ' JOIN workflows.workflows AS w ON w.id = s.workflow_id'
+            ' WHERE w.organization_id = %s AND s.email = %s',
+            (organization_id, email),
+        )
+        return {str(r['slug']) for r in found}
+
+    async def star(self, organization_id: str, slug: str, email: str) -> bool:
+        """Star the workflow for the person. Idempotent.
+
+        Returns ``False`` when the organization has no such workflow.
+        """
+        row = await self._one(
+            'WITH w AS (SELECT id FROM workflows.workflows'
+            ' WHERE organization_id = %s AND slug = %s),'
+            ' ins AS (INSERT INTO workflows.workflow_stars'
+            ' (workflow_id, email) SELECT id, %s FROM w'
+            ' ON CONFLICT DO NOTHING)'
+            ' SELECT COUNT(*) AS n FROM w',
+            (organization_id, slug, email),
+        )
+        return bool(row and row['n'])
+
+    async def unstar(
+        self, organization_id: str, slug: str, email: str
+    ) -> None:
+        """Remove the person's star from the workflow. Idempotent."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflows.workflow_stars AS s'
+                ' USING workflows.workflows AS w'
+                ' WHERE s.workflow_id = w.id AND w.organization_id = %s'
+                ' AND w.slug = %s AND s.email = %s',
+                (organization_id, slug, email),
+            )
+
     async def get(self, organization_id: str, slug: str) -> Row | None:
         return await self._one(
             _SELECT + ' AND w.slug = %s', (organization_id, slug)

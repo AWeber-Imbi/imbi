@@ -5567,6 +5567,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/agents/{slug}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Star Agent
+         * @description Star the agent as the calling principal. Idempotent.
+         */
+        put: operations["star_agent_api_organizations__org_slug__agents__slug__star_put"];
+        post?: never;
+        /**
+         * Unstar Agent
+         * @description Remove the caller's star. Idempotent.
+         */
+        delete: operations["unstar_agent_api_organizations__org_slug__agents__slug__star_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/agents/tool-catalog": {
         parameters: {
             query?: never;
@@ -7169,6 +7193,30 @@ export interface paths {
          */
         post: operations["create_workflow_api_organizations__org_slug__workflows__post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/workflows/{slug}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Star Workflow
+         * @description Star the workflow as the calling principal. Idempotent.
+         */
+        put: operations["star_workflow_api_organizations__org_slug__workflows__slug__star_put"];
+        post?: never;
+        /**
+         * Unstar Workflow
+         * @description Remove the caller's star. Idempotent.
+         */
+        delete: operations["unstar_workflow_api_organizations__org_slug__workflows__slug__star_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -13995,6 +14043,11 @@ export interface components {
             /** Service Account Slug */
             service_account_slug?: string | null;
             organization: components["schemas"]["OrganizationRef"];
+            /**
+             * Starred
+             * @default false
+             */
+            starred: boolean;
         };
         /**
          * AgentSandbox
@@ -27904,6 +27957,11 @@ export interface components {
             last_run_at?: string | null;
             /** Last Run Status */
             last_run_status?: string | null;
+            /**
+             * Starred
+             * @default false
+             */
+            starred: boolean;
             /** Activated By */
             activated_by: string | null;
             /** Activated At */
@@ -28017,6 +28075,11 @@ export interface components {
             last_run_at?: string | null;
             /** Last Run Status */
             last_run_status?: string | null;
+            /**
+             * Starred
+             * @default false
+             */
+            starred: boolean;
         };
         /** WorkflowValidate */
         WorkflowValidate: {
@@ -38315,6 +38378,66 @@ export interface operations {
             };
         };
     };
+    star_agent_api_organizations__org_slug__agents__slug__star_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unstar_agent_api_organizations__org_slug__agents__slug__star_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_agent_tool_catalog_api_organizations__org_slug__agents_tool_catalog_get: {
         parameters: {
             query?: {
@@ -40538,6 +40661,66 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Workflow"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    star_workflow_api_organizations__org_slug__workflows__slug__star_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unstar_workflow_api_organizations__org_slug__workflows__slug__star_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

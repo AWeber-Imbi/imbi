@@ -577,15 +577,50 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
     # -- Read ----------------------------------------------------------
 
     def test_list_sorted_by_name(self) -> None:
-        self.mock_db.execute.return_value = [
-            self._row(name='Zeta', slug='zeta'),
-            self._row(name='alpha', slug='alpha'),
+        self.mock_db.execute.side_effect = [
+            [
+                self._row(name='Zeta', slug='zeta'),
+                self._row(name='alpha', slug='alpha'),
+            ],
+            [],
         ]
         response = self.client.get(BASE + '/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             [a['slug'] for a in response.json()], ['alpha', 'zeta']
         )
+
+    def test_list_marks_starred(self) -> None:
+        self.mock_db.execute.side_effect = [
+            [self._row(), self._row(id='agent-2', name='Coder', slug='coder')],
+            [{'id': 'agent-2'}],
+        ]
+        response = self.client.get(BASE + '/')
+        self.assertEqual(response.status_code, 200, response.text)
+        flags = {a['slug']: a['starred'] for a in response.json()}
+        self.assertEqual(flags, {'coder': True, 'triage': False})
+        params = self.mock_db.execute.await_args_list[1].args[1]
+        self.assertEqual(params['principal'], 'dev@example.com')
+
+    def test_star_merges_edge(self) -> None:
+        self.mock_db.execute.return_value = [{'id': 'agent-1'}]
+        response = self.client.put(BASE + '/triage/star')
+        self.assertEqual(response.status_code, 204)
+        query, params = self.mock_db.execute.call_args.args[:2]
+        self.assertIn('MERGE (me)-[s:STARRED]->(a)', query)
+        self.assertEqual(params['slug'], 'triage')
+        self.assertEqual(params['principal'], 'dev@example.com')
+
+    def test_star_unknown_agent_is_404(self) -> None:
+        self.mock_db.execute.return_value = []
+        response = self.client.put(BASE + '/triage/star')
+        self.assertEqual(response.status_code, 404)
+
+    def test_unstar_is_idempotent(self) -> None:
+        self.mock_db.execute.return_value = []
+        response = self.client.delete(BASE + '/triage/star')
+        self.assertEqual(response.status_code, 204)
+        self.assertIn('DELETE s', self.mock_db.execute.call_args.args[0])
 
     def test_get(self) -> None:
         self.mock_db.execute.return_value = [
@@ -1865,15 +1900,18 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
 
     def test_list_resolves_subagents_from_the_list(self) -> None:
         stored = [{'agent_id': 'agent-2', 'instructions': 'Fix it.'}]
-        self.mock_db.execute.return_value = [
-            self._row(subagents=json.dumps(stored)),
-            self._row(
-                id='agent-2',
-                name='Coder',
-                slug='coder',
-                tools=json.dumps({'github.read_file': {}}),
-                latest=5,
-            ),
+        self.mock_db.execute.side_effect = [
+            [
+                self._row(subagents=json.dumps(stored)),
+                self._row(
+                    id='agent-2',
+                    name='Coder',
+                    slug='coder',
+                    tools=json.dumps({'github.read_file': {}}),
+                    latest=5,
+                ),
+            ],
+            [],
         ]
         response = self.client.get(BASE + '/')
         self.assertEqual(response.status_code, 200, response.text)
@@ -1893,7 +1931,8 @@ class AgentEndpointsTestCase(support.SharedAppTestCase):
                 }
             ],
         )
-        self.assertEqual(self.mock_db.execute.await_count, 1)
+        # The list and the caller's stars; no subagent query.
+        self.assertEqual(self.mock_db.execute.await_count, 2)
 
     def test_create_with_subagents(self) -> None:
         # team, subagents, slug check, SA slug check, create, version, fetch

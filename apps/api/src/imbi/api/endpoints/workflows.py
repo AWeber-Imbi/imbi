@@ -127,6 +127,8 @@ class WorkflowSummary(pydantic.BaseModel):
     runs_30d: int | None = None
     last_run_at: datetime.datetime | None = None
     last_run_status: str | None = None
+    #: Whether the caller starred the workflow. Set only by the list.
+    starred: bool = False
 
 
 class TriggerBinding(pydantic.BaseModel):
@@ -1103,14 +1105,16 @@ async def list_workflows(
     org_id: OrgId,
     db: graph.Pool,
     store: workflows.Store,
-    _: ReadAuth,
+    auth: ReadAuth,
 ) -> list[dict[str, typing.Any]]:
     """Return the workflows with their runs in 30 days and last run.
 
     The run figures read ClickHouse. When it is not available, they are
     ``None`` and the list still loads (ADR 0021).
     """
-    rows = await store.list_all(org_id)
+    rows, starred = await asyncio.gather(
+        store.list_all(org_id), store.starred(org_id, auth.principal_name)
+    )
     team_map, tag_map = await asyncio.gather(
         _teams(db, org_id, rows), _tags(db, org_id, rows)
     )
@@ -1122,6 +1126,7 @@ async def list_workflows(
     found: list[dict[str, typing.Any]] = []
     for row in rows:
         item = _workflow(row, team_map, tag_map)
+        item['starred'] = row['slug'] in starred
         if stats is not None:
             run = stats.get(str(row['id']), {})
             item['runs_30d'] = run.get('runs_30d', 0)
@@ -1129,6 +1134,25 @@ async def list_workflows(
             item['last_run_status'] = run.get('last_status')
         found.append(item)
     return found
+
+
+@workflows_router.put('/{slug}/star', status_code=204)
+async def star_workflow(
+    org_id: OrgId, slug: str, store: workflows.Store, auth: ReadAuth
+) -> None:
+    """Star the workflow as the calling principal. Idempotent."""
+    if not await store.star(org_id, slug, auth.principal_name):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Workflow {slug!r} not found'
+        )
+
+
+@workflows_router.delete('/{slug}/star', status_code=204)
+async def unstar_workflow(
+    org_id: OrgId, slug: str, store: workflows.Store, auth: ReadAuth
+) -> None:
+    """Remove the caller's star. Idempotent."""
+    await store.unstar(org_id, slug, auth.principal_name)
 
 
 @workflows_router.post('/', status_code=201, response_model=Workflow)
