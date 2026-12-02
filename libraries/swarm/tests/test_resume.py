@@ -104,6 +104,50 @@ class WorkspaceTestCase(unittest.TestCase):
                     workspace.extract(self.archive, self.dest)
         self.assertEqual(list(self.dest.iterdir()), [])
 
+    def test_extract_refuses_link_chains(self) -> None:
+        sym = tarfile.SYMTYPE
+        for case, members in (
+            (
+                'into workflow',
+                [_member('d', sym, '.'), _member('e', sym, 'd/workflow')],
+            ),
+            (
+                'into workflow, reverse order',
+                [_member('e', sym, 'd/workflow'), _member('d', sym, '.')],
+            ),
+            (
+                'three links out of the directory',
+                [
+                    _member('a', sym, 'b'),
+                    _member('b', sym, 'c'),
+                    _member('c', sym, 'd/workflow'),
+                    _member('d', sym, '.'),
+                ],
+            ),
+        ):
+            with self.subTest(case):
+                _archive(self.archive, *members)
+                with self.assertRaises(workspace.UnsafeArchiveError):
+                    workspace.extract(self.archive, self.dest)
+                self.assertEqual(list(self.dest.iterdir()), [])
+
+    def test_extract_keeps_dot_dot_through_a_link_in_the_directory(
+        self,
+    ) -> None:
+        """The data filter normalizes a link target, so ``..`` through a
+        directory link does not go out of the directory."""
+        _archive(
+            self.archive,
+            _member('sub', tarfile.DIRTYPE),
+            _member('sub/s', tarfile.SYMTYPE, '..'),
+            _member('t', tarfile.SYMTYPE, 'sub/s/../..'),
+        )
+        workspace.extract(self.archive, self.dest)
+        root = self.dest.resolve()
+        for link in (self.dest / 'sub' / 's', self.dest / 't'):
+            self.assertTrue(link.resolve().is_relative_to(root))
+        self.assertFalse((self.dest / 'workflow').exists())
+
     def test_extract_limits(self) -> None:
         _archive(self.archive, _member('a'), _member('b'))
         for name, value in (
