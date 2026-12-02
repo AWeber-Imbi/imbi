@@ -1312,7 +1312,10 @@ class WorkflowEngineFollowupStageTestCase(base.AsyncTestCase):
                 engine.committer, 'commit', side_effect=[False, True, False]
             ),
             mock.patch.object(
-                engine, '_push', new_callable=mock.AsyncMock
+                engine,
+                '_push',
+                new_callable=mock.AsyncMock,
+                return_value='abc123',
             ) as mock_push,
         ):
             result = await engine.execute(self.project)
@@ -1320,6 +1323,55 @@ class WorkflowEngineFollowupStageTestCase(base.AsyncTestCase):
         mock_push.assert_awaited_once_with(context, 'main')
         self.assertEqual(result.outcome, models.ProjectRunOutcome.pushed)
         self.assertEqual(result.pushed_commit, 'abc123')
+
+    async def test_execute_does_not_report_failed_followup_push(self) -> None:
+        """A followup commit that the broker refused is not reported."""
+        (self.working_directory / 'repository').mkdir(parents=True)
+        workflow = models.Workflow(
+            path=pathlib.Path('/mock/workflow'),
+            configuration=models.WorkflowConfiguration(
+                name='test-workflow',
+                git=models.WorkflowGit(clone=False),
+                github=models.WorkflowGitHub(create_pull_request=False),
+                actions=[
+                    models.WorkflowShellAction(
+                        name='followup-action',
+                        type=models.WorkflowActionTypes.shell,
+                        command='echo followup',
+                        stage=models.WorkflowActionStage.followup,
+                        ignore_errors=True,
+                    ),
+                ],
+            ),
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, workflow)
+        context = models.WorkflowContext(
+            workflow=workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+            github_repository=create_mock_github_repository(),
+        )
+        with (
+            mock.patch.object(
+                engine, '_setup_workflow_run', return_value=context
+            ),
+            mock.patch.object(
+                engine.actions, 'execute', new_callable=mock.AsyncMock
+            ),
+            mock.patch.object(
+                engine.committer, 'commit', side_effect=[True, False]
+            ),
+            mock.patch.object(
+                engine,
+                '_push',
+                new_callable=mock.AsyncMock,
+                side_effect=RuntimeError('push refused'),
+            ),
+        ):
+            result = await engine.execute(self.project)
+
+        self.assertEqual(result.outcome, models.ProjectRunOutcome.no_change)
+        self.assertIsNone(result.pushed_commit)
 
     async def test_execute_followup_stage_raises_on_max_cycles(self) -> None:
         """Test that followup stage raises RuntimeError when max_cycles reached."""

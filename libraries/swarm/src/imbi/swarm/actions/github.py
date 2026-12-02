@@ -254,6 +254,11 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
                     self.logger.error(error_msg)
                     result['errors'].append(error_msg)
 
+            # Delete nothing when a creation failed, so the repository
+            # keeps the environments it has
+            if result['errors']:
+                environments_to_delete = []
+
             # Delete extra environments from GitHub
             for env_name in environments_to_delete:
                 result['total_operations'] += 1

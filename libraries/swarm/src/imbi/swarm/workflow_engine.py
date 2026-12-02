@@ -89,6 +89,8 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
 
         # Error handler infrastructure
         self.retry_counts: dict[str, int] = {}
+        # The last commit the broker accepted in the followup stage
+        self.followup_pushed_commit: str | None = None
         self.error_actions: list[models.WorkflowActions] = []
         self.error_handlers: dict[str, models.WorkflowActions] = {}
         self.global_handlers: list[models.WorkflowActions] = []
@@ -212,15 +214,14 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
 
         if followup_actions:
             await self._execute_followup_stage(context, followup_actions)
-            # Followup commits are pushed as they are made
+            # Followup commits are pushed as they are made; report only
+            # a commit that the broker accepted
             if (
-                context.has_repository_changes
+                self.followup_pushed_commit
                 and result.outcome != models.ProjectRunOutcome.pull_request
             ):
                 result.outcome = models.ProjectRunOutcome.pushed
-                result.pushed_commit = await git.get_head_commit(
-                    context.working_directory / 'repository'
-                )
+                result.pushed_commit = self.followup_pushed_commit
         return result
 
     async def _dry_run_result(
@@ -394,7 +395,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     ):
                         made_commits = True
                         if stage == 'followup':
-                            await self._push(
+                            self.followup_pushed_commit = await self._push(
                                 context,
                                 context.pr_branch
                                 or self._default_branch(context),
