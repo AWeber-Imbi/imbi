@@ -97,6 +97,7 @@ __all__ = [
     'TagRecord',
     'Team',
     'User',
+    'WebhookIntegrationEdge',
     'effective_component_status',
     'parse_duration',
     'parse_scopes',
@@ -2617,6 +2618,56 @@ class ProjectEnvironmentEdge(RelationshipEdge):
 
     current_release: str | None = None
     current_release_at: datetime.datetime | None = None
+
+
+class WebhookIntegrationEdge(RelationshipEdge):
+    """Properties on ``Webhook -[:IMPLEMENTED_BY]-> Integration``.
+
+    imbi-api writes these properties and imbi-gateway reads them. Both
+    take the property names from this model, so a renamed field cannot
+    make the gateway read a key that the API does not write.
+    """
+
+    identifier_selector: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'JSON Pointer that extracts the project identifier from the '
+            'webhook payload (e.g. /repository/id).'
+        ),
+    )
+    user_subject_selector: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'JSON Pointer that locates the external identity subject '
+            '(e.g. /deployment/creator/id) used to resolve the Imbi user.'
+        ),
+    )
+    user_type_selector: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'JSON Pointer that locates the sender account type (e.g. '
+            "/sender/type). When it resolves to 'Bot' the identity lookup "
+            'is skipped, since bot senders are never Imbi users.'
+        ),
+    )
+    identity_integration_slug: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'Optional override for the identity integration slug used to '
+            'resolve the Imbi user; falls back to identity integrations '
+            'attached to the integration when unset.'
+        ),
+    )
+    event_type_selector: str | None = pydantic.Field(
+        default=None,
+        description=(
+            'Resolves the activity-feed event type for each webhook. '
+            'Values starting with "/" are JSON pointers evaluated against '
+            'the request body; otherwise the value is treated as an HTTP '
+            'header name (case-insensitive). When the header is absent, '
+            'the literal selector value is used as the label.'
+        ),
+    )
 
 
 class ReleaseComponentEdge(RelationshipEdge):

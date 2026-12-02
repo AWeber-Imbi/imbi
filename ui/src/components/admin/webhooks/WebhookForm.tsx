@@ -113,6 +113,10 @@ export function WebhookForm({
       newErrors.identifier_selector =
         'Identifier selector requires an integration'
     }
+    if (integrationSlug && !identifierSelector.trim()) {
+      newErrors.identifier_selector =
+        'Identifier selector is required with an integration'
+    }
     if (userSubjectSelector && !integrationSlug) {
       newErrors.user_subject_selector =
         'User subject selector requires an integration'

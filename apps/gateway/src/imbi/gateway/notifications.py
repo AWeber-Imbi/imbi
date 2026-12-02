@@ -281,7 +281,12 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
     webhook = graph.parse_agtype(record['webhook'])
     org = graph.parse_agtype(record['org'])
     integration = graph.parse_agtype(record['integration'])  # maybe None
-    sel = graph.parse_agtype(record['sel'])  # maybe None
+    raw_sel = graph.parse_agtype(record['sel'])  # maybe None
+    sel = (
+        None
+        if raw_sel is None
+        else models.WebhookIntegrationEdge.model_validate(raw_sel)
+    )
     raw_rules = record['rules']
 
     rules = _parse_rules(graph.parse_agtype(raw_rules) or [], webhook_id)
@@ -332,8 +337,17 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         return
 
     body = await _extract_json_body(request)
+    if not sel.identifier_selector:
+        # The API rejects this configuration; an older webhook can still
+        # have it. Fail the delivery, so the sender shows the failure.
+        LOGGER.error(
+            'Webhook %r has no identifier_selector; no project to match',
+            webhook_id,
+            extra={'webhook_id': webhook_id},
+        )
+        raise fastapi.HTTPException(http.HTTPStatus.INTERNAL_SERVER_ERROR)
     try:
-        ptr = jsonpointer.JsonPointer(sel['identifier_selector'])
+        ptr = jsonpointer.JsonPointer(sel.identifier_selector)
         resolved = ptr.resolve(body)
     except jsonpointer.JsonPointerException:
         # Some events (e.g. installation_repositories) do not carry the
@@ -341,13 +355,13 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         LOGGER.debug(
             'project identifier %r not in body for webhook_id=%r'
             ' integration=%r',
-            sel['identifier_selector'],
+            sel.identifier_selector,
             webhook_id,
             integration_slug,
             extra={
                 'webhook_id': webhook_id,
                 'integration_slug': integration_slug,
-                'identifier_selector': sel['identifier_selector'],
+                'identifier_selector': sel.identifier_selector,
             },
         )
         return
@@ -374,18 +388,18 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         integration_slug=integration_slug,
         integration_plugin=integration_plugin,
         capabilities=integration_capabilities,
-        edge_identity_slug=sel.get('identity_integration_slug'),
+        edge_identity_slug=sel.identity_integration_slug,
     )
     user_id = await _resolve_user_id(
         body=body,
-        user_subject_selector=sel.get('user_subject_selector'),
-        user_type_selector=sel.get('user_type_selector'),
+        user_subject_selector=sel.user_subject_selector,
+        user_type_selector=sel.user_type_selector,
         candidate_identity_slugs=identity_candidates,
         org_id=org_id,
         webhook_id=webhook_id,
     )
     event_type = _resolve_event_type(
-        sel.get('event_type_selector'),
+        sel.event_type_selector,
         body,
         request.headers,
         webhook_id=webhook_id,
@@ -498,7 +512,7 @@ def _identity_candidate_slugs(
     integration_slug: str,
     integration_plugin: str,
     capabilities: dict[str, typing.Any],
-    edge_identity_slug: object,
+    edge_identity_slug: str | None,
 ) -> list[str]:
     """Resolve the identity Integration slug(s) for actor attribution.
 
@@ -515,7 +529,7 @@ def _identity_candidate_slugs(
     ``/users/by-identity`` lookups entirely.
     """
     if edge_identity_slug:
-        return [str(edge_identity_slug)]
+        return [edge_identity_slug]
     identity_capability = _json_dict(capabilities.get('identity'))
     if not identity_capability.get('enabled'):
         return []

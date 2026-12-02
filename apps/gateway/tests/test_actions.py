@@ -171,7 +171,7 @@ class ImbiClientPatchProjectTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(422, json={'detail': 'invalid'}),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.patch_project('org', 'proj', [])
@@ -192,7 +192,7 @@ class ImbiClientPatchProjectTests(helpers.TestCase):
                     500, content=b'Internal Server Error'
                 ),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.patch_project('org', 'proj', [])
@@ -2037,7 +2037,7 @@ class ImbiClientCreateReleaseTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(500, content=b'boom'),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.create_release('o', 'p', {})
@@ -2097,7 +2097,7 @@ class ImbiClientRecordDeploymentTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(500, content=b'boom'),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.record_deployment(

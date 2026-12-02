@@ -27789,16 +27789,6 @@ export interface components {
          *     The slug, id, and notification_path are system-generated.
          */
         WebhookCreate: {
-            /** Name */
-            name: string;
-            /** Description */
-            description?: string | null;
-            /** Icon */
-            icon?: string | null;
-            /** Secret */
-            secret?: string | null;
-            /** Integration Slug */
-            integration_slug?: string | null;
             /**
              * Identifier Selector
              * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
@@ -27824,6 +27814,16 @@ export interface components {
              * @description Resolves the activity-feed event type for each webhook. Values starting with "/" are JSON pointers evaluated against the request body; otherwise the value is treated as an HTTP header name (case-insensitive). When the header is absent, the literal selector value is used as the label.
              */
             event_type_selector?: string | null;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Secret */
+            secret?: string | null;
+            /** Integration Slug */
+            integration_slug?: string | null;
             /** Rules */
             rules?: components["schemas"]["WebhookRuleCreate"][];
         };
@@ -27832,6 +27832,31 @@ export interface components {
          * @description Response model for a webhook.
          */
         WebhookResponse: {
+            /**
+             * Identifier Selector
+             * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
+             */
+            identifier_selector?: string | null;
+            /**
+             * User Subject Selector
+             * @description JSON Pointer that locates the external identity subject (e.g. /deployment/creator/id) used to resolve the Imbi user.
+             */
+            user_subject_selector?: string | null;
+            /**
+             * User Type Selector
+             * @description JSON Pointer that locates the sender account type (e.g. /sender/type). When it resolves to 'Bot' the identity lookup is skipped, since bot senders are never Imbi users.
+             */
+            user_type_selector?: string | null;
+            /**
+             * Identity Integration Slug
+             * @description Optional override for the identity integration slug used to resolve the Imbi user; falls back to identity integrations attached to the integration when unset.
+             */
+            identity_integration_slug?: string | null;
+            /**
+             * Event Type Selector
+             * @description Resolves the activity-feed event type for each webhook. Values starting with "/" are JSON pointers evaluated against the request body; otherwise the value is treated as an HTTP header name (case-insensitive). When the header is absent, the literal selector value is used as the label.
+             */
+            event_type_selector?: string | null;
             /** Id */
             id: string;
             /** Name */
@@ -27848,16 +27873,6 @@ export interface components {
             integration?: {
                 [key: string]: unknown;
             } | null;
-            /** Identifier Selector */
-            identifier_selector?: string | null;
-            /** User Subject Selector */
-            user_subject_selector?: string | null;
-            /** User Type Selector */
-            user_type_selector?: string | null;
-            /** Identity Integration Slug */
-            identity_integration_slug?: string | null;
-            /** Event Type Selector */
-            event_type_selector?: string | null;
             /**
              * Rules
              * @default []

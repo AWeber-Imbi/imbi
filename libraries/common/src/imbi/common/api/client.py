@@ -114,7 +114,7 @@ class Imbi(httpx.AsyncClient):
         self,
         org_slug: str,
         project_id: str,
-        version: str,
+        release_id: str,
         env_slug: str,
         body: abc.Mapping[str, object],
     ) -> httpx.Response:
@@ -123,7 +123,8 @@ class Imbi(httpx.AsyncClient):
         Args:
             org_slug: Organization slug.
             project_id: Project identifier.
-            version: Release version string.
+            release_id: Release id. The API route takes the id, not
+                the version string.
             env_slug: Target environment slug.
             body: Deployment event payload (`status`, optional
                 `note`, etc.).
@@ -136,10 +137,10 @@ class Imbi(httpx.AsyncClient):
         """
         url = (
             f'/organizations/{org_slug}/projects/{project_id}'
-            f'/releases/{version}/environments/{env_slug}'
+            f'/releases/{release_id}/environments/{env_slug}'
         )
         LOGGER.debug('Recording deployment %s', url)
-        response = await self.post(url, json=dict(body))
+        response = await self._post_deployment(url, body)
         if response.is_error and (
             response.status_code != http.HTTPStatus.NOT_FOUND
         ):
@@ -147,3 +148,10 @@ class Imbi(httpx.AsyncClient):
                 'Failed to record deployment %r: %s', url, response.text
             )
         return response
+
+    async def _post_deployment(
+        self, url: str, body: abc.Mapping[str, object]
+    ) -> httpx.Response:
+        """POST a deployment write. A subclass can override this to
+        repeat a write that the API refused."""
+        return await self.post(url, json=dict(body))
