@@ -109,7 +109,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    imbi-api, run **Mark Library Release Actions as Released**
    (`opslog-released-backfill`) one time from **Admin > Global Admin >
    Maintenance**. It changes the old entries of libraries to
-   **Released**. The old entries of services are not changed. Entries
+   **Released**. The old entries of services are not changed. Here, a
+   library is a project that releases and does not deploy, as its
+   resolved delivery mode tells. A project's own delivery mode wins
+   over its project type: a library-type project set to deploy is a
+   service, and a service-type project set to release only is a
+   library. Entries
    queued before the upgrade can arrive after the first run, so make
    sure the `operations_log` sink consumer has no lag, then run it
    again. Until it runs, the **Releases** tile on the admin overview

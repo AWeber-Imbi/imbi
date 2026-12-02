@@ -6883,6 +6883,15 @@ class ReleasePublishTestCase(ProjectDeploymentsTestCase):
             if 'MERGE (p)-[:HAS_RELEASE]->' in query:
                 seen['upsert'].append(params)
                 return [{'rid': 'rel-1'}]
+            if 'p.delivery_mode AS mode' in query:
+                # A library: only a library records a publish row.
+                return [
+                    {
+                        'mode': json.dumps(None),
+                        'flags': json.dumps([False]),
+                        'releasable': json.dumps([True]),
+                    }
+                ]
             return []
 
         self.mock_db.execute = mock.AsyncMock(side_effect=_execute)
