@@ -131,6 +131,24 @@ def signature(cls) -> WebhookSignature:
     )
 ```
 
+## Delivery ids
+
+The `delivery_id()` class method returns the id of a delivery from its
+request headers (look a header up by its lower-case name) and its raw
+body. A retry of a delivery must give the same id, and a new delivery a
+new id. The id must match `[A-Za-z0-9._:-]{1,128}`. The gateway puts it
+at `metadata.delivery_id`, and the actions that must not run two times
+for one delivery read it there. The default `None` means that the remote
+sends no id. See [Delivery ids](../../gateway/index.md#delivery-ids).
+
+```python
+@classmethod
+def delivery_id(
+    cls, headers: abc.Mapping[str, str], body: bytes
+) -> str | None:
+    return headers.get('x-github-delivery')
+```
+
 ## Rules of thumb
 
 - Keep one action per public verb (`update_project_from_webhook`,

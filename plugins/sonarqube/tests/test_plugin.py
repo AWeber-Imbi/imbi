@@ -68,3 +68,15 @@ class SonarQubeWebhookActionsTests(unittest.TestCase):
         first = plugin.SonarQubeWebhookActions.actions()
         second = plugin.SonarQubeWebhookActions.actions()
         self.assertIsNot(first, second)
+
+    def test_delivery_id_is_the_task_id(self) -> None:
+        body = b'{"taskId": "AVh21JS2JepAEhwQ-b3u", "status": "SUCCESS"}'
+        self.assertEqual(
+            'AVh21JS2JepAEhwQ-b3u',
+            plugin.SonarQubeWebhookActions.delivery_id({}, body),
+        )
+
+    def test_delivery_id_none_without_task_id(self) -> None:
+        delivery_id = plugin.SonarQubeWebhookActions.delivery_id
+        for body in (b'{"status": "SUCCESS"}', b'[]', b'not json'):
+            self.assertIsNone(delivery_id({}, body), body)

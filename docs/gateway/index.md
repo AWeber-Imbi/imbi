@@ -141,6 +141,37 @@ delivery that verified. The actions `create_agent_task` and `start_workflow`
 run only for a signed delivery: a GitHub delivery that verified, or a
 delivery to a project whose identifier has a secret.
 
+## Delivery ids
+
+The plugin of the integration reads the id of each delivery from the
+request (the `delivery_id()` class method of its `webhook-actions`
+capability). The gateway puts it at `metadata.delivery_id`. The actions
+that must not run two times for one delivery (`create_agent_task`,
+`start_workflow`) use it by default. A retry of a delivery has the same
+id, so it does not run the action again.
+
+| Integration | Delivery id |
+|---|---|
+| GitHub | The `X-GitHub-Delivery` header |
+| Grafana | The SHA-256 of the body. Grafana sends no id |
+| PagerDuty | The `X-Webhook-Id` header |
+| PostHog | The `Webhook-Id` header. PostHog sends it only when the destination has a signing secret |
+| Sentry | The SHA-256 of the body. Sentry makes a new `Request-ID` for each retry |
+| SonarQube | The `taskId` of the body. An issue-update delivery has none |
+
+For Grafana, keep the default payload. A custom payload template that
+leaves out the alerts gives the same id for different notifications, and
+one that adds the time of sending gives a new id to each retry.
+
+A plugin that reads no id gives no `metadata.delivery_id`. Then these
+actions skip the delivery, unless the rule sets `delivery_id_selector` to
+a JSON pointer at another id in the event.
+
+The id must be a string of 1 to 128 characters from `A-Z`, `a-z`, `0-9`,
+`.`, `_`, `:` and `-`. The actions skip a delivery with a different id.
+A number, for example `123`, is not a string, so a pointer at a number
+also skips the delivery.
+
 ## Attribution
 
 The gateway reads the external user id with the **User Subject Selector**.
@@ -326,7 +357,7 @@ action drops the SBOM and logs a warning.
 | `agent_slug` | string | required | The agent that does the task |
 | `title_expression` | CEL | required | The title. For a fixed text, use a quoted CEL string |
 | `description_expression` | CEL | required | The description |
-| `delivery_id_selector` | pointer | `/metadata/headers/x-github-delivery` | The id of the delivery |
+| `delivery_id_selector` | pointer | `/metadata/delivery_id` | The id of the delivery. See [Delivery ids](#delivery-ids) |
 
 The action runs only for a signed delivery with a valid delivery id. A
 redelivery makes no second task. See
@@ -339,7 +370,7 @@ redelivery makes no second task. See
 | `workflow_slug` | string | required | The workflow |
 | `trigger` | string | required | The webhook trigger of the workflow |
 | `binding` | string | required | The id of the trigger binding |
-| `delivery_id_selector` | pointer | `/metadata/headers/x-github-delivery` | The id of the delivery |
+| `delivery_id_selector` | pointer | `/metadata/delivery_id` | The id of the delivery. See [Delivery ids](#delivery-ids) |
 
 Do not write this rule. imbi-workflows writes it when you activate a
 workflow with a webhook trigger. The action runs only for a signed delivery

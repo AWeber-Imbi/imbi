@@ -549,6 +549,17 @@ class ForEachValidationTestCase(unittest.TestCase):
 
 
 class RegistryTestCase(unittest.TestCase):
+    def test_webhook_delivery_id_selector_is_a_json_pointer(self) -> None:
+        params = registry.STEP_TYPES['webhook'].params
+        for value in (None, '', '/payload/id'):
+            params.model_validate(
+                {'webhook_id': 'wh-1', 'delivery_id_selector': value}
+            )
+        with self.assertRaises(pydantic.ValidationError):
+            params.model_validate(
+                {'webhook_id': 'wh-1', 'delivery_id_selector': 'payload/id'}
+            )
+
     def test_describe(self) -> None:
         described = {
             name: step.describe() for name, step in registry.STEP_TYPES.items()

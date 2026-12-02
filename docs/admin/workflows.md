@@ -251,6 +251,7 @@ A delivery to a gateway Webhook starts a run.
 |---|---|---|
 | `webhook_id` | A Webhook of the organization. It must be a literal id | Required |
 | `filter` | A CEL expression. A delivery starts a run only when it is true | None (every delivery) |
+| `delivery_id_selector` | A JSON pointer to the id of the delivery. A retry with the same id starts no second run | The id that the integration reads. See [Delivery ids](../gateway/index.md#delivery-ids) |
 
 **Output:** `payload`, the body of the delivery. Use
 `{{ trigger.payload.<field> }}`, for example

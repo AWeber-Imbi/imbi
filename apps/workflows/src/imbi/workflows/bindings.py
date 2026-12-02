@@ -342,6 +342,8 @@ class Reconciler:
             'trigger': binding['node_id'],
             'binding': str(binding['id']),
         }
+        if params.get('delivery_id_selector'):
+            config['delivery_id_selector'] = params['delivery_id_selector']
         found = await self.steps.db.execute(
             _RULES, marker, ['webhook', 'filter', 'config']
         )

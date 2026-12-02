@@ -130,3 +130,14 @@ class WebhookSignatureTests(unittest.TestCase):
             (signature.header, signature.prefix, signature.secret),
             ('x-hub-signature-256', 'sha256=', 'webhook'),
         )
+
+    def test_delivery_id_is_the_delivery_header(self) -> None:
+        from imbi.plugins.github.plugin import GitHubWebhookActions
+
+        self.assertEqual(
+            'abc-1',
+            GitHubWebhookActions.delivery_id(
+                {'x-github-delivery': 'abc-1'}, b'{}'
+            ),
+        )
+        self.assertIsNone(GitHubWebhookActions.delivery_id({}, b'{}'))

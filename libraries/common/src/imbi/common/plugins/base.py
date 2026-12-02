@@ -2148,6 +2148,25 @@ class WebhookActionsCapability(CapabilityHandler):
         """
         return None
 
+    @classmethod
+    def delivery_id(
+        cls, headers: collections.abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        """Return the id of a delivery from its request.
+
+        ``headers`` holds the request headers; look a header up by its
+        lower-case name. ``body`` is the raw request body. A retry of
+        a delivery must give the same id, and a new delivery a new id.
+        The gateway puts the id at ``metadata.delivery_id``, and the
+        actions that must not run twice for one delivery read it from
+        there. The id must match ``[A-Za-z0-9._:-]{1,128}``.
+
+        ``None`` (the default): the remote sends no id. Then those
+        actions skip the delivery, unless the rule names another
+        delivery id with its ``delivery_id_selector``.
+        """
+        return None
+
 
 class WebhookSignature(pydantic.BaseModel):
     """How a remote signs a webhook delivery.

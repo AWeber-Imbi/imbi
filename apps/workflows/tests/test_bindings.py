@@ -293,6 +293,23 @@ class WebhookTestCase(ReconcilerTestCase):
             {'webhook_id': self.webhook, 'filter': rule_filter},
         )
 
+    async def test_rule_carries_the_delivery_id_selector(self) -> None:
+        trigger = workflows.Trigger(
+            'hook',
+            'webhook',
+            {
+                'webhook_id': self.webhook,
+                'delivery_id_selector': '/payload/alerts/0/fingerprint',
+            },
+        )
+        await self._activate(trigger)
+        await self.reconciler.reconcile()
+        [rule] = await self._rules()
+        self.assertEqual(
+            json.loads(rule['config'])['delivery_id_selector'],
+            '/payload/alerts/0/fingerprint',
+        )
+
     async def test_rule_follows_the_binding(self) -> None:
         await self._activate(self._trigger())
         await self.reconciler.reconcile()
