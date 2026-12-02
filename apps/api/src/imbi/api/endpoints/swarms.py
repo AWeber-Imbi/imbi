@@ -659,7 +659,17 @@ async def get_swarm_version(
 @swarms_router.get(
     '/{slug}/versions/{version}/export',
     response_class=fastapi.responses.Response,
-    responses={200: {'content': {'application/gzip': {}}}},
+    # The OpenAPI document declares application/octet-stream because
+    # openapi-python-client (imbi-cli) does not support application/gzip.
+    responses={
+        200: {
+            'content': {
+                'application/octet-stream': {
+                    'schema': {'type': 'string', 'format': 'binary'}
+                }
+            }
+        }
+    },
 )
 async def export_swarm_version(
     org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
