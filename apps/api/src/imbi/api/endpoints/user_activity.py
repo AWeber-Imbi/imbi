@@ -726,6 +726,7 @@ async def _opslog_activity(
     email: str,
     org_ids: list[str],
     before: datetime.datetime,
+    cursor_id: str,
     limit: int,
 ) -> list[ActivityRecord]:
     sql: str = (
@@ -735,7 +736,8 @@ async def _opslog_activity(
         'WHERE is_deleted = 0 '
         '  AND performed_by = {email:String} '
         '  AND organization_id IN {org_ids:Array(String)} '
-        '  AND occurred_at <= {before:DateTime64(3)} '
+        '  AND (occurred_at, id) '
+        '    < ({before:DateTime64(3)}, {cursor_id:String}) '
         'ORDER BY occurred_at DESC, id DESC '
         'LIMIT {row_limit:UInt32}'
     )
@@ -745,6 +747,7 @@ async def _opslog_activity(
             'email': email,
             'org_ids': org_ids,
             'before': before,
+            'cursor_id': cursor_id,
             'row_limit': limit,
         },
     )
@@ -785,6 +788,7 @@ async def _events_activity(
     subjects: list[str],
     org_ids: list[str],
     before: datetime.datetime,
+    cursor_id: str,
     limit: int,
 ) -> list[ActivityRecord]:
     if not subjects or not org_ids:
@@ -795,7 +799,8 @@ async def _events_activity(
         'FROM events '
         'WHERE attributed_to IN {subjects:Array(String)} '
         '  AND organization_id IN {org_ids:Array(String)} '
-        '  AND recorded_at <= {before:DateTime64(3)} '
+        '  AND (recorded_at, id) '
+        '    < ({before:DateTime64(3)}, {cursor_id:String}) '
         'ORDER BY recorded_at DESC, id DESC '
         'LIMIT {row_limit:UInt32}'
     )
@@ -805,6 +810,7 @@ async def _events_activity(
             'subjects': subjects,
             'org_ids': org_ids,
             'before': before,
+            'cursor_id': cursor_id,
             'row_limit': limit,
         },
     )
@@ -848,7 +854,8 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
         MATCH (n)-[:BELONGS_TO]->(o:Organization)
         WHERE o.id IN {org_ids}
           AND (n.created_by = {email} OR n.updated_by = {email})
-          AND n.created_at <= {before}
+          AND (n.created_at < {before}
+               OR (n.created_at = {before} AND n.id < {cursor_id}))
         RETURN n.id AS id,
                n.created_at AS ts,
                n.title AS title,
@@ -865,7 +872,8 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
               -[:OWNED_BY]->(:Team)-[:BELONGS_TO]->(o:Organization)
         WHERE o.id IN {org_ids}
           AND r.created_by = {email}
-          AND r.created_at <= {before}
+          AND (r.created_at < {before}
+               OR (r.created_at = {before} AND r.id < {cursor_id}))
         RETURN r.id AS id,
                r.created_at AS ts,
                r.tag AS tag,
@@ -880,7 +888,8 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
     'upload': """
         MATCH (u:Upload {{uploaded_by: {email}}})
         WHERE u.org_id IN {org_ids}
-          AND u.created_at <= {before}
+          AND (u.created_at < {before}
+               OR (u.created_at = {before} AND u.id < {cursor_id}))
         RETURN u.id AS id,
                u.created_at AS ts,
                u.filename AS filename
@@ -890,7 +899,8 @@ _GRAPH_ACTIVITY_QUERIES: dict[str, str] = {
     'conversation': """
         MATCH (c:Conversation {{user_email: {email}}})
         WHERE c.org_id IN {org_ids}
-          AND c.created_at <= {before}
+          AND (c.created_at < {before}
+               OR (c.created_at = {before} AND c.id < {cursor_id}))
         RETURN c.id AS id,
                c.created_at AS ts,
                c.title AS title
@@ -980,6 +990,7 @@ async def _graph_activity(
     email: str,
     org_ids: list[str],
     before: datetime.datetime,
+    cursor_id: str,
     limit: int,
 ) -> list[ActivityRecord]:
     template = _GRAPH_ACTIVITY_QUERIES[label]
@@ -989,6 +1000,7 @@ async def _graph_activity(
             'email': email,
             'org_ids': org_ids,
             'before': before.isoformat(),
+            'cursor_id': cursor_id,
             'row_limit': limit,
         },
         _GRAPH_ACTIVITY_COLUMNS[label],
@@ -1043,8 +1055,10 @@ async def get_user_activity(
         )
     await _ensure_user_exists(db, email)
 
+    # The first page has no cursor id. Each leg then filters on
+    # ``ts < before`` only, because no id is less than ''.
     before = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
-    cursor_id: str | None = None
+    cursor_id = ''
     if cursor is not None:
         decoded = decode_cursor(cursor)
         if decoded is None:
@@ -1059,12 +1073,17 @@ async def get_user_activity(
     per_source = limit + 1
     legs = await asyncio.gather(
         _opslog_activity(
-            email=email, org_ids=org_ids, before=before, limit=per_source
+            email=email,
+            org_ids=org_ids,
+            before=before,
+            cursor_id=cursor_id,
+            limit=per_source,
         ),
         _events_activity(
             subjects=subjects,
             org_ids=org_ids,
             before=before,
+            cursor_id=cursor_id,
             limit=per_source,
         ),
         _graph_activity(
@@ -1073,6 +1092,7 @@ async def get_user_activity(
             email=email,
             org_ids=org_ids,
             before=before,
+            cursor_id=cursor_id,
             limit=per_source,
         ),
         _graph_activity(
@@ -1081,6 +1101,7 @@ async def get_user_activity(
             email=email,
             org_ids=org_ids,
             before=before,
+            cursor_id=cursor_id,
             limit=per_source,
         ),
         _graph_activity(
@@ -1089,6 +1110,7 @@ async def get_user_activity(
             email=email,
             org_ids=org_ids,
             before=before,
+            cursor_id=cursor_id,
             limit=per_source,
         ),
         _graph_activity(
@@ -1097,6 +1119,7 @@ async def get_user_activity(
             email=email,
             org_ids=org_ids,
             before=before,
+            cursor_id=cursor_id,
             limit=per_source,
         ),
     )
@@ -1108,7 +1131,7 @@ async def get_user_activity(
         key=lambda r: (r.occurred_at, r.id),
         reverse=True,
     )
-    if cursor_id is not None:
+    if cursor_id:
         merged = [
             r for r in merged if (r.occurred_at, r.id) < (before, cursor_id)
         ]
