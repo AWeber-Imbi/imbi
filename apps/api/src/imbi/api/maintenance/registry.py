@@ -48,6 +48,7 @@ MaintenanceSlug = typing.Literal[
     'prompt-org-backfill',
     'conversation-org-backfill',
     'document-org-backfill',
+    'upload-org-backfill',
     'document-clickhouse-org-backfill',
     'clickhouse-org-backfill',
     'scheduler-org-backfill',
@@ -402,8 +403,9 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'organization ID. An organization stays due until '
                 'a run finds no rows of it, so rows that arrive late go '
                 'on the next run. A row that arrives after the run that '
-                'finds no rows stays. Safe to re-run. The scheduler runs '
-                'this daily at 03:15 UTC.'
+                'finds no rows stays. It also deletes the uploads of the '
+                'organization (files and records). Safe to re-run. The '
+                'scheduler runs this daily at 03:15 UTC.'
             ),
             pause_key=None,
             enumerate=operations.enumerate_org_purge,
@@ -420,7 +422,9 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
                 'components; document versions and reads), and delete '
                 'those rows IMBI_PURGE_GRACE_DAYS days '
                 '(default 30) after the first run that found them. Rows '
-                'with no organization ID are included. Safe to re-run. '
+                'with no organization ID are included. It also deletes '
+                'each upload that has no organization and that no object '
+                'shows, with the same delay. Safe to re-run. '
                 'The scheduler runs this daily at 03:30 UTC.'
             ),
             pause_key=None,
@@ -488,6 +492,27 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_document_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='upload-org-backfill',
+            label='Link Uploads to their Organization',
+            description=(
+                'Link each upload that has no organization to the '
+                'organization of the objects that show it (as icon or '
+                'avatar), and change their values to the '
+                '/organizations/<slug>/uploads/<id> path. An upload that '
+                'objects of more than one organization show stays '
+                'without one and is logged, as is an upload whose '
+                'uploader is not a member of that organization. An '
+                'upload that no object '
+                'of an organization shows is logged; orphan-purge '
+                'deletes it when no object shows it. Run it one time '
+                'after the upgrade. Safe to re-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_upload_org_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(

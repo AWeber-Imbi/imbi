@@ -53,7 +53,12 @@ class MaintenanceOperationTestCase(unittest.IsolatedAsyncioTestCase):
     """The backfills run one time, as maintenance operations."""
 
     async def test_operations_call_the_backfills(self) -> None:
-        from imbi.api import conversation_orgs, document_orgs, prompt_orgs
+        from imbi.api import (
+            conversation_orgs,
+            document_orgs,
+            prompt_orgs,
+            upload_orgs,
+        )
         from imbi.api.maintenance import registry
 
         cases = (
@@ -61,6 +66,7 @@ class MaintenanceOperationTestCase(unittest.IsolatedAsyncioTestCase):
             ('conversation-org-backfill', conversation_orgs, 'changed'),
             ('document-org-backfill', document_orgs, 'linked'),
             ('prompt-org-backfill', prompt_orgs, 'linked'),
+            ('upload-org-backfill', upload_orgs, 'linked'),
         )
         for slug, module, key in cases:
             with self.subTest(slug=slug):

@@ -383,8 +383,16 @@ class APIKey(models.GraphModel):
 
 
 class Upload(models.GraphModel):
-    """Metadata for an uploaded file stored in S3."""
+    """Metadata for an uploaded file stored in S3.
 
+    org_id is the id of the organization of the upload. An upload
+    made before uploads had an organization has none until the
+    upload-org-backfill maintenance operation links it. It is a
+    property, not an edge, so that the org-purge operation finds
+    the uploads of an organization after the organization is deleted.
+    """
+
+    org_id: str | None = None
     filename: str
     content_type: str
     size: int

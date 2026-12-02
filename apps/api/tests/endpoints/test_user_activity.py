@@ -166,7 +166,7 @@ class ContributionsTests(_Base):
         self.assertEqual(resp.status_code, 404)
 
     def test_aggregates_all_legs(self) -> None:
-        # _ensure_user_exists, _resolve_user_subjects, then 3 graph legs
+        # _ensure_user_exists, _resolve_user_subjects, then 4 graph legs
         self._execute_returns(
             [
                 [{'id': 'u1'}],
@@ -189,6 +189,7 @@ class ContributionsTests(_Base):
                     },
                 ],  # documents
                 [],  # releases
+                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -322,7 +323,7 @@ class ActivityFeedTests(_Base):
                 [{'id': 'u1'}],  # _ensure_user_exists
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
                 # graph legs in registration order (document, release,
-                # conversation)
+                # upload, conversation)
                 [
                     {
                         'id': 'document-1',
@@ -336,6 +337,7 @@ class ActivityFeedTests(_Base):
                     }
                 ],
                 [],  # releases
+                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -401,6 +403,7 @@ class ActivityFeedTests(_Base):
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
                 [],  # documents
                 [],  # releases
+                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -495,6 +498,7 @@ class GraphActivityExecuteTests(_Base):
                 [{'conn_subjects': [], 'oauth_subjects': []}],  # subjects
                 [],  # documents
                 [],  # releases
+                [],  # uploads
                 [],  # conversations
             ]
         )
@@ -503,11 +507,11 @@ class GraphActivityExecuteTests(_Base):
         self.assertEqual(resp.status_code, 200, resp.text)
 
         # First two execute calls are _ensure_user_exists + subjects; the
-        # next three are the graph-activity legs in registration order.
-        graph_calls = self.mock_db.execute.await_args_list[2:5]
+        # next four are the graph-activity legs in registration order.
+        graph_calls = self.mock_db.execute.await_args_list[2:6]
         for call, label in zip(
             graph_calls,
-            ('document', 'release', 'conversation'),
+            ('document', 'release', 'upload', 'conversation'),
             strict=True,
         ):
             with self.subTest(label=label):

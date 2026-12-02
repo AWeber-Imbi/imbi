@@ -17,11 +17,14 @@ organization), or a table with no organization column
 In ``score_latest_org_data`` it deletes all rows of each project whose
 latest score is of the organization, also the aggregate states of that
 project for other or empty organization IDs.
+
+The operation also deletes the uploads of the organization
+(``Upload.org_id``): their S3 objects, then their nodes.
 """
 
 import typing
 
-from imbi.api import clickhouse_orgs
+from imbi.api import clickhouse_orgs, models, storage, upload_orgs
 from imbi.common import clickhouse, graph
 
 #: Each table with rows of one organization, and its organization column.
@@ -113,3 +116,12 @@ async def _purge_score_latest(org_id: str) -> int:
             {'ids': ids[start : start + chunk]},
         )
     return len(ids)
+
+
+async def purge_uploads(db: graph.Graph, org_id: str) -> int:
+    """Delete the uploads of the organization; return the count."""
+    uploads = await db.match(models.Upload, {'org_id': org_id})
+    if not uploads:
+        return 0
+    async with storage.storage_hook() as client:
+        return await upload_orgs.delete_uploads(db, client, uploads)

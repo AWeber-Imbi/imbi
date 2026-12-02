@@ -28,7 +28,9 @@ from imbi.api.plugins import lifecycle as plugin_lifecycle
 from imbi.api.pr_sync import queue as pr_sync_queue
 from imbi.api.release_promote import queue as release_promote_queue
 from imbi.api.scoring import queue as score_queue
-from imbi.api.storage.client import StorageClient
+
+# Re-exported: the app composes it with the other hooks.
+from imbi.api.storage import storage_hook as storage_hook
 from imbi.common import clickhouse, graph, iggy, valkey
 from imbi.common.llm import AnthropicClient, AnthropicSettings
 from imbi.common.llm import tokens as llm_tokens
@@ -37,7 +39,6 @@ from imbi.common.workflows import script_runner
 LOGGER = logging.getLogger(__name__)
 
 _graph: graph.Graph | None = None
-_storage: StorageClient | None = None
 
 
 async def _on_graph_startup(db: graph.Graph) -> None:
@@ -60,11 +61,6 @@ graph.set_on_startup(_on_graph_startup)
 def get_graph() -> graph.Graph | None:
     """Return the graph pool, once it is open."""
     return _graph
-
-
-def get_storage() -> StorageClient | None:
-    """Return the storage client, while the storage hook holds it."""
-    return _storage
 
 
 @contextlib.asynccontextmanager
@@ -117,20 +113,6 @@ async def email_hook() -> abc.AsyncGenerator[
     template_manager = TemplateManager()
     async with contextlib.aclosing(email_client):
         yield email_client, template_manager
-
-
-@contextlib.asynccontextmanager
-async def storage_hook() -> abc.AsyncGenerator[StorageClient]:
-    """Initialize and manage S3 storage."""
-    global _storage
-    storage_client = StorageClient()
-    await storage_client.initialize()
-    async with contextlib.aclosing(storage_client):
-        _storage = storage_client
-        try:
-            yield storage_client
-        finally:
-            _storage = None
 
 
 @contextlib.asynccontextmanager
