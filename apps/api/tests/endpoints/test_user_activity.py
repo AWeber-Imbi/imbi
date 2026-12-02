@@ -440,6 +440,74 @@ class ActivityFeedTests(_Base):
         link = resp.headers.get('Link', '')
         self.assertNotIn('rel="next"', link)
 
+    def test_paging_returns_rows_that_share_the_cursor_timestamp(
+        self,
+    ) -> None:
+        """Regression for #1219: each leg filters on the cursor id.
+
+        The fakes apply the leg filter and ``LIMIT`` the same way the
+        database does, and check that the query text filters on the
+        cursor before its ``LIMIT``. Five rows of one source share one
+        timestamp, so with ``limit=2`` the second page starts inside
+        the tie.
+        """
+        ts = datetime.datetime(2026, 4, 1, 10, tzinfo=datetime.UTC)
+        ids = ['e', 'd', 'c', 'b', 'a']
+
+        def _leg(
+            row_ts: typing.Any, params: dict[str, typing.Any]
+        ) -> list[str]:
+            cursor = (params['before'], params['cursor_id'])
+            return [i for i in ids if (row_ts, i) < cursor][
+                : params['row_limit']
+            ]
+
+        async def _query(
+            sql: str, params: dict[str, typing.Any]
+        ) -> list[dict[str, typing.Any]]:
+            if source != 'operations_log' or 'FROM operations_log' not in sql:
+                return []
+            self.assertLess(
+                sql.index('{cursor_id:String}'), sql.index('LIMIT')
+            )
+            return [
+                {'id': i, 'occurred_at': ts, 'entry_type': 'Deployed'}
+                for i in _leg(ts, params)
+            ]
+
+        async def _execute(
+            template: str,
+            params: dict[str, typing.Any],
+            columns: list[str],
+        ) -> list[dict[str, typing.Any]]:
+            if columns == ['id']:
+                return [{'id': 'u1'}]
+            if source != 'upload' or 'MATCH (u:Upload' not in template:
+                return []
+            self.assertLess(
+                template.index('{cursor_id}'), template.index('LIMIT')
+            )
+            return [
+                {'id': i, 'ts': ts.isoformat(), 'filename': 'f'}
+                for i in _leg(ts.isoformat(), params)
+            ]
+
+        self.mock_query.side_effect = _query
+        self.mock_db.execute.side_effect = _execute
+        for source in ('operations_log', 'upload'):
+            with self.subTest(source=source):
+                seen: list[str] = []
+                url = '/users/alice@example.com/activity?limit=2'
+                for _ in range(5):
+                    resp = self.client.get(url)
+                    self.assertEqual(resp.status_code, 200, resp.text)
+                    seen.extend(r['id'] for r in resp.json()['data'])
+                    link = resp.links.get('next')
+                    if link is None:
+                        break
+                    url = link['url']
+                self.assertEqual(ids, seen)
+
 
 class GraphActivityColumnsTests(unittest.TestCase):
     """Cypher RETURN arity must match ``_GRAPH_ACTIVITY_COLUMNS``.
