@@ -1,5 +1,7 @@
 """Tests for the utils module."""
 
+import asyncio
+import os
 import pathlib
 import tempfile
 import textwrap
@@ -529,6 +531,31 @@ That's all!"""
             utils.extract_json(response)
         self.assertIn('No valid JSON found', str(ctx.exception))
 
+    def test_extract_image_skips_flags_and_lowercase_as(self) -> None:
+        self.write_temporary_file(
+            'FROM --platform=linux/amd64 python:3.12 as build\n',
+            filename='Dockerfile',
+        )
+        self.assertEqual(
+            utils.extract_image_from_dockerfile(
+                self.context, pathlib.Path('Dockerfile')
+            ),
+            'python:3.12',
+        )
+
+    def test_extract_json_returns_objects_only(self) -> None:
+        self.assertEqual(
+            utils.extract_json('[1, 2]\n```json\n{"a": 1}\n```'), {'a': 1}
+        )
+        with self.assertRaises(ValueError):
+            utils.extract_json('42')
+
+    def test_path_to_resource_url_workspace_root(self) -> None:
+        self.assertEqual(
+            str(utils.path_to_resource_url(self.context, self.temp_path)),
+            'file:///',
+        )
+
     def test_path_to_resource_url_repository(self) -> None:
         """Test converting repository path to resource URL."""
         path = self.temp_path / 'repository' / 'src' / 'main.py'
@@ -711,3 +738,24 @@ packages = ["my.package"]
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RunCommandCancelTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_kills_the_process(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = pathlib.Path(tmp) / 'pid'
+            task = asyncio.create_task(
+                utils.run_command(
+                    ['sh', '-c', f'echo $$ > {pid_file}; exec sleep 60']
+                )
+            )
+            for _ in range(100):
+                if pid_file.exists() and pid_file.read_text().strip():
+                    break
+                await asyncio.sleep(0.05)
+            pid = int(pid_file.read_text())
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            with self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)

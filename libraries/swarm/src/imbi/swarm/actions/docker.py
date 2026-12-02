@@ -53,13 +53,16 @@ def _extract(
         members = [
             member
             for member in tar.getmembers()
-            if member.name.strip('/') == name
+            if not name
+            or member.name.strip('/') == name
             or member.name.strip('/').startswith(f'{name}/')
         ]
         if not members:
             raise RuntimeError(f'{source} is not in the image')
         tar.extractall(root, members=members, filter=_member_filter)  # noqa: S202
     extracted = root / name
+    if not extracted.exists():
+        raise RuntimeError(f'{source} is not safe to extract from the image')
     if extracted.is_dir():
         shutil.copytree(extracted, destination, dirs_exist_ok=True)
     else:
@@ -109,7 +112,9 @@ class DockerActions(mixins.WorkflowLoggerMixin):
             if prompts.has_template_syntax(action.image)
             else action.image
         )
-        image = f'{image}:{action.tag}' if ':' not in image else image
+        # A colon before the last slash is a registry port, not a tag.
+        if ':' not in image.rsplit('/', 1)[-1] and '@' not in image:
+            image = f'{image}:{action.tag}'
 
         # Build destination path using resolve_path for proper scheme handling
         # Convert file:// scheme to extracted:// for docker extract actions

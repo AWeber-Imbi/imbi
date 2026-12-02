@@ -344,6 +344,24 @@ class CallableActionTestCase(base.AsyncTestCase):
         )
         self.assertIsInstance(exc_context.exception.__cause__, ValueError)
 
+    async def test_execute_sync_wrapper_returning_coroutine(self) -> None:
+        """A sync callable that returns a coroutine has it awaited."""
+        ran: list[int] = []
+
+        async def work(value: int) -> None:
+            ran.append(value)
+
+        action = models.WorkflowCallableAction(
+            name='test-wrapper',
+            type='callable',
+            callable=self.ref(lambda value: work(value)),
+            args=[7],
+        )
+
+        await self.callable_executor.execute(action)
+
+        self.assertEqual(ran, [7])
+
     async def test_execute_with_non_string_types(self) -> None:
         """Test that non-string types are not template-rendered."""
         mock_callable = mock.Mock(return_value='success')
@@ -368,6 +386,8 @@ class CallableActionTestCase(base.AsyncTestCase):
         mock_callable.assert_called_once_with(
             123, 45.67, True, None, ['list', 'of', 'items'], {'key': 'value'}
         )
+        # assert_called_once_with compares with ==, and True == 1.
+        self.assertIs(mock_callable.call_args.args[2], True)
 
     async def test_execute_empty_args_and_kwargs(self) -> None:
         """Test execution with empty args and kwargs (defaults)."""

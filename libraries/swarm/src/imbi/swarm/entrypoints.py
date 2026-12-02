@@ -7,6 +7,7 @@ runs the definition for one project and returns a structured result.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import pathlib
 import typing
@@ -27,9 +28,31 @@ if typing.TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-# The clients are one instance for each class in the process, so a
-# process runs one project at a time (the harness runs one run per pod).
+# The clients are one instance for each class in the process, and each
+# operation closes them when it ends. So a process runs one operation
+# (one selection or one project run) at a time: the harness runs one
+# run per pod.
 _active_runs: set[str] = set()
+
+
+@contextlib.asynccontextmanager
+async def _exclusive(name: str) -> collections.abc.AsyncGenerator[None]:
+    """Hold the operation guard, and close the clients at the end.
+
+    Raises:
+        RuntimeError: If an operation is active in this process
+
+    """
+    if _active_runs:
+        raise RuntimeError('A selection or run is active in this process')
+    _active_runs.add(name)
+    try:
+        yield
+    finally:
+        try:
+            await clients.HTTPClient.aclose()
+        finally:
+            _active_runs.discard(name)
 
 
 def github_repository_url(value: str, default_host: str) -> str:
@@ -80,12 +103,15 @@ async def select(  # noqa: PLR0913 - keyword-only target options
     names projects selects them as given.
 
     Raises:
-        ValueError: If not exactly one target is given, or a project id
-            or repository is not found
+        ValueError: If not exactly one target is given, a project id or
+            repository is not found, or ``max_concurrency`` is less than 1
         RuntimeError: If the filter or the project type has a value that
-            the organization does not have
+            the organization does not have, or an operation is active in
+            this process
 
     """
+    if max_concurrency < 1:
+        raise ValueError('max_concurrency must be 1 or more')
     targets = [
         bool(project_ids),
         project_type is not None,
@@ -94,7 +120,7 @@ async def select(  # noqa: PLR0913 - keyword-only target options
     ]
     if sum(targets) != 1:
         raise ValueError('Give exactly one target')
-    try:
+    async with _exclusive('select'):
         registry = await _registry(configuration)
         _validate_filter(workflow, registry)
         if project_type is not None and (
@@ -123,8 +149,6 @@ async def select(  # noqa: PLR0913 - keyword-only target options
                 return await selector.check(project)
 
         results = await asyncio.gather(*[check(p) for p in candidates])
-    finally:
-        await clients.HTTPClient.aclose()
     selection = models.Selection(candidates=candidates)
     for project, result in zip(candidates, results, strict=True):
         if result is None:
@@ -187,13 +211,27 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     has the ``failed`` state and the error.
 
     Raises:
-        RuntimeError: If a run is active in this process
+        RuntimeError: If a selection or run is active in this process
 
     """
-    if _active_runs:
-        raise RuntimeError('A project run is active in this process')
-    _active_runs.add(project_id)
-    token = hooks.session.set(hooks.Session(reporter, cancel_check))
+    async with _exclusive(project_id):
+        return await _run_project(
+            workflow,
+            configuration,
+            project_id,
+            clone_url,
+            hooks.Session(reporter, cancel_check),
+        )
+
+
+async def _run_project(
+    workflow: models.Workflow,
+    configuration: models.Configuration,
+    project_id: str,
+    clone_url: str | None,
+    session: hooks.Session,
+) -> models.ProjectRunResult:
+    token = hooks.session.set(session)
     try:
         imbi = clients.Imbi.get_instance(config=configuration)
         project = await imbi.get_project(project_id)
@@ -221,8 +259,6 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
         )
     finally:
         hooks.session.reset(token)
-        await clients.HTTPClient.aclose()
-        _active_runs.discard(project_id)
 
 
 async def _registry(
@@ -317,7 +353,11 @@ class _Selector:
             return reason
         repository = await self.github.get_repository(project)
         if repository is None and (
-            configuration.git.clone or configuration.conditions
+            configuration.git.clone
+            or any(
+                condition_checker.is_remote(c)
+                for c in configuration.conditions
+            )
         ):
             return models.NotSelectedReason.repository_not_readable
         context = models.WorkflowContext(

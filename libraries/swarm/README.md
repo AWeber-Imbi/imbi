@@ -96,16 +96,44 @@ body.
 
 - A `shell` action does not put `{{ }}` values into the command text.
   Each value goes into an environment variable for that command
-  (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...), and the command gets
-  `"${IMBI_SWARM_<n>}"` in its place. The shell does not parse the
-  value, so `$(...)`, backticks, and `;` in a value do not run. This is
-  correct with no quotes, inside `"..."`, and inside
-  `bash -c '... {{ v }} ...'` (the inner shell reads the variable).
-  Inside plain single quotes with no inner shell, for example
-  `echo '{{ name }}'`, the command shows the literal text
-  `"${IMBI_SWARM_0}"`. Move the placeholder out of the single quotes,
-  or use `{{ value | raw }}` to insert the plain value. File templates
-  and prompts do not change.
+  (`IMBI_SWARM_0`, `IMBI_SWARM_1`, ...). The engine reads the quote
+  state of the command at each placeholder:
+
+  | Placeholder is   | Command gets                                  |
+  |------------------|-----------------------------------------------|
+  | outside quotes   | `"${IMBI_SWARM_<n>}"`                          |
+  | inside `'...'`   | `"${IMBI_SWARM_<n>}"` (literal text)           |
+  | inside `"..."`   | refused at render, unless the value uses `raw` |
+
+  Outside quotes, the value is one shell word. `$(...)`, backticks,
+  `;`, spaces, and `*` in the value do not run, split, or expand.
+
+  Inside `'...'`, the outer shell keeps the text as it is. An inner
+  shell (`bash -c '... {{ v }} ...'`) reads a quoted expansion, so the
+  value is one word there and does not run.
+
+  Inside `"..."`, the outer shell would put the value into the text,
+  and an inner `bash -c "..."` would then parse it. Put the placeholder
+  outside the double quotes, or use a single-quoted inner script.
+
+  A value must reach an inner script only through a single-quoted
+  script or a positional argument (`bash -c '... "$1"' _ {{ v }}`).
+
+  Known limits:
+  - `{{ value | raw }}` is not protected. It inserts the plain value,
+    and the shell parses it. Use `raw` only for trusted values.
+  - The shell can parse a value as code when the command gives it to
+    `eval`, to a here-doc, or to a second level of `-c` (for example
+    `bash -c 'sh -c "{{ v }}"'`, `sh -c "$1"`, or `ssh host cmd`).
+  - Inside double quotes that the author puts in a single-quoted inner
+    script (`bash -c 'echo "{{ v }}"'`), the value can split into
+    words.
+  - Inside `'...'` with no inner shell, for example `echo '{{ v }}'`,
+    the command shows the literal text `"${IMBI_SWARM_0}"`.
+  - The scan knows only `'`, `"`, and `\`. It does not know `$'...'`,
+    heredocs, comments, or quotes inside `$(...)`.
+
+  File templates and prompts do not change.
 
 ## Not available
 
