@@ -762,6 +762,42 @@ async def test_search_query_keeps_base_clause() -> None:
 
 
 @respx.mock
+async def test_search_sets_service_from_service_field() -> None:
+    hit = {
+        '_source': {
+            '@timestamp': '2025-01-01T12:00:00Z',
+            'message': 'hello',
+            'kubernetes': {'labels': {'app.kubernetes.io/name': 'kong'}},
+        }
+    }
+    respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([hit]))
+    )
+    ctx = _make_ctx(service_field='kubernetes.labels.app.kubernetes.io/name')
+    result = await LogzioLogs().search(ctx, _CREDS, _make_query())
+    assert result.entries[0].service == 'kong'
+
+
+@respx.mock
+async def test_search_without_service_field_has_no_service() -> None:
+    respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([_source_hit()]))
+    )
+    result = await LogzioLogs().search(_make_ctx(), _CREDS, _make_query())
+    assert result.entries[0].service is None
+
+
+@respx.mock
+async def test_search_missing_service_field_value_is_none() -> None:
+    respx.post(_SEARCH_URL).mock(
+        return_value=httpx.Response(200, json=_hits_response([_source_hit()]))
+    )
+    ctx = _make_ctx(service_field='kubernetes.labels.app')
+    result = await LogzioLogs().search(ctx, _CREDS, _make_query())
+    assert result.entries[0].service is None
+
+
+@respx.mock
 async def test_search_adhoc_uses_adhoc_base_query() -> None:
     route = respx.post(_SEARCH_URL).mock(
         return_value=httpx.Response(200, json=_hits_response([]))

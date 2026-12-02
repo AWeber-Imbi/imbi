@@ -430,6 +430,11 @@ class CloudWatchLogs(LogsCapability):
         fields: list[str] = [timestamp_field, message_field, '@logStream']
         if level_field and level_field not in fields:
             fields.append(level_field)
+        # An ad-hoc search can read several log groups: get the group of
+        # each entry for the service column. A project search does not
+        # change.
+        if ctx.is_adhoc and '@log' not in fields:
+            fields.append('@log')
 
         capped_limit = max(1, min(query.limit, INSIGHTS_LIMIT_CEILING))
         base_query_string = build_query(
@@ -886,6 +891,7 @@ class CloudWatchLogs(LogsCapability):
             timestamp=timestamp,
             message=as_dict.get(message_field, ''),
             level=as_dict.get(level_field) if level_field else None,
+            service=as_dict.get('@log'),
             raw=dict(as_dict),
         )
 

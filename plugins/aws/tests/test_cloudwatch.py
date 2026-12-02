@@ -1244,6 +1244,38 @@ class AdhocAndUserQueryTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(start['logGroupNames'], ['/shared/prod'])
             self.assertIn('filter @requestId = "a"', start['queryString'])
 
+    @respx.mock
+    async def test_adhoc_sets_service_from_log_group(self) -> None:
+        starts: list[dict[str, typing.Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.headers['x-amz-target'].endswith('StartQuery'):
+                starts.append(json.loads(request.content))
+                return httpx.Response(200, json={'queryId': 'q-1'})
+            row = [
+                {'field': '@timestamp', 'value': '2024-01-02 11:59:59.000'},
+                {'field': '@message', 'value': 'oops'},
+                {'field': '@log', 'value': '123456789012:/shared/prod'},
+            ]
+            return httpx.Response(
+                200, json={'status': 'Complete', 'results': [row]}
+            )
+
+        respx.post(_LOGS_URL).mock(side_effect=handler)
+        ctx = _adhoc_ctx({'adhoc_log_group_names': '/shared/${environment}'})
+        result = await CloudWatchLogs().search(ctx, _creds(), _query())
+        self.assertIn(', @log |', starts[0]['queryString'])
+        self.assertEqual(
+            result.entries[0].service, '123456789012:/shared/prod'
+        )
+
+    @respx.mock
+    async def test_project_search_has_no_log_field(self) -> None:
+        starts = _capture_start_queries()
+        await CloudWatchLogs().search(_ctx(), _creds(), _query())
+        self.assertNotIn('@log ', starts[0]['queryString'])
+        self.assertNotIn('@log,', starts[0]['queryString'])
+
     async def test_adhoc_without_option_raises(self) -> None:
         with self.assertRaisesRegex(
             PluginQueryInvalid, 'adhoc_log_group_names'

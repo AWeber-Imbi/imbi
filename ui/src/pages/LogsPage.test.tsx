@@ -38,6 +38,7 @@ const logzio: LogSourceResponse = {
   default_environments: ['production'],
   name: 'Logz.io',
   plugin: 'logzio',
+  query_help: 'A Lucene query.',
   slug: 'logzio',
   supports_histogram: true,
 }
@@ -46,6 +47,7 @@ const cloudwatch: LogSourceResponse = {
   default_environments: ['staging'],
   name: 'CloudWatch',
   plugin: 'aws',
+  query_help: 'A Logs Insights filter expression.',
   slug: 'cloudwatch',
   supports_histogram: false,
 }
@@ -67,10 +69,8 @@ describe('LogsPage', () => {
         {
           level: 'INFO',
           message: 'hello',
-          raw: {
-            environment: 'production',
-            kubernetes: { labels: { 'app.kubernetes.io/part-of': 'kong' } },
-          },
+          raw: { environment: 'production' },
+          service: 'kong',
           timestamp: '2026-12-02T11:59:00.000Z',
         },
       ],
@@ -106,7 +106,7 @@ describe('LogsPage', () => {
     window.history.pushState({}, '', '/logs?q=status%3A500')
     render(<LogsPage />)
     expect(await screen.findByText('hello')).toBeInTheDocument()
-    // The service column shows the Kubernetes part-of label.
+    // The service column shows the service that the plugin set.
     expect(screen.getByText('Service')).toBeInTheDocument()
     expect(screen.getByText('kong')).toBeInTheDocument()
     await waitFor(() =>
@@ -120,7 +120,8 @@ describe('LogsPage', () => {
         expect.any(AbortSignal),
       ),
     )
-    expect(screen.getByText(/Lucene for\s+Logz\.io/)).toBeInTheDocument()
+    // The help text of the selected source.
+    expect(screen.getByText('A Lucene query.')).toBeInTheDocument()
 
     const box = screen.getByPlaceholderText(/Native query/)
     fireEvent.change(box, { target: { value: 'trace_id:abc' } })
@@ -168,5 +169,9 @@ describe('LogsPage', () => {
         expect.any(AbortSignal),
       ),
     )
+    expect(
+      screen.getByText('A Logs Insights filter expression.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('A Lucene query.')).not.toBeInTheDocument()
   })
 })

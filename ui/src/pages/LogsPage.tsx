@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import { getOrgLogsHistogram, searchOrgLogs } from '@/api/endpoints'
-import { LogsExplorer } from '@/components/LogsExplorer'
+import { LogsExplorer, LogsUnavailable } from '@/components/logs/LogsExplorer'
 import { Navigation } from '@/components/Navigation'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
@@ -28,6 +28,7 @@ export function LogsPage() {
         defaultEnvironments: s.default_environments,
         id: s.slug,
         label: s.name,
+        queryHelp: s.query_help,
         supportsHistogram: s.supports_histogram,
       })),
     [logSources],
@@ -39,15 +40,10 @@ export function LogsPage() {
       <Navigation currentView="logs" />
       <main className="px-6 pt-20 pb-12">
         {unavailable ? (
-          <div className="bg-primary rounded-lg border px-6 py-12 text-center">
-            <div className="text-primary mb-2 text-sm font-medium">
-              Log search is not available
-            </div>
-            <p className="text-tertiary text-xs">
-              It needs the logs:read permission and a logs Integration that
-              supports search with no project.
-            </p>
-          </div>
+          <LogsUnavailable
+            body="It needs the logs:read permission and a logs Integration that supports search with no project."
+            title="Log search is not available"
+          />
         ) : (
           logSources &&
           environments && (

@@ -59,6 +59,8 @@ async def list_log_sources(
     sources: list[models.LogSourceResponse] = []
     for r in await resolve_org_capabilities(db, org_slug, 'logs'):
         raw = str(r.capability_options.get('default_environments') or '')
+        capability = r.entry.manifest.get_capability('logs')
+        query_help = capability.hints.get('query_help') if capability else None
         sources.append(
             models.LogSourceResponse(
                 slug=r.integration_slug,
@@ -68,6 +70,7 @@ async def list_log_sources(
                 default_environments=[
                     env for env in map(str.strip, raw.split(',')) if env
                 ],
+                query_help=str(query_help) if query_help else None,
             )
         )
     return sources

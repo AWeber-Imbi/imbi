@@ -30,6 +30,7 @@ query-shaping settings are scoped to the Logs capability.
 | `timestamp_field` | Timestamp Field | `@timestamp` | Source field containing the log timestamp. |
 | `message_field` | Message Field | `message` | Source field containing the log message. |
 | `level_field` | Level Field | `level` | Source field containing the log severity level. |
+| `service_field` | Service Field | — | Log field that names the service, shown in the Service column of the organization Logs page. Use dots for nested fields. Leave blank to show no service. |
 | `environment_field` | Environment Field | — | Log field used to filter by environment. Leave blank to disable automatic environment filtering. |
 | `default_environments` | Default Environments | — | Comma-separated environments pre-selected in the UI. |
 

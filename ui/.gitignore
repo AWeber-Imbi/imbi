@@ -1,5 +1,7 @@
 # Logs
 logs
+# A source folder, not log output.
+!src/components/logs/
 *.log
 npm-debug.log*
 yarn-debug.log*

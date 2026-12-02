@@ -66,6 +66,7 @@ class LogzioLogs(LogsCapability):
         base_query_template = _base_query(ctx)
         raw_ef = opts.get('environment_field')
         environment_field = str(raw_ef) if raw_ef else None
+        service_field = str(opts.get('service_field') or '') or None
 
         ctx_vars = _template_vars(ctx)
 
@@ -133,11 +134,17 @@ class LogzioLogs(LogsCapability):
             message = str(source.get(message_field, ''))
             level_val = source.get(level_field)
             level = str(level_val) if level_val is not None else None
+            service_val = (
+                _field_value(source, service_field) if service_field else None
+            )
             entries.append(
                 LogEntry(
                     timestamp=ts,
                     message=message,
                     level=level,
+                    service=(
+                        str(service_val) if service_val is not None else None
+                    ),
                     raw=source,
                 )
             )
@@ -352,6 +359,30 @@ def _base_query(ctx: PluginContext) -> str | None:
     return str(raw) if raw is not None else None
 
 
+def _field_value(source: dict[str, object], path: str) -> object:
+    """Return the value at the dotted ``path`` in ``source``, or None.
+
+    A key can contain dots (e.g. the Kubernetes label
+    ``app.kubernetes.io/name``), so at each level the longest key that
+    exists wins.
+    """
+    value: object = source
+    parts = path.split('.')
+    i = 0
+    while i < len(parts):
+        if not isinstance(value, dict):
+            return None
+        level = cast('dict[str, object]', value)
+        for j in range(len(parts), i, -1):
+            key = '.'.join(parts[i:j])
+            if key in level:
+                value, i = level[key], j
+                break
+        else:
+            return None
+    return value
+
+
 def _template_vars(ctx: PluginContext) -> dict[str, str | None]:
     """Values for the ``${...}`` placeholders in ``base_query``."""
     return {
@@ -435,6 +466,10 @@ class LogzioPlugin(Plugin):
                     'supports_histogram': True,
                     'supports_adhoc': True,
                     'cacheable': False,
+                    'query_help': (
+                        'A Lucene query, for example '
+                        'level:ERROR AND message:"timeout".'
+                    ),
                 },
                 handler=LogzioLogs,
                 options=[
@@ -480,6 +515,19 @@ class LogzioPlugin(Plugin):
                         label='Level Field',
                         type='string',
                         default='level',
+                    ),
+                    PluginOption(
+                        name='service_field',
+                        label='Service Field',
+                        type='string',
+                        required=False,
+                        description=(
+                            'Log field that names the service, shown in the '
+                            'Service column of the organization Logs page. '
+                            'Use dots for nested fields (e.g. '
+                            '"kubernetes.labels.app"). Leave blank to show '
+                            'no service.'
+                        ),
                     ),
                     PluginOption(
                         name='environment_field',

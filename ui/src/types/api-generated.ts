@@ -19525,6 +19525,8 @@ export interface components {
             message: string;
             /** Level */
             level?: string | null;
+            /** Service */
+            service?: string | null;
             /**
              * Raw
              * @default {}
@@ -19588,6 +19590,8 @@ export interface components {
              * @default []
              */
             default_environments: string[];
+            /** Query Help */
+            query_help?: string | null;
         };
         /**
          * LoginProviderUpdate

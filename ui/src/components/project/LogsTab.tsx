@@ -7,7 +7,7 @@ import {
   listProjectPlugins,
   searchProjectLogs,
 } from '@/api/endpoints'
-import { LogsExplorer } from '@/components/LogsExplorer'
+import { LogsExplorer, LogsUnavailable } from '@/components/logs/LogsExplorer'
 import type { Environment } from '@/types'
 
 interface LogsTabProps {
@@ -51,14 +51,10 @@ export function LogsTab({
 
   if (sources.length === 0 && assignments !== undefined) {
     return (
-      <div className="bg-primary rounded-lg border px-6 py-12 text-center">
-        <div className="text-primary mb-2 text-sm font-medium">
-          No logs plugin configured
-        </div>
-        <p className="text-tertiary text-xs">
-          Assign a logs plugin to this project type or in project settings.
-        </p>
-      </div>
+      <LogsUnavailable
+        body="Assign a logs plugin to this project type or in project settings."
+        title="No logs plugin configured"
+      />
     )
   }
 

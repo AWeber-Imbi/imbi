@@ -194,7 +194,7 @@ _COMMON_HINTS: frozenset[str] = frozenset({'cacheable'})
 HINT_ALLOWLIST: dict[str, frozenset[str]] = {
     'configuration': _COMMON_HINTS | frozenset({'supports_history'}),
     'logs': _COMMON_HINTS
-    | frozenset({'supports_histogram', 'supports_adhoc'}),
+    | frozenset({'supports_histogram', 'supports_adhoc', 'query_help'}),
     'identity': _COMMON_HINTS
     | frozenset({'login_capable', 'default_scopes', 'widget_text'}),
     'deployment': _COMMON_HINTS | frozenset({'supports_deployment_sync'}),
@@ -240,7 +240,8 @@ class Capability(pydantic.BaseModel):
     requires_identity: bool = False
     #: Kind-specific hints (validated against :data:`HINT_ALLOWLIST`):
     #: ``supports_history`` (configuration),
-    #: ``supports_histogram`` + ``supports_adhoc`` (logs),
+    #: ``supports_histogram`` + ``supports_adhoc`` + ``query_help``
+    #: (logs),
     #: ``supports_deployment_sync`` (deployment),
     #: ``supports_lifecycle_sync`` + ``lifecycle_events``
     #: (lifecycle), ``login_capable`` + ``default_scopes`` +
@@ -817,6 +818,9 @@ class LogEntry(pydantic.BaseModel):
     timestamp: datetime.datetime
     message: str
     level: str | None = None
+    #: The service or log group that wrote the entry, if the plugin
+    #: knows it.
+    service: str | None = None
     raw: dict[str, typing.Any] = {}
 
 

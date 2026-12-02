@@ -34,6 +34,7 @@ class _FakeLogs(base.LogsCapability):
                     ),
                     message=f'hello {ctx.environment}',
                     level='INFO',
+                    service='svc',
                     raw={},
                 )
             ],
@@ -189,9 +190,17 @@ class OrgLogsTestCase(support.SharedAppTestCase):
                     'plugin': 'logzio',
                     'supports_histogram': True,
                     'default_environments': ['production', 'staging'],
+                    'query_help': None,
                 }
             ],
         )
+
+    def test_sources_returns_query_help_hint(self) -> None:
+        self.entry = _entry(
+            {'supports_adhoc': True, 'query_help': 'A Lucene query.'}
+        )
+        response = self._get(BASE + 'sources')
+        self.assertEqual(response.json()[0]['query_help'], 'A Lucene query.')
 
     def test_sources_filter(self) -> None:
         def no_hint() -> None:
@@ -248,6 +257,7 @@ class OrgLogsTestCase(support.SharedAppTestCase):
         self.assertEqual(ctx.org_slug, 'myorg')
         self.assertEqual(ctx.org_id, 'org-1')
         self.assertEqual(query.query, 'status:500')
+        self.assertEqual(response.json()['entries'][0]['service'], 'svc')
 
     def test_q_passed_to_histogram(self) -> None:
         response = self._get(BASE + 'histogram?q=status:500')

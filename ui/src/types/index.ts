@@ -1359,6 +1359,7 @@ export interface LogEntryResponse {
   level: null | string
   message: string
   raw: Record<string, unknown>
+  service?: null | string
   timestamp: string
 }
 

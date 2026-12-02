@@ -158,6 +158,12 @@ class AWSPlugin(plugins.Plugin):
                     'supports_histogram': True,
                     'supports_adhoc': True,
                     'cacheable': False,
+                    'query_help': (
+                        'A Logs Insights filter expression, for example '
+                        '@message like /timeout/ or status = 500. A "|" '
+                        'must be inside a quoted string, so /a|b/ regex '
+                        'alternation is not accepted.'
+                    ),
                 },
                 options=[
                     plugins.PluginOption(

@@ -41,6 +41,7 @@ or a project. See
 | `timestamp_field` | Timestamp Field | `@timestamp` | The field that holds the log time |
 | `message_field` | Message Field | `message` | The field that holds the log message |
 | `level_field` | Level Field | `level` | The field that holds the log level |
+| `service_field` | Service Field | (empty) | The field that names the service. The organization Logs page shows it in the Service column. Use dots for a nested field, for example `kubernetes.labels.app`. Leave it empty to show no service |
 | `environment_field` | Environment Field | (empty) | The field to filter on when the user selects an environment. Leave it empty to turn off environment filtering |
 | `default_environments` | Default Environments | (empty) | Comma-separated environments that the **Logs** tab selects first, for example `production,staging` |
 

@@ -58,13 +58,15 @@ import type {
   LogResultResponse,
 } from '@/types'
 
-import { LogsRangePicker } from './project/LogsRangePicker'
+import { LogsRangePicker } from './LogsRangePicker'
 
 /** One logs Integration that the explorer can search. */
 export interface LogSource {
   defaultEnvironments: string[]
   id: string
   label: string
+  /** How to write a native query for this source, from the plugin. */
+  queryHelp?: null | string
   supportsHistogram?: boolean
 }
 
@@ -924,13 +926,9 @@ export function LogsExplorer({
         </TooltipProvider>
       </div>
 
-      {showQuery && (
+      {showQuery && activeAssignment?.queryHelp && (
         <p className="text-tertiary px-1 text-xs">
-          The query uses the native language of the source: Lucene for Logz.io,
-          a Logs Insights filter expression for CloudWatch. For CloudWatch, a{' '}
-          <code className="font-mono">|</code> must be inside a quoted string,
-          so <code className="font-mono">/a|b/</code> regex alternation is not
-          accepted.
+          {activeAssignment.queryHelp}
         </p>
       )}
 
@@ -1087,6 +1085,22 @@ export function LogsExplorer({
   )
 }
 
+/** The empty state of a Logs view that cannot search. */
+export function LogsUnavailable({
+  body,
+  title,
+}: {
+  body: string
+  title: string
+}) {
+  return (
+    <div className="bg-primary rounded-lg border px-6 py-12 text-center">
+      <div className="text-primary mb-2 text-sm font-medium">{title}</div>
+      <p className="text-tertiary text-xs">{body}</p>
+    </div>
+  )
+}
+
 // ── Internal helpers & components ──────────────────────────────────────────
 
 function extractEnv(entry: LogEntryResponse): string {
@@ -1112,22 +1126,6 @@ function extractException(entry: LogEntryResponse): ExceptionInfo | null {
     }
   }
   return null
-}
-
-// The service or log group: a `service` field, the Kubernetes
-// `part-of` label (Logz.io), the log group or stream (CloudWatch), or the
-// Logz.io log type.
-function extractService(entry: LogEntryResponse): string {
-  const r = entry.raw
-  const k8s = r?.kubernetes as undefined | { labels?: Record<string, unknown> }
-  return String(
-    r?.service ??
-      k8s?.labels?.['app.kubernetes.io/part-of'] ??
-      r?.['@log'] ??
-      r?.['@logStream'] ??
-      r?.type ??
-      '',
-  )
 }
 
 function extractSource(entry: LogEntryResponse): string {
@@ -1477,7 +1475,6 @@ function LogRow({
   const [detailTab, setDetailTab] = useState<DetailTab>('table')
   const t = fmtTimestamp(entry.timestamp)
   const source = extractSource(entry)
-  const service = showService ? extractService(entry) : ''
   const exception = extractException(entry)
 
   useLayoutEffect(() => {
@@ -1552,9 +1549,9 @@ function LogRow({
         {showService && (
           <div
             className="text-secondary min-w-0 truncate font-mono text-xs"
-            title={service}
+            title={entry.service ?? undefined}
           >
-            {service}
+            {entry.service}
           </div>
         )}
         <div

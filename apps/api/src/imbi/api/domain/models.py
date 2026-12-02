@@ -894,6 +894,7 @@ class LogEntryResponse(pydantic.BaseModel):
     timestamp: datetime.datetime
     message: str
     level: str | None = None
+    service: str | None = None
     raw: dict[str, typing.Any] = {}
 
 
@@ -922,6 +923,8 @@ class LogSourceResponse(pydantic.BaseModel):
     plugin: str
     supports_histogram: bool
     default_environments: list[str] = []
+    #: How to write a native query (``q``) for this source.
+    query_help: str | None = None
 
 
 class OAuth2TokenResponse(pydantic.BaseModel):

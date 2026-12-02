@@ -173,6 +173,7 @@ def _to_response_entries(
             timestamp=e.timestamp,
             message=e.message,
             level=e.level,
+            service=e.service,
             raw=e.raw,
         )
         for e in entries
