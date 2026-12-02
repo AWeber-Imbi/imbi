@@ -794,6 +794,9 @@ class LogQuery(pydantic.BaseModel):
     # query time so matching events can be returned even when the
     # requested levels are rare in the time window.
     levels: list[str] = []
+    # A native query that the plugin applies as an extra AND clause.
+    # None: no change.
+    query: str | None = None
 
 
 class LogEntry(pydantic.BaseModel):

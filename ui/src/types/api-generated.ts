@@ -9501,6 +9501,9 @@ export interface paths {
          *     that pushes severity filtering down into the plugin's underlying
          *     query so rare levels can still be located even when total volume
          *     is high.
+         *
+         *     ``q`` is a native query of the plugin. The plugin applies it as an
+         *     extra AND clause.
          */
         get: operations["search_logs_api_organizations__org_slug__projects__project_id__logs__get"];
         put?: never;
@@ -43992,6 +43995,7 @@ export interface operations {
                 limit?: number;
                 filter?: string[];
                 level?: string[];
+                q?: string | null;
             };
             header?: never;
             path: {
@@ -44031,6 +44035,7 @@ export interface operations {
                 end_time?: string | null;
                 bucket_count?: number;
                 filter?: string[];
+                q?: string | null;
             };
             header?: never;
             path: {

@@ -15,6 +15,7 @@ from imbi.common import graph
 from imbi.common.plugins.base import (
     Capability,
     LogEntry,
+    LogQuery,
     LogResult,
     LogsCapability,
     Plugin,
@@ -292,6 +293,64 @@ class ProjectLogsEndpointTestCase(support.SharedAppTestCase):
                     '&filter=level:eq:INFO'
                 )
         self.assertEqual(response.status_code, 200)
+
+    def _get_recorded_queries(self, path: str) -> list[LogQuery]:
+        queries: list[LogQuery] = []
+
+        class _Recording(_FakeLogsHandler):
+            async def search(self, ctx, credentials, query):  # type: ignore[override]
+                queries.append(query)
+                return await super().search(ctx, credentials, query)
+
+            async def histogram(  # type: ignore[override]
+                self, ctx, credentials, query, bucket_count
+            ):
+                queries.append(query)
+                return []
+
+        resolved = _resolved(_Recording)
+        resolved.entry.manifest.capabilities[0].hints = {
+            'supports_histogram': True
+        }
+        with (
+            mock.patch(
+                'imbi.api.endpoints.project_logs.resolve_capability',
+                return_value=resolved,
+            ),
+            mock.patch(
+                'imbi.api.endpoints.project_logs'
+                '.decrypt_integration_credentials',
+                return_value={'token': 'x'},
+            ),
+        ):
+            with testclient.TestClient(self.test_app) as client:
+                response = client.get(path)
+        self.assertEqual(response.status_code, 200)
+        return queries
+
+    def test_search_logs_passes_q_to_plugin(self) -> None:
+        queries = self._get_recorded_queries(
+            '/organizations/myorg/projects/proj1/logs/?q=status:500'
+        )
+        self.assertEqual([q.query for q in queries], ['status:500'])
+
+    def test_search_logs_without_q_sends_no_query(self) -> None:
+        queries = self._get_recorded_queries(
+            '/organizations/myorg/projects/proj1/logs/'
+        )
+        self.assertEqual([q.query for q in queries], [None])
+
+    def test_histogram_passes_q_to_plugin(self) -> None:
+        queries = self._get_recorded_queries(
+            '/organizations/myorg/projects/proj1/logs/histogram?q=status:500'
+        )
+        self.assertEqual([q.query for q in queries], ['status:500'])
+
+    def test_histogram_without_q_sends_no_query(self) -> None:
+        queries = self._get_recorded_queries(
+            '/organizations/myorg/projects/proj1/logs/histogram'
+        )
+        self.assertEqual([q.query for q in queries], [None])
 
 
 class ParseFiltersTestCase(unittest.TestCase):
