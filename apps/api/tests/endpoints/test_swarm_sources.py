@@ -6,9 +6,11 @@ organization; the rest runs against the live Postgres of
 :class:`test_swarms.SwarmTestCase`.
 """
 
+import asyncio
 import hashlib
 import posixpath
 import typing
+import uuid
 from unittest import mock
 
 from apps.api.tests.endpoints import test_swarms
@@ -34,6 +36,8 @@ class FakeRepository:
         self.head = ''
         self.fail = False
         self.error = 'GitHub is down'
+        #: Paths that the tree lists but a read does not find.
+        self.missing: set[str] = set()
         #: The tree and file reads, in order.
         self.reads: list[str] = []
 
@@ -107,6 +111,8 @@ class FakeRepository:
     ) -> str | None:
         self._check()
         self.reads.append(f'file {path}')
+        if path in self.missing:
+            return None
         return self.commits[ref].get(path)
 
 
@@ -162,6 +168,15 @@ class SourceTestCase(test_swarms.SwarmTestCase):
         response = await self.client.post(f'{self.sources}/acme-swarms/sync')
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    async def activate(self, slug: str, version: int) -> typing.Any:
+        """Activate ``version`` with the ``updated_at`` of a fresh read."""
+        read = await self.client.get(f'{self.base}/{slug}/versions/{version}')
+        self.assertEqual(read.status_code, 200, read.text)
+        return await self.client.post(
+            f'{self.base}/{slug}/activate',
+            json={'version': version, 'updated_at': read.json()['updated_at']},
+        )
 
     async def versions(self, slug: str) -> list[dict[str, typing.Any]]:
         response = await self.client.get(f'{self.base}/{slug}/versions')
@@ -260,13 +275,13 @@ class SyncTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': DEFINITION,
-                'swarms/new/workflow.toml': DEFINITION,
+                'swarms/other/workflow.toml': DEFINITION,
             }
         )
         self.repo.reads.clear()
         await self.sync()
         files = [r for r in self.repo.reads if r.startswith('file ')]
-        self.assertEqual(files, ['file swarms/new/workflow.toml'])
+        self.assertEqual(files, ['file swarms/other/workflow.toml'])
 
     async def test_a_failed_sync_keeps_the_last_commit(self) -> None:
         sha = self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
@@ -279,6 +294,41 @@ class SyncTests(SourceTestCase):
         )
         self.assertEqual(source['head_sha'], sha)
         self.assertEqual(len(source['directories']), 1)
+
+    async def test_a_listed_file_that_cannot_be_read_fails_the_sync(
+        self,
+    ) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        self.repo.missing.add('swarms/bump/workflow.toml')
+        source = await self.add()
+        self.assertIn('cannot be read', source['sync_error'])
+        self.assertIsNone(source['head_sha'])
+        # The next sync at the same commit reads it again.
+        self.repo.missing.clear()
+        source = await self.sync()
+        self.assertIsNone(source['sync_error'])
+        self.assertEqual(source['directories'][0]['result'], 'new')
+
+    async def test_a_lock_waiter_holds_no_connection(self) -> None:
+        source_id = uuid.uuid4()
+        entered = asyncio.Event()
+
+        async def wait() -> None:
+            async with self.swarms.source_lock(source_id):
+                entered.set()
+
+        async with self.swarms.source_lock(source_id):
+            waiter = asyncio.create_task(wait())
+            in_use = []
+            for _ in range(12):
+                await asyncio.sleep(0.05)
+                stats = self.pool.get_stats()
+                in_use.append(stats['pool_size'] - stats['pool_available'])
+            self.assertFalse(entered.is_set())
+            # Between tries, the waiter does not hold a connection.
+            self.assertEqual(min(in_use), 1)
+        await asyncio.wait_for(waiter, 5)
+        self.assertTrue(entered.is_set())
 
     async def test_a_sync_error_has_no_credential(self) -> None:
         self.repo.fail = True
@@ -341,6 +391,11 @@ class SyncTests(SourceTestCase):
         for found in source['directories']:
             self.assertIsNone(found['result'])
             self.assertIn('another directory', found['errors'][0])
+        # When one is removed, the other, with the same tree, is saved.
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        (found,) = (await self.sync())['directories']
+        self.assertEqual(found['result'], 'new')
+        self.assertEqual(found['errors'], [])
 
     async def test_test_saves_nothing(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
@@ -428,7 +483,7 @@ class VersionTests(SourceTestCase):
         self.assertEqual(source['directories'][0]['result'], 'new')
 
         load.return_value = (2, platform.AgentPlatformConfig())
-        response = await self.activate(1)
+        response = await self.activate('bump', 1)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'invalid_definition'
@@ -438,11 +493,11 @@ class VersionTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': DEFINITION,
-                'swarms/bump/prompts/a.md': 'one\n',
+                'swarms/bump/prompts/a.md': 'one',
             }
         )
         await self.add()
-        response = await self.activate(1)
+        response = await self.activate('bump', 1)
         self.assertEqual(response.status_code, 200, response.text)
         shell = (
             DEFINITION + '[[actions]]\nname = "x"\ntype = "shell"\n'
@@ -451,7 +506,7 @@ class VersionTests(SourceTestCase):
         self.repo.commit(
             {
                 'swarms/bump/workflow.toml': shell,
-                'swarms/bump/prompts/a.md': 'two\n',
+                'swarms/bump/prompts/a.md': 'two',
                 'swarms/bump/prompts/b.md': 'new\n',
             }
         )
@@ -469,6 +524,12 @@ class VersionTests(SourceTestCase):
             ],
         )
         self.assertIn('+command = "make"', body['files'][0]['diff'])
+        # Lines with no newline at the end stay separate.
+        self.assertIn(
+            '-one\n\\ No newline at end of file\n+two\n'
+            '\\ No newline at end of file\n',
+            body['files'][1]['diff'],
+        )
         self.assertEqual(
             body['capabilities'],
             [{'label': 'Runs the shell command make', 'new': True}],

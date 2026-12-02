@@ -28,14 +28,17 @@ def slug(name: str) -> str:
     return name.lower().replace('_', '-')
 
 
+#: Slugs that are routes (``schema``, ``runs``) or a page of the UI
+#: (``new``, the editor).
+RESERVED_SLUGS = frozenset({'new', 'runs', 'schema'})
+
+
 def check_slug(value: str) -> bool:
-    """Whether ``value`` is a valid slug. ``schema`` and ``runs`` are
-    routes, and ``new`` is the editor page of the UI."""
-    return re.fullmatch(SLUG_PATTERN, value) is not None and value not in {
-        'new',
-        'runs',
-        'schema',
-    }
+    """Whether ``value`` is a valid slug that is not reserved."""
+    return (
+        re.fullmatch(SLUG_PATTERN, value) is not None
+        and value not in RESERVED_SLUGS
+    )
 
 
 class InvalidDefinition(ValueError):

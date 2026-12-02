@@ -1872,15 +1872,16 @@ class SafeTextTests(unittest.TestCase):
         cases = {
             'GET HTTPS://u:p@host/x failed': 'GET HTTPS://host/x failed',
             'clone git+ssh://tok@host': 'clone git+ssh://host',
-            'https://u:se?cret@host/x?token=t#f': 'https://host/x',
+            'https://u:se?cret@host/x?token=t#f': 'https://***',
             'https://host?token=t': 'https://host',
             # An @ in the path or query is not user information.
             'https://host/x?token=a@secret': 'https://host/x',
             # The @ in the path makes the second pass remove too much.
             'https://u:p@host/a@b?c=d@e': 'https://***@b',
-            # A ? or # before the last @ is ambiguous: remove to that @.
-            'https://u:se#cret@host/x#f': 'https://host/x',
-            'https://host?token=a@secret': 'https://secret',
+            # A ? or # before the last @ is ambiguous: remove all of it.
+            'https://u:se#cret@host/x#f': 'https://***',
+            'https://host?token=a@secret': 'https://***',
+            'https://host?user=a@b&token=SECRET': 'https://***',
             # An encoded @ is not a delimiter.
             'https://u%40x:p@host/x': 'https://host/x',
             'https://host/x?u=a%40b': 'https://host/x',
@@ -1899,6 +1900,12 @@ class SafeTextTests(unittest.TestCase):
             ),
             # A / in a password.
             'https://u:pa/ss@host/x': 'https://***@host/x',
+            # A scheme in a password.
+            'failed https://u:secret/https://suffix@host/x': (
+                'failed https://***/https://host/x'
+            ),
+            'https://host:8080/x': 'https://host:8080/x',
+            'https://[::1]:8080/x': 'https://[::1]:8080/x',
             # An @ in the path: too much is removed, as expected.
             'GET https://registry/@scope/pkg failed': (
                 'GET https://***@scope/pkg failed'
@@ -1906,7 +1913,7 @@ class SafeTextTests(unittest.TestCase):
             # Adjacent URLs, with a ? in the user information of the
             # second one.
             'https://one/x,https://u:se?cret@two/y': (
-                'https://one/x,https://two/y'
+                'https://one/x,https://***'
             ),
             # A URL in the query is removed with the query.
             'https://host/x?next=https://o&token=t': 'https://host/x',

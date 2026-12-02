@@ -645,7 +645,7 @@ def safe_url(url: str) -> str:
     user information (to the last ``@`` of the netloc), the query, and
     the fragment. An ``@`` in the path, query, or fragment is not user
     information. When an unencoded ``?`` or ``#`` comes before an ``@``,
-    the URL is ambiguous, so all text to the last ``@`` is removed."""
+    the URL is ambiguous, so all of it after the scheme is removed."""
     scheme, sep, rest = url.partition('://')
     if not sep:
         scheme, rest = '', url
@@ -657,10 +657,18 @@ def safe_url(url: str) -> str:
     after = rest[len(netloc) :]
     if not parsed or (after[:1] in ('?', '#') and '@' in after):
         # The ``@`` can end user information that holds a ``?`` or ``#``,
-        # or it can be in the query or fragment. Do not guess.
-        rest = rest.rpartition('@')[2]
+        # or it can be in the query or fragment, and the text after it
+        # can be a query value. Do not guess.
+        if '@' in rest:
+            return scheme + sep + '***'
     else:
-        rest = netloc.rpartition('@')[2] + after
+        host = netloc.rpartition('@')[2]
+        # A port that is not a number is a password whose user
+        # information ends at an ``@`` after a ``/``.
+        port = host.rpartition(']')[2].partition(':')[2]
+        if port and not port.isdigit():
+            host = '***'
+        rest = host + after
     return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
 
 

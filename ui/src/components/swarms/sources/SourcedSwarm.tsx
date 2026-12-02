@@ -6,11 +6,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 
-import {
-  activateSwarm,
-  duplicateSwarm,
-  getSwarmVersionDiff,
-} from '@/api/swarmSources'
+import { activateSwarm } from '@/api/endpoints'
+import { duplicateSwarm, getSwarmVersionDiff } from '@/api/swarmSources'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { useSwarm, useSwarmVersions } from '@/components/swarms/swarmQueries'
 import type { SwarmVersion } from '@/components/swarms/types'
@@ -57,7 +54,7 @@ export function SourcedSwarm({
   sourceSlug: string
 }) {
   const canWrite = useHasPermission('swarm:write', orgSlug)
-  const [reviewing, setReviewing] = useState<null | number>(null)
+  const [reviewing, setReviewing] = useState<null | SwarmVersion>(null)
   const [duplicating, setDuplicating] = useState(false)
   const swarm = useSwarm(orgSlug, slug)
   const versions = useSwarmVersions(orgSlug, slug)
@@ -135,7 +132,7 @@ export function SourcedSwarm({
             <VersionRow
               canWrite={canWrite}
               key={v.version}
-              onReview={() => setReviewing(v.version)}
+              onReview={() => setReviewing(v)}
               version={v}
             />
           ))}
@@ -146,7 +143,8 @@ export function SourcedSwarm({
           onClose={() => setReviewing(null)}
           orgSlug={orgSlug}
           slug={slug}
-          version={reviewing}
+          updatedAt={reviewing.updated_at}
+          version={reviewing.version}
         />
       )}
       {duplicating && (
@@ -219,26 +217,31 @@ function DuplicateDialog({
         <DialogHeader>
           <DialogTitle>Duplicate as editable</DialogTitle>
         </DialogHeader>
-        <p className="text-secondary text-sm">
-          Copies the active version, with its files from git, into a new swarm
-          that Imbi owns. The copy does not sync.
-        </p>
-        <Input
-          aria-label="Slug of the copy"
-          onChange={(e) => setCopy(e.target.value)}
-          value={copy}
-        />
-        <DialogFooter>
-          <Button onClick={onClose} variant="outline">
-            Cancel
-          </Button>
-          <Button
-            disabled={!copy || duplicate.isPending}
-            onClick={() => duplicate.mutate()}
-          >
-            Duplicate
-          </Button>
-        </DialogFooter>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (copy && !duplicate.isPending) duplicate.mutate()
+          }}
+        >
+          <p className="text-secondary text-sm">
+            Copies the active version, with its files from git, into a new swarm
+            that Imbi owns. The copy does not sync.
+          </p>
+          <Input
+            aria-label="Slug of the copy"
+            onChange={(e) => setCopy(e.target.value)}
+            value={copy}
+          />
+          <DialogFooter>
+            <Button onClick={onClose} type="button" variant="outline">
+              Cancel
+            </Button>
+            <Button disabled={!copy || duplicate.isPending} type="submit">
+              Duplicate
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )
@@ -248,11 +251,13 @@ function ReviewDialog({
   onClose,
   orgSlug,
   slug,
+  updatedAt,
   version,
 }: {
   onClose: () => void
   orgSlug: string
   slug: string
+  updatedAt: string
   version: number
 }) {
   const queryClient = useQueryClient()
@@ -262,7 +267,7 @@ function ReviewDialog({
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions', version, 'diff'),
   })
   const activate = useMutation({
-    mutationFn: () => activateSwarm(orgSlug, slug, version),
+    mutationFn: () => activateSwarm(orgSlug, slug, version, updatedAt),
     onError,
     onSuccess: () => {
       void queryClient.invalidateQueries({
