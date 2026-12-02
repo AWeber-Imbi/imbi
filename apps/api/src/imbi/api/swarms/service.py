@@ -53,7 +53,7 @@ PROJECT_RUN_OUTPUT: Row = {
     'additionalProperties': False,
 }
 
-_ACTOR = tickets.Actor('system', 'imbi', 'api')
+ACTOR = tickets.Actor('system', 'imbi', 'api')
 
 _ORG_QUERY: typing.LiteralString = """
 MATCH (o:Organization {{id: {id}}})
@@ -168,7 +168,7 @@ async def make_ticket(
             else None,
             team_id=swarm['owner_team_id'],
         ),
-        _ACTOR,
+        ACTOR,
         {
             'title': title,
             'description': description,
@@ -460,7 +460,7 @@ async def _control(
 ) -> None:
     try:
         await tasks.set_control(
-            run['organization_id'], short_id, control, _ACTOR
+            run['organization_id'], short_id, control, ACTOR
         )
     except (tickets.TaskClosed, tickets.CancelPending, tickets.TaskNotFound):
         pass

@@ -499,10 +499,21 @@ async def create_organization(
         The created organization.
 
     Raises:
+        403: The ``swarm`` settings are not the defaults and the caller
+            lacks ``swarm_source:write``.
         409: Organization with slug already exists.
 
     """
     _check_slack_team_id(auth, None, org.slack_team_id)
+    if org.swarm != models.SwarmSettings() and not (
+        auth.is_admin
+        or permissions.holds('swarm_source:write', auth.permissions)
+    ):
+        # The same gate as a PATCH of the swarm settings.
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Setting the swarm settings requires swarm_source:write',
+        )
     now = datetime.datetime.now(datetime.UTC)
     org.created_at = now
     org.updated_at = now

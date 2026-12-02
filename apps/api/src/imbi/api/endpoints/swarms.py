@@ -13,6 +13,7 @@ Every route needs the caller to be a member of the organization
 (``MEMBER_OF``): see :mod:`imbi.api.auth.organizations`.
 """
 
+import contextlib
 import datetime
 import decimal
 import pathlib
@@ -83,6 +84,7 @@ class SwarmWrite(pydantic.BaseModel):
     @pydantic.field_validator('files')
     @classmethod
     def _paths(cls, files: dict[str, str]) -> dict[str, str]:
+        taken = {p.lower() for p in files} | {'workflow.toml'}
         for path, content in files.items():
             pure = pathlib.PurePosixPath(path)
             if (
@@ -92,10 +94,17 @@ class SwarmWrite(pydantic.BaseModel):
                 or str(pure) != path
                 or any(part in ('.', '..') for part in pure.parts)
                 or path.lower() == 'workflow.toml'
+                or '\x00' in path
             ):
                 raise ValueError(f'File path {path!r} is not valid')
+            # A file cannot also be a directory of another file.
+            if any(str(parent).lower() in taken for parent in pure.parents):
+                raise ValueError(f'File path {path!r} is under a file')
             if len(content.encode()) > validation.MAX_FILE_BYTES:
                 raise ValueError(f'File {path!r} is larger than 1 MiB')
+            # PostgreSQL text cannot hold NUL.
+            if '\x00' in content:
+                raise ValueError(f'File {path!r} has a NUL character')
         return files
 
 
@@ -814,7 +823,21 @@ async def start_swarm_run(
         if failed is not None:
             await service.publish(failed)
         raise
-    await store.set_planner(run['id'], planner['id'])
+    try:
+        await store.set_planner(run['id'], planner['id'])
+    except BaseException:
+        # No run may wait without its planner, and no planner may run
+        # without its run.
+        failed = await store.set_run_state(
+            run['id'], 'failed', 'planner_not_linked', ('selecting',)
+        )
+        if failed is not None:
+            await service.publish(failed)
+        with contextlib.suppress(Exception):
+            await tasks.set_control(
+                org_id, planner['short_id'], 'cancel', service.ACTOR
+            )
+        raise
     response = await _fresh(store, org_id, run['id'])
     await service.publish(response)
     return response

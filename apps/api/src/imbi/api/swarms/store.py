@@ -734,6 +734,15 @@ class SwarmStore:
             await relational.lock_organization_shared(
                 conn, run['organization_id']
             )
+            # A cancel or a failure that commits first wins.
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
+                " AND state IN ('finished', 'running', 'selecting')"
+                ' FOR UPDATE',
+                (run['id'],),
+            ):
+                return 0
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
                 ' run_id, swarm_id, project_id, project_slug, attempt,'

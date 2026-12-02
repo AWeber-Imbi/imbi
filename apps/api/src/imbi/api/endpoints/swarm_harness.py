@@ -106,6 +106,15 @@ class BranchHead(pydantic.BaseModel):
         'a head that a push or a delete recorded, in any attempt.'
     )
 
+    @pydantic.model_validator(mode='after')
+    def _head(self) -> typing.Self:
+        # A clone of a branch that does not exist reports null.
+        if self.by == 'delete' and self.head is not None:
+            raise ValueError('a delete has a null head')
+        if self.by == 'push' and self.head is None:
+            raise ValueError('a push needs the head')
+        return self
+
 
 class BranchHeadState(pydantic.BaseModel):
     head: str | None

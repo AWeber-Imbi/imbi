@@ -11166,6 +11166,8 @@ export interface paths {
          *         The created organization.
          *
          *     Raises:
+         *         403: The ``swarm`` settings are not the defaults and the caller
+         *             lacks ``swarm_source:write``.
          *         409: Organization with slug already exists.
          */
         post: operations["create_organization_api_organizations__post"];

@@ -349,11 +349,22 @@ class DefinitionTests(SwarmTestCase):
             '../a',
             'a/../b',
             'WORKFLOW.TOML',
+            'a\x00b',
+            'workflow.toml/a',
         ):
             with self.subTest(path=path):
                 response = await self.create_swarm(files={path: 'x'})
                 self.assertEqual(response.status_code, 422, response.text)
-        response = await self.create_swarm(files={'prompts/a.md': 'x'})
+        for files in (
+            {'prompts': 'x', 'prompts/a.md': 'x'},
+            {'prompts/a.md': 'a\x00'},
+        ):
+            with self.subTest(files=files):
+                response = await self.create_swarm(files=files)
+                self.assertEqual(response.status_code, 422, response.text)
+        response = await self.create_swarm(
+            files={'prompts/a.md': 'x', 'prompts/b.md': 'y'}
+        )
         self.assertEqual(response.status_code, 201, response.text)
 
     async def test_delete_needs_owner_and_imbi_origin(self) -> None:
@@ -804,6 +815,17 @@ class LostPodTests(SwarmTestCase):
         self.assertEqual(
             service.project_run_state(lost), 'interrupted', lost['outcome']
         )
+        # The production path: reconcile ends the project run of the
+        # closed ticket. The clean ticket stays queued.
+        await service.reconcile(
+            self.graph, self.swarms, self.store, uuid.UUID(run['id']), self.org
+        )
+        states = {
+            p['short_id']: p['state']
+            for p in await self.project_runs(run['id'])
+        }
+        self.assertEqual(states[written['short_id']], 'interrupted')
+        self.assertEqual(states[clean['short_id']], 'active')
 
 
 class RaceTests(SwarmTestCase):
@@ -1072,6 +1094,55 @@ class RaceTests(SwarmTestCase):
             if p['id'] == project_run['id']
         ]
         self.assertIsNone(after['external_write_at'])
+
+
+class MinorRuleTests(SwarmTestCase):
+    async def test_branch_head_matches_its_source(self) -> None:
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        for body, status in (
+            ({'branch': 'b', 'head': 'a' * 40, 'by': 'delete'}, 422),
+            ({'branch': 'b', 'head': None, 'by': 'push'}, 422),
+            ({'branch': 'b', 'head': None, 'by': 'clone'}, 204),
+            ({'branch': 'b', 'head': None, 'by': 'delete'}, 204),
+        ):
+            with self.subTest(body=body):
+                response = await self.runner(
+                    'PUT', short_id, '/branch-heads', body
+                )
+                self.assertEqual(response.status_code, status, response.text)
+
+    async def test_retry_does_not_reopen_a_cancelled_run(self) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        row = await self.swarms.run(self.org, uuid.UUID(run['id']))
+        assert row is not None
+        await self.swarms.set_run_state(
+            row['id'], 'cancelled', None, ('selecting',)
+        )
+        self.assertEqual(await self.swarms.retry_failed(row), 0)
+
+    async def test_each_update_moves_the_row_version(self) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        before = await self.swarms.run(self.org, uuid.UUID(run['id']))
+        assert before is not None
+        stamps = []
+        async with self.pool.connection() as conn, conn.transaction():
+            # NOW() is fixed for the transaction; the version is not.
+            for reason in ('a', 'b'):
+                cur = await conn.execute(
+                    'UPDATE swarms.runs SET reason = %s,'
+                    ' updated_at = NOW() WHERE id = %s RETURNING updated_at',
+                    (reason, before['id']),
+                )
+                row = await cur.fetchone()
+                assert row is not None
+                stamps.append(row[0])
+        self.assertGreater(stamps[0], before['updated_at'])
+        self.assertGreater(stamps[1], stamps[0])
 
 
 class GraphTests(SwarmTestCase):
