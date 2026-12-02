@@ -12949,7 +12949,7 @@ export interface components {
              */
             access_scope: "organization" | "restricted";
             /** Allowed Teams */
-            allowed_teams?: components["schemas"]["imbi__api__endpoints__ai_models__TeamRef"][];
+            allowed_teams?: components["schemas"]["TeamRef"][];
             /** Context Window */
             context_window?: number | null;
             /** Max Output Tokens */
@@ -21623,55 +21623,6 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** ProjectRun */
-        ProjectRun: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Project Id */
-            project_id: string;
-            /** Project Slug */
-            project_slug: string;
-            /** Attempt */
-            attempt: number;
-            /** State */
-            state: string;
-            /** Short Id */
-            short_id: string | null;
-            /** Ticket Status */
-            ticket_status: string | null;
-            /** Outcome */
-            outcome: string | null;
-            /** Outcome Reason */
-            outcome_reason: string | null;
-            /** Cost Total */
-            cost_total: string | null;
-            /** Result */
-            result: {
-                [key: string]: unknown;
-            } | null;
-            /** External Write At */
-            external_write_at: string | null;
-            /** External Writes */
-            external_writes: {
-                [key: string]: unknown;
-            }[];
-            /** Branch Heads */
-            branch_heads: {
-                [key: string]: {
-                    [key: string]: string | null;
-                };
-            };
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Ended At */
-            ended_at: string | null;
-        };
         /** ProjectRunState */
         ProjectRunState: {
             /**
@@ -23534,6 +23485,63 @@ export interface components {
             permissions: components["schemas"]["Permission"][];
             parent_role?: components["schemas"]["Role-Output"] | null;
         };
+        /** Run */
+        Run: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /** Trigger Node Id */
+            trigger_node_id: string;
+            /** Origin Kind */
+            origin_kind: string;
+            /** Origin Id */
+            origin_id: string;
+            /**
+             * Origin
+             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
+             */
+            origin: {
+                [key: string]: unknown;
+            };
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
+            /** Error */
+            error: string | null;
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Started At */
+            started_at: string | null;
+            /** Closed At */
+            closed_at: string | null;
+            /** Log Archived At */
+            log_archived_at: string | null;
+            /**
+             * Dedupe Key
+             * @description The workflow's dedupe key filled with the payload.
+             */
+            dedupe_key: string | null;
+            /**
+             * Duplicate Of
+             * @description For a ``skipped`` run: the earlier run with the same dedupe key.
+             */
+            duplicate_of: string | null;
+        };
         /** RunCreate */
         RunCreate: {
             /**
@@ -23670,47 +23678,6 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
-        /** RunOptions */
-        RunOptions: {
-            /**
-             * Include Archived
-             * @default false
-             */
-            include_archived: boolean;
-            /**
-             * Dry Run
-             * @default false
-             */
-            dry_run: boolean;
-            /**
-             * Concurrency
-             * @description Project runs at one time.
-             * @default 1
-             */
-            concurrency: number;
-            /**
-             * Exit On Error
-             * @description Cancel the project runs that are not claimed when one fails.
-             * @default false
-             */
-            exit_on_error: boolean;
-            /**
-             * Cost Limit
-             * @description USD. Reaching it pauses the run. Defaults to, and cannot be more than, the organization limit.
-             */
-            cost_limit?: number | string | null;
-            /**
-             * Keep Workspace On Failure
-             * @default false
-             */
-            keep_workspace_on_failure: boolean;
-            /**
-             * Log Level
-             * @default info
-             * @enum {string}
-             */
-            log_level: "debug" | "info" | "warning" | "error";
-        };
         /**
          * RunRequest
          * @description Run a prompt: a saved version (``ref``) or a draft.
@@ -23785,37 +23752,6 @@ export interface components {
             cost_usd?: number | null;
             /** Call Id */
             call_id?: string | null;
-        };
-        /** RunStart */
-        RunStart: {
-            target: components["schemas"]["RunTarget"];
-            options?: components["schemas"]["RunOptions"];
-            /**
-             * Version
-             * @description Defaults to the active version. A dry run can name the draft.
-             */
-            version?: number | null;
-        };
-        /**
-         * RunTarget
-         * @description Exactly one target (ADR 0029, Runs). The ``[filter]`` of the
-         *     definition applies to ``project_type`` and ``all_projects``.
-         */
-        RunTarget: {
-            /** Project Ids */
-            project_ids?: string[] | null;
-            /**
-             * Project Type
-             * @description The slug of a project type of the org.
-             */
-            project_type?: string | null;
-            /**
-             * All Projects
-             * @default false
-             */
-            all_projects: boolean;
-            /** Repository Url */
-            repository_url?: string | null;
         };
         /**
          * RunnerChain
@@ -24775,22 +24711,6 @@ export interface components {
             /** Revocation State */
             revocation_state: string;
         };
-        /** Selection */
-        Selection: {
-            /** Project Id */
-            project_id: string;
-            /** Selected */
-            selected: boolean;
-            /** Reason */
-            reason: string | null;
-            /** Detail */
-            detail: string | null;
-            /**
-             * Recorded At
-             * Format: date-time
-             */
-            recorded_at: string;
-        };
         /** SelectionRow */
         SelectionRow: {
             /** Project Id */
@@ -25436,7 +25356,7 @@ export interface components {
             name: string;
             /** Description */
             description: string;
-            owner_team: components["schemas"]["imbi__api__endpoints__swarms__TeamRef"] | null;
+            owner_team: components["schemas"]["SwarmTeamRef"] | null;
             /** Agent Id */
             agent_id: string;
             /** Origin */
@@ -25513,6 +25433,196 @@ export interface components {
             content: string;
             /** Hash */
             hash: string;
+        };
+        /** SwarmProjectRun */
+        SwarmProjectRun: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Slug */
+            project_slug: string;
+            /** Attempt */
+            attempt: number;
+            /** State */
+            state: string;
+            /** Short Id */
+            short_id: string | null;
+            /** Ticket Status */
+            ticket_status: string | null;
+            /** Outcome */
+            outcome: string | null;
+            /** Outcome Reason */
+            outcome_reason: string | null;
+            /** Cost Total */
+            cost_total: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** External Write At */
+            external_write_at: string | null;
+            /** External Writes */
+            external_writes: {
+                [key: string]: unknown;
+            }[];
+            /** Branch Heads */
+            branch_heads: {
+                [key: string]: {
+                    [key: string]: string | null;
+                };
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Ended At */
+            ended_at: string | null;
+        };
+        /** SwarmRun */
+        SwarmRun: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Version */
+            version: number;
+            /** Target */
+            target: {
+                [key: string]: unknown;
+            };
+            /** Options */
+            options: {
+                [key: string]: unknown;
+            };
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "selecting" | "running" | "paused" | "finished" | "cancelled" | "failed";
+            /** Reason */
+            reason: string | null;
+            /** Started By */
+            started_by: string;
+            /** Accountable */
+            accountable: string;
+            /** Cost Limit */
+            cost_limit: string | null;
+            /** Planner Ticket Id */
+            planner_ticket_id: string | null;
+            /** Selection Done At */
+            selection_done_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Ended At */
+            ended_at: string | null;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Cost */
+            cost: string;
+        };
+        /** SwarmRunOptions */
+        SwarmRunOptions: {
+            /**
+             * Include Archived
+             * @default false
+             */
+            include_archived: boolean;
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /**
+             * Concurrency
+             * @description Project runs at one time.
+             * @default 1
+             */
+            concurrency: number;
+            /**
+             * Exit On Error
+             * @description Cancel the project runs that are not claimed when one fails.
+             * @default false
+             */
+            exit_on_error: boolean;
+            /**
+             * Cost Limit
+             * @description USD. Reaching it pauses the run. Defaults to, and cannot be more than, the organization limit.
+             */
+            cost_limit?: number | string | null;
+            /**
+             * Keep Workspace On Failure
+             * @default false
+             */
+            keep_workspace_on_failure: boolean;
+            /**
+             * Log Level
+             * @default info
+             * @enum {string}
+             */
+            log_level: "debug" | "info" | "warning" | "error";
+        };
+        /** SwarmRunStart */
+        SwarmRunStart: {
+            target: components["schemas"]["SwarmRunTarget"];
+            options?: components["schemas"]["SwarmRunOptions"];
+            /**
+             * Version
+             * @description Defaults to the active version. A dry run can name the draft.
+             */
+            version?: number | null;
+        };
+        /**
+         * SwarmRunTarget
+         * @description Exactly one target (ADR 0029, Runs). The ``[filter]`` of the
+         *     definition applies to ``project_type`` and ``all_projects``.
+         */
+        SwarmRunTarget: {
+            /** Project Ids */
+            project_ids?: string[] | null;
+            /**
+             * Project Type
+             * @description The slug of a project type of the org.
+             */
+            project_type?: string | null;
+            /**
+             * All Projects
+             * @default false
+             */
+            all_projects: boolean;
+            /** Repository Url */
+            repository_url?: string | null;
+        };
+        /** SwarmSelection */
+        SwarmSelection: {
+            /** Project Id */
+            project_id: string;
+            /** Selected */
+            selected: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Detail */
+            detail: string | null;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
         };
         /**
          * SwarmSettings
@@ -25612,6 +25722,15 @@ export interface components {
             sha: string;
             /** Path */
             path: string;
+        };
+        /** SwarmTeamRef */
+        SwarmTeamRef: {
+            /** Id */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
         };
         /**
          * SwarmTicket
@@ -25933,6 +26052,18 @@ export interface components {
             team_slug: string;
             /** Organization Slug */
             organization_slug: string;
+        };
+        /**
+         * TeamRef
+         * @description A team an access-restricted model is available to.
+         */
+        TeamRef: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
         };
         /** TeamScoreHistoryPoint */
         TeamScoreHistoryPoint: {
@@ -27186,137 +27317,6 @@ export interface components {
             config: {
                 [key: string]: unknown;
             };
-        };
-        /**
-         * TeamRef
-         * @description A team an access-restricted model is available to.
-         */
-        imbi__api__endpoints__ai_models__TeamRef: {
-            /** Id */
-            id: string;
-            /** Name */
-            name: string;
-            /** Slug */
-            slug: string;
-        };
-        /** Run */
-        imbi__api__endpoints__swarms__Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version */
-            version: number;
-            /** Target */
-            target: {
-                [key: string]: unknown;
-            };
-            /** Options */
-            options: {
-                [key: string]: unknown;
-            };
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "selecting" | "running" | "paused" | "finished" | "cancelled" | "failed";
-            /** Reason */
-            reason: string | null;
-            /** Started By */
-            started_by: string;
-            /** Accountable */
-            accountable: string;
-            /** Cost Limit */
-            cost_limit: string | null;
-            /** Planner Ticket Id */
-            planner_ticket_id: string | null;
-            /** Selection Done At */
-            selection_done_at: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-            /** Ended At */
-            ended_at: string | null;
-            /** Counts */
-            counts: {
-                [key: string]: number;
-            };
-            /** Cost */
-            cost: string;
-        };
-        /** TeamRef */
-        imbi__api__endpoints__swarms__TeamRef: {
-            /** Id */
-            id: string;
-            /** Slug */
-            slug: string;
-            /** Name */
-            name: string;
-        };
-        /** Run */
-        imbi__api__endpoints__workflow_runs__Run: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Version */
-            version: number;
-            /** Trigger Node Id */
-            trigger_node_id: string;
-            /** Origin Kind */
-            origin_kind: string;
-            /** Origin Id */
-            origin_id: string;
-            /**
-             * Origin
-             * @description The scheduler task id, the webhook id and delivery id, the person, or the run and step that started a ``workflow`` run.
-             */
-            origin: {
-                [key: string]: unknown;
-            };
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
-            /** Error */
-            error: string | null;
-            /** Cancel Requested */
-            cancel_requested: boolean;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Started At */
-            started_at: string | null;
-            /** Closed At */
-            closed_at: string | null;
-            /** Log Archived At */
-            log_archived_at: string | null;
-            /**
-             * Dedupe Key
-             * @description The workflow's dedupe key filled with the payload.
-             */
-            dedupe_key: string | null;
-            /**
-             * Duplicate Of
-             * @description For a ``skipped`` run: the earlier run with the same dedupe key.
-             */
-            duplicate_of: string | null;
         };
         /** Output */
         imbi__common__workflows__registry__assign_ticket__Output: {
@@ -40110,7 +40110,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"][];
+                    "application/json": components["schemas"]["Run"][];
                 };
             };
             /** @description Validation Error */
@@ -40153,7 +40153,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"];
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             /** @description Validation Error */
@@ -40219,7 +40219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__workflow_runs__Run"];
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             /** @description Validation Error */
@@ -41228,7 +41228,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"][];
+                    "application/json": components["schemas"]["SwarmRun"][];
                 };
             };
             /** @description Validation Error */
@@ -41254,7 +41254,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RunStart"];
+                "application/json": components["schemas"]["SwarmRunStart"];
             };
         };
         responses: {
@@ -41264,7 +41264,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41297,7 +41297,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41330,7 +41330,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Selection"][];
+                    "application/json": components["schemas"]["SwarmSelection"][];
                 };
             };
             /** @description Validation Error */
@@ -41363,7 +41363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectRun"][];
+                    "application/json": components["schemas"]["SwarmProjectRun"][];
                 };
             };
             /** @description Validation Error */
@@ -41396,7 +41396,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41429,7 +41429,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41462,7 +41462,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */
@@ -41495,7 +41495,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["imbi__api__endpoints__swarms__Run"];
+                    "application/json": components["schemas"]["SwarmRun"];
                 };
             };
             /** @description Validation Error */

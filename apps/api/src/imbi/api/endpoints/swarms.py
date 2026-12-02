@@ -108,7 +108,7 @@ class SwarmCreate(SwarmWrite):
     )
 
 
-class TeamRef(pydantic.BaseModel):
+class SwarmTeamRef(pydantic.BaseModel):
     id: str
     slug: str
     name: str
@@ -119,7 +119,7 @@ class Swarm(pydantic.BaseModel):
     slug: str
     name: str
     description: str
-    owner_team: TeamRef | None
+    owner_team: SwarmTeamRef | None
     agent_id: str
     origin: str
     active_version: int | None
@@ -158,7 +158,7 @@ class SwarmActivate(pydantic.BaseModel):
     version: int = pydantic.Field(ge=1, description='The draft version.')
 
 
-class RunTarget(pydantic.BaseModel):
+class SwarmRunTarget(pydantic.BaseModel):
     """Exactly one target (ADR 0029, Runs). The ``[filter]`` of the
     definition applies to ``project_type`` and ``all_projects``."""
 
@@ -184,7 +184,7 @@ class RunTarget(pydantic.BaseModel):
         return self
 
 
-class RunOptions(pydantic.BaseModel):
+class SwarmRunOptions(pydantic.BaseModel):
     include_archived: bool = False
     dry_run: bool = False
     concurrency: int = pydantic.Field(
@@ -207,9 +207,9 @@ class RunOptions(pydantic.BaseModel):
     log_level: typing.Literal['debug', 'info', 'warning', 'error'] = 'info'
 
 
-class RunStart(pydantic.BaseModel):
-    target: RunTarget
-    options: RunOptions = pydantic.Field(default_factory=RunOptions)
+class SwarmRunStart(pydantic.BaseModel):
+    target: SwarmRunTarget
+    options: SwarmRunOptions = pydantic.Field(default_factory=SwarmRunOptions)
     version: int | None = pydantic.Field(
         default=None,
         ge=1,
@@ -218,7 +218,7 @@ class RunStart(pydantic.BaseModel):
     )
 
 
-class Run(pydantic.BaseModel):
+class SwarmRun(pydantic.BaseModel):
     id: uuid.UUID
     version: int
     target: dict[str, typing.Any]
@@ -241,7 +241,7 @@ class Run(pydantic.BaseModel):
     cost: decimal.Decimal
 
 
-class Selection(pydantic.BaseModel):
+class SwarmSelection(pydantic.BaseModel):
     project_id: str
     selected: bool
     reason: str | None
@@ -249,7 +249,7 @@ class Selection(pydantic.BaseModel):
     recorded_at: datetime.datetime
 
 
-class ProjectRun(pydantic.BaseModel):
+class SwarmProjectRun(pydantic.BaseModel):
     id: uuid.UUID
     project_id: str
     project_slug: str
@@ -669,12 +669,12 @@ async def _check_model(db: graph.Graph, org_id: str, team_id: str) -> None:
         raise conflict(err.reason, err.message) from err
 
 
-@swarms_router.post('/{slug}/runs', status_code=201, response_model=Run)
+@swarms_router.post('/{slug}/runs', status_code=201, response_model=SwarmRun)
 async def start_swarm_run(
     org_id: OrgId,
     org_slug: str,
     slug: str,
-    data: RunStart,
+    data: SwarmRunStart,
     db: graph.Pool,
     store: swarms.Store,
     runners: harness.Store,
@@ -847,7 +847,7 @@ async def start_run(
     return response
 
 
-@swarms_router.get('/{slug}/runs', response_model=list[Run])
+@swarms_router.get('/{slug}/runs', response_model=list[SwarmRun])
 async def list_swarm_runs(
     org_id: OrgId,
     slug: str,
@@ -862,7 +862,7 @@ async def list_swarm_runs(
     )
 
 
-@swarms_router.get('/{slug}/runs/{run_id}', response_model=Run)
+@swarms_router.get('/{slug}/runs/{run_id}', response_model=SwarmRun)
 async def get_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -875,7 +875,7 @@ async def get_swarm_run(
 
 
 @swarms_router.get(
-    '/{slug}/runs/{run_id}/selections', response_model=list[Selection]
+    '/{slug}/runs/{run_id}/selections', response_model=list[SwarmSelection]
 )
 async def list_swarm_run_selections(
     org_id: OrgId,
@@ -890,7 +890,7 @@ async def list_swarm_run_selections(
 
 
 @swarms_router.get(
-    '/{slug}/runs/{run_id}/project-runs', response_model=list[ProjectRun]
+    '/{slug}/runs/{run_id}/project-runs', response_model=list[SwarmProjectRun]
 )
 async def list_swarm_project_runs(
     org_id: OrgId,
@@ -904,7 +904,7 @@ async def list_swarm_project_runs(
     return await store.project_runs(org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=SwarmRun)
 async def pause_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -928,7 +928,7 @@ async def pause_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/resume', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/resume', response_model=SwarmRun)
 async def resume_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -951,7 +951,7 @@ async def resume_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/cancel', response_model=Run)
+@swarms_router.post('/{slug}/runs/{run_id}/cancel', response_model=SwarmRun)
 async def cancel_swarm_run(
     org_id: OrgId,
     slug: str,
@@ -973,7 +973,9 @@ async def cancel_swarm_run(
     return await _fresh(store, org_id, run_id)
 
 
-@swarms_router.post('/{slug}/runs/{run_id}/retry-failed', response_model=Run)
+@swarms_router.post(
+    '/{slug}/runs/{run_id}/retry-failed', response_model=SwarmRun
+)
 async def retry_failed_swarm_project_runs(
     org_id: OrgId,
     slug: str,
