@@ -77,7 +77,8 @@ export function OperationsLogSummary({
       // count doesn't underreport entries that show recorded_by.
       const performer = e.performed_by ?? e.recorded_by
       if (performer) people.add(performer)
-      if (e.entry_type === 'Deployed') {
+      // A 'Deployed' row with no environment is a release action.
+      if (e.entry_type === 'Deployed' && e.environment_slug) {
         deploys += 1
         if (e.environment_slug && terminalSlugs.has(e.environment_slug)) {
           terminalDeploys += 1
@@ -92,7 +93,7 @@ export function OperationsLogSummary({
     const buckets = new Array<number>(BARS).fill(0)
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i]
-      if (e.entry_type !== 'Deployed') continue
+      if (e.entry_type !== 'Deployed' || !e.environment_slug) continue
       const t = occurredMs[i]
       if (t < start || t > now) continue
       const idx = Math.min(BARS - 1, Math.floor((t - start) / bucketMs))

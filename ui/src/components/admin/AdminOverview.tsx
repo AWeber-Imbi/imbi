@@ -25,6 +25,7 @@ import {
   Rocket,
   ScrollText,
   Sparkles,
+  Tag,
   Waypoints,
   Webhook,
   Workflow,
@@ -229,12 +230,12 @@ function useOverviewData(orgSlug: string) {
 
   const metrics = metricsQuery.data
 
-  // Merge the per-environment release counts onto the full environment list so
-  // every environment shows even with zero releases, ordered by the
+  // Merge the per-environment deployment counts onto the full environment list so
+  // every environment shows even with zero deployments, ordered by the
   // environment's ``sort_order`` descending.
   const deploysByEnv = useMemo(() => {
     const counts = new Map(
-      (metrics?.releases_by_environment ?? []).map((e) => [e.slug, e.count]),
+      (metrics?.deployments_by_environment ?? []).map((e) => [e.slug, e.count]),
     )
     return [...(environmentsQuery.data ?? [])]
       .sort((a, b) => b.sort_order - a.sort_order)
@@ -312,9 +313,18 @@ export function AdminOverview() {
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
         {/* Main column */}
         <div className="flex flex-col gap-6">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <MetricTile
               icon={Rocket}
+              isError={metricsError}
+              isLoading={metricsLoading}
+              label="Deployments"
+              spark={metrics?.deployments.daily}
+              sub="7 days"
+              value={metrics?.deployments.total ?? null}
+            />
+            <MetricTile
+              icon={Tag}
               isError={metricsError}
               isLoading={metricsLoading}
               label="Releases"
@@ -356,18 +366,18 @@ export function AdminOverview() {
               <SectionLabel
                 right={
                   <span className="text-tertiary text-xs">
-                    {nfmt(metrics?.releases.total ?? 0)} total
+                    {nfmt(metrics?.deployments.total ?? 0)} total
                   </span>
                 }
               >
-                Releases by Environment
+                Deployments by Environment
               </SectionLabel>
               <Card className="flex-1 p-4">
                 <DeploysByEnv
                   data={deploysByEnv}
                   isError={deploysError}
                   isLoading={deploysLoading}
-                  total={metrics?.releases.total ?? 0}
+                  total={metrics?.deployments.total ?? 0}
                 />
               </Card>
             </div>
@@ -476,7 +486,7 @@ function DeploysByEnv({
   if (data.length === 0) {
     return (
       <div className="text-tertiary text-sm">
-        No releases in the last 7 days.
+        No deployments in the last 7 days.
       </div>
     )
   }

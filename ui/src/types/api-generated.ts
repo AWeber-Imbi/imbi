@@ -16170,12 +16170,13 @@ export interface components {
              * Format: date-time
              */
             since: string;
+            deployments: components["schemas"]["MetricSeries"];
             releases: components["schemas"]["MetricSeries"];
             events: components["schemas"]["MetricSeries"];
             ops_log: components["schemas"]["MetricSeries"];
             pull_requests: components["schemas"]["MetricSeries"];
-            /** Releases By Environment */
-            releases_by_environment: components["schemas"]["EnvironmentCount"][];
+            /** Deployments By Environment */
+            deployments_by_environment: components["schemas"]["EnvironmentCount"][];
         };
         /**
          * DashboardStatus
@@ -17232,7 +17233,7 @@ export interface components {
         };
         /**
          * EnvironmentCount
-         * @description Release count for one environment over the window.
+         * @description Deployment count for one environment over the window.
          */
         EnvironmentCount: {
             /** Slug */
