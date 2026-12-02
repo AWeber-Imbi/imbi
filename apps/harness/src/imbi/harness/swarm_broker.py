@@ -982,7 +982,12 @@ async def listen(
     except OSError:
         sock.close()
         raise
-    server = await asyncio.start_unix_server(broker.serve, sock=sock)
+    # No cleanup_socket: it does os.stat on the path as root, and root has
+    # no CAP_DAC_OVERRIDE to search the 0700 directory of agent. The task
+    # directory removal deletes the socket file.
+    server = await asyncio.start_unix_server(
+        broker.serve, sock=sock, cleanup_socket=False
+    )
     try:
         yield server
     finally:

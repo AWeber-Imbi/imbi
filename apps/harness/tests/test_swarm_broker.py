@@ -724,6 +724,25 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.owner.heads[-1], (BRANCH, None, 'delete'))
         self.assertEqual(self.log[-1], f'record branch_delete {BRANCH}')
 
+    async def test_listen_does_not_stat_the_socket(self) -> None:
+        """Root has no CAP_DAC_OVERRIDE: a stat of the socket in the
+        0700 task directory of agent fails with EACCES."""
+        socket = self.tmp / 'b.sock'
+        real_stat = os.stat
+
+        def stat(
+            path: typing.Any, *args: typing.Any, **kwargs: typing.Any
+        ) -> os.stat_result:
+            if os.fspath(path) == str(socket):
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with mock.patch('os.stat', stat):
+            async with swarm_broker.listen(
+                socket, self.broker, as_agent=False
+            ):
+                pass
+
     async def test_the_engine_pushes_over_the_socket(self) -> None:
         """The wire protocol of the engine's UnixSocketBroker."""
         socket = self.tmp / 'b.sock'
