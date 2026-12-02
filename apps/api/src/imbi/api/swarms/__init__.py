@@ -3,19 +3,22 @@
 The ``swarms`` schema is a plain Postgres schema next to the graph,
 managed like ``tickets``: the declarative ``schemata.toml`` is applied
 on every start. The store lifespan also registers the change hook that
-ends a project run when its ticket closes, and runs the sweep that
-reconciles each run that starts project runs
-(:func:`imbi.api.swarms.service.reconcile`) and deletes the expired
-workspace archives, and the loop that syncs the sources
-(:func:`imbi.api.swarms.sources.sync`). The sweep runs on one replica
-at a time; each replica claims the sources that it syncs.
+ends a project run when its ticket closes. It runs three loops:
+
+- The sweep reconciles each run that starts project runs
+  (:func:`imbi.api.swarms.service.reconcile`). It runs on one replica
+  at a time.
+- The purge deletes the expired workspace archives once an hour. A
+  repeat does no harm, so it takes no lock.
+- The source loop syncs the sources
+  (:func:`imbi.api.swarms.sources.sync`). Each replica claims the
+  sources that it syncs.
 """
 
 import asyncio
 import contextlib
 import logging
 import pathlib
-import time
 import typing
 from collections import abc
 
@@ -158,10 +161,8 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         hook = _Hook(store, tasks)
         ticket_store.register_change_hook(hook)
         stop = asyncio.Event()
-        purged = -PURGE_SECONDS
 
         async def reconcile(db: graph.Graph) -> None:
-            nonlocal purged
             async with store.sweep_lock() as locked:
                 if not locked:
                     return
@@ -169,15 +170,17 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
                     await service.reconcile(
                         db, store, tasks, run['id'], run['organization_id']
                     )
-                now = time.monotonic()
-                client = _storage()
-                if client and now - purged >= PURGE_SECONDS:
-                    purged = now
-                    await workspaces.purge(store, client)
+
+        async def purge(_db: graph.Graph) -> None:
+            if (client := _storage()) is not None:
+                await workspaces.purge(store, client)
 
         loops = [
             asyncio.create_task(
                 _every('swarms.sweep', SWEEP_SECONDS, reconcile, stop)
+            ),
+            asyncio.create_task(
+                _every('swarms.purge', PURGE_SECONDS, purge, stop)
             ),
             asyncio.create_task(
                 _every(

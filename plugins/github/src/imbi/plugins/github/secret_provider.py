@@ -238,15 +238,18 @@ class _Locator(pydantic.BaseModel):
         title='Private key',
     )
     #: ``owner/name`` repositories for ``marketplace_fetch``: the
-    #: marketplaces and their external plugins; empty allows each
-    #: repository of the installation. Other purposes use the
-    #: repositories of the task's project.
+    #: marketplaces and their external plugins, and for a ``swarm_read``
+    #: request with no project when the binding has an
+    #: ``installation_id``. Empty allows each repository of the
+    #: installation. Other purposes use the repositories of the task's
+    #: project.
     repositories: list[str] = pydantic.Field(
         default_factory=list[str],
         description=(
-            'owner/name, for marketplace_fetch only. Empty: each'
-            ' repository of the installation. Other purposes use the'
-            " repositories of the task's project."
+            'owner/name, for marketplace_fetch, and for swarm_read with'
+            ' no project when the binding has an installation ID.'
+            ' Empty: each repository of the installation. Other'
+            " purposes use the repositories of the task's project."
         ),
         title='Repositories',
     )
@@ -701,7 +704,10 @@ class GitHubApp(secrets.SecretProvider):
         no verified repository adds none. An
         :data:`INSTALLATION_PURPOSES` purpose of a task with no project
         gets the repositories that the binding lists, else each
-        repository of the installation.
+        repository of the installation. This needs an
+        ``installation_id`` on the binding: without one, the request
+        fails with ``no_repositories``, also when the binding lists
+        repositories.
 
         Raises:
             BrokerError: The purpose is unknown, the task has no

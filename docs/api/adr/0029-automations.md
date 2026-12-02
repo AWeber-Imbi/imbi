@@ -395,6 +395,10 @@ callables in each selected repository. The UI says so at activation.
 - "Resume" from a kept workspace needs an archive in object storage
   with a retention limit, and a manifest that the server owns. A copy
   of a repository is then in object storage for that time.
+- The protection of `shell` values has accepted limits (2026-12-01): a
+  value that a command gives to `eval`, to a here-doc, or to a nested
+  `-c` (`bash -c 'sh -c "..."'`) can run as code, and `| raw` has no
+  protection.
 
 ## Alternatives considered
 

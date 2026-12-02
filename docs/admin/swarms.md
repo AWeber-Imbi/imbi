@@ -106,6 +106,39 @@ To remove a source does not remove its swarms. They stay read-only,
 and their versions still run from git. After the source is removed, a
 person can delete them.
 
+## Migrate a CLI definition
+
+A definition of the `imbi-automations` CLI runs as a swarm with these
+changes:
+
+1. Rename `config.toml` in the definition directory to `workflow.toml`.
+   A sync refuses the old name.
+2. Remove the tokens. The CLI configuration file (GitHub, Imbi, Jira,
+   and model credentials) is not used: the runner uses the agent of the
+   swarm and the integrations of the organization.
+3. Clone over https only. `clone_type` has no effect, and the runner
+   clones through the GitHub integration. A shell command gets no
+   GitHub token: to clone, it uses `{{ github_repository.clone_url }}`
+   (not `ssh_url`), and `git` and `gh` cannot use a private repository
+   or the GitHub API as the agent.
+4. Put each `{{ }}` value of a `shell` command outside double quotes,
+   as the [shell placeholder rules](https://github.com/AWeber-Imbi/imbi/blob/main/libraries/swarm/README.md#differences-from-the-imbi-automations-cli)
+   say.
+5. Remove the `mcp_servers` section; validation refuses it. Use a
+   plugin that brings the MCP server. A plugin marketplace must be in
+   the allowed marketplaces of the organization.
+
+Also apply the changes of the CLI 2.0 line, which the server uses too:
+`[filter] github_integration_required` (not `github_identifier_required`),
+`[git] clone` (not `checkout`), and the Imbi v2 project fields in
+templates (`project_types`, `team`, blueprint attributes). The CLI
+document "Migrating from Imbi v1" lists them.
+
+The runner image has `git`, `gh`, Python, and `crane`. A shell action
+that needs another tool (for example `pandoc`, `taplo`, or
+`pre-commit`) must install it, and the egress allowlist must permit the
+download. See also [what the runner cannot do](https://github.com/AWeber-Imbi/imbi/blob/main/libraries/swarm/README.md#not-available).
+
 ## Runs
 
 `POST /organizations/{org}/swarms/{slug}/runs` starts a run. The body has
