@@ -6,6 +6,7 @@ library (``imbi.swarm.models``). Every save and every activation calls
 """
 
 import functools
+import re
 import typing
 
 import tomli_w
@@ -16,6 +17,28 @@ from imbi.swarm.models import workflow
 #: The largest file of a version, and the largest version, in bytes.
 MAX_FILE_BYTES = 1024 * 1024
 MAX_VERSION_BYTES = 10 * 1024 * 1024
+
+#: The slug of a swarm or a source.
+SLUG_PATTERN = r'^[a-z0-9][a-z0-9-]*$'
+
+
+def slug(name: str) -> str:
+    """The slug of a name, as the CLI makes it of a directory name: in
+    lower case, with ``_`` changed to ``-``."""
+    return name.lower().replace('_', '-')
+
+
+#: Slugs that are routes (``schema``, ``runs``) or a page of the UI
+#: (``new``, the editor).
+RESERVED_SLUGS = frozenset({'new', 'runs', 'schema'})
+
+
+def check_slug(value: str) -> bool:
+    """Whether ``value`` is a valid slug that is not reserved."""
+    return (
+        re.fullmatch(SLUG_PATTERN, value) is not None
+        and value not in RESERVED_SLUGS
+    )
 
 
 class InvalidDefinition(ValueError):

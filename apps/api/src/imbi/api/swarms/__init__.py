@@ -5,7 +5,9 @@ managed like ``tickets``: the declarative ``schemata.toml`` is applied
 on every start. The store lifespan also registers the change hook that
 ends a project run when its ticket closes, and runs the sweep that
 reconciles each run that starts project runs
-(:func:`imbi.api.swarms.service.reconcile`), on one replica at a time.
+(:func:`imbi.api.swarms.service.reconcile`) and the loop that syncs the
+sources (:func:`imbi.api.swarms.sources.sync`). The sweep runs on one
+replica at a time; each replica claims the sources that it syncs.
 """
 
 import asyncio
@@ -17,7 +19,7 @@ from collections import abc
 
 import fastapi
 
-from imbi.api.swarms import service
+from imbi.api.swarms import service, sources
 from imbi.api.swarms.store import (
     SCHEMA,
     Fields,
@@ -36,6 +38,13 @@ SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
 #: Seconds between two sweeps of the open runs.
 SWEEP_SECONDS = 30.0
+#: Seconds between two checks for sources to sync, and between two
+#: syncs of one source (ADR 0029, Sources).
+# ponytail: one loop of imbi-api syncs the sources of every org; move to
+# a scheduler system task per org when the scheduler store has the org
+# scope (audit item 12).
+SOURCE_CHECK_SECONDS = 300.0
+SOURCE_SYNC_SECONDS = 3600.0
 
 
 async def initialize() -> None:
@@ -72,21 +81,56 @@ class _Hook:
         await service.ticket_closed(db, self._store, self._tasks, ticket)
 
 
-async def _sweep(
-    store: SwarmStore, tasks: TicketStore, stop: asyncio.Event
+async def _every(
+    name: str,
+    seconds: float,
+    work: abc.Callable[[graph.Graph], abc.Awaitable[None]],
+    stop: asyncio.Event,
 ) -> None:
+    """Run ``work`` every ``seconds``."""
     while not stop.is_set():
         try:
-            async with store.sweep_lock() as locked:
-                if locked and (db := _graph()) is not None:
-                    for run in await store.dispatching_runs():
-                        await service.reconcile(
-                            db, store, tasks, run['id'], run['organization_id']
-                        )
-        except Exception:  # noqa: BLE001 - the next sweep retries
-            LOGGER.warning('Swarm sweep failed', exc_info=True)
+            if (db := _graph()) is not None:
+                await work(db)
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning('%s failed', name, exc_info=True)
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stop.wait(), SWEEP_SECONDS)
+            await asyncio.wait_for(stop.wait(), seconds)
+
+
+async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
+    """Sync each source with no sync attempt in the last
+    :data:`SOURCE_SYNC_SECONDS`, in every organization."""
+    # Imported here: they import modules that import this package.
+    from imbi.api import harness
+    from imbi.api.endpoints import harness as harness_endpoints
+
+    contexts: dict[str, sources.Context | None] = {}
+    # One claim at a time: a source that no sync started stays due.
+    while (
+        row := await store.claim_due_source(SOURCE_SYNC_SECONDS)
+    ) is not None:
+        org_id = row['organization_id']
+        try:
+            if org_id not in contexts:
+                slugs = await harness_endpoints.organization_slugs(
+                    db, [org_id]
+                )
+                org_slug = slugs.get(org_id)
+                contexts[org_id] = (
+                    await sources.context(
+                        db, harness.get_store(), org_slug, org_id
+                    )
+                    if org_slug
+                    else None
+                )
+            if (ctx := contexts[org_id]) is not None:
+                # A "Sync now" of the source runs: do not wait for it.
+                await sources.sync(
+                    store, ctx, row, row['created_by'], wait=False
+                )
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning('source %s failed', row['id'], exc_info=True)
 
 
 @contextlib.asynccontextmanager
@@ -101,15 +145,37 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         hook = _Hook(store, tasks)
         ticket_store.register_change_hook(hook)
         stop = asyncio.Event()
-        sweep = asyncio.create_task(_sweep(store, tasks, stop))
+
+        async def reconcile(db: graph.Graph) -> None:
+            async with store.sweep_lock() as locked:
+                if not locked:
+                    return
+                for run in await store.dispatching_runs():
+                    await service.reconcile(
+                        db, store, tasks, run['id'], run['organization_id']
+                    )
+
+        loops = [
+            asyncio.create_task(
+                _every('swarms.sweep', SWEEP_SECONDS, reconcile, stop)
+            ),
+            asyncio.create_task(
+                _every(
+                    'swarms.sources',
+                    SOURCE_CHECK_SECONDS,
+                    lambda db: _sync_sources(db, store),
+                    stop,
+                )
+            ),
+        ]
         try:
             yield store
         finally:
             ticket_store.unregister_change_hook(hook)
             stop.set()
-            sweep.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await sweep
+            for loop in loops:
+                loop.cancel()
+            await asyncio.gather(*loops, return_exceptions=True)
     finally:
         await pool.close()
 

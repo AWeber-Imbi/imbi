@@ -470,6 +470,13 @@ class DefinitionTests(SwarmTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
 
+    async def _drop_source(self, source_id: uuid.UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE id = %s',
+                (source_id,),
+            )
+
     async def test_delete_needs_owner_and_imbi_origin(self) -> None:
         await self.create_swarm()
         await self.graph.execute(
@@ -480,11 +487,26 @@ class DefinitionTests(SwarmTestCase):
         )
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.status_code, 403, response.text)
+        source = await self.swarms.create_source(
+            {
+                'id': uuid.uuid4(),
+                'organization_id': self.org,
+                'slug': 'src',
+                'name': 'src',
+                'repository_url': 'https://github.com/a/b',
+                'ref': None,
+                'path': '',
+                'owner_team_id': self.team_id,
+                'agent_id': self.agent_id,
+                'created_by': self.email,
+            }
+        )
+        self.addAsyncCleanup(self._drop_source, source['id'])
         async with self.pool.connection() as conn:
             await conn.execute(
-                "UPDATE swarms.swarms SET origin = 'source'"
+                'UPDATE swarms.swarms SET origin = %s'
                 ' WHERE organization_id = %s',
-                (self.org,),
+                (str(source['id']), self.org),
             )
         response = await self.client.delete(f'{self.base}/bump')
         self.assertEqual(response.json()['detail']['error'], 'sourced')
