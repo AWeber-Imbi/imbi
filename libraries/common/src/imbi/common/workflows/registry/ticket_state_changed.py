@@ -30,6 +30,9 @@ State = typing.Literal[
     'closed',
 ]
 
+#: The ticket types. An Agent task step makes ``task`` tickets.
+TicketType = typing.Literal['bug', 'task', 'feature']
+
 
 class Params(pydantic.BaseModel):
     agent_id: str | None = pydantic.Field(
@@ -49,6 +52,13 @@ class Params(pydantic.BaseModel):
         'to its owner for review, only when the agent ended with one of '
         'these outcomes. Changes to other states ignore it. Empty means '
         'any outcome.',
+    )
+    types: list[TicketType] = pydantic.Field(
+        default=[],
+        description='Start a run only for tickets of one of these '
+        'types. An Agent task step makes "task" tickets, so "bug" and '
+        '"feature" leave out the tickets of workflow agents. Empty '
+        'means every type.',
     )
 
 

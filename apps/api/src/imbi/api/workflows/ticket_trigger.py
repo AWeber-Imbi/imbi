@@ -239,7 +239,8 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
     ``closed``. ``outcomes`` applies only to a close and to a review
     (:data:`OUTCOME_STATES`). ``agent_id``
     matches the agent that held the ticket at the change, which a later
-    handoff does not change. A workflow
+    handoff does not change. ``types`` matches the ticket's type. A
+    workflow
     activated after the change does not match, so the sweep that calls
     the trigger again starts no run that the change hook could not have
     started.
@@ -248,11 +249,13 @@ def _matches(binding: store.Row, task: store.Row, change: store.Row) -> bool:
     agent_id = params.get('agent_id')
     states: list[str] = params.get('states') or []
     outcomes: list[str] = params.get('outcomes') or []
+    types: list[str] = params.get('types') or []
     to_state = change['to_state']
     created = change['from_state'] is None and to_state != 'closed'
     return (
         binding['activated_at'] <= change['created_at']
         and (not agent_id or agent_id == change['agent_id'])
+        and (not types or task.get('type') in types)
         and (
             not states
             or to_state in states
