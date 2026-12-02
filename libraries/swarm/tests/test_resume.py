@@ -509,6 +509,31 @@ class ResumeTestCase(te.RunProjectBase):
         self.assertEqual(len(self.broker.pushes), 1)
         self.assertEqual(result.pushed_commit, self.broker.pushes[0][2])
 
+    async def test_failed_commit_report_keeps_the_pending_push(
+        self,
+    ) -> None:
+        workflow = self._workflow(
+            {
+                'name': 'followup',
+                'type': 'shell',
+                'stage': 'followup',
+                'command': 'sh -c "test -f F.md || echo f > F.md"',
+            },
+        )
+        archive = self.tmp / 'kept.tar.gz'
+        with mock.patch.object(
+            workflow_engine.WorkflowEngine,
+            '_report_commit',
+            side_effect=RuntimeError('no report'),
+        ):
+            failed = await self._run(
+                workflow, dry_run=False, keep_workspace=archive
+            )
+        assert failed.resume is not None
+        self.assertTrue(failed.resume.push_pending)
+        self.assertEqual(failed.resume.action_index, 1)
+        self.assertTrue(failed.resume.cycle_committed)
+
     async def test_resume_runs_the_next_cycle_after_a_commit(self) -> None:
         workflow = self._workflow(
             {

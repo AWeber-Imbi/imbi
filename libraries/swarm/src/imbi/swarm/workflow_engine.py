@@ -562,11 +562,14 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                         f'{stage}_actions_executed_{action.type}'
                     )
                     if action.committable and await self._commit(
-                        context, action, stage
+                        context, action
                     ):
+                        # Record the commit before the report can fail.
                         made_commits = committed = True
                         if stage == 'followup':
                             self._push_pending = True
+                        await self._report_commit(context, action, stage)
+                        if stage == 'followup':
                             await self._push_followup(context)
                             self.tracker.incr('followup_commits')
                 self.retry_counts.pop(action.name, None)
@@ -646,14 +649,22 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         self,
         context: models.WorkflowContext,
         action: models.WorkflowActions,
-        stage: Stage,
     ) -> bool:
-        """Commit the changes of an action; report the commit."""
+        """Commit the changes of an action."""
         await hooks.check_cancel(f'commit of "{action.name}"')
         if not await self.committer.commit(context, action):
             return False
         context.has_repository_changes = True
         self.tracker.incr('actions_committed')
+        return True
+
+    async def _report_commit(
+        self,
+        context: models.WorkflowContext,
+        action: models.WorkflowActions,
+        stage: Stage,
+    ) -> None:
+        """Report the commit of an action."""
         await hooks.emit(
             models.ProjectEventKind.commit,
             action.name,
@@ -662,7 +673,6 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 context.working_directory / 'repository'
             ),
         )
-        return True
 
     async def _execute_followup_stage(
         self,
