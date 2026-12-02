@@ -10,6 +10,7 @@ branch delete, and write; the engine holds no credential. A dry run
 makes no external write and gives a patch and a diff stat.
 """
 
+import asyncio
 import logging
 import pathlib
 import tempfile
@@ -32,6 +33,7 @@ from imbi.swarm import (
     prompts,
     tracker,
     workflow_filter,
+    workspace,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -43,6 +45,17 @@ Stage = typing.Literal['primary', 'followup']
 # reports the start of each as a possible external write.
 POSSIBLE_WRITE_TYPES = frozenset(
     {models.WorkflowActionTypes.shell, models.WorkflowActionTypes.callable}
+)
+# The error context of an error handler: a workspace archive does not
+# keep it, nor a variable whose name starts with "_".
+_ERROR_VARIABLES = frozenset(
+    {
+        'exception',
+        'exception_type',
+        'failed_action',
+        'max_retries',
+        'retry_attempt',
+    }
 )
 
 
@@ -91,10 +104,14 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         self.retry_counts: dict[str, int] = {}
         # The last commit the broker accepted in the followup stage
         self.followup_pushed_commit: str | None = None
+        # A followup commit that the broker did not accept yet
+        self._push_pending = False
         self.error_actions: list[models.WorkflowActions] = []
         self.error_handlers: dict[str, models.WorkflowActions] = {}
         self.global_handlers: list[models.WorkflowActions] = []
         self._build_error_handler_maps()
+        #: Where the run failed, when an action failed with no recovery.
+        self.resume_point: models.ResumePoint | None = None
 
         if not self.configuration.claude.enabled and (
             self._needs_claude_code
@@ -104,15 +121,25 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 'Workflow requires Claude Code, but it is not enabled'
             )
 
-    async def execute(
+    async def execute(  # noqa: PLR0913 - keyword-only resume options
         self,
         project: models.ImbiProject,
         github_repository: models.GitHubRepository | None = None,
         clone_url: str | None = None,
+        *,
+        resume: models.ResumePoint | None = None,
+        archive: pathlib.Path | None = None,
+        keep_workspace: pathlib.Path | None = None,
     ) -> models.ProjectRunResult:
         """Run the workflow for one project.
 
         ``clone_url`` overrides the HTTPS clone URL of the repository.
+        With ``resume``, the run starts at that point, with no condition
+        check: in the workspace of ``archive``, or (a followup re-run,
+        with no archive) in a new clone of the pull request branch. When
+        an action fails with no recovery and ``keep_workspace`` is set,
+        the workspace goes to that archive and ``resume_point`` tells
+        where the run failed.
 
         Raises an exception when an action fails with no handler, and
         ``errors.Cancelled`` or ``errors.BranchConflict``.
@@ -120,10 +147,49 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         with tempfile.TemporaryDirectory(
             dir=self.configuration.workspace_dir
         ) as working_directory:
+            path = pathlib.Path(working_directory)
+            variables: dict[str, typing.Any] = {}
+            if archive is not None:
+                await asyncio.to_thread(workspace.extract, archive, path)
+                variables = workspace.read_variables(path)
             context = self._setup_workflow_run(
                 project, working_directory, github_repository
             )
-            return await self._execute(context, clone_url)
+            # The skipped actions do not run again to make their
+            # variables: they can write to other systems.
+            context.variables.update(variables)
+            try:
+                if resume is None:
+                    return await self._execute(context, clone_url)
+                return await self._resume(
+                    context, resume, clone_url, archive is not None
+                )
+            except Exception:
+                await self._keep(path, keep_workspace, context.variables)
+                raise
+
+    async def _keep(
+        self,
+        directory: pathlib.Path,
+        archive: pathlib.Path | None,
+        variables: dict[str, typing.Any],
+    ) -> None:
+        """Archive the workspace of a failed action, with its variables,
+        else clear ``resume_point``: a resume needs the archive."""
+        if self.resume_point is None or archive is None:
+            self.resume_point = None
+            return
+        kept = {
+            name: value
+            for name, value in variables.items()
+            if not name.startswith('_') and name not in _ERROR_VARIABLES
+        }
+        try:
+            await asyncio.to_thread(workspace.write_variables, directory, kept)
+            await asyncio.to_thread(workspace.create, directory, archive)
+        except (OSError, workspace.UnsafeArchiveError) as error:
+            self.logger.warning('No workspace archive: %s', error)
+            self.resume_point = None
 
     async def _execute(
         self, context: models.WorkflowContext, clone_url: str | None
@@ -149,16 +215,11 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             )
 
         if self.workflow.configuration.git.clone:
-            context.starting_commit = await git.clone_repository(
-                context.working_directory,
-                clone_url or self._git_clone_url(context.github_repository),
+            await self._clone(
+                context,
+                clone_url,
                 self.workflow.configuration.git.starting_branch,
-                self.workflow.configuration.git.depth,
-                local_mirror=bool(
-                    clone_url and clone_url.startswith('file://')
-                ),
             )
-            self.tracker.incr('repositories_cloned')
 
         if not remote_matched and not self.condition_checker.check(
             context, condition_type, conditions
@@ -171,20 +232,111 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 state=models.ProjectRunState.skipped
             )
 
-        all_actions = list(enumerate(self.workflow.configuration.actions))
-        primary_actions = [
+        return await self._run_stages(context)
+
+    async def _clone(
+        self,
+        context: models.WorkflowContext,
+        clone_url: str | None,
+        branch: str | None,
+    ) -> None:
+        context.starting_commit = await git.clone_repository(
+            context.working_directory,
+            clone_url or self._git_clone_url(context.github_repository),
+            branch,
+            self.workflow.configuration.git.depth,
+            local_mirror=bool(clone_url and clone_url.startswith('file://')),
+        )
+        self.tracker.incr('repositories_cloned')
+
+    def _stage(
+        self, stage: models.WorkflowActionStage
+    ) -> list[tuple[int, models.WorkflowActions]]:
+        return [
             (i, a)
-            for i, a in all_actions
-            if a.stage == models.WorkflowActionStage.primary
+            for i, a in enumerate(self.workflow.configuration.actions)
+            if a.stage == stage
         ]
-        followup_actions = [
-            (i, a)
-            for i, a in all_actions
-            if a.stage == models.WorkflowActionStage.followup
-        ]
+
+    async def _resume(
+        self,
+        context: models.WorkflowContext,
+        point: models.ResumePoint,
+        clone_url: str | None,
+        archived: bool,
+    ) -> models.ProjectRunResult:
+        """Continue a run at ``point``. Only a followup stage can start
+        with no archive: in a new clone of its pull request branch."""
+        if not archived and (
+            point.stage != 'followup' or point.pull_request_number is None
+        ):
+            raise ValueError('Only a followup re-run starts with no archive')
+        context.starting_commit = point.starting_commit
+        context.has_repository_changes = point.has_repository_changes
+        self.logger.info(
+            '%s resuming the %s stage at action %s',
+            context.imbi_project.slug,
+            point.stage,
+            point.action_name or point.action_index,
+        )
+        if point.stage == 'primary':
+            return await self._run_stages(context, point.action_index)
+        result = models.ProjectRunResult(
+            state=models.ProjectRunState.succeeded,
+            outcome=models.ProjectRunOutcome.no_change,
+        )
+        if archived:
+            # Until the followup actions start, a failure (for example,
+            # of the pull request lookup or of the pending push) keeps
+            # this point and the workspace. A re-run has no archive.
+            self.resume_point = point
+        if point.pull_request_number is not None:
+            if not context.github_repository:
+                raise ValueError('No GitHub repository in workflow context')
+            org, repo = context.github_repository.full_name.split('/', 1)
+            pr = await self.github.get_pull_request(
+                org, repo, point.pull_request_number
+            )
+            context.pull_request = pr
+            context.pr_branch = pr.head['ref']
+            result.outcome = models.ProjectRunOutcome.pull_request
+            result.pull_request_url = pr.html_url
+            result.pull_request_number = pr.number
+        if not archived:
+            await self._clone(context, clone_url, context.pr_branch)
+        followup_actions = self._stage(models.WorkflowActionStage.followup)
+        if self.configuration.dry_run:
+            return await self._dry_run_result(context, followup_actions)
+        if archived and point.push_pending:
+            # The archive has a followup commit that the broker did not
+            # accept, so push it before the next action runs.
+            await self._push_followup(context)
+        self.resume_point = None
+        # A resume in the archive starts at the failed action (or after
+        # an action whose push failed), so an earlier action does not
+        # write again. A re-run starts at the first action.
+        return await self._followup(
+            context,
+            followup_actions,
+            result,
+            point.action_index if archived else 0,
+            archived and point.cycle_committed,
+        )
+
+    async def _run_stages(
+        self, context: models.WorkflowContext, start: int = 0
+    ) -> models.ProjectRunResult:
+        """Run the primary actions from the index ``start``, push or open
+        the pull request, then run the followup stage."""
+        primary_actions = self._stage(models.WorkflowActionStage.primary)
+        followup_actions = self._stage(models.WorkflowActionStage.followup)
         context.total_actions = len(primary_actions)
 
-        await self._run_actions(context, primary_actions, 'primary')
+        await self._run_actions(
+            context,
+            [(i, a) for i, a in primary_actions if i >= start],
+            'primary',
+        )
 
         if self.configuration.dry_run:
             return await self._dry_run_result(context, followup_actions)
@@ -204,6 +356,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 self.tracker.incr('pull_requests_created')
                 result.outcome = models.ProjectRunOutcome.pull_request
                 result.pull_request_url = pr.html_url
+                result.pull_request_number = pr.number
             else:
                 result.outcome = models.ProjectRunOutcome.pushed
                 result.pushed_commit = await self._push(
@@ -214,9 +367,20 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 '%s no repository changes to push or create PR',
                 context.imbi_project.slug,
             )
+        return await self._followup(context, followup_actions, result)
 
+    async def _followup(
+        self,
+        context: models.WorkflowContext,
+        followup_actions: list[tuple[int, models.WorkflowActions]],
+        result: models.ProjectRunResult,
+        start: int = 0,
+        committed: bool = False,
+    ) -> models.ProjectRunResult:
         if followup_actions:
-            await self._execute_followup_stage(context, followup_actions)
+            await self._execute_followup_stage(
+                context, followup_actions, start, committed
+            )
             # Followup commits are pushed as they are made; report only
             # a commit that the broker accepted
             if (
@@ -371,21 +535,25 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
         context: models.WorkflowContext,
         stage_actions: list[tuple[int, models.WorkflowActions]],
         stage: Stage,
+        made_commits: bool = False,
     ) -> bool:
         """Run the actions of one stage, with error recovery.
 
         In the followup stage, each commit is pushed to the pull request
-        branch, or to the default branch.
+        branch, or to the default branch. ``made_commits`` is True when
+        the actions continue a followup cycle that made a commit.
 
         Returns:
-            True if an action made a commit
+            True if an action made a commit, or ``made_commits``
 
         """
-        made_commits = False
         list_idx = 0
         while list_idx < len(stage_actions):
             idx, action = stage_actions[list_idx]
             context.current_action_index = idx + 1
+            # After its commit, only the push of an action can fail: a
+            # resume then does not run the action again.
+            committed = False
             try:
                 executed = await self._execute_action(context, action, stage)
                 if executed:
@@ -394,15 +562,15 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                         f'{stage}_actions_executed_{action.type}'
                     )
                     if action.committable and await self._commit(
-                        context, action, stage
+                        context, action
                     ):
-                        made_commits = True
+                        # Record the commit before the report can fail.
+                        made_commits = committed = True
                         if stage == 'followup':
-                            self.followup_pushed_commit = await self._push(
-                                context,
-                                context.pr_branch
-                                or self._default_branch(context),
-                            )
+                            self._push_pending = True
+                        await self._report_commit(context, action, stage)
+                        if stage == 'followup':
+                            await self._push_followup(context)
                             self.tracker.incr('followup_commits')
                 self.retry_counts.pop(action.name, None)
                 list_idx += 1
@@ -418,6 +586,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     )
                     list_idx += 1
                     continue
+                resume_at = idx + 1 if committed else idx
                 handler = self._find_error_handler(context, action, stage, exc)
                 if not handler:
                     self.logger.debug(
@@ -428,11 +597,17 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                         exc,
                     )
                     exc.add_note(f'Raised by {stage} action "{action.name}"')
+                    self._failed_at(
+                        context, stage, resume_at, action, made_commits
+                    )
                     raise
                 result = await self._execute_error_recovery(
                     context, action, handler, exc, stage
                 )
                 if result == 'failed':
+                    self._failed_at(
+                        context, stage, resume_at, action, made_commits
+                    )
                     raise RuntimeError(
                         f'Error handler "{handler.name}" failed '
                         f'for action "{action.name}"'
@@ -441,18 +616,55 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     list_idx += 1
         return made_commits
 
+    def _failed_at(
+        self,
+        context: models.WorkflowContext,
+        stage: Stage,
+        idx: int,
+        action: models.WorkflowActions,
+        made_commits: bool,
+    ) -> None:
+        self.resume_point = models.ResumePoint(
+            stage=stage,
+            action_index=idx,
+            action_name=action.name,
+            starting_commit=context.starting_commit,
+            has_repository_changes=context.has_repository_changes,
+            pull_request_number=(
+                context.pull_request.number if context.pull_request else None
+            ),
+            push_pending=self._push_pending,
+            cycle_committed=stage == 'followup' and made_commits,
+        )
+
+    async def _push_followup(self, context: models.WorkflowContext) -> None:
+        """Push a followup commit to the pull request branch, or to the
+        default branch."""
+        self.followup_pushed_commit = await self._push(
+            context, context.pr_branch or self._default_branch(context)
+        )
+        self._push_pending = False
+
     async def _commit(
         self,
         context: models.WorkflowContext,
         action: models.WorkflowActions,
-        stage: Stage,
     ) -> bool:
-        """Commit the changes of an action; report the commit."""
+        """Commit the changes of an action."""
         await hooks.check_cancel(f'commit of "{action.name}"')
         if not await self.committer.commit(context, action):
             return False
         context.has_repository_changes = True
         self.tracker.incr('actions_committed')
+        return True
+
+    async def _report_commit(
+        self,
+        context: models.WorkflowContext,
+        action: models.WorkflowActions,
+        stage: Stage,
+    ) -> None:
+        """Report the commit of an action."""
         await hooks.emit(
             models.ProjectEventKind.commit,
             action.name,
@@ -461,18 +673,22 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 context.working_directory / 'repository'
             ),
         )
-        return True
 
     async def _execute_followup_stage(
         self,
         context: models.WorkflowContext,
         followup_actions: list[tuple[int, models.WorkflowActions]],
+        start: int = 0,
+        committed: bool = False,
     ) -> None:
         """Execute followup stage actions with commit cycling.
 
         Followup actions can make commits. After each commit cycle completes,
         if any commits were made, the followup stage restarts to allow
-        monitoring of the new changes.
+        monitoring of the new changes. The first cycle starts at the
+        action index ``start``; each next cycle starts at the first
+        action. ``committed`` is True when the first cycle continues a
+        cycle that made a commit.
 
         Raises:
             RuntimeError: If max_followup_cycles reached without success
@@ -494,7 +710,10 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 max_cycles,
             )
             if not await self._run_actions(
-                context, followup_actions, 'followup'
+                context,
+                [(i, a) for i, a in followup_actions if i >= start],
+                'followup',
+                committed,
             ):
                 self.logger.info(
                     '%s followup stage completed (no commits in cycle %d)',
@@ -502,6 +721,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                     cycle,
                 )
                 return
+            start, committed = 0, False
 
             # Refresh PR status for next cycle (if PR exists)
             if context.pull_request:

@@ -105,6 +105,15 @@ def pushes_default_branch(definition: dict[str, typing.Any]) -> bool:
     return config.git.clone and not config.github.create_pull_request
 
 
+def has_followup(definition: dict[str, typing.Any]) -> bool:
+    """Whether the definition has an action in the followup stage."""
+    config = workflow.WorkflowConfiguration.model_validate(definition)
+    return any(
+        action.stage == workflow.WorkflowActionStage.followup
+        for action in config.actions
+    )
+
+
 def enabled_plugins(
     definition: dict[str, typing.Any],
 ) -> list[tuple[str, str]]:

@@ -104,6 +104,10 @@ def target(spec: Body) -> Body:
     return {'all_projects': True}
 
 
+def _path(value: str | None) -> pathlib.Path | None:
+    return pathlib.Path(value) if value else None
+
+
 async def run(socket_path: str) -> int:
     from imbi.swarm import broker, entrypoints, models  # noqa: PLC0415
 
@@ -187,6 +191,11 @@ async def run(socket_path: str) -> int:
                 reporter=report,
                 cancel_check=cancel_check,
                 on_message=recorder.message,
+                resume=models.ResumePoint.model_validate(spec['resume'])
+                if spec.get('resume')
+                else None,
+                archive=_path(spec.get('archive')),
+                keep_workspace=_path(spec.get('keep_workspace')),
             )
             # A large patch must not make the result too large for the
             # broker.

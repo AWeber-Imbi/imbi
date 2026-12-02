@@ -80,6 +80,20 @@ class StorageClientOperationsTestCase(
 
         self.assertEqual(result, b'file-data')
 
+    async def test_stream(self) -> None:
+        """Test reading an object from S3 in chunks."""
+        mock_body = mock.AsyncMock()
+        mock_body.read.side_effect = [b'ab', b'c', b'']
+        mock_body.__aenter__.return_value = mock_body
+        mock_s3 = mock.AsyncMock()
+        mock_s3.get_object.return_value = {'Body': mock_body}
+        self.client._s3 = mock_s3
+
+        chunks = [chunk async for chunk in self.client.stream('k', 2)]
+
+        self.assertEqual(chunks, [b'ab', b'c'])
+        mock_body.read.assert_called_with(2)
+
     async def test_delete(self) -> None:
         """Test deleting an object from S3."""
         mock_s3 = mock.AsyncMock()

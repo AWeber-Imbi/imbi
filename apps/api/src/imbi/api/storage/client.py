@@ -84,14 +84,14 @@ class StorageClient:
     async def upload(
         self,
         key: str,
-        data: bytes,
+        data: bytes | typing.BinaryIO,
         content_type: str,
     ) -> None:
-        """Upload bytes to S3.
+        """Upload bytes, or a file read from its position, to S3.
 
         Args:
             key: S3 object key
-            data: File content as bytes
+            data: File content as bytes, or a binary file
             content_type: MIME type of the file
 
         """
@@ -103,7 +103,7 @@ class StorageClient:
             Body=data,
             ContentType=content_type,
         )
-        LOGGER.debug('Uploaded %s (%d bytes)', key, len(data))
+        LOGGER.debug('Uploaded %s', key)
 
     async def download(self, key: str) -> bytes:
         """Download bytes from S3.
@@ -125,6 +125,20 @@ class StorageClient:
             data: bytes = await body.read()
         LOGGER.debug('Downloaded %s (%d bytes)', key, len(data))
         return data
+
+    async def stream(
+        self, key: str, chunk_size: int = 1024 * 1024
+    ) -> typing.AsyncIterator[bytes]:
+        """Yield the content of an object in chunks."""
+        if self._s3 is None:
+            raise RuntimeError('StorageClient not initialized')
+        response = await self._s3.get_object(
+            Bucket=self._settings.bucket,
+            Key=key,
+        )
+        async with response['Body'] as body:
+            while chunk := await body.read(chunk_size):
+                yield chunk
 
     async def delete(self, key: str) -> None:
         """Delete an object from S3.
@@ -184,10 +198,23 @@ class StorageClient:
             LOGGER.info('Created bucket %s', self._settings.bucket)
 
 
+_storage: StorageClient | None = None
+
+
+def get_storage() -> StorageClient | None:
+    """Return the storage client, while the storage hook holds it."""
+    return _storage
+
+
 @contextlib.asynccontextmanager
 async def storage_hook() -> abc.AsyncGenerator[StorageClient]:
     """Initialize and manage S3 storage."""
+    global _storage
     storage_client = StorageClient()
     await storage_client.initialize()
     async with contextlib.aclosing(storage_client):
-        yield storage_client
+        _storage = storage_client
+        try:
+            yield storage_client
+        finally:
+            _storage = None

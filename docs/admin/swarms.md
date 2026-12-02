@@ -5,8 +5,8 @@ directory) across many projects. A run selects the projects, and each
 selected project gets one agent ticket. See
 [ADR 0029](../api/adr/0029-automations.md) for the design.
 
-The API is ready. The runner support (phase P3) and the UI come later.
-Until P3, no runner works a swarm ticket.
+The API, the runner support, and the UI (Agents > Swarms) are ready.
+A runner works the planner and project run tickets of a swarm run.
 
 ## How the parts connect
 
@@ -151,6 +151,63 @@ with the plugins of the agent and the organization.
 | Resume | `POST .../runs/{id}/resume` | Project runs start again |
 | Cancel | `POST .../runs/{id}/cancel` | Cancels the planner and each open project run |
 | Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
+| Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
+| Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
+
+## Resume and followup re-run
+
+With the run option `keep_workspace_on_failure`, a project run that
+fails in an action (with no recovery) keeps its workspace. The runner
+uploads it as a gzip tar archive, and Imbi stores it in object storage
+with a manifest on the project run: size, SHA-256, archive format,
+engine version, swarm version, the failed action and stage, the pull
+request, and the branch heads. The archive expires 7 days after the upload, and
+an hourly purge deletes it after that time. A cleanup backlog can delay
+the delete. Imbi also deletes the archive when the swarm is deleted.
+The limit is 100 MiB. A failure
+out of an action (the clone, the primary push, the pull request) keeps
+no archive. When the archive is too large or the upload fails, the
+runner adds a notice to the ticket and the attempt has no archive, so
+**Resume** is not available for it, also with the option on. An archive
+is a stored copy of the repository, with its uncommitted changes: do
+not use the option for a repository that must not be copied.
+
+A swarm delete deletes the archives after the swarm. When an archive
+does not delete, the API logs it and the object stays in storage; use a
+bucket lifecycle rule to remove such objects.
+
+- **Resume** needs the last attempt of the project, in the `failed`
+  state, with an archive that has not expired. The new attempt (mode
+  `resume`) extracts the archive and starts at the failed action, with
+  no condition check. The actions before it do not run again: the
+  variables that they set come from the archive (not from the
+  manifest, which the API returns). A followup
+  commit that the broker did not accept is pushed first. It keeps
+  the recorded branch heads, so a branch that changed since the failure
+  gives `conflict`. An archive of another archive format (a later
+  engine) is refused (`workspace_format`): use "Retry failed". The
+  runner also fails the attempt when the swarm version of the archive
+  is not the version of the run (`workspace_swarm_version`), or when the
+  pushed and deleted branch heads of the archive are not the recorded
+  heads (`workspace_branch_heads`).
+- **Re-run followup** needs the last attempt of the project, ended, with
+  a pull request number in its result, and a version with a followup
+  action. The new attempt (mode `rerun_followup`) clones the pull
+  request branch, reads the pull request, and runs the followup stage.
+  It reads the branch heads again, so it takes the commits that people
+  pushed to the pull request.
+
+The archive keeps the links in the repository. The extraction refuses a
+link or a path out of the working directory, a device file, and an
+archive over the size and file limits. The refusals:
+
+| Code | Action | Cause |
+|---|---|---|
+| `run_not_open` | Both | The run is paused, cancelled, or failed |
+| `project_run_open` | Re-run followup | The attempt has not ended |
+| `not_last_attempt` | Both | The project has a later attempt or an open project run, or the run was cancelled or failed during the request |
+
+An agent token cannot call them.
 
 A run pauses by itself when its cost reaches `cost_limit` (reason
 `cost_limit`), and when a ticket ends with `spend_cap` or

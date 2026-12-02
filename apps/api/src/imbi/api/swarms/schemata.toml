@@ -21,6 +21,16 @@ CREATE UNIQUE INDEX project_runs_open_key ON swarms.project_runs
   WHERE state IN ('pending', 'active')
 """
 
+# The sweep reads the few project runs that have a workspace archive.
+[[steps]]
+name = "project-runs-workspace-idx"
+after_tables = true
+when = "SELECT to_regclass('swarms.project_runs_workspace_idx') IS NULL"
+sql = """
+CREATE INDEX project_runs_workspace_idx ON swarms.project_runs (id)
+  WHERE workspace IS NOT NULL
+"""
+
 # A swarm has at most one draft version.
 [[steps]]
 name = "swarm-versions-draft-key"
@@ -313,6 +323,20 @@ external_writes = "JSONB NOT NULL DEFAULT '[]'"
 # exist (a delete, or a clone of a missing branch). A second attempt in
 # a new pod reads it; a clone record does not replace a push or delete.
 branch_heads = "JSONB NOT NULL DEFAULT '{}'"
+# `run`; `resume`: from the workspace archive of the attempt
+# `resume_from`; `rerun_followup`: the followup stage again, on the pull
+# request of the attempt `resume_from`.
+mode = "TEXT NOT NULL DEFAULT 'run' CHECK (mode IN ('run', 'resume', 'rerun_followup'))"
+resume_from = "UUID"
+# The manifest of the workspace archive of a failed attempt, which Imbi
+# owns: the storage key, size, SHA-256, archive format, engine version,
+# resume point, branch heads, and expiry. NULL: no archive.
+workspace = "JSONB"
+# Where a `resume` or `rerun_followup` attempt starts (a ResumePoint of
+# imbi.swarm), and, for `resume`, the manifest of the archive to
+# download. add_attempt copies them from the attempt `resume_from`.
+resume = "JSONB"
+archive = "JSONB"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 ended_at = "TIMESTAMP WITH TIME ZONE"
