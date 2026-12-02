@@ -31,9 +31,13 @@ See [Roles and permissions](../admin/roles-and-permissions.md).
 
 | Type | Written by |
 |---|---|
-| Deployed | Imbi, for each deploy, promote, release, and publish. People can also add it |
+| Deployed | Imbi, for each deploy and promote to an environment. People can also add it |
+| Released | Imbi, when a releasable project (a library) cuts, publishes, or unblocks a release. People can also add it |
 | Configured | Imbi, when you set or delete a value on the **Configuration** tab. People can also add it |
 | Decommissioned, Migrated, Provisioned, Restarted, Rolled Back, Scaled, Upgraded | People |
+
+A deployable project (a service) gets no **Released** entry: its release
+steps are part of the deployment, which the **Deployed** entry records.
 
 A **Deployed** entry that Imbi writes has the version (the tag, or the
 commit), the environment, and a link to the CI run. While the deployment

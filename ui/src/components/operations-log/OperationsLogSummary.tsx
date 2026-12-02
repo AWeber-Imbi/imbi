@@ -77,7 +77,7 @@ export function OperationsLogSummary({
       // count doesn't underreport entries that show recorded_by.
       const performer = e.performed_by ?? e.recorded_by
       if (performer) people.add(performer)
-      // A 'Deployed' row with no environment is a release action.
+      // An old or hand-written 'Deployed' row can have no environment.
       if (e.entry_type === 'Deployed' && e.environment_slug) {
         deploys += 1
         if (e.environment_slug && terminalSlugs.has(e.environment_slug)) {

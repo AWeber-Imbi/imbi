@@ -728,6 +728,7 @@ export const OPERATIONS_LOG_ENTRY_TYPES = [
   'Deployed',
   'Migrated',
   'Provisioned',
+  'Released',
   'Restarted',
   'Rolled Back',
   'Scaled',

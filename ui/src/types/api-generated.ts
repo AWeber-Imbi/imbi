@@ -19476,7 +19476,7 @@ export interface components {
              * Entry Type
              * @enum {string}
              */
-            entry_type: "Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded";
+            entry_type: "Configured" | "Decommissioned" | "Deployed" | "Migrated" | "Provisioned" | "Released" | "Restarted" | "Rolled Back" | "Scaled" | "Upgraded";
             /** Description */
             description: string;
             /** Link */

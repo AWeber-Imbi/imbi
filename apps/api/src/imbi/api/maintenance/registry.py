@@ -32,6 +32,7 @@ MaintenanceSlug = typing.Literal[
     'deployment-state-check',
     'deployment-state-backfill',
     'opslog-backfill',
+    'opslog-released-backfill',
     'orphan-release-check',
     'orphan-release-purge',
     'commit-sync',
@@ -508,6 +509,26 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
             pause_key=None,
             enumerate=operations.enumerate_one_run,
             execute=operations.execute_document_clickhouse_org_backfill,
+            items_are_projects=False,
+        ),
+        OperationDefinition(
+            slug='opslog-released-backfill',
+            label='Mark Library Release Actions as Released',
+            description=(
+                'Before the upgrade, release actions (cut, publish, '
+                'blocker removal) wrote Deployed entries with no '
+                'environment. For a releasable project (a library) '
+                'they become Released entries. The entries of other '
+                'projects are not changed. Only entries that a release '
+                'action wrote are changed. '
+                'Entries queued before the upgrade can arrive after '
+                'the first run, so make sure the operations_log sink '
+                'consumer has no lag, then run it again. Safe to '
+                're-run.'
+            ),
+            pause_key=None,
+            enumerate=operations.enumerate_one_run,
+            execute=operations.execute_opslog_released_backfill,
             items_are_projects=False,
         ),
         OperationDefinition(
