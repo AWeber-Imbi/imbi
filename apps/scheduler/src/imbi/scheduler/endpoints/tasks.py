@@ -168,6 +168,9 @@ async def create_task(
     dependencies.authorize_system_kind(
         scope.require(dependencies.CREATE, organization_id), body.kind
     )
+    reason = await scope.webhook_error(organization_id, task.target)
+    if reason is not None:
+        raise fastapi.HTTPException(status_code=422, detail=reason)
     task = task.model_copy(update={'organization_id': organization_id})
     try:
         return await tasks.create(task)
@@ -262,6 +265,15 @@ async def patch_task(  # noqa: PLR0913
     dependencies.authorize_system_kind(
         scope.require(needed, organization_id), updated.kind
     )
+    # Only when the patch changes the target or the organization, as for
+    # the path above.
+    if (organization_id, updated.target) != (
+        task.organization_id,
+        task.target,
+    ):
+        reason = await scope.webhook_error(organization_id, updated.target)
+        if reason is not None:
+            raise fastapi.HTTPException(status_code=422, detail=reason)
     # The same predicate ``Tasks.create`` and fire time use, so a patch cannot
     # put a task into a state creation would have refused.
     reason = identity.unresolvable(updated.identity, settings.get_settings())

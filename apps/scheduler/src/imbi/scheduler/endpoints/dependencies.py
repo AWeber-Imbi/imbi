@@ -114,7 +114,8 @@ class Scope:
     #: The permissions of the caller in each organization, by ID: those
     #: of their role there, limited to ``auth.permissions``.
     grants: dict[str, set[str]] = dataclasses.field(default_factory=dict)
-    #: Finds an organization by its slug when :attr:`everything` is set.
+    #: Finds an organization by its slug when :attr:`everything` is set,
+    #: and the organization of a webhook (:meth:`webhook_error`).
     db: graph.Graph | None = None
 
     @property
@@ -210,10 +211,45 @@ class Scope:
             )
         return str(graph.parse_agtype(records[0]['id']))
 
+    async def webhook_error(
+        self, organization_id: str | None, target: models.Target
+    ) -> str | None:
+        """Return why a task of `organization_id` cannot deliver to the
+        webhook of `target`, or `None`.
+
+        A task of an organization can deliver only to a webhook of the
+        same organization. A task of no organization (only a caller that
+        sees everything can make one) can deliver to all webhooks. The
+        message is the same when the webhook is in a different
+        organization and when it does not exist, so that it does not
+        tell which webhooks other organizations have.
+        """
+        if organization_id is None or not isinstance(
+            target, models.GatewayTarget
+        ):
+            return None
+        assert self.db is not None  # noqa: S101 -- `scope` sets it
+        records = await self.db.execute(
+            _WEBHOOK_IN_ORG,
+            {'webhook_id': target.webhook_id, 'org_id': organization_id},
+            ['id'],
+        )
+        if records:
+            return None
+        return (
+            f'No webhook {target.webhook_id!r} in the organization of the task'
+        )
+
 
 _ORG_ID: typing.LiteralString = (
     'MATCH (o:Organization {{slug: {slug}}}) WHERE o.id IS NOT NULL'
     ' RETURN o.id AS id'
+)
+
+_WEBHOOK_IN_ORG: typing.LiteralString = (
+    'MATCH (w:Webhook {{id: {webhook_id}}})'
+    '-[:BELONGS_TO]->(:Organization {{id: {org_id}}})'
+    ' RETURN w.id AS id'
 )
 
 
@@ -245,6 +281,7 @@ async def scope(
     return Scope(
         auth,
         organizations,
+        db=db,
         grants={
             org_id: await _grants(db, auth, slug)
             for slug, org_id in organizations.items()
