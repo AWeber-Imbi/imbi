@@ -13,6 +13,7 @@ redacts them again before it sends them.
 """
 
 import asyncio
+import json
 import logging
 import os
 import pathlib
@@ -26,19 +27,37 @@ from imbi.harness import events, redact
 type Body = dict[str, typing.Any]
 
 LOGGER = logging.getLogger(__name__)
-#: The largest dry-run patch in the structured output. imbi-api takes
-#: at most 256 KiB of output.
+#: The largest dry-run patch in the structured output and in the
+#: broker body, in bytes of JSON. imbi-api takes at most 256 KiB of
+#: JSON output.
 PATCH_LIMIT = 192 * 1024
+_CUT_MARKER = '\n[The patch is cut at 192 KiB.]\n'
+
+
+def _json_size(text: str) -> int:
+    """The size of ``text`` as a JSON string, as imbi-api counts it.
+
+    JSON escapes make this larger than the UTF-8 size: a tab is two
+    bytes and other control characters are six.
+    """
+    return len(json.dumps(text, ensure_ascii=False).encode())
 
 
 def cut_patch(patch: str) -> str:
-    """``patch``, cut at ``PATCH_LIMIT`` bytes with a marker."""
-    if len(patch.encode()) <= PATCH_LIMIT:
+    """``patch``, cut with a marker so that its JSON size is at most
+    ``PATCH_LIMIT`` bytes."""
+    if _json_size(patch) <= PATCH_LIMIT:
         return patch
-    return (
-        patch.encode()[:PATCH_LIMIT].decode(errors='ignore')
-        + '\n[The patch is cut at 192 KiB.]\n'
-    )
+    # Find the longest prefix that fits. A character is one byte or
+    # more, so no prefix longer than PATCH_LIMIT fits.
+    low, high = 0, min(len(patch), PATCH_LIMIT)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _json_size(patch[:middle] + _CUT_MARKER) <= PATCH_LIMIT:
+            low = middle
+        else:
+            high = middle - 1
+    return patch[:low] + _CUT_MARKER
 
 
 def write_files(directory: pathlib.Path, files: dict[str, str]) -> None:

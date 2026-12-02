@@ -4,6 +4,7 @@ selection rows, engine events, GitHub tokens, and the clone heads."""
 import asyncio
 import contextlib
 import datetime
+import json
 import pathlib
 import tempfile
 import typing
@@ -108,6 +109,19 @@ class SelectionTestCase(unittest.TestCase):
         self.assertLess(len(output['patch']), swarm.PATCH_LIMIT + 100)
         self.assertIn('cut at 192 KiB', output['patch'])
         self.assertEqual(output['diff_stat'], '1 file')
+
+    def test_dry_run_patch_is_cut_by_json_size(self) -> None:
+        # A tab is one byte of UTF-8 but two bytes of JSON.
+        _, output = swarm.outcome(
+            {
+                'state': 'succeeded',
+                'outcome': 'dry_run',
+                'patch': '\t' * (swarm.PATCH_LIMIT - 10),
+            }
+        )
+        size = len(json.dumps(output['patch'], ensure_ascii=False).encode())
+        self.assertLessEqual(size, swarm.PATCH_LIMIT)
+        self.assertIn('cut at 192 KiB', output['patch'])
 
     def test_default_branch_only_with_no_pull_request(self) -> None:
         branch = 'imbi-automations/x'
