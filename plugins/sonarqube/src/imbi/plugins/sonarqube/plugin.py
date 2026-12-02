@@ -68,7 +68,10 @@ class SonarQubeWebhookActions(plugins.WebhookActionsCapability):
 
         SonarQube sends no delivery id header. The ``taskId`` identifies
         the analysis background task and is the same in each delivery
-        for that task. An issue-update delivery has no ``taskId``.
+        for that task. An issue-update delivery has no ``taskId``, thus
+        it has no delivery id. The ``create_ticket`` and
+        ``start_workflow`` rules that use the default delivery id
+        selector run only for analysis deliveries.
         """
         try:
             payload: object = json.loads(body)
