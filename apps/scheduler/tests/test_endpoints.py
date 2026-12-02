@@ -1150,7 +1150,12 @@ class OrganizationScopeTests(EndpointTestCase):
     async def test_an_org_prefixed_path_is_refused(self) -> None:
         # The path is relative to /organizations/<slug> of the task.
         api = {'kind': 'api', 'method': 'POST'}
-        for path in ('/organizations/acme/projects', '/organizations'):
+        for path in (
+            '/organizations/acme/projects',
+            '/organizations',
+            '/organizations?x=1',
+            '/organizations#x',
+        ):
             with self.subTest(path=path):
                 body = task_body(target={**api, 'path': path})
                 response = await self.client.post('/api/tasks', json=body)

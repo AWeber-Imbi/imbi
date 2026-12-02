@@ -189,16 +189,23 @@ class ApiTargetTests(ExecutorTestCase):
         self.assertEqual('succeeded', run.state)
         self.assertTrue(route.called)
 
-    async def test_a_path_of_the_task_org_is_prefixed_again(self) -> None:
-        # No exception for a path that already names the organization: the
-        # backfill removes that prefix from the stored tasks.
-        route = self.mock.post(
-            f'{API_URL}/organizations/acme/organizations/acme/projects'
-        ).mock(return_value=httpx.Response(202))
+    async def test_a_templated_path_of_the_task_org_is_not_prefixed_again(
+        self,
+    ) -> None:
+        # A path from before the upgrade can make the prefix with a
+        # template, which the startup migration cannot remove. It calls
+        # the same URL as before the upgrade.
+        route = self.mock.post(f'{API_URL}/organizations/acme/projects').mock(
+            return_value=httpx.Response(202)
+        )
         task = helpers.build_task(
             organization='acme',
-            target=models.ApiTarget(
-                method='POST', path='/organizations/acme/projects'
+            target=models.ApiTarget.model_construct(
+                kind='api',
+                method='POST',
+                path="/organizations/{{ 'acme' }}/projects",
+                query={},
+                body=None,
             ),
         )
         await self.executor.execute(task, FIRED_AT)
@@ -818,10 +825,15 @@ class PathTraversalTests(unittest.TestCase):
     def test_an_ordinary_path_still_resolves_under_the_org(self) -> None:
         self.assertEqual('/organizations/acme/widgets', self._url('/widgets'))
 
-    def test_a_path_is_always_relative_to_the_org(self) -> None:
+    def test_a_path_of_the_task_org_is_not_prefixed_again(self) -> None:
+        for path in ('/organizations/acme/widgets', '/organizations/acme'):
+            with self.subTest(path=path):
+                self.assertEqual(path, self._url(path))
+
+    def test_a_path_of_another_org_is_relative_to_the_org(self) -> None:
         self.assertEqual(
-            '/organizations/acme/organizations/acme/widgets',
-            self._url('/organizations/acme/widgets'),
+            '/organizations/acme/organizations/acme-corp/widgets',
+            self._url('/organizations/acme-corp/widgets'),
         )
 
     def test_a_cross_org_traversal_is_refused(self) -> None:

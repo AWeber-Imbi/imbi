@@ -117,7 +117,11 @@ async def list_tasks(  # noqa: PLR0913 -- one per query filter
     operator debugging why something fired needs to see the task that did it.
     With `include_unscoped`, `organization` also matches the tasks of no
     organization (the system tasks). Only a caller that sees everything
-    (a platform admin) gets them: for others the flag changes nothing.
+    gets them: for others the flag changes nothing. A caller sees
+    everything when its token is not bound to an organization, the
+    request is not on behalf of a different principal, and the caller is
+    a platform admin or the service account of imbi-scheduler or
+    imbi-workflows.
     """
     return await tasks.search(
         organization=organization,
@@ -144,8 +148,9 @@ async def create_task(
     """Create a task owned by the authenticated caller.
 
     The caller must be a member of the organization of the task, and have
-    ``scheduled_task:create`` there. Only a platform admin can make a task
-    of no organization.
+    ``scheduled_task:create`` there. Only a caller that sees everything
+    (see :func:`list_tasks`) can make a task of no organization. Only a
+    platform admin can make a task of kind ``system``.
     """
     try:
         task = created(body, auth.principal_name)

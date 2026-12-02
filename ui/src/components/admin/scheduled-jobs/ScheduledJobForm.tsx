@@ -100,6 +100,7 @@ function asSingleUnit<U extends string>(
 const json = (value: unknown) => (value ? JSON.stringify(value, null, 2) : '')
 
 export function ScheduledJobForm({ slug }: { slug: null | string }) {
+  const { isLoading: organizationsLoading } = useOrganization()
   const { data: task, error } = useQuery({
     enabled: !!slug,
     queryFn: ({ signal }) => getScheduledTask(slug!, signal),
@@ -107,6 +108,8 @@ export function ScheduledJobForm({ slug }: { slug: null | string }) {
   })
   if (error) return <ErrorBanner error={error} title="Failed to load job" />
   if (slug && !task) return <Sk h={320} w="100%" />
+  // The draft of a new job copies the selected organization once, at mount.
+  if (!slug && organizationsLoading) return <Sk h={320} w="100%" />
   return <JobForm key={task?.slug ?? 'new'} task={task ?? null} />
 }
 

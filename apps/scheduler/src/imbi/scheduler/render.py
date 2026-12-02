@@ -12,6 +12,7 @@ untrusted input rather than as code.
 
 import datetime
 import functools
+import re
 import typing
 from collections import abc
 
@@ -154,7 +155,13 @@ def api_request(
     except ValueError as err:
         raise RenderError(f'{target.path!r}: {err}') from err
     if task.organization:
-        path = f'/organizations/{task.organization}{path}'
+        prefix = f'/organizations/{task.organization}'
+        # A path from before the upgrade can make the prefix with a
+        # template (``/organizations/{{ 'acme' }}/projects``), which the
+        # startup migration cannot see. Do not add the prefix two times.
+        route = re.split(r'[?#]', path, maxsplit=1)[0]
+        if route != prefix and not route.startswith(prefix + '/'):
+            path = prefix + path
     return RenderedRequest(
         method=target.method,
         url=base_url.rstrip('/') + path,

@@ -217,11 +217,13 @@ def org_path_error(organization: str | None, target: 'Target') -> str | None:
     path of a task of an organization, so a path that starts with
     ``/organizations`` would have it two times.
     """
-    if (
-        organization
-        and isinstance(target, ApiTarget)
-        and (target.path + '/').startswith('/organizations/')
-    ):
+    if not organization or not isinstance(target, ApiTarget):
+        return None
+    # The query and fragment are not part of the route, as in
+    # `ensure_not_auth_route`: ``/organizations?x=1`` is still
+    # ``/organizations``.
+    route = re.split(r'[?#]', target.path, maxsplit=1)[0]
+    if (route + '/').startswith('/organizations/'):
         return (
             f'path is relative to /organizations/{organization}, the '
             'organization of the task: leave /organizations/... out'

@@ -142,7 +142,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    an organization whose path does not match an imbi-api route under
    `/organizations/<slug>` (for example a global route), and does not
    change it: such a job fails when it runs, so change its path or make
-   it again. Until the backfill runs, only the callers that see all
+   it again. It checks only a path that has no template (no `{{` or
+   `{%`): examine each templated path of a job of an organization
+   yourself. Until the backfill runs, only the callers that see all
    jobs (a platform admin, `imbi-scheduler` and `imbi-workflows`, as
    above) see the jobs from before the upgrade. It logs each job that
    has no organization, or the slug of a deleted organization: only
@@ -166,8 +168,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    each job whose slug is the old slug of a renamed organization and
    that a different organization now has. Such a job already runs in
    that different organization, because imbi-scheduler sends the slug
-   of the job. Change the slug of the job to the current slug of its
-   organization, or delete the job. The `org-purge` operation of step
+   of the job. Delete the job, then make it again in its organization.
+   Do not change the slug of the job: the operation then gives the runs
+   that the job made in the different organization to its organization.
+   The `org-purge` operation of step
    1 now also deletes the `scheduler_runs` rows of a deleted
    organization. It finds the rows only by organization ID. The
    operation does not change the runs of a job that was deleted before
