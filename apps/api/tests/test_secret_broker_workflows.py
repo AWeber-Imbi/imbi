@@ -1,6 +1,7 @@
 """Tests for the secrets of workflow HTTP request steps: Secret Grants
 that name workflows, and ``http_header`` delivery."""
 
+import asyncio
 import typing
 import unittest
 import uuid
@@ -8,7 +9,7 @@ from unittest import mock
 
 from apps.api.tests import secret_support
 from apps.api.tests.secret_support import MATERIAL
-from imbi.api.secret_broker import broker, providers, store
+from imbi.api.secret_broker import audit, broker, providers, store
 
 HOST = 'api.github.com'
 REFERENCE = 'secret://production/github/token'
@@ -332,6 +333,52 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
         )
         self.fake.fail_revoke = True
         self.assertEqual(await self.resolve(), MATERIAL.encode())
+        event = (await self.audit_events())[-1]
+        self.assertEqual(
+            (event.type, event.result),
+            ('secret_lease_revocation_failed', 'failed'),
+        )
+
+    async def test_lease_is_revoked_when_the_audit_write_is_cancelled(
+        self,
+    ) -> None:
+        await self.store.update(
+            'bindings',
+            self.org,
+            self.http_binding['id'],
+            {'credential_class': 'dynamic'},
+        )
+        record = self.broker._record_event
+
+        async def cancelled(event: audit.Event) -> None:
+            if event.type == 'secret_materialized':
+                raise asyncio.CancelledError
+            await record(event)
+
+        with (
+            mock.patch.object(self.broker, '_record_event', cancelled),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.resolve()
+        self.assertEqual(self.fake.leases, set())
+        self.assertEqual(len(self.fake.revoked), 1)
+
+    async def test_slow_revocation_is_a_failure(self) -> None:
+        await self.store.update(
+            'bindings',
+            self.org,
+            self.http_binding['id'],
+            {'credential_class': 'dynamic'},
+        )
+
+        async def slow(*_: typing.Any) -> None:
+            await asyncio.sleep(5)
+
+        with (
+            mock.patch.object(broker, 'REVOKE_TIMEOUT', 0.01),
+            mock.patch.object(self.fake, 'revoke', slow),
+        ):
+            self.assertEqual(await self.resolve(), MATERIAL.encode())
         event = (await self.audit_events())[-1]
         self.assertEqual(
             (event.type, event.result),

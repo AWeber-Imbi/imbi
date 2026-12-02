@@ -35,6 +35,7 @@ Every route needs the caller to be a member of the organization
 """
 
 import asyncio
+import contextlib
 import datetime
 import logging
 import math
@@ -3301,8 +3302,9 @@ async def run_step_http(
     """Send the request of a running HTTP request step. Engine only.
 
     The step's ``secrets`` and ``auth`` come from the run's pinned
-    version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``:
-    a repeat of the key gets the first response and sends nothing. An
+    version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``,
+    with the current attempt or an earlier one: a repeat of the key gets
+    the first response and sends nothing. An
     error has ``detail={'error': <code>, 'retry': <bool>}`` (see
     :data:`HTTP_CALL_ERRORS`).
 
@@ -3339,7 +3341,13 @@ async def run_step_http(
         raise _http_error('step_not_running')
     if step['attempt'] != data.attempt:
         raise _http_error('stale_attempt')
-    if not idempotency_key.startswith(f'{run_id}:{step["node_key"]}:'):
+    prefix = f'{run_id}:{step["node_key"]}:'
+    key_attempt = idempotency_key.removeprefix(prefix)
+    if (
+        not idempotency_key.startswith(prefix)
+        or not re.fullmatch(r'[1-9][0-9]{0,8}', key_attempt)
+        or int(key_attempt) > data.attempt
+    ):
         raise _http_error('invalid_idempotency_key')
     try:
         pinned = http_step.Params.model_validate(
@@ -3419,7 +3427,8 @@ async def _send_http(
 ) -> dict[str, typing.Any]:
     """Send ``request``, with ``secret`` when the step has one, within
     ``budget`` seconds in all: the time to resolve the secret counts,
-    and the request also ends with the secret's TTL."""
+    and the request also ends with the secret's TTL. The revocation of
+    the secret's lease comes after, and has its own limit."""
     allow_private = api_settings.get_workflow_http().allow_private_addresses
     if secret is None:
         return await http_calls.send(
@@ -3427,23 +3436,30 @@ async def _send_http(
         )
     loop = asyncio.get_running_loop()
     deadline = loop.time() + budget
-    async with broker.workflow_secret(
-        context,
-        secret.reference,
-        secret.purpose,
-        url.host,
-        max(1, math.ceil(budget)),
-    ) as header_secret:
-        left = min(deadline - loop.time(), header_secret.ttl_seconds)
-        if left <= 0:
-            raise http_calls.CallError('http_timeout', retry=True)
-        return await http_calls.send(
-            request,
-            url,
-            timeout=left,
-            allow_private=allow_private,
-            secret=(secret.header, secret.prefix, header_secret.value),
-        )
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            async with asyncio.timeout_at(deadline):
+                header_secret = await stack.enter_async_context(
+                    broker.workflow_secret(
+                        context,
+                        secret.reference,
+                        secret.purpose,
+                        url.host,
+                        max(1, math.ceil(budget)),
+                    )
+                )
+                left = min(deadline - loop.time(), header_secret.ttl_seconds)
+                if left <= 0:
+                    raise TimeoutError
+                return await http_calls.send(
+                    request,
+                    url,
+                    timeout=left,
+                    allow_private=allow_private,
+                    secret=(secret.header, secret.prefix, header_secret.value),
+                )
+        except TimeoutError:
+            raise http_calls.CallError('http_timeout', retry=True) from None
 
 
 @workflow_runs_router.post('/{slug}/test-runs', response_model=TestRunResult)

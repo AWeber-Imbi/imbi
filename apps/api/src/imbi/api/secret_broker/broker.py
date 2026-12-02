@@ -26,6 +26,7 @@ Rules that this module keeps:
   or a handle.
 """
 
+import asyncio
 import base64
 import contextlib
 import dataclasses
@@ -104,6 +105,9 @@ RETIRED_PURPOSES = frozenset({'mcp_server'})
 #: Seconds after which an unfinished materialization counts as crashed
 #: and no longer keeps a runner fenced.
 MATERIALIZE_TIMEOUT = 300
+#: Seconds that the revocation of the lease of a workflow HTTP request
+#: step's secret may take, so that it cannot hold back the response.
+REVOKE_TIMEOUT = 10
 
 #: Response headers of a materialization (plan 9.1, rule 13). The route
 #: also turns off body capture.
@@ -2256,18 +2260,17 @@ class Broker:
                 'secret_materialization_failed', 'provider_error'
             ) from None
         try:
-            filter_fields(material, decision.binding, parsed.field)
-            _check_header_value(material, parsed.field)
-        except providers.BrokerError as err:
-            await self._record_event(
-                event.model_copy(
-                    update={'result': 'failed', 'reason': err.reason}
+            try:
+                filter_fields(material, decision.binding, parsed.field)
+                _check_header_value(material, parsed.field)
+            except providers.BrokerError as err:
+                await self._record_event(
+                    event.model_copy(
+                        update={'result': 'failed', 'reason': err.reason}
+                    )
                 )
-            )
-            await self._revoke_lease(plugin, config, material, event)
-            raise
-        await self._record_event(event)
-        try:
+                raise
+            await self._record_event(event)
             yield HeaderSecret(material.value, ttl_seconds)
         finally:
             await self._revoke_lease(plugin, config, material, event)
@@ -2280,11 +2283,14 @@ class Broker:
         event: audit.Event,
     ) -> None:
         """Revoke the provider lease of a secret with no resolution
-        row, with a new audit event made from ``event``. Never raises."""
+        row, with a new audit event made from ``event``. A revocation
+        that takes longer than :data:`REVOKE_TIMEOUT` failed. Never
+        raises."""
         if material.lease_id is None or not material.revocable:
             return
         try:
-            await plugin.revoke(config, material.lease_id)
+            async with asyncio.timeout(REVOKE_TIMEOUT):
+                await plugin.revoke(config, material.lease_id)
         except Exception as exc:  # noqa: BLE001 - recorded, not raised
             LOGGER.error('Lease revocation failed: %s', type(exc).__name__)
             await self._record_event(

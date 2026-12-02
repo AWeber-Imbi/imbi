@@ -4,6 +4,7 @@ They run against the live Postgres that ``root:services`` boots. The
 secret broker is a fake and the outbound transport is mocked.
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import typing
@@ -46,6 +47,9 @@ class FakeBroker:
         self.calls: list[tuple[typing.Any, ...]] = []
         self.error: plugin_secrets.BrokerError | None = None
         self.ttl_seconds = 900
+        self.resolve_seconds = 0.0
+        self.revoke_seconds = 0.0
+        self.revoked = 0
 
     @contextlib.asynccontextmanager
     async def workflow_secret(
@@ -59,9 +63,14 @@ class FakeBroker:
         self.calls.append((context, reference, purpose, host, max_ttl_seconds))
         if self.error is not None:
             raise self.error
-        yield HeaderSecret(
-            SECRET.encode(), min(max_ttl_seconds, self.ttl_seconds)
-        )
+        await asyncio.sleep(self.resolve_seconds)
+        try:
+            yield HeaderSecret(
+                SECRET.encode(), min(max_ttl_seconds, self.ttl_seconds)
+            )
+        finally:
+            await asyncio.sleep(self.revoke_seconds)
+            self.revoked += 1
 
 
 class HttpStepTestCase(WorkflowRunTestCase):
@@ -305,6 +314,24 @@ class HttpStepTestCase(WorkflowRunTestCase):
         self.assertEqual(self.broker.calls[0][4], 5)
         self.assertLessEqual(send.call_args.kwargs['timeout'], 2)
 
+    async def test_secret_resolution_counts_in_the_budget(self) -> None:
+        await self._start_with_secret()
+        self.broker.resolve_seconds = 5
+        self._assert_error(
+            await self._call(time_limit_seconds=0.2),
+            504,
+            'http_timeout',
+            retry=True,
+        )
+        self.assertEqual(self.sent, [])
+
+    async def test_revocation_does_not_count_in_the_budget(self) -> None:
+        await self._start_with_secret()
+        self.broker.revoke_seconds = 0.5
+        response = await self._call(time_limit_seconds=0.3)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.broker.revoked, 1)
+
     async def test_secret_needs_https_on_port_443(self) -> None:
         for url in (
             'http://api.github.com/x',
@@ -428,7 +455,16 @@ class HttpStepTestCase(WorkflowRunTestCase):
 
     async def test_key_of_another_step_is_refused(self) -> None:
         await self._start({'url': URL})
-        for key in ('k:fetch:1', f'{uuid.uuid4()}:fetch:1', 'x:other:1'):
+        for key in (
+            'k:fetch:1',
+            f'{uuid.uuid4()}:fetch:1',
+            'x:other:1',
+            self._key(2),
+            f'{self.run_id}:fetch:0',
+            f'{self.run_id}:fetch:01',
+            f'{self.run_id}:fetch:',
+            f'{self.run_id}:fetch:1:2',
+        ):
             with self.subTest(key=key):
                 self._assert_error(
                     await self._call(key), 422, 'invalid_idempotency_key'
@@ -471,8 +507,20 @@ class HttpStepTestCase(WorkflowRunTestCase):
         self.assertEqual(again.json(), first.json())
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(len(self.broker.calls), 1)
-        await self._call(self._key(2))
-        self.assertEqual(len(self.sent), 2)
+
+    async def test_key_of_an_earlier_attempt_gets_its_response(self) -> None:
+        await self._start_with_secret()
+        first = await self._call()
+        self.assertEqual(first.status_code, 200, first.text)
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflow_runtime.step_runs SET attempt = 2'
+                ' WHERE run_id = %s',
+                (self.run_id,),
+            )
+        again = await self._call(attempt=2)
+        self.assertEqual(again.json(), first.json())
+        self.assertEqual(len(self.sent), 1)
 
     async def test_repeat_of_a_failed_key(self) -> None:
         await self._start({'url': URL})
