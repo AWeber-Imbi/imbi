@@ -97,6 +97,14 @@ class WorkspaceTestCase(unittest.TestCase):
                     workspace.create(source, self.archive)
                 self.assertFalse(self.archive.exists())
 
+    def test_create_refuses_a_fifo(self) -> None:
+        source = self.tmp / 'source'
+        source.mkdir()
+        os.mkfifo(source / 'fifo')
+        with self.assertRaises(workspace.UnsafeArchiveError):
+            workspace.create(source, self.archive)
+        self.assertFalse(self.archive.exists())
+
     def test_variables_round_trip_and_extract_accepts_them(self) -> None:
         source = self.tmp / 'source'
         source.mkdir()
