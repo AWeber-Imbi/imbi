@@ -12511,6 +12511,8 @@ export interface paths {
          *
          *     Raises:
          *         404: If the role or the permission does not exist.
+         *         422: If the permission is a platform permission and the role
+         *             is not a platform role.
          */
         post: operations["role_permissions_api_roles__slug__permissions_post"];
         delete?: never;
@@ -24027,6 +24029,11 @@ export interface components {
              */
             is_system: boolean;
             /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
+            /**
              * Permissions
              * @default []
              */
@@ -24065,6 +24072,11 @@ export interface components {
              * @default false
              */
             is_system: boolean;
+            /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
             /**
              * Permissions
              * @default []

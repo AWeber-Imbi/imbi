@@ -142,6 +142,30 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    [Organization log search](../plugins/index.md#organization-log-search).
    Logz.io fills the **Service** column only after you set the new
    `service_field` option on the integration.
+7. Platform permissions: the `admin` role no longer gives the
+   [platform permissions](../admin/roles-and-permissions.md#platform-permissions),
+   for example `user:update`, `role:update`, `organization:delete`,
+   `auth_providers:write` and `admin:maintenance:*`. Only a platform
+   administrator (`is_admin`) has them. Imbi ignores them on all roles
+   that do not have `platform = true`, from the moment that you deploy.
+   `/login-providers/*`, `GET /roles/{slug}/users` and
+   `GET /roles/{slug}/service-accounts` are for platform administrators
+   only.
+    1. Before you deploy imbi-api, find the users that have the `admin`
+       role in an organization and do not have `is_admin`:
+
+        ```cypher
+        MATCH (u:User)-[m:MEMBER_OF]->(o:Organization)
+        WHERE m.role = 'admin' AND (u.is_admin IS NULL OR u.is_admin = false)
+        RETURN u.email, o.slug
+        ```
+
+       These users lose the platform functions. Set **Account type** to
+       **Administrator** on each user that must keep them.
+    2. After you deploy imbi-api, run `imbi-api setup-permissions`. It
+       sets `platform` on the roles of the Imbi service accounts and
+       removes the platform permissions from all other roles, custom
+       roles too.
 
 5. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

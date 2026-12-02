@@ -6,6 +6,7 @@ from unittest import mock
 
 from imbi.api.auth import seed
 from imbi.common import graph
+from imbi.common.auth import permissions as common_permissions
 
 
 class SeedPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
@@ -173,12 +174,16 @@ class SeedDefaultRolesTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        # Verify admin has all permissions
+        # Verify admin has all permissions but the platform permissions
         admin_role = next(r for r in seed.DEFAULT_ROLES if r[0] == 'admin')
         admin_permissions = admin_role[4]
         self.assertEqual(
-            len(admin_permissions),
-            len(seed.STANDARD_PERMISSIONS),
+            set(admin_permissions),
+            {
+                p[0]
+                for p in seed.STANDARD_PERMISSIONS
+                if not common_permissions.is_platform_permission(p[0])
+            },
         )
 
     def test_pool_writes_are_not_a_permission(self) -> None:

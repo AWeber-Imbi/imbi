@@ -19,6 +19,15 @@ LOGGER = logging.getLogger(__name__)
 roles_router = fastapi.APIRouter(prefix='/roles', tags=['Roles'])
 
 
+def _require_platform_operator(auth: permissions.AuthContext) -> None:
+    """Only a platform operator can set ``platform`` on a role."""
+    if not auth.is_admin:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail='Only a platform operator can set platform on a role',
+        )
+
+
 def _build_relationships(
     request: fastapi.Request,
     slug: str,
@@ -60,6 +69,8 @@ async def create_role(
         409: If a role with the same slug already exists.
 
     """
+    if role.platform:
+        _require_platform_operator(auth)
     now = datetime.datetime.now(datetime.UTC)
     role.created_at = now
     role.updated_at = now
@@ -214,7 +225,8 @@ async def list_role_users(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('role:read')),
+        # The principals of all organizations: platform operators only.
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> list[models.UserResponse]:
     """Retrieve all users assigned this role via org membership.
@@ -263,7 +275,8 @@ async def list_role_service_accounts(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('role:read')),
+        # The principals of all organizations: platform operators only.
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> list[models.ServiceAccountResponse]:
     """Retrieve service accounts assigned this role.
@@ -361,6 +374,8 @@ async def patch_role(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
+    if role.platform != existing.platform:
+        _require_platform_operator(auth)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
     await db.merge(role, match_on=['slug'])
@@ -462,6 +477,8 @@ async def grant_permission(
 
     Raises:
         404: If the role or the permission does not exist.
+        422: If the permission is a platform permission and the role
+            is not a platform role.
 
     """
     # Check if role exists
@@ -483,6 +500,14 @@ async def grant_permission(
         raise fastapi.HTTPException(
             status_code=404,
             detail=f'Permission {permission_name!r} not found',
+        )
+    if not role.platform and permissions.is_platform_permission(
+        permission_name
+    ):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Permission {permission_name!r} is a platform'
+            f' permission; role {slug!r} is not a platform role',
         )
 
     # Create GRANTS relationship

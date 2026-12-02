@@ -244,6 +244,47 @@ _ALLOWED_PRINCIPAL_SELECTORS: frozenset[
     }
 )
 
+#: Permissions that change the platform for all organizations. Only a
+#: platform operator (``User.is_admin``) or a role with
+#: ``platform = true`` (the roles of the internal services) has them.
+#: :func:`load_principal_permissions` ignores a grant of one from a
+#: role without ``platform``.
+PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        'user:create',
+        'user:update',
+        'user:delete',
+        'role:create',
+        'role:update',
+        'role:delete',
+        'organization:create',
+        'organization:delete',
+        'service_account:create',
+        'service_account:update',
+        'service_account:delete',
+        'auth_providers:read',
+        'auth_providers:write',
+        'admin:plugins:manage',
+        'admin:dashboard:read',
+        'admin:events:read',
+        'blueprint:write',
+        'blueprint:delete',
+        'scoring_policy:write',
+        'scoring_policy:delete',
+        'scoring_policy:rescore_all',
+    }
+)
+
+#: All permissions with this prefix are platform permissions too.
+PLATFORM_PERMISSION_PREFIX = 'admin:maintenance:'
+
+
+def is_platform_permission(name: str) -> bool:
+    """Whether ``name`` is a platform permission."""
+    return name in PLATFORM_PERMISSIONS or name.startswith(
+        PLATFORM_PERMISSION_PREFIX
+    )
+
 
 async def load_all_permission_names(db: graph.Graph) -> set[str]:
     """Return the set of seeded ``Permission.name`` values.
@@ -304,7 +345,9 @@ async def load_principal_permissions(
     Collects permissions from the principal's organization memberships,
     following role inheritance via ``INHERITS_FROM`` and ``GRANTS``
     relationships. With ``org_slug``, only the role in that
-    organization counts; without it, the roles in all of them.
+    organization counts; without it, the roles in all of them. A
+    platform permission (:func:`is_platform_permission`) counts only
+    when a role with ``platform = true`` grants it.
 
     Parameters:
         db: Graph database connection.
@@ -342,15 +385,28 @@ async def load_principal_permissions(
         'UNWIND ancestors + [r] AS role '
         'WITH DISTINCT role '
         'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
-        'RETURN collect(DISTINCT perm.name)'
+        'RETURN collect(DISTINCT perm.name), '
+        'collect(DISTINCT CASE WHEN role.platform = true '
+        'THEN perm.name END)'
     )
     params = {'value': value}
     if org_slug is not None:
         params['org_slug'] = org_slug
-    records = await db.execute(query, params, columns=['permissions'])
+    records = await db.execute(
+        query, params, columns=['permissions', 'platform']
+    )
     if not records:
         return set()
-    raw: typing.Any = graph.parse_agtype(records[0].get('permissions'))
+    from_platform = _names(records[0].get('platform'))
+    return {
+        name
+        for name in _names(records[0].get('permissions'))
+        if name in from_platform or not is_platform_permission(name)
+    }
+
+
+def _names(value: typing.Any) -> set[str]:
+    raw: typing.Any = graph.parse_agtype(value)
     if isinstance(raw, list):
         return {
             item

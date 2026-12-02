@@ -27,8 +27,10 @@ __all__ = [
     'get_current_user',
     'get_current_user_cookie_fallback',
     'holds',
+    'is_platform_permission',
     'require_any_permission',
     'require_permission',
+    'require_platform_operator',
     'require_resource_access',
     'validate_scopes',
 ]
@@ -43,6 +45,7 @@ AuthContext = _shared.AuthContext
 get_current_user = _shared.get_current_user
 get_current_user_cookie_fallback = _shared.get_current_user_cookie_fallback
 holds = _shared.holds
+is_platform_permission = _shared.is_platform_permission
 member_organizations = _shared.member_organizations
 require_permission = _shared.require_permission
 validate_scopes = _shared.validate_scopes
@@ -82,6 +85,30 @@ def require_any_permission(
 
     check_permission.imbi_permission = names[0]  # type: ignore[attr-defined]
     return check_permission
+
+
+async def require_platform_operator(
+    auth: typing.Annotated[AuthContext, fastapi.Depends(get_current_user)],
+) -> AuthContext:
+    """A dependency that admits only a platform operator
+    (``User.is_admin``).
+
+    Use it on a global route whose permission name is also an
+    organization permission, so that a role cannot grant the route.
+    """
+    if not auth.is_admin:
+        LOGGER.warning(
+            'Platform operator required: principal=%s', auth.principal_name
+        )
+        raise fastapi.HTTPException(
+            status_code=403, detail='Platform operator required'
+        )
+    return auth
+
+
+# ``openapi.py`` stamps this as ``x-imbi-permission``; ``admin`` marks
+# a route that only an admin can call.
+require_platform_operator.imbi_permission = 'admin'  # type: ignore[attr-defined]
 
 
 # Explicit map from a permission ``resource_type`` (the snake-case

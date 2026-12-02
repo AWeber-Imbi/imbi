@@ -1,0 +1,278 @@
+"""Platform permissions: only a platform operator (``is_admin``) or a
+role with ``platform = true`` has them."""
+
+import datetime
+import unittest
+import uuid
+from unittest import mock
+
+from fastapi import testclient
+
+from apps.api.tests import support
+from imbi.api import models
+from imbi.api.auth import permissions, seed
+from imbi.common import graph
+from imbi.common.auth import permissions as common_permissions
+
+_ADMIN_ROLE_GRANTS = set(seed.DEFAULT_ROLES[0][4])
+_SCHEDULER_MAINTENANCE = {
+    perm
+    for perm in next(
+        role[4]
+        for role in seed.DEFAULT_ROLES
+        if role[0] == common_permissions.SCHEDULER_ACCOUNT
+    )
+    if perm.startswith('admin:maintenance:')
+}
+
+
+class SeedTestCase(unittest.TestCase):
+    def test_admin_role_has_no_platform_permission(self) -> None:
+        self.assertEqual(seed.DEFAULT_ROLES[0][0], 'admin')
+        self.assertFalse(
+            {
+                p
+                for p in _ADMIN_ROLE_GRANTS
+                if common_permissions.is_platform_permission(p)
+            }
+        )
+        self.assertIn('project:write', _ADMIN_ROLE_GRANTS)
+
+    def test_platform_permissions_are_seeded(self) -> None:
+        names = {perm[0] for perm in seed.STANDARD_PERMISSIONS}
+        self.assertLessEqual(common_permissions.PLATFORM_PERMISSIONS, names)
+
+    def test_platform_roles_are_the_service_roles(self) -> None:
+        self.assertEqual(
+            seed.PLATFORM_ROLES,
+            {
+                common_permissions.SCHEDULER_ACCOUNT,
+                common_permissions.GATEWAY_ACCOUNT,
+                common_permissions.WORKFLOWS_ACCOUNT,
+                common_permissions.ASSISTANT_ACCOUNT,
+                common_permissions.SLACKBOT_ACCOUNT,
+            },
+        )
+
+
+class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
+    """Against the live graph."""
+
+    async def asyncSetUp(self) -> None:
+        await graph.initialize()
+        self.db = graph.Graph()
+        await self.db.open()
+        self.addAsyncCleanup(self.db.close)
+        await seed.seed_permissions_and_roles(self.db)
+        sfx = uuid.uuid4().hex[:10]
+        self.org = f'plt-org-{sfx}'
+        self.role = f'plt-role-{sfx}'
+        self.user = f'plt-user-{sfx}@example.com'
+        self.org_admin = f'plt-admin-{sfx}@example.com'
+        self.sa = f'plt-sa-{sfx}'
+        self.addAsyncCleanup(self._cleanup)
+        await self.db.execute(
+            """
+            CREATE (o:Organization {{id: {org}, slug: {org}, name: {org}}})
+            CREATE (:Role {{slug: {role}, name: {role}}})
+            CREATE (:User {{email: {user}, is_active: true}})
+                   -[:MEMBER_OF {{role: {role}}}]->(o)
+            CREATE (:User {{email: {org_admin}, is_active: true}})
+                   -[:MEMBER_OF {{role: 'admin'}}]->(o)
+            CREATE (:ServiceAccount {{slug: {sa}}})
+                   -[:MEMBER_OF {{role: {scheduler}}}]->(o)
+            RETURN 1 AS ok
+            """,
+            {
+                'org': self.org,
+                'role': self.role,
+                'user': self.user,
+                'org_admin': self.org_admin,
+                'sa': self.sa,
+                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+            },
+            ['ok'],
+        )
+        # An old custom role with a platform grant.
+        await self.db.execute(
+            'MATCH (r:Role {{slug: {role}}}) '
+            "MATCH (p:Permission) WHERE p.name IN ['user:update', "
+            "'admin:maintenance:org-purge', 'project:read'] "
+            'MERGE (r)-[:GRANTS]->(p) RETURN count(p) AS n',
+            {'role': self.role},
+            ['n'],
+        )
+
+    async def _cleanup(self) -> None:
+        await self.db.execute(
+            'MATCH (n) WHERE n.slug IN [{org}, {role}, {sa}] '
+            'OR n.email IN [{user}, {org_admin}] DETACH DELETE n',
+            {
+                'org': self.org,
+                'role': self.role,
+                'sa': self.sa,
+                'user': self.user,
+                'org_admin': self.org_admin,
+            },
+        )
+
+    async def _perms(self, label: str, prop: str, value: str) -> set[str]:
+        return await common_permissions.load_principal_permissions(
+            self.db,
+            label,  # type: ignore[arg-type]
+            prop,  # type: ignore[arg-type]
+            value,
+        )
+
+    async def test_platform_grant_of_non_platform_role_is_ignored(
+        self,
+    ) -> None:
+        perms = await self._perms('User', 'email', self.user)
+        self.assertEqual(perms, {'project:read'})
+
+    async def test_org_admin_has_no_platform_permission(self) -> None:
+        perms = await self._perms('User', 'email', self.org_admin)
+        self.assertIn('project:write', perms)
+        self.assertFalse(
+            {p for p in perms if common_permissions.is_platform_permission(p)}
+        )
+
+    async def test_scheduler_keeps_maintenance_permissions(self) -> None:
+        perms = await self._perms('ServiceAccount', 'slug', self.sa)
+        self.assertTrue(_SCHEDULER_MAINTENANCE)
+        self.assertLessEqual(_SCHEDULER_MAINTENANCE, perms)
+
+    async def test_setup_removes_platform_grants(self) -> None:
+        await seed.revoke_platform_grants(self.db)
+        records = await self.db.execute(
+            'MATCH (r:Role)-[:GRANTS]->(p:Permission) '
+            'WHERE r.slug IN [{role}, {scheduler}] '
+            'RETURN r.slug AS role, p.name AS perm',
+            {
+                'role': self.role,
+                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+            },
+            ['role', 'perm'],
+        )
+        grants = {
+            (graph.parse_agtype(r['role']), graph.parse_agtype(r['perm']))
+            for r in records
+        }
+        self.assertIn((self.role, 'project:read'), grants)
+        self.assertNotIn((self.role, 'user:update'), grants)
+        self.assertNotIn((self.role, 'admin:maintenance:org-purge'), grants)
+        self.assertIn(
+            (
+                common_permissions.SCHEDULER_ACCOUNT,
+                'admin:maintenance:org-purge',
+            ),
+            grants,
+        )
+
+
+class PlatformRoutesTestCase(support.SharedAppTestCase):
+    """An organization admin gets 403 on platform routes; a platform
+    operator passes the check."""
+
+    ROUTES = (
+        ('post', '/roles/', {'name': 'X', 'slug': 'x'}),
+        ('patch', '/roles/developer', []),
+        ('delete', '/roles/x', None),
+        ('get', '/roles/developer/users', None),
+        ('get', '/roles/developer/service-accounts', None),
+        ('get', '/login-providers/', None),
+        ('get', '/admin/local-auth', None),
+        ('delete', '/users/someone@example.com', None),
+        ('post', '/organizations/', {'name': 'X', 'slug': 'x'}),
+        ('delete', '/organizations/x', None),
+        ('post', '/service-accounts/', {}),
+        ('get', '/maintenance/operations', None),
+        ('delete', '/blueprints/Project/x', None),
+    )
+
+    def setUp(self) -> None:
+        self.auth = permissions.AuthContext(
+            user=models.User(
+                email='org-admin@example.com',
+                display_name='Org Admin',
+                is_active=True,
+                is_admin=False,
+                created_at=datetime.datetime.now(datetime.UTC),
+            ),
+            session_id='s',
+            auth_method='jwt',
+            permissions=set(_ADMIN_ROLE_GRANTS),
+        )
+
+        async def current_user() -> permissions.AuthContext:
+            return self.auth
+
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            current_user
+        )
+        self.mock_db = mock.AsyncMock(spec=graph.Graph)
+        self.mock_db.match.return_value = []
+        self.mock_db.execute.return_value = []
+        self.test_app.dependency_overrides[graph._inject_graph] = (
+            lambda: self.mock_db
+        )
+        self.client = testclient.TestClient(
+            self.test_app, raise_server_exceptions=False
+        )
+
+    def _call(self, method: str, path: str, body: object) -> int:
+        kwargs = {} if body is None else {'json': body}
+        return self.client.request(method, path, **kwargs).status_code
+
+    def test_org_admin_gets_403(self) -> None:
+        for method, path, body in self.ROUTES:
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self._call(method, path, body), 403)
+
+    def test_platform_operator_passes(self) -> None:
+        assert self.auth.user is not None
+        self.auth.user.is_admin = True
+        self.auth.permissions = set()
+        for method, path, body in self.ROUTES:
+            with self.subTest(method=method, path=path):
+                self.assertNotEqual(self._call(method, path, body), 403)
+
+    def test_grant_platform_permission_to_non_platform_role(self) -> None:
+        self.auth.user.is_admin = True  # type: ignore[union-attr]
+        self.mock_db.match.side_effect = [
+            [models.Role(slug='custom', name='Custom')],
+            [
+                models.Permission(
+                    name='user:update', resource_type='user', action='update'
+                )
+            ],
+        ]
+        response = self.client.post(
+            '/roles/custom/permissions',
+            json={'permission_name': 'user:update'},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_grant_platform_permission_to_platform_role(self) -> None:
+        self.auth.user.is_admin = True  # type: ignore[union-attr]
+        self.mock_db.match.side_effect = [
+            [models.Role(slug='svc', name='Svc', platform=True)],
+            [
+                models.Permission(
+                    name='user:update', resource_type='user', action='update'
+                )
+            ],
+        ]
+        response = self.client.post(
+            '/roles/svc/permissions', json={'permission_name': 'user:update'}
+        )
+        self.assertEqual(response.status_code, 204)
+
+    def test_only_platform_operator_sets_platform(self) -> None:
+        # A service account with ``role:create``, for example, cannot
+        # make a platform role.
+        self.auth.permissions = {'role:create'}
+        response = self.client.post(
+            '/roles/', json={'name': 'X', 'slug': 'x', 'platform': True}
+        )
+        self.assertEqual(response.status_code, 403)
