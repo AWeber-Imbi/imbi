@@ -11,7 +11,63 @@ all-in-one image serves it at `https://<imbi host>/mcp`.
 ## Tools
 
 At startup, imbi-mcp reads the OpenAPI spec of imbi-api and makes one tool
-for each operation. These operations are not tools:
+for each operation. That is more than 500 tools, and their definitions are
+about 1.7 MB, too large for the context of an agent. So by default imbi-mcp
+serves them in code mode.
+
+### Code mode
+
+In code mode, `tools/list` has five tools, about 4 KB:
+
+| Tool | What it does |
+|---|---|
+| `tags` | Lists the tool groups (the API tags) and the number of tools in each |
+| `search` | Finds tools by a query, for example `archive a project`. Shows 8 tools unless the agent asks for more |
+| `get_schema` | Shows the parameters of the named tools |
+| `exec_read` | Runs Python that calls read-only tools. Read only, so a client can allow it without asking |
+| `exec_write` | Runs Python that calls any tool, including tools that create, change, or delete data. Destructive |
+
+The agent finds a tool with `search`, reads its parameters with
+`get_schema`, and then sends code like this to `exec_read`:
+
+```python
+import asyncio
+
+projects, teams = await asyncio.gather(
+    call_tool('list_projects_api_organizations', {'org_slug': 'acme'}),
+    call_tool('list_teams_api_organizations', {'org_slug': 'acme'}),
+)
+return {'projects': len(projects['result']), 'teams': len(teams['result'])}
+```
+
+- `call_tool` is a normal tool call: it uses your credential and your
+  permissions, and imbi-api checks them.
+- The code runs in [Monty](https://github.com/pydantic/monty), a Python
+  sandbox with no file, network, or environment access. It has a subset of
+  Python and of its standard library.
+- A run can make 50 tool calls. The sandbox stops after 30 seconds of
+  Python time or 100 MB of memory, and the whole run stops after 120
+  seconds.
+- `exec_read` refuses a tool that is not read only and names
+  `exec_write` instead.
+
+### Tools mode
+
+A client that needs one tool for each operation asks for the tools mode:
+
+- add `?mode=tools` to the URL, for example
+  `https://imbi.example.com/mcp?mode=tools`, or
+- send the header `X-Imbi-MCP-Mode: tools`.
+
+Over the `sse` transport only the header works: the client posts each message to a session URL that does not carry the `?mode=` of the connect URL.
+
+The agent runner relay sends the header, so agents in the harness still
+get each Imbi tool by name. `IMBI_MCP_MODE=tools` makes the tools mode the
+default for all clients.
+
+### Which operations are tools
+
+These operations are not tools, in either mode:
 
 - the auth, MFA, and status routes, and the thumbnail routes
 - each operation that imbi-api marks as not for AI, for example project
@@ -26,7 +82,8 @@ imbi-mcp does not start.
 
 ### Tools are filtered for each caller
 
-`tools/list` shows only the tools that you can call:
+`tools/list` in tools mode, and `search`, `get_schema`, and `call_tool` in
+code mode, show only the tools that you can call:
 
 1. imbi-mcp gets your profile from imbi-api (`/users/me`) with your
    credential. For a service account, it gets `/users/me/permissions`.
@@ -139,6 +196,7 @@ The full list is in [Configuration](../api/configuration.md).
 | `IMBI_MCP_PUBLIC_URL` | none | The public URL of the host, **without** `/mcp`, for example `https://imbi.example.com`. imbi-mcp adds `/mcp`. A value with `/mcp` breaks discovery |
 | `IMBI_MCP_AUTH_SERVER_URL` | none | The Imbi OAuth issuer, for example `https://imbi.example.com` |
 | `IMBI_AUTH_JWT_SECRET` | none | Verifies access tokens in OAuth mode. Use the same value as imbi-api |
+| `IMBI_MCP_MODE` | `code` | The tools of a request that does not ask for a mode: `code` or `tools` |
 
 The `imbi-mcp serve` command also takes `--transport` (`stdio`, `http`,
 `sse`, or `streamable-http`), `--host`, and `--port`.

@@ -25,6 +25,10 @@ The server also serves the prompts of the `mcp-skills` namespace in the
 prompt CMS as skills (MCP Skills extension). See
 [MCP skills](../../docs/admin/prompts.md#mcp-skills).
 
+## Code Mode
+
+There are more than 500 operations, too many tool definitions for an agent's context. By default `tools/list` therefore has five tools: `tags`, `search`, and `get_schema` to find operations, and `exec_read` (read only) and `exec_write` (destructive) to run Python that calls them with `await call_tool(name, params)` in a Monty sandbox. Each inner call is a normal tool call with the same middleware and permissions. A client that needs one tool per operation (the agent runner relay) asks with `?mode=tools` or `X-Imbi-MCP-Mode: tools`. See `code_mode.py` and [MCP Server](../../docs/mcp/index.md#code-mode).
+
 ## Authentication
 
 Two modes, which can be used together:
@@ -77,6 +81,7 @@ imbi-mcp serve [OPTIONS]
 | `--port`        | `8001`                   |                | Port to bind to          |
 | `--public-url`  | _(none)_                 | `IMBI_MCP_PUBLIC_URL` | Public base URL of the host fronting this server, WITHOUT the `/mcp` path (e.g. `https://host`); FastMCP appends its own `/mcp` mount path. Enables OAuth with `--auth-server-url` |
 | `--auth-server-url` | _(none)_             | `IMBI_MCP_AUTH_SERVER_URL` | Imbi OAuth issuer URL (e.g. `https://host`); enables OAuth with `--public-url` |
+| `--mode` | `code` | `IMBI_MCP_MODE` | Tools of a request that asks for no mode: `code` (search and execute) or `tools` (one tool per operation) |
 
 Supported transports: `stdio`, `http`, `sse`, `streamable-http`
 

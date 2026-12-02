@@ -50,9 +50,13 @@ Requires the ``mcp`` extra (``imbi-common[mcp]``).
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import logging
+import math
 import re
+import time
 import typing
 
 import fastmcp.server.middleware
@@ -255,6 +259,34 @@ def _remember_api_key_owner(
         access_log.remember_api_key_principal(f'ik_{parts[1]}', email)
 
 
+_list_deadlines: contextvars.ContextVar[list[float] | None] = (
+    contextvars.ContextVar('imbi_mcp_list_deadlines', default=None)
+)
+
+
+@contextlib.contextmanager
+def tool_list_deadline() -> collections.abc.Iterator[list[float]]:
+    """Collect until when the ``tools/list`` results in the block hold.
+
+    :class:`PermissionFilterMiddleware` adds a :func:`time.monotonic`
+    deadline to the yielded list for each result it filters with a
+    resolved profile: when that profile expires, or :data:`math.inf` when
+    the result does not depend on the caller. It adds nothing when it
+    fails open, so an empty list means the result must not be reused.
+    """
+    deadlines: list[float] = []
+    token = _list_deadlines.set(deadlines)
+    try:
+        yield deadlines
+    finally:
+        _list_deadlines.reset(token)
+
+
+def _report_deadline(deadline: float) -> None:
+    if (deadlines := _list_deadlines.get()) is not None:
+        deadlines.append(deadline)
+
+
 class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
     """Hide tools the calling principal cannot invoke.
 
@@ -320,9 +352,9 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
         # Per-instance, not module-level: each toolset filters against
         # its own client, so two servers in one process must not share
         # resolved profiles.
-        self._cache: cache.LRUCache[str, tuple[bool, set[str]]] = (
-            cache.LRUCache(self.CACHE_MAX_ENTRIES, ttl=self.CACHE_TTL_SECONDS)
-        )
+        self._cache: cache.LRUCache[
+            str, tuple[float, tuple[bool, set[str]]]
+        ] = cache.LRUCache(self.CACHE_MAX_ENTRIES)
 
     async def _caller_permissions(self) -> tuple[bool, set[str]] | None:
         """Return ``(is_admin, permissions)``, or ``None`` if unknown.
@@ -340,7 +372,9 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
             else ''
         )
         if key and (cached := self._cache.get(key)) is not None:
-            return cached
+            deadline, resolved = cached
+            _report_deadline(deadline)
+            return resolved
         try:
             response = await self._client.get(self._profile_path)
             if response.status_code == httpx2.codes.FORBIDDEN:
@@ -370,7 +404,9 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
             {item for item in permissions if isinstance(item, str)},
         )
         if key:
-            self._cache.set(key, resolved)
+            deadline = time.monotonic() + self.CACHE_TTL_SECONDS
+            self._cache.set(key, (deadline, resolved), expires_at=deadline)
+            _report_deadline(deadline)
         return resolved
 
     def _is_invocable(self, required: list[str], granted: set[str]) -> bool:
@@ -394,6 +430,7 @@ class PermissionFilterMiddleware(fastmcp.server.middleware.Middleware):
         tools: collections.abc.Sequence[Tool] = await call_next(context)
         gated = [(tool, required_permissions(tool)) for tool in tools]
         if not any(required for _, required in gated):
+            _report_deadline(math.inf)
             return tools
         resolved = await self._caller_permissions()
         if resolved is None:
@@ -423,6 +460,10 @@ class AccessLogContextMiddleware(fastmcp.server.middleware.Middleware):
     :mod:`imbi.common.access_log` reads, rendering it as
     ``... 200 (tool:list_projects)``.
 
+    The first tool of a request is kept: a code mode ``exec_read`` or
+    ``exec_write`` calls more tools inside the same request, and the
+    line names the tool the client called.
+
     A no-op under the stdio transport, where there is no HTTP request
     (and no access log) to annotate.
     """
@@ -438,8 +479,9 @@ class AccessLogContextMiddleware(fastmcp.server.middleware.Middleware):
         except RuntimeError:
             return await call_next(context)
         existing = getattr(request.state, 'imbi_common_access_log', None) or {}
-        request.state.imbi_common_access_log = {
-            **existing,
-            'tool': context.message.name,
-        }
+        if 'tool' not in existing:
+            request.state.imbi_common_access_log = {
+                **existing,
+                'tool': context.message.name,
+            }
         return await call_next(context)

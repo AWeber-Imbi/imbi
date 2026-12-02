@@ -258,7 +258,7 @@ These are the values in `helm/imbi-harness/values.yaml`.
 |---|---|---|
 | `imbi.apiUrl` | `""` | **Required.** imbi-api's URL with its route prefix, for example `https://imbi.example.com/api` |
 | `imbi.model` | `""` | The model to use when the agent's prompt names none. Empty uses the CLI default |
-| `imbi.mcpUrl` | `""` | The URL of imbi-mcp, for example `http://imbi-mcp:8001/mcp`. The runner relays Imbi tools to agents through it. Empty: agents get no Imbi tools |
+| `imbi.mcpUrl` | `""` | The URL of imbi-mcp, for example `http://imbi-mcp:8001/mcp`. The runner relays Imbi tools to agents through it, in the tools mode (it sends `X-Imbi-MCP-Mode: tools`). Empty: agents get no Imbi tools |
 
 ### Pool credential
 
