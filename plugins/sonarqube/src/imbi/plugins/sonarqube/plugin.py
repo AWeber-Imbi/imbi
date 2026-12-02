@@ -71,10 +71,12 @@ class SonarQubeWebhookActions(plugins.WebhookActionsCapability):
         for that task. An issue-update delivery has no ``taskId``.
         """
         try:
-            payload = json.loads(body)
+            payload: object = json.loads(body)
         except ValueError:
             return None
-        value = payload.get('taskId') if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            return None
+        value = typing.cast('dict[str, object]', payload).get('taskId')
         return value if isinstance(value, str) else None
 
 
