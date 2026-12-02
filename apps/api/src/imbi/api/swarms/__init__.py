@@ -121,27 +121,29 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     from imbi.api import harness
     from imbi.api.endpoints import harness as harness_endpoints
 
-    due = await store.claim_due_sources(SOURCE_SYNC_SECONDS)
-    by_org: dict[str, list[Row]] = {}
-    for row in due:
-        by_org.setdefault(row['organization_id'], []).append(row)
-    slugs = await harness_endpoints.organization_slugs(db, sorted(by_org))
-    for org_id, rows in by_org.items():
-        if (org_slug := slugs.get(org_id)) is None:
-            continue
-        # One failure must not hold the other claimed sources for an hour.
+    contexts: dict[str, sources.Context | None] = {}
+    # One claim at a time: a source that no sync started stays due.
+    while (
+        row := await store.claim_due_source(SOURCE_SYNC_SECONDS)
+    ) is not None:
+        org_id = row['organization_id']
         try:
-            ctx = await sources.context(
-                db, harness.get_store(), org_slug, org_id
-            )
-        except Exception:  # noqa: BLE001 - the next pass retries
-            LOGGER.warning('sources of %s: no context', org_id, exc_info=True)
-            continue
-        for row in rows:
-            try:
+            if org_id not in contexts:
+                slugs = await harness_endpoints.organization_slugs(
+                    db, [org_id]
+                )
+                org_slug = slugs.get(org_id)
+                contexts[org_id] = (
+                    await sources.context(
+                        db, harness.get_store(), org_slug, org_id
+                    )
+                    if org_slug
+                    else None
+                )
+            if (ctx := contexts[org_id]) is not None:
                 await sources.sync(store, ctx, row, row['created_by'])
-            except Exception:  # noqa: BLE001 - the next pass retries
-                LOGGER.warning('source %s failed', row['id'], exc_info=True)
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning('source %s failed', row['id'], exc_info=True)
 
 
 @contextlib.asynccontextmanager

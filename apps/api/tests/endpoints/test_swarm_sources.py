@@ -8,14 +8,20 @@ organization; the rest runs against the live Postgres of
 
 import asyncio
 import hashlib
+import io
 import posixpath
+import tarfile
 import typing
+import unittest
 import uuid
 from unittest import mock
+
+import psycopg_pool
 
 from apps.api.tests.endpoints import test_swarms
 from imbi.api import swarms
 from imbi.api.harness import marketplaces, platform
+from imbi.api.swarms import sources
 from imbi.common.plugins import base
 
 URL = 'https://github.com/acme/swarms'
@@ -312,23 +318,85 @@ class SyncTests(SourceTestCase):
     async def test_a_lock_waiter_holds_no_connection(self) -> None:
         source_id = uuid.uuid4()
         entered = asyncio.Event()
+        tried = asyncio.Event()
+        sleep = asyncio.sleep
+
+        async def pause(seconds: float) -> None:
+            tried.set()  # The waiter tried the lock and did not get it.
+            await sleep(seconds)
 
         async def wait() -> None:
             async with self.swarms.source_lock(source_id):
                 entered.set()
 
         async with self.swarms.source_lock(source_id):
-            waiter = asyncio.create_task(wait())
-            in_use = []
-            for _ in range(12):
-                await asyncio.sleep(0.05)
-                stats = self.pool.get_stats()
-                in_use.append(stats['pool_size'] - stats['pool_available'])
-            self.assertFalse(entered.is_set())
+            with mock.patch.object(swarms.store.asyncio, 'sleep', pause):
+                waiter = asyncio.create_task(wait())
+                await asyncio.wait_for(tried.wait(), 5)
+            stats = self.pool.get_stats()
             # Between tries, the waiter does not hold a connection.
-            self.assertEqual(min(in_use), 1)
+            self.assertEqual(stats['pool_size'] - stats['pool_available'], 1)
+            self.assertFalse(entered.is_set())
         await asyncio.wait_for(waiter, 5)
         self.assertTrue(entered.is_set())
+
+    async def test_more_syncs_than_connections_finish(self) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        names = [f'Acme {n}' for n in range(4)]
+        for name in names:
+            await self.add(name=name, path=f'swarms-{name[-1]}')
+        self.repo.commit(
+            {f'swarms-{n}/bump{n}/workflow.toml': DEFINITION for n in range(4)}
+        )
+        pool = psycopg_pool.AsyncConnectionPool(
+            self.pool.conninfo, min_size=1, max_size=2, timeout=10, open=False
+        )
+        await pool.open()
+        self.addAsyncCleanup(pool.close)
+        store = swarms.SwarmStore(pool)
+        ctx = sources.Context(
+            await marketplaces.organization_readers(self.graph, self.org), []
+        )
+        rows = [await store.source(self.org, f'acme-{n}') for n in range(4)]
+        await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    sources.sync(store, ctx, row, 'tester')
+                    for row in rows
+                    if row
+                )
+            ),
+            20,
+        )
+        for n in range(4):
+            row = await store.source(self.org, f'acme-{n}')
+            assert row is not None
+            self.assertIsNone(row['sync_error'])
+            self.assertEqual(row['head_sha'], self.repo.head)
+
+    async def test_a_failed_save_writes_no_draft(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/a/workflow.toml': DEFINITION,
+                'swarms/b/workflow.toml': DEFINITION,
+            }
+        )
+        save = self.swarms.save_sourced
+
+        async def fail_b(*args: typing.Any) -> typing.Any:
+            if args[2] == 'b':
+                raise RuntimeError('the save of b failed')
+            return await save(*args)
+
+        with mock.patch.object(self.swarms, 'save_sourced', fail_b):
+            source = await self.add()
+        self.assertIn('internal error', source['sync_error'])
+        self.assertIsNone(source['head_sha'])
+        # The draft of a is not kept: it commits with the checkpoint.
+        self.assertIsNone(await self.swarms.get(self.org, 'a'))
+        source = await self.sync()
+        self.assertIsNone(source['sync_error'])
+        self.assertEqual(source['swarm_count'], 2)
 
     async def test_a_sync_error_has_no_credential(self) -> None:
         self.repo.fail = True
@@ -388,6 +456,10 @@ class SyncTests(SourceTestCase):
         )
         source = await self.add()
         self.assertEqual(source['swarm_count'], 0)
+        self.assertEqual(
+            sorted(d['path'] for d in source['directories']),
+            ['swarms/Bump', 'swarms/bump'],
+        )
         for found in source['directories']:
             self.assertIsNone(found['result'])
             self.assertIn('another directory', found['errors'][0])
@@ -396,6 +468,18 @@ class SyncTests(SourceTestCase):
         (found,) = (await self.sync())['directories']
         self.assertEqual(found['result'], 'new')
         self.assertEqual(found['errors'], [])
+
+    async def test_a_legacy_directory_takes_no_slug(self) -> None:
+        self.repo.commit(
+            {
+                'swarms/Bump/workflow.toml': DEFINITION,
+                'swarms/bump/config.toml': DEFINITION,
+            }
+        )
+        source = await self.add()
+        found = {d['path']: d for d in source['directories']}
+        self.assertEqual(found['swarms/Bump']['result'], 'new')
+        self.assertIn('rename it', found['swarms/bump']['errors'][0])
 
     async def test_test_saves_nothing(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
@@ -417,11 +501,12 @@ class SyncTests(SourceTestCase):
         )
 
     async def test_path_and_permission(self) -> None:
-        response = await self.client.post(
-            self.sources + '/test',
-            json={'repository_url': URL, 'path': 'a/../b'},
-        )
-        self.assertEqual(response.status_code, 422, response.text)
+        for path in ('a/../b', 'teams\x00swarms'):
+            response = await self.client.post(
+                self.sources + '/test',
+                json={'repository_url': URL, 'path': path},
+            )
+            self.assertEqual(response.status_code, 422, response.text)
         self.permissions -= {'swarm_source:write'}
         response = await self.client.post(
             self.sources + '/test', json={'repository_url': URL}
@@ -445,18 +530,20 @@ class SyncTests(SourceTestCase):
         assert source is not None
         await self.swarms.delete_source(self.org, 'acme-swarms')
         # A sync that read the source before the removal writes nothing.
-        result = await self.swarms.save_sourced(
-            source,
-            'late',
-            swarms.Version({'name': 'Late'}, {}, 'tester'),
-            {
-                'url': URL,
-                'commit_sha': 'a' * 40,
-                'path': 'swarms/late',
-                'tree_sha': 'b' * 40,
-                'size': 10,
-            },
-        )
+        async with self.pool.connection() as conn:
+            result = await self.swarms.save_sourced(
+                conn,
+                source,
+                'late',
+                swarms.Version({'name': 'Late'}, {}, 'tester'),
+                {
+                    'url': URL,
+                    'commit_sha': 'a' * 40,
+                    'path': 'swarms/late',
+                    'tree_sha': 'b' * 40,
+                    'size': 10,
+                },
+            )
         self.assertEqual(result, ('source_gone', None))
         self.assertIsNone(await self.swarms.get(self.org, 'late'))
 
@@ -553,7 +640,8 @@ class VersionTests(SourceTestCase):
         )
         await self.add()
         response = await self.client.post(
-            f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
+            f'{self.base}/bump/duplicate',
+            json={'slug': 'bump-copy', 'name': 'Bump Copy'},
         )
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()['origin'], 'imbi')
@@ -562,6 +650,15 @@ class VersionTests(SourceTestCase):
             [(f['path'], f['content']) for f in response.json()['files']],
             [('prompts/a.md', 'Do it.')],
         )
+        self.assertEqual(response.json()['definition']['name'], 'Bump Copy')
+        # The export of a sourced version has its files in git.
+        response = await self.client.get(f'{self.base}/bump/versions/1/export')
+        self.assertEqual(response.status_code, 200, response.text)
+        with tarfile.open(fileobj=io.BytesIO(response.content)) as archive:
+            self.assertEqual(
+                sorted(archive.getnames()),
+                ['bump/prompts/a.md', 'bump/workflow.toml'],
+            )
         response = await self.client.post(
             f'{self.base}/bump/duplicate', json={'slug': 'bump-copy'}
         )
@@ -586,3 +683,27 @@ class VersionTests(SourceTestCase):
                     json={'slug': f'{slug}-copy'},
                 )
                 self.assertEqual(response.status_code, 422, response.text)
+
+
+class HelperTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failed_read_cancels_the_others(self) -> None:
+        started: list[int] = []
+
+        async def read(n: int) -> int:
+            started.append(n)
+            if n == 0:
+                raise sources.SyncError('no')
+            await asyncio.sleep(10)
+            return n
+
+        with self.assertRaises(sources.SyncError):
+            await sources._gather(read(n) for n in range(20))
+        # The reads that waited for the semaphore did not start.
+        self.assertLess(len(started), 20)
+        self.assertEqual(await sources._gather(read(n) for n in ()), [])
+
+    def test_lines_split_at_lf_only(self) -> None:
+        self.assertEqual(
+            sources._lines('one\u2028two\nthree'),
+            ['one\u2028two\n', 'three'],
+        )

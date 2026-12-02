@@ -498,6 +498,13 @@ class DefinitionTests(SwarmTestCase):
         )
         self.assertEqual(response.status_code, 201, response.text)
 
+    async def _drop_source(self, source_id: uuid.UUID) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE id = %s',
+                (source_id,),
+            )
+
     async def test_delete_needs_owner_and_imbi_origin(self) -> None:
         await self.create_swarm()
         await self.graph.execute(
@@ -522,6 +529,7 @@ class DefinitionTests(SwarmTestCase):
                 'created_by': self.email,
             }
         )
+        self.addAsyncCleanup(self._drop_source, source['id'])
         async with self.pool.connection() as conn:
             await conn.execute(
                 'UPDATE swarms.swarms SET origin = %s'
@@ -535,10 +543,6 @@ class DefinitionTests(SwarmTestCase):
                 "UPDATE swarms.swarms SET origin = 'imbi'"
                 ' WHERE organization_id = %s',
                 (self.org,),
-            )
-            await conn.execute(
-                'DELETE FROM swarms.swarm_sources WHERE id = %s',
-                (source['id'],),
             )
         self.user = self.user.model_copy(update={'is_admin': True})
         response = await self.client.delete(f'{self.base}/bump')
