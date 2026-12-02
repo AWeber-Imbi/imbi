@@ -31,6 +31,8 @@ export interface TaskFilters {
   /** Tickets with every one of these labels. */
   labels: string[]
   states: TicketStatus[]
+  /** Also list the tickets of swarm runs (ADR 0029). */
+  swarmRuns: boolean
   teams: string[]
 }
 
@@ -40,18 +42,21 @@ export const NO_FILTERS: TaskFilters = {
   fields: {},
   labels: [],
   states: [],
+  swarmRuns: false,
   teams: [],
 }
 
 export function activeCount(filters: TaskFilters): number {
-  return [
-    filters.agents,
-    filters.assignees,
-    filters.labels,
-    filters.states,
-    filters.teams,
-    ...Object.values(filters.fields),
-  ].filter((values) => values.length > 0).length
+  return (
+    [
+      filters.agents,
+      filters.assignees,
+      filters.labels,
+      filters.states,
+      filters.teams,
+      ...Object.values(filters.fields),
+    ].filter((values) => values.length > 0).length + Number(filters.swarmRuns)
+  )
 }
 
 /**
@@ -86,6 +91,7 @@ export function readFilters(search: string): TaskFilters {
     fields,
     labels: unique(params.getAll('label')),
     states: TASK_STATES.map((s) => s.value).filter((s) => states.has(s)),
+    swarmRuns: params.get('swarm_runs') === '1',
     teams: unique(params.getAll('team')),
   }
 }
@@ -101,7 +107,15 @@ export function toggleFieldValue(values: string[], value: string): string[] {
   return [...values, value]
 }
 
-const KEYS = ['agent', 'assignee', 'filter', 'label', 'state', 'team']
+const KEYS = [
+  'agent',
+  'assignee',
+  'filter',
+  'label',
+  'state',
+  'swarm_runs',
+  'team',
+]
 
 const STORED_FILTERS = 'imbi.tickets.filters'
 
@@ -163,6 +177,7 @@ export function writeFilters(search: string, filters: TaskFilters): string {
   for (const label of filters.labels) params.append('label', label)
   for (const team of filters.teams) params.append('team', team)
   for (const filter of fieldFilters(filters)) params.append('filter', filter)
+  if (filters.swarmRuns) params.set('swarm_runs', '1')
   const text = params.toString()
   return text ? `?${text}` : ''
 }

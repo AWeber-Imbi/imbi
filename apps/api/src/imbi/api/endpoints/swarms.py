@@ -152,6 +152,8 @@ class SwarmFile(pydantic.BaseModel):
 class SwarmVersionDetail(SwarmVersion):
     definition: dict[str, typing.Any]
     files: list[SwarmFile]
+    #: The definition clones and pushes with no pull request (D6).
+    pushes_default_branch: bool
 
 
 class SwarmActivate(pydantic.BaseModel):
@@ -603,7 +605,12 @@ async def get_swarm_version(
         raise fastapi.HTTPException(
             status_code=404, detail=f'Version {version} not found'
         )
-    return row
+    return {
+        **row,
+        'pushes_default_branch': validation.pushes_default_branch(
+            row['definition']
+        ),
+    }
 
 
 @swarms_router.post('/{slug}/activate', response_model=Swarm)

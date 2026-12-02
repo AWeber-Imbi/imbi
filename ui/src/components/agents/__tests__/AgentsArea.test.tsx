@@ -140,6 +140,7 @@ describe('AgentsArea', () => {
       'Platform',
       'Runners',
       'Secrets',
+      'Swarms',
       'Workflows',
     ])
   })
@@ -168,6 +169,7 @@ describe('AgentsArea', () => {
     expect(labels).not.toContain('Egress Destinations')
     expect(labels).not.toContain('AI Models')
     expect(labels).not.toContain('Secrets')
+    expect(labels).not.toContain('Swarms')
   })
 
   it('toggles enabled from the list without opening the agent', async () => {
