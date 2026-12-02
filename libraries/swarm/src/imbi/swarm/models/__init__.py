@@ -67,6 +67,7 @@ from .results import (
     ProjectRunOutcome,
     ProjectRunResult,
     ProjectRunState,
+    ResumePoint,
     Selection,
 )
 from .workflow import (
@@ -162,6 +163,7 @@ __all__ = [
     'ProjectRunResult',
     'ProjectRunState',
     'ResourceUrl',
+    'ResumePoint',
     'Selection',
     'Workflow',
     'WorkflowAction',

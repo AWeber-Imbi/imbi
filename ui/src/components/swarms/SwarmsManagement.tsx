@@ -53,9 +53,12 @@ export function SwarmsManagement() {
       />
     )
   }
+  // The keys clear a pending confirmation when the URL moves to
+  // another run.
   if (slug && action === 'runs' && tab && item) {
     return (
       <ProjectRunDetail
+        key={`${orgSlug}/${slug}/${tab}/${item}`}
         orgSlug={orgSlug}
         projectRunId={item}
         runId={tab}
@@ -64,7 +67,14 @@ export function SwarmsManagement() {
     )
   }
   if (slug && action === 'runs' && tab) {
-    return <SwarmRunDetail orgSlug={orgSlug} runId={tab} slug={slug} />
+    return (
+      <SwarmRunDetail
+        key={`${orgSlug}/${slug}/${tab}`}
+        orgSlug={orgSlug}
+        runId={tab}
+        slug={slug}
+      />
+    )
   }
   if (slug) return <SwarmDetail key={slug} orgSlug={orgSlug} slug={slug} />
   return <SwarmList orgSlug={orgSlug} />

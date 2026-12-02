@@ -96,6 +96,23 @@ A ticket of a swarm run (ADR 0029, origin kind `swarm_run`) runs in
 6. The planner sends the candidates (`PUT .../swarm/candidates`) and the
    selection (`POST .../swarm/selections`, 500 rows for each call). A
    project run sets the structured output of the ticket.
+7. With the run option `keep_workspace_on_failure`, the engine writes
+   the workspace of a run that fails in an action to
+   `<task dir>/tmp/kept.tar.gz`, and the runner uploads it with
+   `PUT .../swarm/workspace` (multipart: `archive`, `resume`,
+   `engine_version`, `format`). A refused upload does not change the
+   outcome.
+8. A `resume` attempt downloads the archive with
+   `GET .../swarm/workspace` into `<task dir>/tmp/resume.tar.gz`, as
+   `agent`, as it arrives. The runner refuses an archive of another
+   format (`workspace_format`), of another swarm version
+   (`workspace_swarm_version`), with other pushed or deleted branch heads
+   than the project run (`workspace_branch_heads`), or with another
+   SHA-256 than the manifest (`workspace_checksum`). The engine extracts
+   it (no link or path out of the working directory, no device file) and
+   continues at the failed action. A
+   `rerun_followup` attempt needs no archive: the engine clones the pull
+   request branch from the mirror.
 
 `swarm-packages.txt` lists the extra Python packages for `callable`
 actions. Each line needs a pinned version and a hash.

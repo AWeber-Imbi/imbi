@@ -115,6 +115,23 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    and imbi-workflows together, imbi-api first: the engine calls the new
    `.../steps/{node_id}/swarm-run` route of imbi-api. imbi-api adds the
    `swarms.runs.origin` column at startup.
+4. Swarms (ADR 0029, phase P7): "Resume" and "Re-run followup" of a
+   project run. imbi-api adds the columns `mode`, `resume_from`, and
+   `workspace` to `swarms.project_runs` at startup. With the run option
+   `keep_workspace_on_failure`, a failed project run tries to store its
+   workspace archive (up to 100 MiB) in the object storage bucket of
+   imbi-api, under `swarms/<organization>/workspaces/`, for 7 days. This
+   is best effort: if the upload fails, the run records a notice and
+   stays failed with no archive, so "Resume" is not available for it. If the
+   delete of an archive that a new upload replaced fails, imbi-api logs
+   it and the object stays; add a lifecycle rule on that prefix (8 days
+   or more) to remove such objects.
+   `PUT .../tickets/{short_id}/swarm/workspace` gets a multipart body:
+   the archive (up to 100 MiB) and some small form fields. Only a proxy
+   that limits the body size, such as nginx with
+   `client_max_body_size`, needs a change: set it to 101 MiB or more, so
+   that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
+   imbi-harness and imbi-api together.
 
 2. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

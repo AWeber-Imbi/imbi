@@ -14,18 +14,25 @@ Two kinds of ticket have the origin kind ``swarm_run``:
   operations only. It sends the candidates to imbi-api before the
   GitHub checks, then one selection row for each candidate.
 - A project run (``swarm``) runs the definition for one project and
-  ends with its result as the structured output.
+  ends with its result as the structured output. With the run option
+  ``keep_workspace_on_failure``, a project run that fails in an action
+  uploads its workspace archive. A ``resume`` attempt downloads the
+  archive of the attempt that it resumes, and the engine continues at
+  the failed action; a ``rerun_followup`` attempt runs the followup
+  stage on the pull request in a new clone.
 """
 
 import asyncio
 import datetime
 import logging
+import pathlib
 import shlex
 import sys
 import typing
 
 import httpx
 
+import imbi.swarm
 from imbi.harness import (
     api,
     credential,
@@ -38,9 +45,9 @@ from imbi.harness import (
     swarm_engine,
     task,
 )
+from imbi.swarm import workspace
 
 if typing.TYPE_CHECKING:
-    import pathlib
     from collections import abc
 
 LOGGER = logging.getLogger(__name__)
@@ -61,12 +68,27 @@ FLUSH_SECONDS = 5.0
 #: The conversation events of the ``claude`` actions.
 _MESSAGE_EVENTS = frozenset({'turn', 'tool.called', 'todos.updated'})
 _POSSIBLE_WRITES = frozenset({'shell', 'callable'})
+#: In the ``tmp`` directory of the task: the archive that a resume
+#: starts from, and the archive of a failed run.
+RESUME_ARCHIVE = 'resume.tar.gz'
+KEPT_ARCHIVE = 'kept.tar.gz'
 
 
 def is_swarm(claim: Body) -> bool:
     """Whether a claim is a task of a swarm run."""
     origin: Body = claim['task'].get('origin') or {}
     return origin.get('kind') == ORIGIN_KIND
+
+
+def _writes(project_run: Body) -> Body:
+    """The branch heads that a push or a delete recorded. A clone of a
+    later pod of the same attempt can add other heads."""
+    heads: Body = project_run.get('branch_heads') or {}
+    return {
+        name: head
+        for name, head in heads.items()
+        if head.get('by') in {'push', 'delete'}
+    }
 
 
 def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
@@ -77,6 +99,7 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
     output: Body = {
         'result': state,
         'pull_request_url': result.get('pull_request_url'),
+        'pull_request_number': result.get('pull_request_number'),
         'pushed_commit': result.get('pushed_commit'),
         'no_change': kind == 'no_change',
         'detail': swarm_engine.cut_text(
@@ -253,6 +276,11 @@ class SwarmRun(task.TaskRun):
             self._source(),
         )
         home = self.layout.make_task(str(self.task['id']))
+        project_run: Body = self.ticket.get('project_run') or {}
+        archive = None
+        if project_run.get('mode') == 'resume':
+            archive = home / 'tmp' / RESUME_ARCHIVE
+            await self._download(project_run, archive)
         proxy_url = await self.start_model_proxy()
         host = self._github_host(repository)
         scope = swarm_broker.Scope(
@@ -293,6 +321,7 @@ class SwarmRun(task.TaskRun):
                 source_dir,
                 project_id,
                 mirror,
+                archive,
             )
             socket = home / 'broker.sock'
             try:
@@ -330,6 +359,50 @@ class SwarmRun(task.TaskRun):
             raise task.Failed('github_app_binding_missing')
         return str(host)
 
+    async def _download(self, project_run: Body, path: pathlib.Path) -> None:
+        """Write the archive that a resume starts from to a file of
+        ``agent``. Refuse an archive of another format or swarm version,
+        or one whose branch heads are not the recorded heads."""
+        manifest: Body = project_run.get('archive') or {}
+        if manifest.get('format') != workspace.FORMAT:
+            raise task.Failed('workspace_format')
+        if manifest.get('swarm_version') != self.ticket.get('version'):
+            raise task.Failed('workspace_swarm_version')
+        if _writes(manifest) != _writes(project_run):
+            raise task.Failed('workspace_branch_heads')
+        with privilege.effective(privilege.AGENT):
+            out = path.open('wb')
+        try:
+            with out:
+                digest = await self.api.swarm_workspace(out)
+        except api.Refused as error:
+            raise task.Failed('workspace_missing') from error
+        if digest != manifest.get('sha256'):
+            raise task.Failed('workspace_checksum')
+
+    async def _keep(self, resume: Body) -> None:
+        """Upload the archive of a run that failed in an action. A
+        refused upload does not change the outcome."""
+        kept = self.engine_spec.get('keep_workspace')
+        if not kept:
+            return
+        try:
+            with privilege.effective(privilege.AGENT):
+                # Sync: the euid change is for the whole process. The
+                # next ``with`` closes the file.
+                archive = pathlib.Path(kept).open('rb')  # noqa: ASYNC230, SIM115
+            with archive:
+                await self.api.swarm_workspace_upload(
+                    archive, resume, imbi.swarm.__version__, workspace.FORMAT
+                )
+        except (OSError, httpx.HTTPError, api.Refused) as error:
+            self.recorder.notice(f'The workspace was not kept: {error}')
+            return
+        self.recorder.notice(
+            'The workspace is kept for 7 days. "Resume" starts again at '
+            f'the action {resume.get("action_name")!r}.'
+        )
+
     def _project_id(self) -> str:
         projects: list[Body] = api.items(self.task, 'projects')
         if not projects:
@@ -358,15 +431,21 @@ class SwarmRun(task.TaskRun):
         """Read the remote heads at the clone and record each one that
         no earlier attempt recorded with a push or a delete. The heads
         of a push or a delete stay the expected heads across attempts.
+        A resume continues the archived workspace, so its clone heads
+        also stay: a push cannot replace a head that moved after that
+        clone.
         """
         token = await self.github_token('swarm_read')
         default, remote_heads = await git.remote_heads(remote, [branch], token)
         project_run: Body = self.ticket.get('project_run') or {}
         recorded: Body = project_run.get('branch_heads') or {}
+        kept = {'push', 'delete'}
+        if project_run.get('mode') == 'resume':
+            kept.add('clone')
         heads: dict[str, str | None] = {}
         for name, head in remote_heads.items():
             earlier: Body = recorded.get(name) or {}
-            if earlier.get('by') in {'push', 'delete'}:
+            if earlier.get('by') in kept:
                 heads[name] = earlier.get('head')
                 continue
             heads[name] = head
@@ -382,8 +461,10 @@ class SwarmRun(task.TaskRun):
         source_dir: str | None,
         project_id: str | None,
         mirror: pathlib.Path | None,
+        archive: pathlib.Path | None = None,
     ) -> Body:
-        """What the engine process reads from ``GET /swarm/spec``."""
+        """What the engine process reads from ``GET /swarm/spec``.
+        ``archive``: the archive that a resume starts from."""
         settings: Body = self.ticket.get('settings') or {}
         identifiers: Body = settings.get('identifiers') or {}
         links: Body = settings.get('links') or {}
@@ -393,6 +474,9 @@ class SwarmRun(task.TaskRun):
             **{f'{name}_link': links.get(name) for name in links},
         }
         options: Body = self.ticket.get('options') or {}
+        project_run: Body = self.ticket.get('project_run') or {}
+        tmp = home / 'tmp'
+        keep = not self.planner and options.get('keep_workspace_on_failure')
         return {
             'kind': 'planner' if self.planner else 'project',
             'slug': self.ticket['swarm_slug'],
@@ -404,6 +488,9 @@ class SwarmRun(task.TaskRun):
             'include_archived': bool(options.get('include_archived')),
             'project_id': project_id,
             'clone_url': mirror.as_uri() if mirror else None,
+            'resume': project_run.get('resume'),
+            'archive': str(archive) if archive else None,
+            'keep_workspace': str(tmp / KEPT_ARCHIVE) if keep else None,
             'configuration': {
                 'model': {'base_url': proxy_url, 'model': self.model_id()},
                 'imbi': {k: v for k, v in imbi.items() if v},
@@ -418,7 +505,7 @@ class SwarmRun(task.TaskRun):
                 },
                 'ai_commits': bool(settings.get('ai_commits')),
                 'cache_dir': str(home / 'home' / '.cache' / 'imbi-swarm'),
-                'workspace_dir': str(home / 'tmp'),
+                'workspace_dir': str(tmp),
                 'dry_run': bool(options.get('dry_run')),
                 'claude': {
                     'plugins': {
@@ -503,6 +590,8 @@ class SwarmRun(task.TaskRun):
         self.structured_output = structured or None
         if detail := project_result.get('error'):
             self.recorder.notice(f'The project run ended: {detail}')
+        if resume := project_result.get('resume'):
+            await self._keep(resume)
         return done
 
     def stop(self) -> None:

@@ -41,6 +41,7 @@ PROJECT_RUN_OUTPUT: Row = {
     'properties': {
         'result': {'enum': ['succeeded', 'skipped', 'failed', 'conflict']},
         'pull_request_url': {'type': ['string', 'null']},
+        'pull_request_number': {'type': ['integer', 'null']},
         'pushed_commit': {'type': ['string', 'null']},
         'no_change': {'type': 'boolean'},
         'detail': {'type': ['string', 'null']},
@@ -222,6 +223,7 @@ async def dispatch(
                 extra={
                     'project_run_id': str(project_run['id']),
                     'attempt': project_run['attempt'],
+                    'mode': project_run['mode'],
                 },
             )
         except Exception as err:  # noqa: BLE001 - the project run ends

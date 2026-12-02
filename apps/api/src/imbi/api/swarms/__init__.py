@@ -5,21 +5,23 @@ managed like ``tickets``: the declarative ``schemata.toml`` is applied
 on every start. The store lifespan also registers the change hook that
 ends a project run when its ticket closes, and runs the sweep that
 reconciles each run that starts project runs
-(:func:`imbi.api.swarms.service.reconcile`) and the loop that syncs the
-sources (:func:`imbi.api.swarms.sources.sync`). The sweep runs on one
-replica at a time; each replica claims the sources that it syncs.
+(:func:`imbi.api.swarms.service.reconcile`) and deletes the expired
+workspace archives, and the loop that syncs the sources
+(:func:`imbi.api.swarms.sources.sync`). The sweep runs on one replica
+at a time; each replica claims the sources that it syncs.
 """
 
 import asyncio
 import contextlib
 import logging
 import pathlib
+import time
 import typing
 from collections import abc
 
 import fastapi
 
-from imbi.api.swarms import service, sources
+from imbi.api.swarms import service, sources, workspaces
 from imbi.api.swarms.store import (
     SCHEMA,
     Fields,
@@ -32,12 +34,17 @@ from imbi.api.tickets import TicketStore, create_pool
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph, lifespan, relational
 
+if typing.TYPE_CHECKING:
+    from imbi.api.storage import StorageClient
+
 LOGGER = logging.getLogger(__name__)
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
 
 #: Seconds between two sweeps of the open runs.
 SWEEP_SECONDS = 30.0
+#: Seconds between two purges of the expired workspace archives.
+PURGE_SECONDS = 3600.0
 #: Seconds between two checks for sources to sync, and between two
 #: syncs of one source (ADR 0029, Sources).
 # ponytail: one loop of imbi-api syncs the sources of every org; move to
@@ -62,6 +69,12 @@ def _graph() -> graph.Graph | None:
     from imbi.api import lifespans
 
     return lifespans.get_graph()
+
+
+def _storage() -> StorageClient | None:
+    from imbi.api.storage import client
+
+    return client.get_storage()
 
 
 class _Hook:
@@ -145,8 +158,10 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
         hook = _Hook(store, tasks)
         ticket_store.register_change_hook(hook)
         stop = asyncio.Event()
+        purged = -PURGE_SECONDS
 
         async def reconcile(db: graph.Graph) -> None:
+            nonlocal purged
             async with store.sweep_lock() as locked:
                 if not locked:
                     return
@@ -154,6 +169,11 @@ async def store_lifespan() -> abc.AsyncGenerator[SwarmStore]:
                     await service.reconcile(
                         db, store, tasks, run['id'], run['organization_id']
                     )
+                now = time.monotonic()
+                client = _storage()
+                if client and now - purged >= PURGE_SECONDS:
+                    purged = now
+                    await workspaces.purge(store, client)
 
         loops = [
             asyncio.create_task(

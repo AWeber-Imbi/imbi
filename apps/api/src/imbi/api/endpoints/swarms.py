@@ -16,6 +16,7 @@ Every route needs the caller to be a member of the organization
 import contextlib
 import datetime
 import decimal
+import functools
 import io
 import pathlib
 import tarfile
@@ -26,7 +27,7 @@ import fastapi
 import pydantic
 import slugify
 
-from imbi.api import harness, swarms, teams, tickets
+from imbi.api import harness, storage, swarms, teams, tickets
 from imbi.api.auth import organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
@@ -34,10 +35,11 @@ from imbi.api.endpoints._helpers import (
     fetch_or_404,
 )
 from imbi.api.harness import marketplaces, platform
-from imbi.api.swarms import service, sources, validation
+from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
 from imbi.common.llm import resolve as llm_resolve
+from imbi.swarm.models import results
 
 OrgId = organizations.MemberOrgId
 Row = swarms.Row
@@ -313,11 +315,41 @@ class SwarmSelection(pydantic.BaseModel):
     recorded_at: datetime.datetime
 
 
+class BranchHeadState(pydantic.BaseModel):
+    head: str | None
+    by: typing.Literal['clone', 'push', 'delete']
+
+
+class SwarmWorkspace(pydantic.BaseModel):
+    """The manifest of the workspace archive of a failed attempt. Imbi
+    writes it at the upload; the runner gives only the resume point and
+    the engine version."""
+
+    size: int
+    sha256: str
+    #: The archive format of the engine (``imbi.swarm.workspace.FORMAT``).
+    format: int
+    engine_version: str
+    swarm_version: int
+    resume: results.ResumePoint
+    #: The branch heads that the attempt recorded, at the upload.
+    branch_heads: dict[str, BranchHeadState]
+    created_at: datetime.datetime
+    #: Imbi deletes the archive then.
+    expires_at: datetime.datetime
+
+
 class SwarmProjectRun(pydantic.BaseModel):
     id: uuid.UUID
     project_id: str
     project_slug: str
     attempt: int
+    #: ``run``; ``resume``: from the archive of ``resume_from``;
+    #: ``rerun_followup``: the followup stage on the pull request of
+    #: ``resume_from``.
+    mode: typing.Literal['run', 'resume', 'rerun_followup']
+    resume_from: uuid.UUID | None
+    workspace: SwarmWorkspace | None
     state: str
     short_id: str | None
     ticket_status: str | None
@@ -678,9 +710,11 @@ async def delete_swarm(
     slug: str,
     db: graph.Pool,
     store: swarms.Store,
+    storage_client: storage.InjectStorageClient,
     auth: WriteAuth,
 ) -> None:
-    """Delete a swarm and its ended runs. Its tickets stay.
+    """Delete a swarm and its ended runs, and their workspace archives.
+    Its tickets stay.
 
     Raises:
         403: ``owner_team_forbidden``.
@@ -696,7 +730,13 @@ async def delete_swarm(
     ):
         raise conflict('sourced', 'A sourced swarm is read-only')
     await require_owner(db, auth, swarm['owner_team_id'])
-    result = await store.delete(org_id, swarm)
+    if await store.has_open_runs(org_id, swarm['id']):
+        raise conflict('open_runs', 'A run of the swarm has not ended')
+    result = await store.delete(
+        org_id,
+        swarm,
+        functools.partial(workspaces.delete, storage_client),
+    )
     if result == 'missing':
         raise fastapi.HTTPException(
             status_code=404, detail=f'Swarm {slug!r} not found'
@@ -1376,3 +1416,137 @@ async def retry_failed_swarm_project_runs(
         raise conflict('nothing_to_retry', 'No project run failed')
     await service.reconcile(db, store, tasks, run_id, org_id)
     return await _fresh(store, org_id, run_id)
+
+
+async def _open_attempt(
+    store: swarms.SwarmStore,
+    org_id: str,
+    slug: str,
+    run_id: uuid.UUID,
+    project_run_id: uuid.UUID,
+) -> tuple[Row, Row, Row]:
+    """Return the swarm, the run, and the project run, when the run can
+    get a new attempt."""
+    swarm, run = await _swarm_run(store, org_id, slug, run_id)
+    project_run = await fetch_or_404(
+        store.project_run,
+        org_id,
+        run_id,
+        project_run_id,
+        detail=f'Project run {project_run_id} not found',
+    )
+    if run['state'] in ('cancelled', 'failed', 'paused'):
+        raise conflict('run_not_open', f'The run is {run["state"]}')
+    return swarm, run, project_run
+
+
+async def _add_attempt(
+    db: graph.Pool,
+    store: swarms.SwarmStore,
+    tasks: tickets.TicketStore,
+    run: Row,
+    project_run: Row,
+    mode: swarm_store.AttemptMode,
+    resume: Row | None = None,
+) -> Row:
+    if not await store.add_attempt(project_run, mode, resume):
+        raise conflict(
+            'not_last_attempt',
+            'The project has a later attempt or an open project run',
+        )
+    await service.reconcile(
+        db, store, tasks, run['id'], run['organization_id']
+    )
+    return await _fresh(store, run['organization_id'], run['id'])
+
+
+@swarms_router.post(
+    '/{slug}/runs/{run_id}/project-runs/{project_run_id}/resume',
+    response_model=SwarmRun,
+)
+async def resume_swarm_project_run(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    project_run_id: uuid.UUID,
+    db: graph.Pool,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Add an attempt that starts at the failed action, in the workspace
+    archive of this attempt. It keeps the recorded branch heads, so a
+    branch that changed since then gives ``conflict``.
+
+    Raises:
+        404: No such swarm, run, or project run.
+        409: ``run_not_open``; ``not_resumable``: the attempt did not
+            fail, or has no archive, or its archive expired;
+            ``workspace_format``: an engine of another archive format
+            made the archive; ``not_last_attempt``.
+
+    """
+    _swarm, run, project_run = await _open_attempt(
+        store, org_id, slug, run_id, project_run_id
+    )
+    manifest = project_run['workspace']
+    if project_run['state'] != 'failed' or workspaces.expired(manifest):
+        raise conflict(
+            'not_resumable', 'The attempt has no workspace archive to resume'
+        )
+    if manifest['format'] != workspaces.FORMAT:
+        raise conflict(
+            'workspace_format',
+            'The archive is of another engine version: retry instead',
+        )
+    return await _add_attempt(db, store, tasks, run, project_run, 'resume')
+
+
+@swarms_router.post(
+    '/{slug}/runs/{run_id}/project-runs/{project_run_id}/rerun-followup',
+    response_model=SwarmRun,
+)
+async def rerun_swarm_project_run_followup(
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    project_run_id: uuid.UUID,
+    db: graph.Pool,
+    store: swarms.Store,
+    tasks: tickets.Store,
+    _: RunAuth,
+) -> Row:
+    """Add an attempt that runs the followup stage again, on the pull
+    request of this ended attempt, in a new clone of its branch. It
+    reads the branch heads again, so it takes the commits that people
+    pushed to the pull request.
+
+    Raises:
+        404: No such swarm, run, or project run.
+        409: ``run_not_open``; ``project_run_open``;
+            ``no_pull_request``: the attempt opened none;
+            ``no_followup``: the version has no followup action;
+            ``not_last_attempt``.
+
+    """
+    swarm, run, project_run = await _open_attempt(
+        store, org_id, slug, run_id, project_run_id
+    )
+    if project_run['state'] in swarm_store.OPEN_STATES:
+        raise conflict('project_run_open', 'The attempt has not ended')
+    result: Row = project_run['result'] or {}
+    number = result.get('pull_request_number')
+    if number is None:
+        raise conflict('no_pull_request', 'The attempt opened no pull request')
+    version = await store.version(org_id, swarm['id'], run['version'])
+    if not validation.has_followup((version or {}).get('definition') or {}):
+        raise conflict('no_followup', 'The version has no followup action')
+    return await _add_attempt(
+        db,
+        store,
+        tasks,
+        run,
+        project_run,
+        'rerun_followup',
+        {'stage': 'followup', 'pull_request_number': number},
+    )

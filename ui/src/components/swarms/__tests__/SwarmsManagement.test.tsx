@@ -10,6 +10,7 @@ import type { ProjectRun, Swarm, SwarmRun } from '../types'
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
+  controlSwarmProjectRun: vi.fn(),
   controlSwarmRun: vi.fn(),
   getProjectsSlim: vi.fn(),
   getSwarm: vi.fn(),
@@ -96,14 +97,17 @@ function projectRun(over: Partial<ProjectRun>): ProjectRun {
     external_write_at: null,
     external_writes: [],
     id: 'pr-1',
+    mode: 'run',
     outcome: null,
     outcome_reason: null,
     project_id: 'p1',
     project_slug: 'billing-api',
     result: null,
+    resume_from: null,
     short_id: 'T-42',
     state: 'succeeded',
     ticket_status: 'closed',
+    workspace: null,
     ...over,
   }
 }
@@ -152,7 +156,10 @@ describe('SwarmsManagement', () => {
     })
     vi.mocked(endpoints.listSwarmProjectRuns).mockResolvedValue([
       projectRun({
-        result: { pull_request_url: 'https://github.com/o/r/pull/1' },
+        result: {
+          pull_request_number: 1,
+          pull_request_url: 'https://github.com/o/r/pull/1',
+        },
       }),
       projectRun({
         id: 'pr-2',
@@ -272,6 +279,81 @@ describe('SwarmsManagement', () => {
     expect(screen.getByRole('link', { name: /Ticket T-42/ })).toHaveAttribute(
       'href',
       '/tickets/acme/T-42',
+    )
+  })
+
+  it('resumes a failed project run from its kept workspace', async () => {
+    vi.mocked(endpoints.controlSwarmProjectRun).mockResolvedValue(RUN)
+    vi.mocked(endpoints.listSwarmProjectRuns).mockResolvedValue([
+      projectRun({
+        id: 'pr-2',
+        state: 'failed',
+        workspace: {
+          branch_heads: {},
+          created_at: '2026-12-01T00:00:00Z',
+          engine_version: '2.70.0',
+          expires_at: '2999-01-01T00:00:00Z',
+          format: 1,
+          resume: { action_name: 'upgrade', stage: 'primary' },
+          sha256: 'x',
+          size: 10,
+          swarm_version: 2,
+        },
+      }),
+    ])
+    renderAt('/agents/swarms/python-312/runs/run-1/pr-2')
+    expect(await screen.findByText('upgrade')).toBeInTheDocument()
+    // The version has no followup action.
+    expect(
+      screen.queryByRole('button', { name: 'Re-run followup' }),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Resume' }))
+    await waitFor(() =>
+      expect(endpoints.controlSwarmProjectRun).toHaveBeenCalledWith(
+        'acme',
+        'python-312',
+        'run-1',
+        'pr-2',
+        'resume',
+      ),
+    )
+  })
+
+  it('re-runs the followup stage of a pull request', async () => {
+    vi.mocked(endpoints.getSwarmVersion).mockResolvedValue({
+      activated_at: null,
+      activated_by: null,
+      created_at: '',
+      created_by: '',
+      definition: { actions: [{ stage: 'followup', type: 'shell' }] },
+      files: [],
+      pushes_default_branch: false,
+      size: 0,
+      source_commit_sha: null,
+      source_path: null,
+      source_tree_sha: null,
+      state: 'active',
+      updated_at: '',
+      version: 2,
+    })
+    renderAt('/agents/swarms/python-312/runs/run-1/pr-1')
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Re-run followup' }),
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Re-run followup' }),
+    )
+    await waitFor(() =>
+      expect(endpoints.controlSwarmProjectRun).toHaveBeenCalledWith(
+        'acme',
+        'python-312',
+        'run-1',
+        'pr-1',
+        'rerun-followup',
+      ),
     )
   })
 })

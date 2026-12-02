@@ -55,6 +55,8 @@ DISPATCHING = ('selecting', 'running')
 RUN_END_STATES = ('finished', 'cancelled', 'failed')
 #: The project run states that "Retry failed" starts again.
 RETRY_STATES = ('failed', 'interrupted')
+#: The modes of an attempt that a person adds for one project run.
+type AttemptMode = typing.Literal['resume', 'rerun_followup']
 
 
 @dataclasses.dataclass(frozen=True)
@@ -217,11 +219,30 @@ class SwarmStore:
         return True
 
     async def delete(
-        self, organization_id: str, checked: Row
+        self,
+        organization_id: str,
+        checked: Row,
+        delete_archives: abc.Callable[[list[str]], abc.Awaitable[list[str]]],
     ) -> typing.Literal['deleted', 'missing', 'open_runs']:
-        """Delete a swarm with no open run, and its ended runs.
+        """Delete a swarm with no open run, its ended runs, and their
+        workspace archives. ``delete_archives`` deletes the archives
+        after the rows commit, so a rollback cannot bring back a
+        manifest of a deleted archive. An archive that does not delete
+        stays in storage with no manifest; ``delete_archives`` logs it.
+
         ``missing``: the swarm is gone, or its owner team changed since
         the caller read ``checked``."""
+        keys = await self._delete_rows(organization_id, checked)
+        if isinstance(keys, str):
+            return keys
+        await delete_archives(keys)
+        return 'deleted'
+
+    async def _delete_rows(
+        self, organization_id: str, checked: Row
+    ) -> list[str] | typing.Literal['missing', 'open_runs']:
+        """Delete the rows of :meth:`delete` in one transaction; return
+        the archive keys of their manifests."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
             swarm = await _one(
@@ -232,13 +253,20 @@ class SwarmStore:
             )
             if swarm is None:
                 return 'missing'
-            if await _one(
-                conn,
-                'SELECT 1 AS found FROM swarms.runs WHERE organization_id = %s'
-                ' AND swarm_id = %s AND NOT (state = ANY(%s)) LIMIT 1',
-                (organization_id, swarm['id'], list(RUN_END_STATES)),
-            ):
+            await conn.execute(
+                'SELECT id FROM swarms.runs WHERE organization_id = %s'
+                ' AND swarm_id = %s FOR UPDATE',
+                (organization_id, swarm['id']),
+            )
+            if await _has_open_runs(conn, organization_id, swarm['id']):
                 return 'open_runs'
+            cur = await conn.execute(
+                "SELECT workspace ->> 'key' FROM swarms.project_runs"
+                ' WHERE organization_id = %s AND swarm_id = %s'
+                ' AND workspace IS NOT NULL',
+                (organization_id, swarm['id']),
+            )
+            keys: list[str] = [row[0] for row in await cur.fetchall()]
             await conn.execute(
                 'DELETE FROM swarms.runs WHERE organization_id = %s'
                 ' AND swarm_id = %s',
@@ -247,7 +275,13 @@ class SwarmStore:
             await conn.execute(
                 'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
             )
-            return 'deleted'
+            return keys
+
+    async def has_open_runs(
+        self, organization_id: str, swarm_id: uuid.UUID
+    ) -> bool:
+        async with self._pool.connection() as conn:
+            return await _has_open_runs(conn, organization_id, swarm_id)
 
     async def versions(
         self, organization_id: str, swarm_id: uuid.UUID
@@ -785,20 +819,149 @@ class SwarmStore:
             )
             added = cur.rowcount
             if added:
-                await conn.execute(
-                    'UPDATE swarms.runs SET state = CASE WHEN'
-                    " selection_done_at IS NULL THEN 'selecting' ELSE"
-                    " 'running' END, reason = NULL, ended_at = NULL,"
-                    ' updated_at = NOW() WHERE id = %s AND state IN'
-                    " ('finished', 'running', 'selecting')",
-                    (run['id'],),
-                )
+                await _reopen(conn, run['id'])
         return added
+
+    async def project_run(
+        self,
+        organization_id: str,
+        run_id: uuid.UUID,
+        project_run_id: uuid.UUID,
+    ) -> Row | None:
+        return await self._one(
+            'SELECT * FROM swarms.project_runs WHERE organization_id = %s'
+            ' AND run_id = %s AND id = %s',
+            (organization_id, run_id, project_run_id),
+        )
+
+    async def add_attempt(
+        self, source: Row, mode: AttemptMode, resume: Row | None = None
+    ) -> bool:
+        """Add a pending attempt after ``source`` in ``mode`` and open
+        its run again. A resume copies the resume point and the archive
+        manifest of ``source``, and keeps the recorded branch heads; a
+        followup re-run starts at ``resume`` from the remote heads.
+        Return False when ``source`` is not the last attempt of its
+        project, the swarm has an open project run for the project, the
+        run is cancelled, failed, or paused, or a resume has no archive
+        that has not expired."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, source['organization_id']
+            )
+            # A cancel or a failure that commits first wins.
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
+                " AND state IN ('finished', 'running', 'selecting')"
+                ' FOR UPDATE',
+                (source['run_id'],),
+            ):
+                return False
+            # An upload that replaces the archive of ``source`` waits for
+            # this lock, then sees the new attempt and refuses
+            # (:meth:`set_workspace`): it cannot delete the copied key.
+            await conn.execute(
+                'SELECT 1 FROM swarms.project_runs WHERE id = %s FOR UPDATE',
+                (source['id'],),
+            )
+            cur = await conn.execute(
+                'INSERT INTO swarms.project_runs (id, organization_id,'
+                ' run_id, swarm_id, project_id, project_slug, attempt,'
+                ' branch_heads, mode, resume_from, resume, archive) SELECT'
+                ' gen_random_uuid(), organization_id, run_id, swarm_id,'
+                ' project_id, project_slug, attempt + 1, CASE WHEN %(keep)s'
+                " THEN branch_heads ELSE '{}'::jsonb END, %(mode)s, id,"
+                " COALESCE(%(resume)s::jsonb, workspace -> 'resume'),"
+                ' CASE WHEN %(keep)s THEN workspace END'
+                ' FROM swarms.project_runs AS p WHERE id = %(id)s AND NOT'
+                ' EXISTS (SELECT 1 FROM swarms.project_runs AS n WHERE'
+                ' n.run_id = p.run_id AND n.project_id = p.project_id AND'
+                ' n.attempt > p.attempt)'
+                # A purge can clear the archive after the caller read it.
+                " AND (NOT %(keep)s OR (workspace ->> 'expires_at')"
+                '::timestamptz > NOW()) ON CONFLICT DO NOTHING',
+                {
+                    'keep': mode == 'resume',
+                    'mode': mode,
+                    'resume': resume and pg_json.Jsonb(resume),
+                    'id': source['id'],
+                },
+            )
+            if cur.rowcount:
+                await _reopen(conn, source['run_id'])
+            return bool(cur.rowcount)
+
+    async def set_workspace(
+        self, project_run_id: uuid.UUID, manifest: Row
+    ) -> str | None:
+        """Write the archive manifest of a project run. Return the
+        storage key of the manifest that this write replaced. The row
+        lock makes sure that two concurrent uploads each get a
+        different replaced key.
+
+        Raises:
+            LookupError: A later attempt of the project exists. A resume
+                can have copied the current key, so it stays.
+
+        """
+        async with self._pool.connection() as conn, conn.transaction():
+            found = await _one(
+                conn,
+                "SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
+                ' WHERE id = %s FOR UPDATE',
+                (project_run_id,),
+            )
+            # A statement of its own, after the lock: its snapshot then
+            # has an attempt that committed while this write waited.
+            if await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.project_runs AS p JOIN'
+                ' swarms.project_runs AS n ON n.run_id = p.run_id AND'
+                ' n.project_id = p.project_id AND n.attempt > p.attempt'
+                ' WHERE p.id = %s LIMIT 1',
+                (project_run_id,),
+            ):
+                raise LookupError(f'A later attempt replaced {project_run_id}')
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = %s,'
+                ' updated_at = NOW() WHERE id = %s',
+                (pg_json.Jsonb(manifest), project_run_id),
+            )
+        return found['key'] if found else None
+
+    async def expired_workspaces(self, limit: int = 100) -> list[Row]:
+        """Return the id and the storage key of expired archives."""
+        return await self._all(
+            "SELECT id, workspace ->> 'key' AS key FROM swarms.project_runs"
+            " WHERE workspace IS NOT NULL AND (workspace ->> 'expires_at')"
+            '::timestamptz < NOW() LIMIT %s',
+            (limit,),
+        )
+
+    async def clear_workspaces(self, keys: list[str]) -> None:
+        """Clear the manifests of the archives ``keys``. A manifest
+        that an upload replaced has another key, so it stays."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.project_runs SET workspace = NULL,'
+                " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
+                (keys,),
+            )
 
     async def finish_if_done(self, run_id: uuid.UUID) -> Row | None:
         """End a ``running`` run whose selection is done and whose
-        project runs have all ended; return it, or ``None``."""
-        async with self._pool.connection() as conn:
+        project runs have all ended; return it, or ``None``.
+
+        Lock the run row first. Then the ``NOT EXISTS`` check gets a
+        snapshot that includes an attempt that :meth:`add_attempt`
+        added under the same lock. In one statement, the check uses the
+        snapshot from before the wait and misses that attempt."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                'SELECT 1 FROM swarms.runs WHERE id = %s FOR UPDATE',
+                (run_id,),
+            )
             return await _one(
                 conn,
                 "UPDATE swarms.runs SET state = 'finished', ended_at = NOW(),"
@@ -1156,6 +1319,31 @@ _SELECT_SWARM: typing.LiteralString = (
     " AND v.state = 'draft') AS draft_version"
     ' FROM swarms.swarms AS s WHERE s.organization_id = %s'
 )
+
+
+async def _has_open_runs(
+    conn: Conn, organization_id: str, swarm_id: uuid.UUID
+) -> bool:
+    return bool(
+        await _one(
+            conn,
+            'SELECT 1 AS found FROM swarms.runs WHERE organization_id = %s'
+            ' AND swarm_id = %s AND NOT (state = ANY(%s)) LIMIT 1',
+            (organization_id, swarm_id, list(RUN_END_STATES)),
+        )
+    )
+
+
+async def _reopen(conn: Conn, run_id: uuid.UUID) -> None:
+    """Open a run again after an attempt was added to it."""
+    await conn.execute(
+        'UPDATE swarms.runs SET state = CASE WHEN'
+        " selection_done_at IS NULL THEN 'selecting' ELSE"
+        " 'running' END, reason = NULL, ended_at = NULL,"
+        ' updated_at = NOW() WHERE id = %s AND state IN'
+        " ('finished', 'running', 'selecting')",
+        (run_id,),
+    )
 
 
 async def _one(

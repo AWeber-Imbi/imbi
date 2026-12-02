@@ -127,7 +127,10 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_project_run(self) -> None:
-        spec = self.spec('project')
+        spec: dict[str, typing.Any] = self.spec('project') | {
+            'resume': {'stage': 'followup', 'pull_request_number': 3},
+            'keep_workspace': str(self.tmp / 'kept.tar.gz'),
+        }
         spec['configuration'] |= {
             'dry_run': True,
             'workspace_dir': str(self.tmp / 'ws'),
@@ -142,6 +145,14 @@ class RunTestCase(unittest.IsolatedAsyncioTestCase):
         ) -> models.ProjectRunResult:
             self.assertEqual(project_id, 'p1')
             self.assertIsNotNone(configuration.broker)
+            self.assertEqual(
+                kwargs['resume'],
+                models.ResumePoint(stage='followup', pull_request_number=3),
+            )
+            self.assertIsNone(kwargs['archive'])
+            self.assertEqual(
+                kwargs['keep_workspace'], self.tmp / 'kept.tar.gz'
+            )
             self.assertTrue(configuration.dry_run)
             self.assertEqual(
                 str(configuration.workspace_dir), str(self.tmp / 'ws')

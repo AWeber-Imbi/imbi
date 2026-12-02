@@ -408,6 +408,8 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/swarms/{slug}/runs',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/cancel',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/pause',
+        'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/project-runs/{project_run_id}/rerun-followup',
+        'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/project-runs/{project_run_id}/resume',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/resume',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/retry-failed',
         'PUT /organizations/{org_slug}/swarms/{slug}',
