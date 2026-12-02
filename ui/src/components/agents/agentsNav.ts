@@ -1,5 +1,6 @@
 import {
   Bot,
+  Boxes,
   LayoutDashboard,
   LockKeyhole,
   type LucideIcon,
@@ -86,6 +87,14 @@ const AGENTS_NAV: AgentsNavItem[] = [
     id: 'secrets',
     label: 'Secrets',
     note: 'Secret providers, bindings, grants, and their audit',
+  },
+  {
+    group: 'Settings',
+    icon: Boxes,
+    id: 'swarms',
+    label: 'Swarms',
+    note: 'Changes that run across many projects',
+    permission: 'swarm:read',
   },
   {
     group: 'Settings',

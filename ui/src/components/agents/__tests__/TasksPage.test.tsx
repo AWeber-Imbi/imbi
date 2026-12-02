@@ -1966,6 +1966,26 @@ describe('Tasks', () => {
       return screen.findByRole('button', { name: 'Expand PSE-1' })
     }
 
+    it('asks for the tickets of swarm runs only when switched on', async () => {
+      renderAt('/tickets')
+      await screen.findByText('Busy')
+      expect(endpoints.countTickets).toHaveBeenCalledWith(
+        'acme',
+        expect.objectContaining({ swarm_runs: undefined }),
+        expect.anything(),
+      )
+      const toggle = screen.getByRole('button', { name: 'Show swarm runs' })
+      fireEvent.click(toggle)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      await waitFor(() =>
+        expect(endpoints.countTickets).toHaveBeenCalledWith(
+          'acme',
+          expect.objectContaining({ swarm_runs: true }),
+          expect.anything(),
+        ),
+      )
+    })
+
     it('switches the list to one row per run and back', async () => {
       await groupByRun()
       const toggle = screen.getByRole('button', {

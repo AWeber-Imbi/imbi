@@ -48,8 +48,6 @@ export type StepType = Omit<
   output_schema: JsonSchema
   params_schema: JsonSchema
 }
-/** A swarm (ADR 0029), for the swarm picker of a Run swarm step. */
-export type SwarmSummary = Schemas['Swarm']
 export type TestRunResult = Schemas['TestRunResult']
 export type ValidationIssue = Schemas['ValidationIssue']
 export type ValidationResult = Schemas['ValidationResult']
