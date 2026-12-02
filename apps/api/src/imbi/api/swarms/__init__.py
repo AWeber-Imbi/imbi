@@ -120,33 +120,52 @@ async def _sync_sources(db: graph.Graph, store: SwarmStore) -> None:
     # Imported here: they import modules that import this package.
     from imbi.api import harness
     from imbi.api.endpoints import harness as harness_endpoints
+    from imbi.api.harness import marketplaces
 
-    contexts: dict[str, sources.Context | None] = {}
+    readers: dict[str, marketplaces.Readers | None] = {}
+    # Released after the pass, so that this pass does not claim them again.
+    failed: list[Row] = []
     # One claim at a time: a source that no sync started stays due.
     while (
         row := await store.claim_due_source(SOURCE_SYNC_SECONDS)
     ) is not None:
         org_id = row['organization_id']
         try:
-            if org_id not in contexts:
+            if org_id not in readers:
                 slugs = await harness_endpoints.organization_slugs(
                     db, [org_id]
                 )
                 org_slug = slugs.get(org_id)
-                contexts[org_id] = (
-                    await sources.context(
-                        db, harness.get_store(), org_slug, org_id
-                    )
+                readers[org_id] = (
+                    await marketplaces.organization_readers(db, org_slug)
                     if org_slug
                     else None
                 )
-            if (ctx := contexts[org_id]) is not None:
-                # A "Sync now" of the source runs: do not wait for it.
-                await sources.sync(
-                    store, ctx, row, row['created_by'], wait=False
-                )
+            if (found := readers[org_id]) is None:
+                continue
+            # For each source: an allowlist change reaches the next one.
+            ctx = sources.Context(
+                found,
+                await sources.allowed_marketplaces(
+                    harness.get_store(), org_id
+                ),
+            )
+        except Exception:  # noqa: BLE001 - the next pass retries
+            LOGGER.warning(
+                'source %s: the sync setup failed', row['id'], exc_info=True
+            )
+            # No sync started: retry at the next pass, not in an hour.
+            failed.append(row)
+            continue
+        try:
+            # A "Sync now" of the source runs: do not wait for it.
+            await sources.sync(store, ctx, row, row['created_by'], wait=False)
         except Exception:  # noqa: BLE001 - the next pass retries
             LOGGER.warning('source %s failed', row['id'], exc_info=True)
+    for row in failed:
+        await store.release_source(
+            row, SOURCE_SYNC_SECONDS - SOURCE_CHECK_SECONDS
+        )
 
 
 @contextlib.asynccontextmanager

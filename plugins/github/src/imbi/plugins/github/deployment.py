@@ -1234,6 +1234,29 @@ class GitHubDeployment(DeploymentCapability):
         ref: str,
     ) -> str | None:
         """Read ``path`` at ``ref`` through the contents API, raw."""
+        response = await self._contents(ctx, credentials, path, ref)
+        return None if response is None else response.text
+
+    async def get_file_bytes(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        path: str,
+        ref: str,
+    ) -> bytes | None:
+        """Read the bytes of ``path`` at ``ref`` through the contents
+        API, raw."""
+        response = await self._contents(ctx, credentials, path, ref)
+        return None if response is None else response.content
+
+    async def _contents(
+        self,
+        ctx: PluginContext,
+        credentials: dict[str, str],
+        path: str,
+        ref: str,
+    ) -> httpx.Response | None:
+        """Return the raw contents response, or ``None`` when not found."""
         async with self._client(
             ctx, credentials, SCOPE_CONTENTS_READ
         ) as client:
@@ -1245,7 +1268,7 @@ class GitHubDeployment(DeploymentCapability):
             if response.status_code == 404:
                 return None
             response.raise_for_status()
-            return response.text
+            return response
 
     async def list_tree(
         self,

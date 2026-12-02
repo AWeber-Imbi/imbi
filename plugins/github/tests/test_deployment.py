@@ -3740,6 +3740,27 @@ class GitNotesTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     @respx.mock
+    async def test_get_file_bytes_keeps_a_binary_file(self) -> None:
+        png = b'\x89PNG\r\n\x1a\n\xff\x00'
+        respx.get(f'{self.REPO}/contents/logo.png').mock(
+            return_value=httpx.Response(200, content=png)
+        )
+        respx.get(f'{self.REPO}/contents/missing.png').mock(
+            return_value=httpx.Response(404, json={'message': 'Not Found'})
+        )
+        self.assertEqual(
+            png,
+            await self.handler.get_file_bytes(
+                _ctx(), _CREDS, 'logo.png', self.FULL_SHA
+            ),
+        )
+        self.assertIsNone(
+            await self.handler.get_file_bytes(
+                _ctx(), _CREDS, 'missing.png', 'x'
+            )
+        )
+
+    @respx.mock
     async def test_get_file_missing_is_none(self) -> None:
         respx.get(f'{self.REPO}/contents/missing.json').mock(
             return_value=httpx.Response(404, json={'message': 'Not Found'})

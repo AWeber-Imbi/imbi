@@ -1132,20 +1132,25 @@ class SwarmStore:
     ) -> None:
         """Record a sync attempt on the connection of
         :meth:`source_lock`. ``changes`` has ``sync_error``, and on
-        success ``head_sha`` and ``directories``."""
+        success ``head_sha``, ``directories``, and
+        ``allowed_marketplaces``."""
         ok = changes.get('sync_error') is None
         await conn.execute(
             'UPDATE swarms.swarm_sources SET attempted_at = NOW(),'
             ' sync_error = %s, head_sha = CASE WHEN %s THEN %s ELSE'
             ' head_sha END, directories = CASE WHEN %s THEN %s ELSE'
-            ' directories END, synced_at = CASE WHEN %s THEN NOW() ELSE'
-            ' synced_at END, updated_at = NOW() WHERE id = %s',
+            ' directories END, allowed_marketplaces = CASE WHEN %s THEN'
+            ' %s ELSE allowed_marketplaces END, synced_at = CASE WHEN %s'
+            ' THEN NOW() ELSE synced_at END, updated_at = NOW()'
+            ' WHERE id = %s',
             (
                 changes.get('sync_error'),
                 ok,
                 changes.get('head_sha'),
                 ok,
                 pg_json.Jsonb(changes.get('directories', [])),
+                ok,
+                pg_json.Jsonb(changes.get('allowed_marketplaces')),
                 ok,
                 source_id,
             ),
@@ -1193,6 +1198,19 @@ class SwarmStore:
             ' RETURNING *',
             (seconds,),
         )
+
+    async def release_source(self, claim: Row, seconds: float) -> None:
+        """Move the ``attempted_at`` of a claim of
+        :meth:`claim_due_source` back by ``seconds``, for a claim that
+        started no sync. A sync attempt since the claim keeps its time.
+        """
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'UPDATE swarms.swarm_sources SET attempted_at ='
+                ' attempted_at - make_interval(secs => %s)'
+                ' WHERE id = %s AND attempted_at = %s',
+                (seconds, claim['id'], claim['attempted_at']),
+            )
 
     async def save_sourced(
         self, conn: Conn, source: Row, slug: str, version: Version, git: Row

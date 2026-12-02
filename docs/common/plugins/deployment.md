@@ -165,6 +165,15 @@ These default to returning `'unknown'` or `None`, or raising
   `None` when the file does not exist. The default raises
   `NotImplementedError`. The host uses it to read agent plugin
   marketplace files from a repository.
+- **`get_file_bytes`** — return the bytes of the file at `path` on
+  `ref`, or `None` when the file does not exist. The default encodes the
+  text of `get_file` as UTF-8, which changes a binary file. Override it
+  when the remote can return bytes. The host uses it to read the files
+  of a swarm source, which can be binary.
+- **`list_tree`** — return every blob and tree of a commit. Raise
+  `imbi.common.plugins.errors.TreeTruncatedError` when the remote
+  truncates the listing: the host then shows a fixed error that says the
+  tree is too large to list.
 - **`public_reader(url)`** (class method) — return a `RepositoryReader`
   that reads the public repository at `url` with no Integration and no
   credentials, or `None` (the default). The host uses it when no

@@ -5,6 +5,7 @@ import unittest
 
 import respx
 
+from imbi.common.plugins import errors
 from imbi.plugins.github import deployment, public
 
 SHA = 'a' * 40
@@ -103,8 +104,21 @@ class PublicRepositoryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(route.calls.last.request.url.params['recursive'], '1')
         route.respond(json={'tree': [], 'truncated': True})
-        with self.assertRaisesRegex(ValueError, 'too large'):
+        with self.assertRaisesRegex(errors.TreeTruncatedError, 'too large'):
             await reader.list_tree(None, {}, SHA)
+
+    @respx.mock
+    async def test_get_file_bytes_keeps_a_binary_file(self) -> None:
+        png = b'\x89PNG\r\n\x1a\n\xff\x00'
+        respx.get(f'{RAW}/{SHA}/logo.png').respond(content=png)
+        respx.get(f'{RAW}/{SHA}/missing.png').respond(404)
+        reader = public.PublicRepository('anthropics', 'plugins')
+        self.assertEqual(
+            await reader.get_file_bytes(None, {}, 'logo.png', SHA), png
+        )
+        self.assertIsNone(
+            await reader.get_file_bytes(None, {}, 'missing.png', SHA)
+        )
 
 
 class WebhookSignatureTests(unittest.TestCase):

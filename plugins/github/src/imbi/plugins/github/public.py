@@ -13,7 +13,7 @@ import urllib.parse
 
 import httpx
 
-from imbi.common.plugins import base
+from imbi.common.plugins import base, errors
 
 _GITHUB_REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
 
@@ -22,11 +22,11 @@ def tree_entries(payload: dict[str, typing.Any]) -> list[base.TreeEntry]:
     """Return the blobs and trees of a recursive ``git/trees`` response.
 
     Raises:
-        ValueError: GitHub truncated the listing.
+        errors.TreeTruncatedError: GitHub truncated the listing.
 
     """
     if payload.get('truncated'):
-        raise ValueError('the repository tree is too large to list')
+        raise errors.TreeTruncatedError
     entries: list[dict[str, typing.Any]] = payload.get('tree') or []
     return [
         base.TreeEntry(
@@ -95,16 +95,27 @@ class PublicRepository:
         ref = await self.resolve_committish(None, None, branch)
         return [ref.model_copy(update={'kind': 'default', 'is_default': True})]
 
-    async def get_file(
-        self, _ctx: object, _credentials: object, path: str, ref: str, /
-    ) -> str | None:
+    async def _raw(self, path: str, ref: str) -> httpx.Response | None:
+        """Return the raw file response, or ``None`` when not found."""
         response = await self._get(
             f'{self.raw}/{urllib.parse.quote(ref)}/{urllib.parse.quote(path)}'
         )
         if response.status_code == 404:
             return None
         response.raise_for_status()
-        return response.text
+        return response
+
+    async def get_file(
+        self, _ctx: object, _credentials: object, path: str, ref: str, /
+    ) -> str | None:
+        response = await self._raw(path, ref)
+        return None if response is None else response.text
+
+    async def get_file_bytes(
+        self, _ctx: object, _credentials: object, path: str, ref: str, /
+    ) -> bytes | None:
+        response = await self._raw(path, ref)
+        return None if response is None else response.content
 
     async def list_tree(
         self, _ctx: object, _credentials: object, sha: str, /
