@@ -286,6 +286,11 @@ async def set_used_as_login(
 
     """
     _ = auth
+    if data.used_as_login and await login_repo.login_slug_taken(db, slug, ''):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=f'Another login provider has the slug {slug!r}',
+        )
     # Promote the org-less target first so a missing (or organization-owned)
     # target returns 404 without first disabling the active SSO provider.
     updated = await db.execute(

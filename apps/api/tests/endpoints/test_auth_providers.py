@@ -220,6 +220,7 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
 
     def test_set_used_as_login_promotes(self) -> None:
         self.mock_db.execute.side_effect = [
+            [],  # no other login provider has the slug
             [{'integration': _node(used_as_login=True)}],  # promote target
             [],  # demote org-less others
         ]
@@ -248,7 +249,7 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
     def test_set_used_as_login_missing_target_does_not_demote(self) -> None:
         # A missing (or organization-owned) target must 404 before demoting
         # any active provider, so the existing SSO provider stays enabled.
-        self.mock_db.execute.side_effect = [[]]
+        self.mock_db.execute.side_effect = [[], []]
         with mock.patch(
             'imbi.api.endpoints.auth_providers.login_repo.invalidate_cache'
         ) as invalidate:
@@ -257,9 +258,21 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
                 json={'used_as_login': True},
             )
         self.assertEqual(response.status_code, 404)
-        # Only the promote query ran; demotion was never issued.
-        self.assertEqual(self.mock_db.execute.call_count, 1)
+        # Only the slug check and the promote query ran; demotion was
+        # never issued.
+        self.assertEqual(self.mock_db.execute.call_count, 2)
         invalidate.assert_not_called()
+
+    def test_set_used_as_login_refuses_a_taken_slug(self) -> None:
+        # Integration slugs are unique only per organization. A login
+        # provider of an organization with the same slug blocks it.
+        self.mock_db.execute.side_effect = [[{'id': 'other'}]]
+        response = self.client.put(
+            '/login-providers/google/used-as-login',
+            json={'used_as_login': True},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.mock_db.execute.call_count, 1)
 
     # -- delete ----------------------------------------------------------
 

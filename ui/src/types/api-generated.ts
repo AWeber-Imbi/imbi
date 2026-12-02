@@ -12690,6 +12690,9 @@ export interface paths {
          *
          *     Used by inbound webhook gateways to attribute external events
          *     (e.g. a GitHub deployment) to the corresponding Imbi user.
+         *     Integration slugs are unique only in each organization: with
+         *     ``org_id``, only the Integrations of that organization and the
+         *     login providers match.
          *     Returns 404 when no active ``IdentityConnection`` matches.
          */
         get: operations["get_user_by_identity_api_users_by_identity_get"];
@@ -48754,6 +48757,7 @@ export interface operations {
             query: {
                 integration_slug: string;
                 subject: string;
+                org_id?: string | null;
             };
             header?: never;
             path?: never;

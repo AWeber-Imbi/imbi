@@ -568,6 +568,7 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         node = _node(slug='ghlogin-prod', plugin='ghlogin')
         self.mock_db.execute.side_effect = [
             [{'integration': node}],
+            [],  # no other login provider has the slug
             [],
             [{'integration': {**node, 'used_as_login': True}}],
         ]

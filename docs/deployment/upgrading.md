@@ -178,6 +178,42 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    user shows uploads again, only those of the caller's
    organizations.
 
+4. The slugs of teams, webhooks, link definitions, integrations, and
+   scheduled tasks are now unique in each organization, not in the
+   install. Two organizations can use the same slug. No manual step is
+   necessary:
+
+    - At startup, imbi-api copies the organization id (`org_id`) onto
+      the `Team`, `Webhook`, `LinkDefinition`, and `Integration` nodes,
+      drops the old unique slug indexes, and makes unique
+      `(org_id, slug)` indexes. Startup stops with
+      `Cannot create unique index <label>_org_id_slug_unique_idx` if
+      one organization has two nodes with the same slug. The old
+      indexes did not let this occur. An integration that is a global
+      login provider has no organization. Its slug is unique among the
+      global login providers.
+    - At startup, imbi-scheduler drops `tasks_slug_key` and makes the
+      unique index `tasks_organization_id_slug_key`.
+
+   Behavior changes:
+
+    - The `/tasks/{slug}` routes of imbi-scheduler take an
+      `organization` query parameter (the organization slug). It selects
+      the task of that organization, else the task of no organization
+      (a system task) with the slug. The UI sends the selected
+      organization. When the caller can see more than one task with the
+      slug and does not give it, the route returns `409`. A patch that moves a task to an
+      organization that has a task with the same slug returns `409`.
+    - The slug of a login provider must be unique in the install,
+      because the OAuth callback URL and the stored identities use it.
+      To make an integration a login provider when a different login
+      provider has the same slug returns `409`.
+    - imbi-gateway matches the project of a delivery only through the
+      integrations of the organization of the webhook. It sends the
+      organization to `GET /users/by-identity` (new `org_id` query
+      parameter), so an identity of a different organization does not
+      attribute a delivery.
+
 ## 2.70.0
 
 1. The analytics data of a deleted organization (its ClickHouse rows,

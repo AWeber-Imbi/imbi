@@ -42,6 +42,14 @@ sql = [
   """,
 ]
 
+# Task slugs are unique in each organization, not in the install. Drop
+# the old unique index on the slug alone; `tasks_organization_id_slug_key`
+# replaces it.
+[[steps]]
+name = "tasks-drop-slug-key"
+when = "SELECT to_regclass('{schema}.tasks_slug_key') IS NOT NULL"
+sql = ["DROP INDEX {schema}.tasks_slug_key"]
+
 [[tables]]
 name = "tasks"
 
@@ -77,10 +85,13 @@ consecutive_no_effect = "INTEGER NOT NULL DEFAULT 0"
 [tables.primary_key]
 columns = ["id"]
 
+# A task of no organization has a NULL organization_id. Its slug is
+# unique among those tasks.
 [[tables.indexes]]
-name = "tasks_slug_key"
-columns = ["slug"]
+name = "tasks_organization_id_slug_key"
+columns = ["organization_id", "slug"]
 unique = true
+nulls_not_distinct = true
 
 # The claim query's access path: enabled tasks ordered by when they are due.
 [[tables.indexes]]

@@ -1906,11 +1906,17 @@ class ImbiClientFindUserByIdentityTests(helpers.TestCase):
             ) as mock_get,
         ):
             async with actions.ImbiClient() as client:
-                result = await client.find_user_by_identity('github', 's-1')
+                result = await client.find_user_by_identity(
+                    'github', 's-1', org_id='o1'
+                )
 
         mock_get.assert_called_once_with(
             '/users/by-identity',
-            params={'integration_slug': 'github', 'subject': 's-1'},
+            params={
+                'integration_slug': 'github',
+                'subject': 's-1',
+                'org_id': 'o1',
+            },
         )
         self.assertEqual('alice@example.com', result)
 
@@ -1925,7 +1931,9 @@ class ImbiClientFindUserByIdentityTests(helpers.TestCase):
             ),
         ):
             async with actions.ImbiClient() as client:
-                result = await client.find_user_by_identity('github', 's-1')
+                result = await client.find_user_by_identity(
+                    'github', 's-1', org_id='o1'
+                )
 
         self.assertIsNone(result)
 
@@ -1941,7 +1949,9 @@ class ImbiClientFindUserByIdentityTests(helpers.TestCase):
             self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
-                result = await client.find_user_by_identity('github', 's-1')
+                result = await client.find_user_by_identity(
+                    'github', 's-1', org_id='o1'
+                )
 
         self.assertIsNone(result)
         self.assertTrue(
@@ -1959,7 +1969,9 @@ class ImbiClientFindUserByIdentityTests(helpers.TestCase):
             ),
         ):
             async with actions.ImbiClient() as client:
-                result = await client.find_user_by_identity('github', 's-1')
+                result = await client.find_user_by_identity(
+                    'github', 's-1', org_id='o1'
+                )
 
         self.assertIsNone(result)
 
@@ -1974,7 +1986,9 @@ class ImbiClientFindUserByIdentityTests(helpers.TestCase):
             ),
         ):
             async with actions.ImbiClient() as client:
-                result = await client.find_user_by_identity('github', 's-1')
+                result = await client.find_user_by_identity(
+                    'github', 's-1', org_id='o1'
+                )
 
         self.assertIsNone(result)
 

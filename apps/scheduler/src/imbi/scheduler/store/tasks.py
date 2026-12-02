@@ -31,12 +31,13 @@ class UnresolvableIdentity(ValueError):
 
 
 class DuplicateSlug(ValueError):
-    """A task with this slug already exists.
+    """A task with this slug already exists in the organization, or a
+    lookup without an organization found more than one task.
 
     Typed here rather than left as `psycopg.errors.UniqueViolation` for the
     endpoint to catch, so the store keeps owning its own constraints:
-    `tasks_slug_key` is declared in `schemata.toml`, and a caller should not
-    have to know psycopg to handle it. Same shape as
+    `tasks_organization_id_slug_key` is declared in `schemata.toml`, and a
+    caller should not have to know psycopg to handle it. Same shape as
     :class:`UnresolvableIdentity`.
     """
 
@@ -152,9 +153,9 @@ class Tasks:
                 row = await self._fetch_one(conn, statement, _as_params(task))
                 await self._notify(conn)
         except psycopg.errors.UniqueViolation as err:
-            # `tasks_slug_key`. Re-POSTing an existing slug is a conflict the
-            # caller can act on, not a server fault -- unhandled it reached the
-            # endpoint as a 500.
+            # `tasks_organization_id_slug_key`. Re-POSTing an existing slug is
+            # a conflict the caller can act on, not a server fault --
+            # unhandled it reached the endpoint as a 500.
             raise DuplicateSlug(
                 f'a task with slug {task.slug!r} already exists'
             ) from err
@@ -162,9 +163,38 @@ class Tasks:
             raise RuntimeError('insert returned no row')
         return row
 
-    async def get(self, slug: str) -> models.Task | None:
-        """Return the task with `slug`, if it exists."""
-        return await self._fetch_by('slug', slug)
+    async def get(
+        self, slug: str, organization: str | None = None
+    ) -> models.Task | None:
+        """Return the task with `slug`, if it exists.
+
+        A slug is unique only in each organization. ``organization``, the
+        organization slug, selects the task of that organization, else the
+        task of no organization with the slug (a system task, which the
+        organization's job list also shows). Without ``organization``, the
+        slug must name one task in the scope, else :class:`DuplicateSlug`.
+        """
+        scope, params = self._scope()
+        statement = sql.SQL(
+            'SELECT {columns} FROM {table} WHERE slug = %s'
+            ' AND (%s::text IS NULL OR organization = %s'
+            ' OR organization IS NULL) AND {scope}'
+            ' ORDER BY organization IS NULL LIMIT 2'
+        ).format(columns=self._columns(), table=self._table, scope=scope)
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                statement, (slug, organization, organization, *params)
+            )
+            found = await cursor.fetchall()
+        if organization is None and len(found) > 1:
+            raise DuplicateSlug(
+                f'more than one task has the slug {slug!r};'
+                ' give the organization'
+            )
+        return _as_task(found[0]) if found else None
 
     async def get_by_id(self, task_id: uuid.UUID) -> models.Task | None:
         """Return the task with `task_id`, if it exists."""
@@ -289,9 +319,16 @@ class Tasks:
             any_org,
             None if any_org else organization_id,
         ]
-        async with self._pool.connection() as conn:
-            row = await self._fetch_one(conn, statement, params)
-            await self._notify(conn)
+        try:
+            async with self._pool.connection() as conn:
+                row = await self._fetch_one(conn, statement, params)
+                await self._notify(conn)
+        except psycopg.errors.UniqueViolation as err:
+            # A move to an organization that has a task with this slug.
+            raise DuplicateSlug(
+                f'a task with slug {task.slug!r} already exists'
+                f' in {task.organization!r}'
+            ) from err
         return row
 
     async def delete(

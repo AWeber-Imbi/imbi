@@ -27,6 +27,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ErrorBanner } from '@/components/ui/error-banner'
 import { Sk } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { useAuth } from '@/hooks/useAuth'
 import { extractApiErrorDetail } from '@/lib/apiError'
@@ -53,18 +54,21 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<string>()
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
 
   const taskQuery = useQuery({
-    queryFn: ({ signal }) => getScheduledTask(slug, signal),
-    queryKey: ['scheduler', 'task', slug],
+    enabled: !!orgSlug,
+    queryFn: ({ signal }) => getScheduledTask(slug, orgSlug, signal),
+    queryKey: ['scheduler', 'task', orgSlug, slug],
   })
   const task = taskQuery.data
   const can = task ? taskPermissions(user, task) : NO_PERMISSIONS
 
   const runsQuery = useQuery({
     enabled: can.readRuns,
-    queryFn: ({ signal }) => listScheduledTaskRuns(slug, HISTORY_LIMIT, signal),
-    queryKey: ['scheduler', 'runs', slug, HISTORY_LIMIT],
+    queryFn: ({ signal }) =>
+      listScheduledTaskRuns(slug, orgSlug, HISTORY_LIMIT, signal),
+    queryKey: ['scheduler', 'runs', orgSlug, slug, HISTORY_LIMIT],
   })
 
   // Run now and pause change the runs and the task; the definition, and so
@@ -72,14 +76,18 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
   const refresh = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] }),
-      queryClient.invalidateQueries({ queryKey: ['scheduler', 'task', slug] }),
-      queryClient.invalidateQueries({ queryKey: ['scheduler', 'runs', slug] }),
+      queryClient.invalidateQueries({
+        queryKey: ['scheduler', 'task', orgSlug, slug],
+      }),
+      queryClient.invalidateQueries({
+        queryKey: ['scheduler', 'runs', orgSlug, slug],
+      }),
     ])
   const onError = (error: unknown) =>
     toast.error(extractApiErrorDetail(error, 'The request failed'))
 
   const runNow = useMutation({
-    mutationFn: () => runScheduledTask(slug),
+    mutationFn: () => runScheduledTask(slug, orgSlug),
     onError,
     onSuccess: (run) => {
       toast.success(`Ran ${slug}: ${run.state}`)
@@ -89,7 +97,9 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
   })
   const toggle = useMutation({
     mutationFn: () =>
-      task?.enabled ? pauseScheduledTask(slug) : resumeScheduledTask(slug),
+      task?.enabled
+        ? pauseScheduledTask(slug, orgSlug)
+        : resumeScheduledTask(slug, orgSlug),
     onError,
     onSuccess: (t) => {
       toast.success(t.enabled ? 'Resumed' : 'Paused')
@@ -97,12 +107,14 @@ export function ScheduledJobDetail({ slug }: { slug: string }) {
     },
   })
   const remove = useMutation({
-    mutationFn: () => deleteScheduledTask(slug),
+    mutationFn: () => deleteScheduledTask(slug, orgSlug),
     onError,
     onSuccess: () => {
       toast.success(`Deleted ${slug}`)
       for (const key of ['task', 'runs', 'dry-run']) {
-        queryClient.removeQueries({ queryKey: ['scheduler', key, slug] })
+        queryClient.removeQueries({
+          queryKey: ['scheduler', key, orgSlug, slug],
+        })
       }
       goToList()
       return queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] })
@@ -324,9 +336,10 @@ function Definition({ task }: { task: ScheduledTask }) {
 }
 
 function DryRunPanel({ slug }: { slug: string }) {
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
   const { data, error, isLoading } = useQuery({
-    queryFn: ({ signal }) => dryRunScheduledTask(slug, signal),
-    queryKey: ['scheduler', 'dry-run', slug],
+    queryFn: ({ signal }) => dryRunScheduledTask(slug, orgSlug, signal),
+    queryKey: ['scheduler', 'dry-run', orgSlug, slug],
     // Changes only when the definition does; a save invalidates it.
     staleTime: Infinity,
   })

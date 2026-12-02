@@ -336,6 +336,33 @@ class CrudTests(StoreTestCase):
         with self.assertRaises(tasks_repo.DuplicateSlug):
             await self.tasks.create(helpers.build_task(id=uuid.uuid4()))
 
+    async def test_slug_is_unique_per_organization(self) -> None:
+        first = await self.tasks.create(
+            helpers.build_task(organization='a', organization_id='org-a')
+        )
+        second = await self.tasks.create(
+            helpers.build_task(organization='b', organization_id='org-b')
+        )
+        # Without the organization, the slug names more than one task.
+        with self.assertRaises(tasks_repo.DuplicateSlug):
+            await self.tasks.get(first.slug)
+        self.assertEqual(first, await self.tasks.get(first.slug, 'a'))
+        self.assertEqual(second, await self.tasks.get(second.slug, 'b'))
+        self.assertEqual(
+            first, await self.tasks.scoped(['org-a']).get(first.slug)
+        )
+        # With an organization, a task of no organization is the fallback.
+        system = await self.tasks.create(helpers.build_task())
+        self.assertEqual(first, await self.tasks.get(first.slug, 'a'))
+        self.assertEqual(system, await self.tasks.get(first.slug, 'c'))
+        # A move into an organization that has the slug is refused.
+        with self.assertRaises(tasks_repo.DuplicateSlug):
+            await self.tasks.update(
+                second.model_copy(
+                    update={'organization': 'a', 'organization_id': 'org-a'}
+                )
+            )
+
     async def test_update_replaces_and_stamps(self) -> None:
         task = await self.tasks.create(helpers.build_task())
         changed = task.model_copy(

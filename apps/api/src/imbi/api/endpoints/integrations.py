@@ -234,6 +234,7 @@ async def create_integration(
             ' MATCH (t:Team {{slug: {team_slug}}})'
             ' -[:BELONGS_TO]->(o)'
             f' CREATE (i:Integration {create_tpl})'
+            ' SET i.org_id = o.id'
             ' CREATE (i)-[:BELONGS_TO]->(o)'
             ' CREATE (i)-[:MANAGED_BY]->(t)'
             ' RETURN i{{.*, organization: o{{.*}},'
@@ -248,6 +249,7 @@ async def create_integration(
         query = (
             'MATCH (o:Organization {{slug: {org_slug}}})'
             f' CREATE (i:Integration {create_tpl})'
+            ' SET i.org_id = o.id'
             ' CREATE (i)-[:BELONGS_TO]->(o)'
             ' RETURN i{{.*, organization: o{{.*}},'
             ' team: null}} AS integration'
@@ -585,6 +587,14 @@ async def set_login_provider(
 
     if data.used_as_login:
         require_login_capable(str(integration.get('plugin') or ''))
+        org: dict[str, typing.Any] = integration.get('organization') or {}
+        if await login_providers.login_slug_taken(
+            db, slug, str(org.get('id', ''))
+        ):
+            raise fastapi.HTTPException(
+                status_code=409,
+                detail=f'Another login provider has the slug {slug!r}',
+            )
         # At most one login provider per org: clear the flag on siblings.
         await db.execute(
             """

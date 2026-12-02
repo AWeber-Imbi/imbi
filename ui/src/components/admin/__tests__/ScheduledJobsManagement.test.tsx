@@ -139,6 +139,15 @@ describe('ScheduledJobsManagement list', () => {
       { include_unscoped: true, organization: 'acme' },
       expect.anything(),
     )
+    // A task slug is unique only per org: the run history names the org.
+    await waitFor(() =>
+      expect(api.listScheduledTaskRuns).toHaveBeenCalledWith(
+        'marketplace-sync',
+        'acme',
+        8,
+        expect.anything(),
+      ),
+    )
     expect(screen.getByText('system')).toBeInTheDocument()
     expect(screen.getByText('Every 6 hours')).toBeInTheDocument()
     expect(screen.getByText('Weekdays at 02:00')).toBeInTheDocument()

@@ -91,10 +91,11 @@ async def _load(run_id: str) -> runs_module.Run:
     operation_id='listTaskRuns',
     dependencies=[dependencies.requires(dependencies.READ)],
 )
-async def list_task_runs(
+async def list_task_runs(  # noqa: PLR0913
     *,
     tasks: dependencies.ReadableTasks,
     slug: str,
+    organization: dependencies.Organization = None,
     scope: dependencies.Scoped,
     limit: typing.Annotated[
         int, fastapi.Query(ge=1, le=MAX_HISTORY_LIMIT)
@@ -109,7 +110,7 @@ async def list_task_runs(
     ``GET /tasks/{slug}`` deliberately does not enforce it.
     """
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.READ
+        tasks, slug, scope, dependencies.READ, organization
     )
     return await runs_module.for_task(task.id, limit=limit, offset=offset)
 

@@ -89,8 +89,8 @@ function ScheduledJobsList() {
   const runResults = useQueries({
     queries: readable.map((t) => ({
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        listScheduledTaskRuns(t.slug, RECENT_RUNS, signal),
-      queryKey: ['scheduler', 'runs', t.slug, RECENT_RUNS],
+        listScheduledTaskRuns(t.slug, orgSlug, RECENT_RUNS, signal),
+      queryKey: ['scheduler', 'runs', orgSlug, t.slug, RECENT_RUNS],
       staleTime: 30_000,
     })),
   })
@@ -102,12 +102,14 @@ function ScheduledJobsList() {
 
   const toggle = useMutation({
     mutationFn: (t: ScheduledTask) =>
-      t.enabled ? pauseScheduledTask(t.slug) : resumeScheduledTask(t.slug),
+      t.enabled
+        ? pauseScheduledTask(t.slug, orgSlug)
+        : resumeScheduledTask(t.slug, orgSlug),
     onError: (error) =>
       toast.error(extractApiErrorDetail(error, 'Could not change the job')),
     onSuccess: (t) => {
       toast.success(t.enabled ? `Resumed ${t.slug}` : `Paused ${t.slug}`)
-      queryClient.setQueryData(['scheduler', 'task', t.slug], t)
+      queryClient.setQueryData(['scheduler', 'task', orgSlug, t.slug], t)
       return queryClient.invalidateQueries({ queryKey: ['scheduler', 'tasks'] })
     },
   })

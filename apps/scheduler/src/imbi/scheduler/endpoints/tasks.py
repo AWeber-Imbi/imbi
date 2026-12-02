@@ -193,9 +193,10 @@ async def get_task(
     *,
     tasks: dependencies.ReadableTasks,
     slug: str,
+    organization: dependencies.Organization = None,
 ) -> models.Task:
     """Return one task, including its computed ``next_run_at``."""
-    return await dependencies.load(tasks, slug)
+    return await dependencies.load(tasks, slug, organization)
 
 
 @router.patch(
@@ -203,10 +204,11 @@ async def get_task(
     summary='Update a scheduled task',
     operation_id='patchTask',
 )
-async def patch_task(
+async def patch_task(  # noqa: PLR0913
     *,
     tasks: dependencies.Tasks,
     slug: str,
+    organization: dependencies.Organization = None,
     operations: list[json_patch.PatchOperation],
     auth: dependencies.RequiresWrite,
     scope: dependencies.Scoped,
@@ -219,7 +221,7 @@ async def patch_task(
     more -- the change would appear to have been accepted and then ignored.
     """
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.WRITE
+        tasks, slug, scope, dependencies.WRITE, organization
     )
     document = task.model_dump(mode='json')
     patched = json_patch.apply_patch(
@@ -278,7 +280,12 @@ async def patch_task(
         updated = _scheduled(updated)
     # Only while the task is still in the organization where the caller
     # was authorized: a task that moved since then is not found.
-    stored = await tasks.update(updated, organization_id=task.organization_id)
+    try:
+        stored = await tasks.update(
+            updated, organization_id=task.organization_id
+        )
+    except store.DuplicateSlug as err:
+        raise fastapi.HTTPException(status_code=409, detail=str(err)) from err
     if stored is None:
         raise fastapi.HTTPException(status_code=404, detail=slug)
     return stored
@@ -339,11 +346,12 @@ async def delete_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
+    organization: dependencies.Organization = None,
     scope: dependencies.Scoped,
 ) -> fastapi.Response:
     """Delete a task. Its run history in ClickHouse is left alone."""
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.DELETE
+        tasks, slug, scope, dependencies.DELETE, organization
     )
     # A task that moved to a different organization since then, or that
     # was deleted and made again, is not deleted.
@@ -366,11 +374,12 @@ async def pause_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
+    organization: dependencies.Organization = None,
     scope: dependencies.Scoped,
 ) -> models.Task:
     """Disable a task without deleting it."""
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.WRITE
+        tasks, slug, scope, dependencies.WRITE, organization
     )
     return await _set_enabled(tasks, task, enabled=False)
 
@@ -385,6 +394,7 @@ async def resume_task(
     *,
     tasks: dependencies.Tasks,
     slug: str,
+    organization: dependencies.Organization = None,
     scope: dependencies.Scoped,
 ) -> models.Task:
     """Re-enable a task, rescheduling it from now.
@@ -393,7 +403,7 @@ async def resume_task(
     without the reschedule the first tick would read it as a misfire.
     """
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.WRITE
+        tasks, slug, scope, dependencies.WRITE, organization
     )
     # Whoever lets the task run again answers for it (ADR 0020).
     return await _set_enabled(
@@ -434,6 +444,7 @@ async def run_task(
     tasks: dependencies.Tasks,
     engine: dependencies.Engine,
     slug: str,
+    organization: dependencies.Organization = None,
     scope: dependencies.Scoped,
 ) -> runs.Run:
     """Fire the task immediately and return the resulting run.
@@ -447,7 +458,7 @@ async def run_task(
 
     """
     task = await dependencies.load_for_management(
-        tasks, slug, scope, dependencies.RUN
+        tasks, slug, scope, dependencies.RUN, organization
     )
     if await tasks.paused():
         raise fastapi.HTTPException(
@@ -469,6 +480,7 @@ async def dry_run_task(
     tasks: dependencies.ReadableTasks,
     engine: dependencies.Engine,
     slug: str,
+    organization: dependencies.Organization = None,
 ) -> executor.DryRun:
     """Resolve identity and render the target, making no outbound call.
 
@@ -477,5 +489,5 @@ async def dry_run_task(
     task is misbehaving, so gating it behind write access would push them
     toward firing it for real to find out why.
     """
-    task = await dependencies.load(tasks, slug)
+    task = await dependencies.load(tasks, slug, organization)
     return await engine.dry_run(task)

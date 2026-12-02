@@ -356,6 +356,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         db,
         request,
         external_id=str(resolved),
+        org_id=str(org.get('id') or ''),
         integration_slug=integration_slug,
         webhook_id=webhook_id,
         signature=(
@@ -368,6 +369,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
     if project_records is None:
         return
 
+    org_id = str(org.get('id') or '')
     identity_candidates = _identity_candidate_slugs(
         integration_slug=integration_slug,
         integration_plugin=integration_plugin,
@@ -379,6 +381,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         user_subject_selector=sel.get('user_subject_selector'),
         user_type_selector=sel.get('user_type_selector'),
         candidate_identity_slugs=identity_candidates,
+        org_id=org_id,
         webhook_id=webhook_id,
     )
     event_type = _resolve_event_type(
@@ -388,7 +391,6 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         webhook_id=webhook_id,
     )
     _set_access_log_context(request, user_id=user_id, event=event_type)
-    org_id = str(org.get('id') or '')
     recorder = DeliveryRecorder(org_id)
     context = await _record_and_build_filter_context(
         project_records,
@@ -437,7 +439,7 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
         for rule, enabled in zip(rules, filter_results, strict=True)
         if enabled
     ]
-    resolver = _make_user_resolver(identity_candidates)
+    resolver = _make_user_resolver(identity_candidates, org_id)
     try:
         for proj_record in project_records:
             project_id: ProjectId = str(
@@ -839,6 +841,7 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
     request: fastapi.Request,
     *,
     external_id: str,
+    org_id: str,
     integration_slug: str,
     webhook_id: str | None,
     signature: plugin_base.WebhookSignature | None,
@@ -861,9 +864,15 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
     unverified matches are dropped. With ``match_project_id``,
     ``external_id`` is first matched as the ID of a project with an edge
     to the Integration; the edge identifier is matched only when no
-    project has that ID.
+    project has that ID. The Integration slug is unique only in its
+    organization, so the Integration must be in ``org_id``, the
+    organization of the Webhook.
     """
-    params = {'external_id': external_id, 'integration_slug': integration_slug}
+    params = {
+        'external_id': external_id,
+        'integration_slug': integration_slug,
+        'org_id': org_id,
+    }
     columns = [
         'project_id',
         'project_slug',
@@ -878,7 +887,8 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
         project_records = await db.execute(
             'MATCH (p:Project)'
             '      -[ei:EXISTS_IN]'
-            '      ->(intg:Integration {{slug: {integration_slug}}}) '
+            '      ->(:Integration {{slug: {integration_slug}}})'
+            '      -[:BELONGS_TO]->(:Organization {{id: {org_id}}}) '
             'WHERE p.id = {external_id} ' + _PROJECT_RETURN,
             params,
             columns,
@@ -887,7 +897,8 @@ async def _resolve_project_and_verify(  # noqa: PLR0913
         project_records = await db.execute(
             'MATCH (p:Project)'
             '      -[ei:EXISTS_IN {{identifier: {external_id}}}]'
-            '      ->(intg:Integration {{slug: {integration_slug}}}) '
+            '      ->(:Integration {{slug: {integration_slug}}})'
+            '      -[:BELONGS_TO]->(:Organization {{id: {org_id}}}) '
             + _PROJECT_RETURN,
             params,
             columns,
@@ -1184,12 +1195,14 @@ async def _resolve_identity(
     subject: str,
     identity_slugs: 'abc.Sequence[str]',
     *,
+    org_id: str,
     webhook_id: str | None = None,
 ) -> str | None:
     """Map an identity ``subject`` to an Imbi user via ``identity_slugs``.
 
     Queries ``/users/by-identity`` for each candidate identity
-    Integration slug and returns the single matching user's email.
+    Integration slug of the organization ``org_id`` (or of a login
+    provider) and returns the single matching user's email.
     Returns ``None`` when nothing matches, when the API is unreachable
     (logged as a warning), or -- defensively -- when two
     or more candidates resolve to *different* users (logged as an error;
@@ -1199,7 +1212,9 @@ async def _resolve_identity(
     try:
         async with actions.ImbiClient() as client:
             for slug in identity_slugs:
-                user_id = await client.find_user_by_identity(slug, subject)
+                user_id = await client.find_user_by_identity(
+                    slug, subject, org_id=org_id
+                )
                 if user_id is not None:
                     matches.add(user_id)
     except httpx.TransportError as err:
@@ -1225,7 +1240,7 @@ async def _resolve_identity(
 
 
 def _make_user_resolver(
-    identity_slugs: 'abc.Sequence[str]',
+    identity_slugs: 'abc.Sequence[str]', org_id: str
 ) -> 'abc.Callable[[str], abc.Awaitable[str | None]] | None':
     """Build the ``PluginContext.resolve_user_by_identity`` resolver.
 
@@ -1241,7 +1256,7 @@ def _make_user_resolver(
     candidates = list(identity_slugs)
 
     async def _resolve(subject: str) -> str | None:
-        return await _resolve_identity(subject, candidates)
+        return await _resolve_identity(subject, candidates, org_id=org_id)
 
     return _resolve
 
@@ -1309,12 +1324,13 @@ def _extract_subject(
     return str(subject)
 
 
-async def _resolve_user_id(
+async def _resolve_user_id(  # noqa: PLR0913
     *,
     body: object,
     user_subject_selector: str | None,
     user_type_selector: str | None,
     candidate_identity_slugs: 'abc.Sequence[str]',
+    org_id: str,
     webhook_id: str | None = None,
 ) -> str | None:
     """Resolve the Imbi ``user_id`` for a webhook delivery.
@@ -1343,7 +1359,7 @@ async def _resolve_user_id(
     if not candidate_identity_slugs:
         return None
     return await _resolve_identity(
-        subject, candidate_identity_slugs, webhook_id=webhook_id
+        subject, candidate_identity_slugs, org_id=org_id, webhook_id=webhook_id
     )
 
 

@@ -380,7 +380,11 @@ class Engine:
                     task.slug,
                     streak,
                 )
-                await self._tasks.set_enabled(task.slug, enabled=False)
+                await self._tasks.set_enabled(
+                    task.slug,
+                    enabled=False,
+                    organization_id=task.organization_id,
+                )
         elif run.state == 'no_effect':
             streak = task.consecutive_no_effect + 1
             if streak >= self._settings.consecutive_no_effect_limit:

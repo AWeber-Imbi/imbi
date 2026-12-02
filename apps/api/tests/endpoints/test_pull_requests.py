@@ -754,7 +754,8 @@ class FetchLoginUsersGraphTestCase(unittest.IsolatedAsyncioTestCase):
                 """
                 CREATE (o:Organization {{id: {org}, slug: {org}}}),
                        (i:Integration {{id: {integration},
-                                       plugin: 'github'}}),
+                                       plugin: 'github',
+                                       org_id: {org}}}),
                        (u:User {{id: {email}, email: {email},
                                 display_name: {login}}}),
                        (c:IdentityConnection {{id: {conn},

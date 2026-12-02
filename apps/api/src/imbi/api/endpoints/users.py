@@ -399,15 +399,19 @@ async def get_user_by_identity(
         permissions.AuthContext,
         fastapi.Depends(permissions.require_permission('user:read')),
     ],
+    org_id: str | None = None,
 ) -> models.UserResponse:
     """Look up a user by an external identity subject on an Integration.
 
     Used by inbound webhook gateways to attribute external events
     (e.g. a GitHub deployment) to the corresponding Imbi user.
+    Integration slugs are unique only in each organization: with
+    ``org_id``, only the Integrations of that organization and the
+    login providers match.
     Returns 404 when no active ``IdentityConnection`` matches.
     """
     user_id = await identity_repository.find_user_by_integration_slug(
-        db, integration_slug, subject
+        db, integration_slug, subject, org_id
     )
     if user_id is None:
         raise fastapi.HTTPException(
