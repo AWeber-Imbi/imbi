@@ -106,6 +106,7 @@ class Imbi(http.BaseURLHTTPClient):
         return await self._retry_on_rate_limit(
             functools.partial(self.http_client.request, method),
             self._url_for(path),
+            idempotent=method.upper() not in http.NOT_IDEMPOTENT_METHODS,
             **kwargs,
         )
 

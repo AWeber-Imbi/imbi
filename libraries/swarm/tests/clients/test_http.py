@@ -1,3 +1,5 @@
+import datetime
+import email.utils
 from unittest import mock
 
 import httpx
@@ -132,6 +134,19 @@ class ClientTestCase(base.AsyncTestCase):
         # Verify all instances had aclose called
         instance1.http_client.aclose.assert_called_once()
         instance2.http_client.aclose.assert_called_once()
+
+    async def test_aclose_drops_instance_when_close_fails(self) -> None:
+        """A failed close does not leave the instance for the next run."""
+        instance = mock.MagicMock()
+        instance.http_client.aclose = mock.AsyncMock(
+            side_effect=RuntimeError('boom')
+        )
+        http.HTTPClient._instances['failing'] = instance
+
+        with self.assertRaises(RuntimeError):
+            await http.HTTPClient.aclose()
+
+        self.assertNotIn('failing', http.HTTPClient._instances)
 
     async def test_aclose_empty(self) -> None:
         """Test the aclose class method with no instances."""
@@ -574,3 +589,60 @@ class BaseURLHTTPClientTestCase(base.AsyncTestCase):
 
         self.assertEqual(mock_method.call_count, 3)  # Initial + 2 retries
         self.assertEqual(mock_sleep.call_count, 2)  # Should sleep before retry
+
+    @mock.patch('asyncio.sleep')
+    async def test_retry_after_http_date(
+        self, mock_sleep: mock.AsyncMock
+    ) -> None:
+        """A Retry-After HTTP-date gives the seconds until that time."""
+        client = http.BaseURLHTTPClient(self.config)
+        when = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+            seconds=30
+        )
+        rate_limit_response = mock.MagicMock()
+        rate_limit_response.status_code = http.HTTPStatus.TOO_MANY_REQUESTS
+        rate_limit_response.headers = {
+            'retry-after': email.utils.format_datetime(when, usegmt=True)
+        }
+        success_response = mock.MagicMock(status_code=200)
+        mock_method = mock.AsyncMock(
+            side_effect=[rate_limit_response, success_response]
+        )
+
+        await client._retry_on_rate_limit(mock_method, '/test')
+
+        delay = mock_sleep.call_args.args[0]
+        self.assertGreater(delay, 20)
+        self.assertLessEqual(delay, 30)
+
+    @mock.patch('asyncio.sleep')
+    async def test_post_timeout_is_not_retried(
+        self, mock_sleep: mock.AsyncMock
+    ) -> None:
+        """A sent POST that times out is not sent again."""
+        client = http.BaseURLHTTPClient(self.config)
+        client.http_client = mock.MagicMock()
+        client.http_client.post = mock.AsyncMock(
+            side_effect=httpx.ReadTimeout('timeout')
+        )
+
+        with self.assertRaises(httpx.ReadTimeout):
+            await client.post('/things', json={})
+
+        client.http_client.post.assert_called_once()
+        mock_sleep.assert_not_called()
+
+    @mock.patch('asyncio.sleep')
+    async def test_post_connect_error_is_retried(
+        self, mock_sleep: mock.AsyncMock
+    ) -> None:
+        """A POST that was not sent is retried."""
+        client = http.BaseURLHTTPClient(self.config)
+        client.http_client = mock.MagicMock()
+        success_response = mock.MagicMock(status_code=200)
+        client.http_client.post = mock.AsyncMock(
+            side_effect=[httpx.ConnectError('refused'), success_response]
+        )
+
+        self.assertIs(await client.post('/things'), success_response)
+        self.assertEqual(client.http_client.post.call_count, 2)

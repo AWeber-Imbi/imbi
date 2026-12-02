@@ -331,6 +331,22 @@ class GitHubEnvironmentsTestCase(base.AsyncTestCase):
 
         self.assertTrue(result)
 
+    async def test_environment_name_is_one_path_segment(self) -> None:
+        """A name with a slash or space is encoded in the path."""
+        paths: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            paths.append(request.url.raw_path.decode())
+            return httpx.Response(204)
+
+        self.client = _client(self.config, httpx.MockTransport(handler))
+        await self.client.create_environment('org', 'repo', 'a/b c')
+        await self.client.delete_environment('org', 'repo', 'a/b c')
+
+        self.assertEqual(
+            [path.rsplit('/', 1)[1] for path in paths], ['a%2Fb%20c'] * 2
+        )
+
 
 class GitHubPullRequestTestCase(base.AsyncTestCase):
     """Test GitHub pull request operations."""
@@ -724,3 +740,25 @@ class GitHubJobLogsTestCase(base.AsyncTestCase):
         self.assertIn('lint', result)
         self.assertEqual(result['test'], 'Test job logs')
         self.assertEqual(result['lint'], 'Lint job logs')
+
+    async def test_workflow_run_jobs_reads_every_page(self) -> None:
+        """All pages of the jobs of a run are read."""
+        pages: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            page = request.url.params.get('page')
+            pages.append(page)
+            first = page == '1'
+            return httpx.Response(
+                200,
+                json={
+                    'total_count': 3,
+                    'jobs': [{'id': 1}, {'id': 2}] if first else [{'id': 3}],
+                },
+            )
+
+        self.client = _client(self.config, httpx.MockTransport(handler))
+        jobs = await self.client._get_workflow_run_jobs('org', 'repo', 123)
+
+        self.assertEqual([job['id'] for job in jobs], [1, 2, 3])
+        self.assertEqual(pages, ['1', '2'])

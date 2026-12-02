@@ -304,3 +304,32 @@ class ImbiMetadataCacheTestCase(base.AsyncTestCase):
 
             self.assertTrue(cache_file.parent.exists())
             self.assertTrue(cache_file.exists())
+
+    async def test_refresh_from_cache_non_object_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = pathlib.Path(tmpdir) / 'metadata.json'
+            cache_file.write_text('[]', encoding='utf-8')
+
+            client = self._mock_client()
+            with mock.patch.object(
+                clients.Imbi, 'get_instance', return_value=client
+            ):
+                await self.cache.refresh_from_cache(cache_file, self.config)
+
+            client.get_environments.assert_called_once()
+            self.assertEqual(
+                list(pathlib.Path(tmpdir).iterdir()), [cache_file]
+            )
+
+    async def test_refresh_gets_the_current_client(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_file = pathlib.Path(tmpdir) / 'metadata.json'
+            first, second = self._mock_client(), self._mock_client()
+            with mock.patch.object(
+                clients.Imbi, 'get_instance', side_effect=[first, second]
+            ):
+                await self.cache.refresh_from_cache(cache_file, self.config)
+                cache_file.unlink()
+                await self.cache.refresh_from_cache(cache_file, self.config)
+
+            second.get_environments.assert_called_once()

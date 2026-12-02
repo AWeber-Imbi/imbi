@@ -12,6 +12,7 @@ remote file checking.
 
 import logging
 import typing
+import urllib.parse
 
 import httpx
 
@@ -236,7 +237,8 @@ class GitHub(http.BaseURLHTTPClient):
 
         try:
             response = await self.put(
-                f'{base_path}/environments/{environment_name}'
+                f'{base_path}/environments/'
+                f'{urllib.parse.quote(environment_name, safe="")}'
             )
             response.raise_for_status()
             LOGGER.info(
@@ -277,7 +279,8 @@ class GitHub(http.BaseURLHTTPClient):
 
         try:
             response = await self.delete(
-                f'{base_path}/environments/{environment_name}'
+                f'{base_path}/environments/'
+                f'{urllib.parse.quote(environment_name, safe="")}'
             )
             response.raise_for_status()
 
@@ -458,11 +461,20 @@ class GitHub(http.BaseURLHTTPClient):
 
         """
         base_path = self._repository_base_path(org=org, repo_name=repo_name)
-        response = await self.get(f'{base_path}/actions/runs/{run_id}/jobs')
-        response.raise_for_status()
-
-        data = response.json()
-        return data.get('jobs', [])
+        jobs: list[dict] = []
+        page = 1
+        while True:
+            response = await self.get(
+                f'{base_path}/actions/runs/{run_id}/jobs',
+                params={'per_page': 100, 'page': page},
+            )
+            response.raise_for_status()
+            data = response.json()
+            batch = data.get('jobs', [])
+            jobs.extend(batch)
+            if not batch or len(jobs) >= data.get('total_count', 0):
+                return jobs
+            page += 1
 
     async def _get_job_logs(
         self, org: str, repo_name: str, job_id: int, job_name: str
