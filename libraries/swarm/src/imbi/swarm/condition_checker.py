@@ -29,6 +29,16 @@ def is_true(rendered: str) -> bool:
     return rendered.strip().lower() not in ('false', '0', 'no', 'none', '')
 
 
+def is_remote(condition: models.WorkflowCondition) -> bool:
+    """Return True if a condition reads the remote repository."""
+    return bool(
+        condition.remote_file_exists
+        or condition.remote_file_not_exists
+        or condition.remote_file_contains
+        or condition.remote_file_doesnt_contain
+    )
+
+
 class ConditionChecker(mixins.WorkflowLoggerMixin):
     """Class for checking conditions."""
 

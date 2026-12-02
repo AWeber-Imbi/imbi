@@ -595,6 +595,9 @@ class WorkflowImbiAction(validators.CommandRulesMixin, WorkflowAction):
     Executes Imbi API operations including setting project facts and managing
     project metadata. These actions don't modify repository files, so
     committable defaults to False.
+
+    ``skip_validations`` is deprecated and has no effect. The model keeps
+    it so that existing workflow files continue to load.
     """
 
     type: typing.Literal['imbi'] = 'imbi'

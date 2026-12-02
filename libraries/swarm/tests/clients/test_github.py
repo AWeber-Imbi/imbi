@@ -304,6 +304,29 @@ class GitHubEnvironmentsTestCase(base.AsyncTestCase):
         self.assertEqual(result[0].name, 'production')
         self.assertEqual(result[1].name, 'staging')
 
+    async def test_get_repository_environments_follows_pages(self) -> None:
+        """Environments after the first page are returned."""
+        pages = {
+            '1': [{'name': f'env-{i}', 'id': i} for i in range(100)],
+            '2': [{'name': 'env-100', 'id': 100}],
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            self.assertEqual(request.url.params['per_page'], '100')
+            return httpx.Response(
+                200,
+                json={
+                    'total_count': 101,
+                    'environments': pages[request.url.params['page']],
+                },
+            )
+
+        client = _client(self.config, httpx.MockTransport(handler))
+        result = await client.get_repository_environments('org', 'repo')
+
+        self.assertEqual(len(result), 101)
+        self.assertEqual(result[-1].name, 'env-100')
+
     async def test_create_environment_success(self) -> None:
         """Test environment creation."""
         env_data = {'name': 'production', 'id': 1}

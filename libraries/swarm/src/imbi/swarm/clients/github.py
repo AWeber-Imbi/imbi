@@ -182,17 +182,25 @@ class GitHub(http.BaseURLHTTPClient):
         base_path = self._repository_base_path(org=org, repo_name=repo)
 
         try:
-            response = await self.get(f'{base_path}/environments')
-            response.raise_for_status()
-
-            data = response.json()
-            environments = []
-
-            if 'environments' in data:
-                for env_data in data['environments']:
-                    environments.append(
-                        models.GitHubEnvironment.model_validate(env_data)
-                    )
+            environments: list[models.GitHubEnvironment] = []
+            page = 1
+            while True:
+                response = await self.get(
+                    f'{base_path}/environments',
+                    params={'per_page': 100, 'page': page},
+                )
+                response.raise_for_status()
+                data = response.json()
+                batch = data.get('environments', [])
+                environments.extend(
+                    models.GitHubEnvironment.model_validate(env_data)
+                    for env_data in batch
+                )
+                if not batch or len(environments) >= data.get(
+                    'total_count', 0
+                ):
+                    break
+                page += 1
 
             LOGGER.debug(
                 'Found %d environments for repository %s/%s: %s',

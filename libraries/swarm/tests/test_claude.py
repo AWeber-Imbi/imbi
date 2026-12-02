@@ -1130,15 +1130,17 @@ class InstallPluginsTestCase(base.AsyncTestCase):
         """A directory marketplace link to a removed path is replaced."""
         source = self.plugins_dir / 'source'
         source.mkdir()
-        link = self.marketplaces_dir / 'local'
-        self.marketplaces_dir.mkdir(parents=True)
-        link.symlink_to(self.plugins_dir / 'gone')
         marketplace = models.ClaudeMarketplace(
             source=models.ClaudeMarketplaceSource(
                 source=models.ClaudeMarketplaceSourceType.directory,
                 path=str(source),
             )
         )
+        link = self.marketplaces_dir / claude._marketplace_dir_name(
+            'local', marketplace
+        )
+        self.marketplaces_dir.mkdir(parents=True)
+        link.symlink_to(self.plugins_dir / 'gone')
         await claude._install_marketplace(
             'local', marketplace, self.plugins_dir
         )

@@ -417,6 +417,61 @@ class WorkflowEnginePrimaryStageTestCase(base.AsyncTestCase):
         check.assert_called_once_with(context, any_, conditions)
         check_remote.assert_awaited_once_with(context, any_, conditions)
 
+    async def _run_mixed_any_action(
+        self, local: bool, remote: bool
+    ) -> tuple[bool, mock.AsyncMock]:
+        """Run an action with 'any' over a local and a remote condition."""
+        remote_condition = models.WorkflowCondition(remote_file_exists='r')
+        action = models.WorkflowShellAction(
+            name='action-1',
+            type=models.WorkflowActionTypes.shell,
+            command='echo test',
+            conditions=[
+                models.WorkflowCondition(file_exists='a.txt'),
+                remote_condition,
+            ],
+            condition_type=models.WorkflowConditionType.any,
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, self.workflow)
+        context = models.WorkflowContext(
+            workflow=self.workflow,
+            imbi_project=self.project,
+            working_directory=self.working_directory,
+        )
+        with (
+            mock.patch.object(
+                engine.condition_checker, 'check', return_value=local
+            ),
+            mock.patch.object(
+                engine.condition_checker, 'check_remote', return_value=remote
+            ) as check_remote,
+            mock.patch.object(
+                engine.actions, 'execute', new_callable=mock.AsyncMock
+            ),
+        ):
+            executed = await engine._run_action(context, action, 'primary')
+        if check_remote.await_count:
+            check_remote.assert_awaited_once_with(
+                context, action.condition_type, [remote_condition]
+            )
+        return executed, check_remote
+
+    async def test_any_runs_on_remote_match_only(self) -> None:
+        """Under 'any', a remote match runs the action."""
+        executed, _ = await self._run_mixed_any_action(False, True)
+        self.assertTrue(executed)
+
+    async def test_any_runs_on_local_match_only(self) -> None:
+        """Under 'any', a local match runs the action, with no remote call."""
+        executed, check_remote = await self._run_mixed_any_action(True, False)
+        self.assertTrue(executed)
+        check_remote.assert_not_awaited()
+
+    async def test_any_skips_when_no_phase_matches(self) -> None:
+        """Under 'any', the action is skipped only if both phases fail."""
+        executed, _ = await self._run_mixed_any_action(False, False)
+        self.assertFalse(executed)
+
     async def test_skipped_error_handler_is_not_recovery(self) -> None:
         """An error handler that is skipped does not recover the action."""
         handler = models.WorkflowShellAction(
@@ -532,6 +587,43 @@ class WorkflowEnginePrimaryStageTestCase(base.AsyncTestCase):
             result = await engine.execute(self.project)
 
             self.assertEqual(result.state, models.ProjectRunState.skipped)
+
+    async def test_execute_any_remote_match_skips_local_check(self) -> None:
+        """Under 'any', a remote match is enough for the workflow."""
+        remote_condition = models.WorkflowCondition(remote_file_exists='r')
+        workflow = models.Workflow(
+            path=pathlib.Path('/mock/workflow'),
+            configuration=models.WorkflowConfiguration(
+                name='test-workflow',
+                git=models.WorkflowGit(clone=False),
+                condition_type=models.WorkflowConditionType.any,
+                conditions=[
+                    models.WorkflowCondition(file_exists='a.txt'),
+                    remote_condition,
+                ],
+                actions=[],
+            ),
+        )
+        engine = workflow_engine.WorkflowEngine(self.config, workflow)
+
+        with (
+            mock.patch.object(engine, '_setup_workflow_run'),
+            mock.patch.object(
+                engine.condition_checker, 'check_remote', return_value=True
+            ) as check_remote,
+            mock.patch.object(
+                engine.condition_checker, 'check', return_value=False
+            ) as check,
+            # The run passes the condition gate and reaches the actions
+            mock.patch.object(
+                engine, '_run_actions', side_effect=RuntimeError('reached')
+            ),
+            self.assertRaisesRegex(RuntimeError, 'reached'),
+        ):
+            await engine.execute(self.project)
+
+        check.assert_not_called()
+        self.assertEqual(check_remote.await_args.args[2], [remote_condition])
 
     async def test_execute_clones_repository_when_configured(self) -> None:
         """Test that repository is cloned when git.clone=True."""

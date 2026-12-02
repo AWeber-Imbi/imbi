@@ -354,7 +354,10 @@ class _Selector:
         repository = await self.github.get_repository(project)
         if repository is None and (
             configuration.git.clone
-            or any(_is_remote(c) for c in configuration.conditions)
+            or any(
+                condition_checker.is_remote(c)
+                for c in configuration.conditions
+            )
         ):
             return models.NotSelectedReason.repository_not_readable
         context = models.WorkflowContext(
@@ -369,13 +372,3 @@ class _Selector:
         ):
             return models.NotSelectedReason.condition
         return None
-
-
-def _is_remote(condition: models.WorkflowCondition) -> bool:
-    """Return True if a condition reads the remote repository."""
-    return bool(
-        condition.remote_file_exists
-        or condition.remote_file_not_exists
-        or condition.remote_file_contains
-        or condition.remote_file_doesnt_contain
-    )

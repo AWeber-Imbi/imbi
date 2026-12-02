@@ -10,6 +10,7 @@ workflows and direct Anthropic API queries.
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import pathlib
@@ -50,15 +51,33 @@ def _plugin_install_lock() -> asyncio.Lock:
     return lock
 
 
+def _marketplace_dir_name(
+    name: str, marketplace: models.ClaudeMarketplace
+) -> str:
+    """Return the cache directory name of a marketplace.
+
+    The name includes a short hash of the source, so two workflows that
+    use the same marketplace name with different sources do not share a
+    cache directory.
+    """
+    digest = hashlib.sha256(
+        marketplace.source.model_dump_json().encode()
+    ).hexdigest()
+    return f'{name}-{digest[:12]}'
+
+
 async def _install_marketplace(
     name: str, marketplace: models.ClaudeMarketplace, plugins_dir: pathlib.Path
-) -> None:
+) -> str:
     """Install a Claude Code marketplace by cloning its repository.
 
     Args:
         name: Marketplace identifier (e.g., 'aweber-marketplace')
         marketplace: Marketplace configuration with source details
         plugins_dir: Path to plugins directory (working_dir/.claude/plugins)
+
+    Returns:
+        The cache directory name of the marketplace
 
     Raises:
         RuntimeError: If git clone fails (including authentication errors)
@@ -67,14 +86,15 @@ async def _install_marketplace(
     marketplaces_dir = plugins_dir / 'marketplaces'
     marketplaces_dir.mkdir(parents=True, exist_ok=True)
 
-    marketplace_path = marketplaces_dir / name
+    dir_name = _marketplace_dir_name(name, marketplace)
+    marketplace_path = marketplaces_dir / dir_name
 
     # Skip if already cloned
     if marketplace_path.exists() and (marketplace_path / '.git').exists():
         LOGGER.debug(
             'Marketplace %s already installed at %s', name, marketplace_path
         )
-        return
+        return dir_name
 
     LOGGER.info('Installing Claude marketplace: %s', name)
 
@@ -91,7 +111,7 @@ async def _install_marketplace(
             await git.clone_to_directory(
                 working_directory=plugins_dir,
                 clone_url=source.url,
-                destination=pathlib.Path('marketplaces') / name,
+                destination=pathlib.Path('marketplaces') / dir_name,
                 depth=None,
             )
             LOGGER.info('Successfully installed marketplace: %s', name)
@@ -117,7 +137,7 @@ async def _install_marketplace(
             await git.clone_to_directory(
                 working_directory=plugins_dir,
                 clone_url=git_url,
-                destination=pathlib.Path('marketplaces') / name,
+                destination=pathlib.Path('marketplaces') / dir_name,
                 depth=None,
             )
             LOGGER.info('Successfully installed marketplace: %s', name)
@@ -155,23 +175,29 @@ async def _install_marketplace(
             LOGGER.debug(
                 'Marketplace %s already linked at %s', name, marketplace_path
             )
+    return dir_name
 
 
 async def _install_plugins(
-    enabled_plugins: dict[str, bool], plugins_dir: pathlib.Path
+    enabled_plugins: dict[str, bool],
+    plugins_dir: pathlib.Path,
+    marketplace_dirs: dict[str, str] | None = None,
 ) -> list[str]:
     """Install enabled Claude Code plugins from marketplaces.
 
     Reads the marketplace manifest at .claude-plugin/marketplace.json to find
     plugin sources, then clones plugins to
-    plugins_dir/installed/<marketplace>/<plugin>. Namespacing by marketplace
-    prevents cache collisions when two marketplaces expose a plugin with the
-    same name. Skips a plugin whose install path exists already (a plugin
-    does not need a plugin.json manifest).
+    plugins_dir/installed/<marketplace dir>/<plugin>. Namespacing by
+    marketplace prevents cache collisions when two marketplaces expose a
+    plugin with the same name. Skips a plugin whose install path exists
+    already (a plugin does not need a plugin.json manifest).
 
     Args:
         enabled_plugins: Map of "plugin@marketplace" to enabled state
         plugins_dir: Path to plugins directory (working_dir/.claude/plugins)
+        marketplace_dirs: Map of marketplace name to its cache directory
+            name (from ``_install_marketplace``). A name that is not in
+            the map is its own directory name.
 
     Returns:
         List of installed plugin paths (for passing to SDK)
@@ -197,10 +223,13 @@ async def _install_plugins(
             continue
 
         plugin_name, marketplace_name = plugin_spec.rsplit('@', 1)
+        marketplace_dir = (marketplace_dirs or {}).get(
+            marketplace_name, marketplace_name
+        )
 
         # Namespace plugin cache by marketplace to avoid collisions when
         # two marketplaces expose plugins with the same name.
-        marketplace_install_dir = installed_dir / marketplace_name
+        marketplace_install_dir = installed_dir / marketplace_dir
         marketplace_install_dir.mkdir(parents=True, exist_ok=True)
 
         # Check if plugin already cloned or linked. Plugins installed to
@@ -214,7 +243,7 @@ async def _install_plugins(
             continue
 
         # Locate marketplace
-        marketplace_path = marketplaces_dir / marketplace_name
+        marketplace_path = marketplaces_dir / marketplace_dir
         if not marketplace_path.exists():
             raise RuntimeError(
                 f'Marketplace {marketplace_name} not found for plugin '
@@ -822,13 +851,15 @@ class Claude(mixins.WorkflowLoggerMixin):
         plugins_dir.mkdir(parents=True, exist_ok=True)
 
         # Install marketplaces first
-        for name, marketplace in merged_plugins.marketplaces.items():
-            await _install_marketplace(name, marketplace, plugins_dir)
+        marketplace_dirs = {
+            name: await _install_marketplace(name, marketplace, plugins_dir)
+            for name, marketplace in merged_plugins.marketplaces.items()
+        }
 
         # Then install plugins from those marketplaces
         if merged_plugins.enabled_plugins:
             return await _install_plugins(
-                merged_plugins.enabled_plugins, plugins_dir
+                merged_plugins.enabled_plugins, plugins_dir, marketplace_dirs
             )
         return []
 

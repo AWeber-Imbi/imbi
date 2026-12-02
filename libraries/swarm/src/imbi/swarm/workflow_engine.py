@@ -46,6 +46,21 @@ POSSIBLE_WRITE_TYPES = frozenset(
 )
 
 
+def _remote_conditions_for_any(
+    condition_type: models.WorkflowConditionType,
+    conditions: list[models.WorkflowCondition],
+) -> list[models.WorkflowCondition]:
+    """Return the remote conditions when 'any' mixes remote and local.
+
+    The engine then combines the two phases: a match in one phase is
+    enough. Otherwise return an empty list, and each phase decides alone.
+    """
+    if condition_type != models.WorkflowConditionType.any:
+        return []
+    remote = [c for c in conditions if condition_checker.is_remote(c)]
+    return remote if len(remote) < len(conditions) else []
+
+
 class WorkflowEngine(mixins.WorkflowLoggerMixin):
     """Workflow engine for running workflow actions."""
 
@@ -111,10 +126,16 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
     async def _execute(
         self, context: models.WorkflowContext, clone_url: str | None
     ) -> models.ProjectRunResult:
-        if not await self.condition_checker.check_remote(
-            context,
-            self.workflow.configuration.condition_type,
-            self.workflow.configuration.conditions,
+        condition_type = self.workflow.configuration.condition_type
+        conditions = self.workflow.configuration.conditions
+        # Under 'any', a remote match is enough: no local check after it
+        remote_matched = False
+        if remote := _remote_conditions_for_any(condition_type, conditions):
+            remote_matched = await self.condition_checker.check_remote(
+                context, condition_type, remote
+            )
+        elif not await self.condition_checker.check_remote(
+            context, condition_type, conditions
         ):
             self.logger.info(
                 '%s remote workflow conditions not met',
@@ -134,10 +155,8 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             )
             self.tracker.incr('repositories_cloned')
 
-        if not self.condition_checker.check(
-            context,
-            self.workflow.configuration.condition_type,
-            self.workflow.configuration.conditions,
+        if not remote_matched and not self.condition_checker.check(
+            context, condition_type, conditions
         ):
             self.tracker.incr('workflow_conditions_not_met')
             self.logger.info(
@@ -587,9 +606,21 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
             self.tracker.incr(f'actions_filter_skipped_{action.type}')
             return False
 
-        if not self.condition_checker.check(
-            context, action.condition_type, action.conditions
-        ):
+        remote = _remote_conditions_for_any(
+            action.condition_type, action.conditions
+        )
+        if remote:
+            # Under 'any', a match in either phase runs the action
+            matched = self.condition_checker.check(
+                context, action.condition_type, action.conditions
+            ) or await self.condition_checker.check_remote(
+                context, action.condition_type, remote
+            )
+        else:
+            matched = self.condition_checker.check(
+                context, action.condition_type, action.conditions
+            )
+        if not matched:
             self.tracker.incr('actions_condition_skipped')
             self.tracker.incr(f'actions_condition_skipped_{action.type}')
             self.logger.debug(
@@ -598,7 +629,7 @@ class WorkflowEngine(mixins.WorkflowLoggerMixin):
                 action.name,
             )
             return False
-        elif not await self.condition_checker.check_remote(
+        elif not remote and not await self.condition_checker.check_remote(
             context, action.condition_type, action.conditions
         ):
             self.tracker.incr('actions_remote_condition_skipped')
