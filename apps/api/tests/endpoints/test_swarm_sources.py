@@ -379,6 +379,30 @@ class SyncTests(SourceTestCase):
             [r for r in self.repo.reads if r.startswith('file ')], []
         )
 
+    async def test_a_file_with_no_size_fails_the_sync(self) -> None:
+        sha = self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        entries = self.repo._entries
+
+        def unsized(
+            files: dict[str, str | bytes], modes: dict[str, str]
+        ) -> list[base.TreeEntry]:
+            return [
+                e.model_copy(update={'size': None})
+                for e in entries(files, modes)
+            ]
+
+        with mock.patch.object(self.repo, '_entries', unsized):
+            source = await self.add()
+        self.assertEqual(
+            source['sync_error'],
+            'swarms/bump/workflow.toml: the git tree gives no size for '
+            f'the file at {sha[:7]}',
+        )
+        self.assertIsNone(source['head_sha'])
+        self.assertEqual(
+            [r for r in self.repo.reads if r.startswith('file ')], []
+        )
+
     async def test_a_truncated_tree_says_so(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         self.repo.truncated = True

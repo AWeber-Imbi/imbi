@@ -245,12 +245,22 @@ async def _definitions(
     valid, by path, and add the errors to the others.
 
     Raises:
-        SyncError: A file cannot be read, or the files are larger than
-            :data:`READ_BUDGET` in total.
+        SyncError: A file cannot be read, the tree gives no size for a
+            file, or the files are larger than :data:`READ_BUDGET` in
+            total.
 
     """
+    # The size limits need the size of each file: do not count an
+    # unknown size as zero.
+    for _, _, files in pending:
+        for e in files:
+            if type(e.size) is not int:
+                raise SyncError(
+                    f'{e.path}: the git tree gives no size for the file '
+                    f'at {sha[:7]}'
+                )
     total = sum(
-        e.size or 0
+        typing.cast('int', e.size)
         for _, path, files in pending
         for e in files
         if e.path == path
