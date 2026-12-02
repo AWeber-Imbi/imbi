@@ -167,6 +167,9 @@ class JiraActions(mixins.WorkflowLoggerMixin):
                     timeout=timeout,
                 )
             except TimeoutError as exc:
+                # The ticket exists: keep its key, do not fail the action.
+                if self._created_issue is not None or self._would_write:
+                    break
                 raise RuntimeError(
                     f'Jira action {action.name} timed out after {timeout} '
                     f'in cycle {cycle}/{action.max_cycles}'
@@ -262,6 +265,17 @@ class JiraActions(mixins.WorkflowLoggerMixin):
         async def create_jira_issue(
             args: dict[str, typing.Any],
         ) -> dict[str, typing.Any]:
+            # One ticket per action: refuse a second call after a create.
+            if self._created_issue is not None or self._would_write:
+                return {
+                    'content': [
+                        {
+                            'type': 'text',
+                            'text': 'The ticket is already created. Stop now.',
+                        }
+                    ],
+                    'is_error': True,
+                }
             summary = args.get('summary')
             description = args.get('description')
             if not summary or not description:

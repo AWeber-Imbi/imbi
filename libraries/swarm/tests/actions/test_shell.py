@@ -1,6 +1,7 @@
 """Comprehensive tests for the shell module."""
 
 import asyncio
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -88,6 +89,7 @@ class ShellTestCase(base.AsyncTestCase):
             stderr=asyncio.subprocess.PIPE,
             cwd=self.repository_dir,
             env=None,
+            start_new_session=True,
         )
 
     @mock.patch('asyncio.create_subprocess_shell')
@@ -395,6 +397,50 @@ class ShellTestCase(base.AsyncTestCase):
     # Removed test_execute_no_working_directory - context.working_directory
     # is always required in the refactored architecture since
     # action.working_directory defaults to repository:// which needs resolution
+
+    async def _assert_child_stopped(self) -> None:
+        """Assert that the background child of the shell is gone."""
+        pid = int((self.repository_dir / 'child.pid').read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0.1)
+        self.fail(f'child process {pid} is still running')
+
+    def _sleeper(self, timeout: str = '1h') -> models.WorkflowShellAction:
+        return models.WorkflowShellAction(
+            name='test-sleeper',
+            type='shell',
+            command='sleep 60 & echo $! > child.pid; wait',
+            timeout=timeout,
+        )
+
+    async def test_timeout_stops_children(self) -> None:
+        with self.assertRaises(TimeoutError):
+            await self.shell_executor.execute(self._sleeper('1s'))
+        await self._assert_child_stopped()
+
+    async def test_cancel_stops_children(self) -> None:
+        task = asyncio.create_task(
+            self.shell_executor.execute(self._sleeper())
+        )
+        pid_file = self.repository_dir / 'child.pid'
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text():
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await self._assert_child_stopped()
+
+    async def test_non_utf8_output_succeeds(self) -> None:
+        action = models.WorkflowShellAction(
+            name='test-bytes', type='shell', command="printf '\\377'"
+        )
+        await self.shell_executor.execute(action)
 
     async def test_invalid_command_syntax(self) -> None:
         """Test invalid shell command syntax handled by shell."""

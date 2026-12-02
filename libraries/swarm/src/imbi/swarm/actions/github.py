@@ -141,8 +141,8 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
 
         This function ensures that the GitHub repository environments match the
         environments defined in the Imbi project. It will:
-        1. Remove GitHub environments that don't exist in Imbi
-        2. Create GitHub environments that exist in Imbi but not in GitHub
+        1. Create GitHub environments that exist in Imbi but not in GitHub
+        2. Remove GitHub environments that don't exist in Imbi
 
         Environment names use slugified format (lowercase, hyphens instead of
         spaces) for consistency across systems.
@@ -207,12 +207,25 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
             # This is expected behavior - Imbi should not allow duplicate
             # environment names in a project, but if it does, we sync
             # the unique set of slugs to GitHub.
+            # GitHub environment names are not case sensitive: compare
+            # them case-folded, so that "Production" is not deleted and
+            # made again as "production" (which loses its secrets and
+            # protection rules).
             imbi_env_set = set(imbi_environments)
-            github_env_set = set(github_env_list)
+            imbi_folded = {name.casefold() for name in imbi_env_set}
+            github_folded = {name.casefold() for name in github_env_list}
 
             # Find environments to create/delete and sort for consistency
-            environments_to_create = sorted(imbi_env_set - github_env_set)
-            environments_to_delete = sorted(github_env_set - imbi_env_set)
+            environments_to_create = sorted(
+                name
+                for name in imbi_env_set
+                if name.casefold() not in github_folded
+            )
+            environments_to_delete = sorted(
+                name
+                for name in set(github_env_list)
+                if name.casefold() not in imbi_folded
+            )
 
             self.logger.debug(
                 'Environment sync plan for %s/%s: create=%s, delete=%s',
@@ -221,25 +234,6 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
                 list(environments_to_create),
                 list(environments_to_delete),
             )
-
-            # Delete extra environments from GitHub
-            for env_name in environments_to_delete:
-                result['total_operations'] += 1
-                try:
-                    await github_client.delete_environment(org, repo, env_name)
-                    result['deleted'].append(env_name)
-                    self.logger.info(
-                        'Deleted environment "%s" from %s/%s',
-                        env_name,
-                        org,
-                        repo,
-                    )
-                except httpx.HTTPError as exc:
-                    error_msg = (
-                        f'Failed to delete environment "{env_name}": {exc}'
-                    )
-                    self.logger.error(error_msg)
-                    result['errors'].append(error_msg)
 
             # Create missing environments in GitHub
             for env_name in environments_to_create:
@@ -256,6 +250,25 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
                 except httpx.HTTPError as exc:
                     error_msg = (
                         f'Failed to create environment "{env_name}": {exc}'
+                    )
+                    self.logger.error(error_msg)
+                    result['errors'].append(error_msg)
+
+            # Delete extra environments from GitHub
+            for env_name in environments_to_delete:
+                result['total_operations'] += 1
+                try:
+                    await github_client.delete_environment(org, repo, env_name)
+                    result['deleted'].append(env_name)
+                    self.logger.info(
+                        'Deleted environment "%s" from %s/%s',
+                        env_name,
+                        org,
+                        repo,
+                    )
+                except httpx.HTTPError as exc:
+                    error_msg = (
+                        f'Failed to delete environment "{env_name}": {exc}'
                     )
                     self.logger.error(error_msg)
                     result['errors'].append(error_msg)
@@ -400,6 +413,13 @@ class GitHubActions(mixins.WorkflowLoggerMixin):
             )
             raise RuntimeError(error_msg) from exc
         else:
+            # Keep the context current, so that a later update_repository
+            # action compares with the new values.
+            self.context.github_repository = (
+                self.context.github_repository.model_copy(
+                    update=attributes_to_update
+                )
+            )
             self.logger.info(
                 '%s [%s/%s] %s successfully updated repository %s/%s',
                 self.context.imbi_project.slug,

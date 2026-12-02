@@ -142,6 +142,42 @@ class DockerTestCase(base.AsyncTestCase):
             '/missing is not in the image', str(exc_context.exception)
         )
 
+    async def test_execute_extract_registry_port_gets_tag(self) -> None:
+        crane = self._crane()
+        action = self._extract_action(
+            '/etc/passwd', image='registry:5000/app', tag='1.2'
+        )
+        with mock.patch.object(
+            self.docker_executor, '_run_docker_command', crane
+        ):
+            await self.docker_executor.execute(action)
+
+        self.assertEqual(crane.call_args[0][0][2], 'registry:5000/app:1.2')
+
+    async def test_execute_extract_root(self) -> None:
+        action = self._extract_action('/')
+        with mock.patch.object(
+            self.docker_executor, '_run_docker_command', self._crane()
+        ):
+            await self.docker_executor.execute(action)
+
+        out = self.extracted_dir / 'out'
+        self.assertEqual((out / 'etc' / 'passwd').read_bytes(), b'root:x:0:0')
+        self.assertTrue((out / 'app' / 'config' / 'a.yaml').exists())
+
+    def test_extract_source_refused_by_filter(self) -> None:
+        archive = self.working_directory / 'image.tar'
+        with tarfile.open(archive, 'w') as tar:
+            info = tarfile.TarInfo('link')
+            info.type = tarfile.SYMTYPE
+            info.linkname = '/etc/shadow'
+            tar.addfile(info)
+        scratch = self.working_directory / 'scratch'
+        with self.assertRaisesRegex(RuntimeError, 'not safe to extract'):
+            docker._extract(
+                archive, '/link', scratch, self.working_directory / 'out'
+            )
+
     async def test_execute_extract_crane_failure(self) -> None:
         action = self._extract_action('/etc/passwd')
         with (

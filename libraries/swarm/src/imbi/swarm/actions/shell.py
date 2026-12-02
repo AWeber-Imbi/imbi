@@ -53,9 +53,11 @@ shell commands when possible.
 """
 
 import asyncio
+import contextlib
 import os
 import re
 import secrets
+import signal
 import subprocess
 import typing
 
@@ -120,6 +122,9 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
                 env={**os.environ, **env_vars} if env_vars else None,
+                # A process group of its own, so that a stop also stops
+                # the children of the shell.
+                start_new_session=True,
             )
 
             # Parse timeout to seconds
@@ -139,21 +144,23 @@ class ShellAction(mixins.WorkflowLoggerMixin):
                     action.name,
                     action.timeout,
                 )
-                try:
-                    process.terminate()
-                    await asyncio.wait_for(process.wait(), timeout=5)
-                except TimeoutError:
-                    process.kill()
-                    await process.wait()
-
+                await _stop(process)
                 raise TimeoutError(
                     f'Shell command timed out after {action.timeout}: '
                     f'{command_str}'
                 ) from None
+            except asyncio.CancelledError:
+                await _stop(process)
+                raise
 
-            # Decode output
-            stdout_str = stdout.decode('utf-8') if stdout else ''
-            stderr_str = stderr.decode('utf-8') if stderr else ''
+            # Decode output; output that is not UTF-8 does not fail
+            # the command.
+            stdout_str = (
+                stdout.decode('utf-8', errors='replace') if stdout else ''
+            )
+            stderr_str = (
+                stderr.decode('utf-8', errors='replace') if stderr else ''
+            )
 
             self.logger.info(
                 '%s [%s/%s] %s shell command completed with exit code %d',
@@ -259,6 +266,21 @@ class ShellAction(mixins.WorkflowLoggerMixin):
             )
             return _replace_markers(command, prefix), env_vars
         return action.command, env_vars
+
+
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    """Stop the process group of the shell: SIGTERM, then SIGKILL.
+
+    The SIGKILL also stops a child that ignores SIGTERM after the shell
+    exits.
+    """
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), timeout=5)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    await process.wait()
 
 
 def _replace_markers(command: str, prefix: str) -> str:
