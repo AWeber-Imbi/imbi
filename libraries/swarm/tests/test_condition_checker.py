@@ -625,6 +625,43 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
         )
         self.assertTrue(self.checker.check(self.context, any_type, conditions))
 
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
+    async def test_any_defers_failed_remote_to_local_content(
+        self, mock_tree: mock.AsyncMock
+    ) -> None:
+        """With 'any', a local content condition also defers a remote miss."""
+        mock_tree.return_value = []
+        any_type = models.WorkflowConditionType.any
+        for local in (
+            models.WorkflowCondition(file='package.json', file_contains='x'),
+            models.WorkflowCondition(
+                file='package.json', file_doesnt_contain='x'
+            ),
+        ):
+            with self.subTest(local=local):
+                conditions = [
+                    models.WorkflowCondition(remote_file_exists='missing.txt'),
+                    local,
+                ]
+                self.assertTrue(
+                    await self.checker.check_remote(
+                        self.context, any_type, conditions
+                    )
+                )
+
+    @mock.patch('imbi.swarm.clients.GitHub.get_repository_tree')
+    async def test_any_remote_only_miss_not_deferred(
+        self, mock_tree: mock.AsyncMock
+    ) -> None:
+        """With 'any', a remote-only miss is not deferred."""
+        mock_tree.return_value = []
+        conditions = [models.WorkflowCondition(remote_file_exists='x.txt')]
+        self.assertFalse(
+            await self.checker.check_remote(
+                self.context, models.WorkflowConditionType.any, conditions
+            )
+        )
+
     def test_check_any_with_only_remote_conditions(self) -> None:
         """With 'any', the local check defers when it has nothing to check."""
         conditions = [models.WorkflowCondition(remote_file_exists='x.txt')]

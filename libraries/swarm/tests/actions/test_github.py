@@ -158,6 +158,32 @@ class GitHubActionsTestCase(base.AsyncTestCase):
         ]
         self.assertEqual(names, ['create_environment', 'delete_environment'])
 
+    async def test_sync_environments_no_delete_after_create_fails(
+        self,
+    ) -> None:
+        client = mock.AsyncMock()
+        client.get_repository_environments.return_value = [
+            models.GitHubEnvironment(
+                id=1, name='old-env', created_at='2024-01-01T00:00:00Z'
+            )
+        ]
+        client.create_environment.side_effect = httpx.HTTPError('failed')
+        with (
+            mock.patch(
+                'imbi.swarm.actions.github.clients.GitHub',
+                return_value=client,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            await self.github_actions.execute(
+                models.WorkflowGitHubAction(
+                    name='sync-envs',
+                    type='github',
+                    command=models.WorkflowGitHubCommand.sync_environments,
+                )
+            )
+        client.delete_environment.assert_not_called()
+
     async def test_update_repository_refreshes_context(self) -> None:
         """A later update compares with the values of an earlier one."""
         self.github_repository.description = 'old'

@@ -136,16 +136,27 @@ class ImbiMetadataCache:
             'Fetching fresh Imbi metadata from API for org %s',
             config.imbi.organization,
         )
-        environments, project_types, link_definitions = await asyncio.gather(
-            imbi_client.get_environments(),
-            imbi_client.get_project_types(),
-            imbi_client.get_link_definitions(),
-        )
+        # A TaskGroup cancels and awaits the other requests when one
+        # fails, so none outlives the client that the run closes.
+        try:
+            async with asyncio.TaskGroup() as group:
+                environments = group.create_task(
+                    imbi_client.get_environments()
+                )
+                project_types = group.create_task(
+                    imbi_client.get_project_types()
+                )
+                link_definitions = group.create_task(
+                    imbi_client.get_link_definitions()
+                )
+        except ExceptionGroup as error:
+            # Raise the first error itself, as asyncio.gather did.
+            raise error.exceptions[0] from None
         self.cache_data = CacheData(
             org_slug=config.imbi.organization,
-            environments=environments,
-            project_types=project_types,
-            link_definitions=link_definitions,
+            environments=environments.result(),
+            project_types=project_types.result(),
+            link_definitions=link_definitions.result(),
         )
         self.cache_file.parent.mkdir(parents=True, exist_ok=True)
         # Write a temporary file and rename it, so that a concurrent
@@ -163,6 +174,9 @@ class ImbiMetadataCache:
         if self.cache_file is None:
             return None
         with self.cache_file.open('r', encoding='utf-8') as file:
+            # Read the mtime of the open file: a later stat() can see a
+            # file that another process put in its place.
+            mtime = os.fstat(file.fileno()).st_mtime
             try:
                 payload = json.load(file)
             except (json.JSONDecodeError, UnicodeDecodeError) as err:
@@ -181,10 +195,9 @@ class ImbiMetadataCache:
             )
             self.cache_file.unlink(missing_ok=True)
             return None
-        last_mod = datetime.datetime.fromtimestamp(
-            self.cache_file.stat().st_mtime, tz=datetime.UTC
+        payload['last_updated'] = datetime.datetime.fromtimestamp(
+            mtime, tz=datetime.UTC
         )
-        payload['last_updated'] = last_mod
         try:
             return CacheData.model_validate(payload)
         except pydantic.ValidationError as err:

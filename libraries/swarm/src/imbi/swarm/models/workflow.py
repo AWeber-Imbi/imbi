@@ -44,6 +44,22 @@ def _check_resource_scheme(v: pydantic.AnyUrl) -> pydantic.AnyUrl:
     return v
 
 
+def _check_explicit_scheme(v: typing.Any) -> typing.Any:
+    """Reject an unknown scheme on a ``ResourceUrl | str`` field.
+
+    The ``str`` branch of the union would otherwise accept a value that
+    ``ResourceUrl`` rejects. Plain paths and patterns have no scheme.
+    """
+    if v is not None and '://' in str(v):
+        scheme = str(v).split('://', 1)[0].lower()
+        if scheme not in RESOURCE_URL_SCHEMES:
+            raise ValueError(
+                f'URL scheme {scheme!r} is not one of '
+                f'{", ".join(sorted(RESOURCE_URL_SCHEMES))}'
+            )
+    return v
+
+
 ResourceUrl: type[AnyUrl] = typing.Annotated[
     pydantic.AnyUrl,
     pydantic.BeforeValidator(_ensure_file_scheme),
@@ -762,6 +778,10 @@ class WorkflowTemplateAction(WorkflowAction):
     source: ResourceUrl | str
     destination: ResourceUrl | str
 
+    check_scheme = pydantic.field_validator(
+        'source', 'destination', mode='before'
+    )(_check_explicit_scheme)
+
 
 WorkflowActions = typing.Annotated[
     (
@@ -803,6 +823,10 @@ class WorkflowCondition(validators.ExclusiveGroupsMixin, pydantic.BaseModel):
     file_contains: str | None = None
     file_doesnt_contain: str | None = None
     file: ResourceUrl | str | None = None
+
+    check_scheme = pydantic.field_validator(
+        'file_exists', 'file_not_exists', 'file', mode='before'
+    )(_check_explicit_scheme)
 
     # Template-based condition (Ansible-style)
     when: str | None = None  # Jinja2 template that must evaluate to truthy

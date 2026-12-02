@@ -209,6 +209,12 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        dirty_patcher = mock.patch(
+            'imbi.swarm.committer._has_uncommitted_changes',
+            return_value=False,
+        )
+        self.mock_dirty = dirty_patcher.start()
+        self.addCleanup(dirty_patcher.stop)
 
     def tearDown(self) -> None:
         super().tearDown()
@@ -292,6 +298,7 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
     ) -> None:
         """Test _claude_commit raises RuntimeError when commit fails."""
+        self.heads = ['aaa', 'aaa']
         mock_client = mock.MagicMock()
         mock_claude_class.return_value = mock_client
         mock_client.prompt_kwargs = {}
@@ -334,6 +341,45 @@ class ClaudeCommitTestCase(base.AsyncTestCase):
         result = await c._claude_commit(self.context, self.action)
 
         self.assertTrue(result)
+
+    @mock.patch('imbi.swarm.committer.prompts.render')
+    @mock.patch('imbi.swarm.committer.claude.Claude')
+    async def test_commit_failed_text_in_message_with_new_head(
+        self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
+    ) -> None:
+        """A new HEAD is a commit, even if the message has the text."""
+        mock_client = mock.MagicMock()
+        mock_claude_class.return_value = mock_client
+        mock_client.prompt_kwargs = {}
+        mock_render.return_value = 'Commit the changes'
+        mock_client.agent_query = mock.AsyncMock(
+            return_value=models.ClaudeAgentResponse(
+                message='Created 1 commit: fixed commit failed handling'
+            )
+        )
+
+        c = committer.Committer(self.config, verbose=False)
+        self.assertTrue(await c._claude_commit(self.context, self.action))
+
+    @mock.patch('imbi.swarm.committer.prompts.render')
+    @mock.patch('imbi.swarm.committer.claude.Claude')
+    async def test_raises_when_changes_left_uncommitted(
+        self, mock_claude_class: mock.MagicMock, mock_render: mock.MagicMock
+    ) -> None:
+        """No new HEAD and a dirty tree is an error, not no change."""
+        self.heads = ['aaa', 'aaa']
+        self.mock_dirty.return_value = True
+        mock_client = mock.MagicMock()
+        mock_claude_class.return_value = mock_client
+        mock_client.prompt_kwargs = {}
+        mock_render.return_value = 'Commit the changes'
+        mock_client.agent_query = mock.AsyncMock(
+            return_value=models.ClaudeAgentResponse(message='Done')
+        )
+
+        c = committer.Committer(self.config, verbose=False)
+        with self.assertRaises(RuntimeError):
+            await c._claude_commit(self.context, self.action)
 
     # test_passes_correct_response_model removed - agent_query no longer
     # takes response_model parameter with unified ClaudeAgentResponse
