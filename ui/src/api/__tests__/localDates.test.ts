@@ -13,10 +13,10 @@ describe('endpoints that count by day send the browser zone', () => {
 
   it('getDashboardMetrics', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({})
-    await getDashboardMetrics()
+    await getDashboardMetrics('acme')
     expect(get).toHaveBeenCalledWith(
       '/admin/dashboard/metrics',
-      { tz },
+      { org: 'acme', tz },
       undefined,
     )
   })

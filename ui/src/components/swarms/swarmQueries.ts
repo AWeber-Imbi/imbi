@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-import { useQuery } from '@tanstack/react-query'
+import { type QueryKey, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   getSwarm,
@@ -30,17 +30,18 @@ export function useProjectRuns(
   run: SwarmRun | undefined,
 ) {
   const open = !!run && isRunOpen(run.state)
+  const queryKey = [
+    ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+    'project-runs',
+  ]
   const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmProjectRuns(orgSlug, slug, run!.id, signal),
-    queryKey: [
-      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
-      'project-runs',
-    ],
+    queryKey,
     refetchInterval: open ? PROJECT_RUNS_MS : false,
   })
-  useRefetchWhenClosed(open, query.refetch)
+  useRefetchWhenClosed(open, queryKey, query.refetch)
   return query
 }
 
@@ -51,17 +52,18 @@ export function useRunSelections(
   run: SwarmRun | undefined,
 ) {
   const open = run?.state === 'selecting' && !run.selection_done_at
+  const queryKey = [
+    ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
+    'selections',
+  ]
   const query = useQuery({
     enabled: !!run,
     queryFn: ({ signal }) =>
       listSwarmRunSelections(orgSlug, slug, run!.id, signal),
-    queryKey: [
-      ...queryKeys.swarms(orgSlug, slug, 'runs', run?.id ?? ''),
-      'selections',
-    ],
+    queryKey,
     refetchInterval: open ? LIVE_MS : false,
   })
-  useRefetchWhenClosed(open, query.refetch)
+  useRefetchWhenClosed(open, queryKey, query.refetch)
   return query
 }
 
@@ -122,10 +124,20 @@ export function useSwarmVersions(orgSlug: string, slug: string) {
 }
 
 /** Fetch one last time when a polled phase closes, so the rows are final. */
-function useRefetchWhenClosed(open: boolean, refetch: () => unknown) {
+function useRefetchWhenClosed(
+  open: boolean,
+  queryKey: QueryKey,
+  refetch: () => unknown,
+) {
+  const queryClient = useQueryClient()
   const wasOpen = useRef(open)
   useEffect(() => {
-    if (wasOpen.current && !open) void refetch()
+    // A request in flight can start before the phase closes, and refetch
+    // reuses it when there is no data. Cancel it, so refetch starts a new one.
+    if (wasOpen.current && !open)
+      void queryClient
+        .cancelQueries({ exact: true, queryKey })
+        .then(() => refetch())
     wasOpen.current = open
-  }, [open, refetch])
+  }, [open, queryClient, queryKey, refetch])
 }

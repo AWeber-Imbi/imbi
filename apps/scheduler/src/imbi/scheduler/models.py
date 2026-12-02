@@ -307,6 +307,10 @@ class Task(pydantic.BaseModel):
     name: str
     description: str | None = None
     organization: str | None = None
+    #: The ID of the organization that :attr:`organization_slug` named
+    #: when the task was made or last moved. The server sets it. ``None``
+    #: for a task of no organization: only a platform admin sees it.
+    organization_id: str | None = None
     enabled: bool = True
     kind: typing.Literal['system', 'user']
     trigger: triggers.Trigger
@@ -379,6 +383,15 @@ class Task(pydantic.BaseModel):
         demand overrides it for that run only (``Engine.run_now``).
         """
         return self.updated_by or self.created_by
+
+    @property
+    def organization_slug(self) -> str | None:
+        """Return the organization that the task acts in.
+
+        The organization of the target first, as `render.api_request`
+        uses it, then the organization of the task.
+        """
+        return getattr(self.target, 'organization', None) or self.organization
 
     @property
     def principal_name(self) -> str:

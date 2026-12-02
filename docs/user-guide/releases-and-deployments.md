@@ -175,9 +175,11 @@ and **Release history**.
 
 A new tag must match a tag format:
 
-1. The tag formats of the project types, when they have some.
-2. Else the tag formats of the organization.
-3. Else any tag.
+1. The tag formats of the project, when it has some. Set them on the
+   **Settings** tab of the project.
+2. Else the tag formats of the project types, when they have some.
+3. Else the tag formats of the organization.
+4. Else any tag.
 
 The built-in formats are **Semantic versioning**, **Calendar versioning**,
 **Git short SHA**, and **Any format**. With no formats set, the UI still

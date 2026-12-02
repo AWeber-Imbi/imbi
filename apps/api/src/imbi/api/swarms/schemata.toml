@@ -31,6 +31,33 @@ CREATE UNIQUE INDEX swarm_versions_draft_key ON swarms.swarm_versions
   (organization_id, swarm_id) WHERE state = 'draft'
 """
 
+# Each update of a run or a project run sets `updated_at` to the clock
+# time under the row lock, so it grows with each committed change, in
+# commit order. The ClickHouse history uses it as the row version
+# (ReplacingMergeTree); NOW() is the start of the transaction, which an
+# earlier change can commit after.
+[[steps]]
+name = "row-version-triggers"
+after_tables = true
+when = """
+SELECT NOT EXISTS (SELECT 1 FROM pg_trigger
+                    WHERE tgname = 'runs_row_version')
+"""
+sql = """
+CREATE OR REPLACE FUNCTION swarms.set_row_version() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.updated_at := clock_timestamp();
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER runs_row_version BEFORE UPDATE ON swarms.runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+CREATE TRIGGER project_runs_row_version BEFORE UPDATE
+  ON swarms.project_runs
+  FOR EACH ROW EXECUTE FUNCTION swarms.set_row_version();
+"""
+
 # One row per swarm.
 [[tables]]
 name = "swarms"
@@ -158,6 +185,11 @@ plugins = "JSONB NOT NULL DEFAULT '[]'"
 # lineage of its run (imbi.api.workflows.ticket_trigger). NULL: a person
 # started it.
 origin = "JSONB"
+# The definition and files of the version that passed the gates at the
+# start, `{"definition": {...}, "files": {path: content}}`. The tickets
+# of the run get them from here, so a later save of a draft does not
+# reach a dry run of it.
+snapshot = "JSONB"
 selection_done_at = "TIMESTAMP WITH TIME ZONE"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
@@ -228,8 +260,11 @@ result = "JSONB"
 # ends the project run as `interrupted` (ADR 0029).
 external_write_at = "TIMESTAMP WITH TIME ZONE"
 external_writes = "JSONB NOT NULL DEFAULT '[]'"
-# The last recorded head of each branch, as {branch: sha}; null: the
-# branch does not exist. A second attempt in a new pod reads it.
+# The last recorded head of each branch, as
+# {branch: {"head": sha, "by": "clone" | "push" | "delete"}}, written by
+# SwarmStore.set_branch_head. `head` is null when the branch does not
+# exist (a delete, or a clone of a missing branch). A second attempt in
+# a new pod reads it; a clone record does not replace a push or delete.
 branch_heads = "JSONB NOT NULL DEFAULT '{}'"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
