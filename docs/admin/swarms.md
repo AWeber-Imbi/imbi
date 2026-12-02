@@ -21,7 +21,7 @@ A runner works the planner and project run tickets of a swarm run.
 The agent and the owner team must be in the organization of the swarm.
 Only an admin or a member of the owner team can change, activate, or
 delete a swarm. A sourced swarm is read-only: it cannot be changed or
-deleted in Imbi.
+deleted in Imbi while its source exists (see [Sources](#sources)).
 
 ## Versions
 
@@ -40,6 +40,71 @@ the default branch. To activate it, a person needs
 Limits: 1 MiB for each file, 10 MiB for each version. A file path must
 be relative and normal: no `.` or `..` part, no `//`, no backslash, and
 not `workflow.toml` (in any case).
+
+## Sources
+
+A source is a git repository that holds swarm directories. Each child
+directory of the source `path` with a `workflow.toml` is one swarm. The
+slug of the swarm is the directory name in lower case, with `_` changed
+to `-`. The swarms of a source are owned by the team of the source and
+run as its agent.
+
+Add a source on **Agents > Swarm Sources**, or with
+`POST /organizations/{org}/swarm-sources/`. A person needs
+`swarm_source:write` to add, sync, or remove a source.
+
+!!! warning "A source is trusted"
+
+    A person who can merge to the repository can change what runs in
+    each selected repository, after a person activates the new version.
+    Protect the branch of the source.
+
+Imbi reads the repository through the GitHub integration of the
+organization, as for the plugin marketplaces. A public repository on
+github.com needs no integration.
+
+### Sync
+
+A sync resolves the ref (the default branch when it is empty) to a
+commit, and reads each `workflow.toml` at that commit. A directory
+gets a new draft version when its git tree changed. A draft of an older
+commit that no person activated becomes `retired`. A sync never
+activates a version.
+
+A sync starts when a person adds a source, on **Sync now**
+(`POST .../swarm-sources/{slug}/sync`), and every hour. To test a
+repository before you add it, use **Test**
+(`POST .../swarm-sources/test`): it reads and validates, and saves
+nothing.
+
+| Result | What it means |
+|---|---|
+| `sync_error` | Imbi cannot read the repository, the ref, or the path. The last good commit stays in use |
+| An error on a directory | The definition is not valid (`<file>: <field>: <message>`), a file is too large, or the slug is in use by a swarm that is not of the source |
+| `config.toml: rename it to workflow.toml` | The directory has the old name of the definition file |
+
+The other files of a sourced version stay in git. The runner reads
+them at the commit of the version.
+
+### Activation
+
+`GET .../swarms/{slug}/versions/{version}/diff` compares a version with
+the active version (or `?base=`). It gives the diff of `workflow.toml`
+and of each file that changed, and the list of what the version can do:
+Python callables, shell commands, repository settings changes, plugins,
+and a push to the default branch. Each item that the active version
+does not have is marked `new`. Read the diff, then activate the version
+with `POST .../swarms/{slug}/activate`.
+
+### Duplicate and remove
+
+`POST .../swarms/{slug}/duplicate` copies a version (by default the
+active version) into a new swarm that Imbi owns, with the files read
+from git. Use it to change a sourced swarm in Imbi.
+
+To remove a source does not remove its swarms. They stay read-only,
+and their versions still run from git. After the source is removed, a
+person can delete them.
 
 ## Runs
 

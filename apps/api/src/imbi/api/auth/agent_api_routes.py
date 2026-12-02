@@ -53,7 +53,10 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/selections',
         'GET /organizations/{org_slug}/swarms/{slug}/versions',
         'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}',
+        'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}/diff',
         'GET /organizations/{org_slug}/swarms/{slug}/versions/{version}/export',
+        'GET /organizations/{org_slug}/swarm-sources/',
+        'GET /organizations/{org_slug}/swarm-sources/{slug}',
         'GET /organizations/{org_slug}/tickets/',
         'GET /organizations/{org_slug}/tickets/counts',
         'GET /organizations/{org_slug}/tickets/labels',
@@ -404,6 +407,12 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/resume',
         'POST /organizations/{org_slug}/swarms/{slug}/runs/{run_id}/retry-failed',
         'PUT /organizations/{org_slug}/swarms/{slug}',
+        'POST /organizations/{org_slug}/swarms/{slug}/duplicate',
+        # Swarm sources: a source decides what the swarms of the org run.
+        'DELETE /organizations/{org_slug}/swarm-sources/{slug}',
+        'POST /organizations/{org_slug}/swarm-sources/',
+        'POST /organizations/{org_slug}/swarm-sources/test',
+        'POST /organizations/{org_slug}/swarm-sources/{slug}/sync',
         # Calls the plugin with the Integration credentials (ADR 0032).
         'POST /organizations/{org_slug}/integrations/{integration_slug}/workflow-steps/{step_type}/choices',
         # Runs code in a sandbox inside imbi-api (ADR 0027).

@@ -11,6 +11,7 @@ project run is ``pending`` until :meth:`SwarmStore.dispatch` gives it a
 place, then ``active`` while its ticket is open.
 """
 
+import asyncio
 import contextlib
 import dataclasses
 import decimal
@@ -34,6 +35,9 @@ type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
 
 SCHEMA = 'swarms'
+
+#: How often a sync that waits for the lock of a source tries again.
+_LOCK_POLL_SECONDS = 0.25
 
 #: The project run states that hold a place, and the end states.
 OPEN_STATES = ('pending', 'active')
@@ -286,8 +290,9 @@ class SwarmStore:
         definitions."""
         return await self._all(
             'SELECT version, state, size, created_by, created_at,'
-            ' updated_at, activated_by, activated_at, source_commit_sha,'
-            ' source_path, source_tree_sha FROM swarms.swarm_versions'
+            ' updated_at, activated_by, activated_at, source_url,'
+            ' source_commit_sha, source_path, source_tree_sha'
+            ' FROM swarms.swarm_versions'
             ' WHERE organization_id = %s AND swarm_id = %s'
             ' ORDER BY version DESC',
             (organization_id, swarm_id),
@@ -1032,6 +1037,271 @@ class SwarmStore:
                 ),
             )
 
+    # --- Sources --------------------------------------------------------
+
+    async def sources(self, organization_id: str) -> list[Row]:
+        """Return the sources of the organization, by name, each with
+        ``swarm_count``."""
+        return await self._all(
+            _SELECT_SOURCE + ' ORDER BY src.name, src.slug', (organization_id,)
+        )
+
+    async def source(self, organization_id: str, slug: str) -> Row | None:
+        return await self._one(
+            _SELECT_SOURCE + ' AND src.slug = %s', (organization_id, slug)
+        )
+
+    async def source_exists(
+        self, organization_id: str, source_id: str
+    ) -> bool:
+        """Whether the source that ``swarms.origin`` names exists."""
+        return bool(
+            await self._one(
+                'SELECT 1 AS found FROM swarms.swarm_sources'
+                ' WHERE organization_id = %s AND id::text = %s',
+                (organization_id, source_id),
+            )
+        )
+
+    async def create_source(self, values: Row) -> Row:
+        """Insert a source. ``values`` has the columns.
+
+        Raises:
+            psycopg.errors.UniqueViolation: The slug is in use.
+
+        """
+        async with self._pool.connection() as conn, conn.transaction():
+            await relational.lock_organization_shared(
+                conn, values['organization_id']
+            )
+            row = await _one(
+                conn,
+                'INSERT INTO swarms.swarm_sources (id, organization_id, slug,'
+                ' name, repository_url, ref, path, owner_team_id, agent_id,'
+                ' created_by) VALUES (%(id)s, %(organization_id)s, %(slug)s,'
+                ' %(name)s, %(repository_url)s, %(ref)s, %(path)s,'
+                ' %(owner_team_id)s, %(agent_id)s, %(created_by)s)'
+                ' RETURNING *, 0 AS swarm_count',
+                values,
+            )
+        if row is None:  # pragma: no cover - RETURNING
+            raise RuntimeError('source insert returned no row')
+        return row
+
+    async def delete_source(self, organization_id: str, slug: str) -> bool:
+        """Delete a source. Its swarms stay, read-only."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                'DELETE FROM swarms.swarm_sources WHERE organization_id = %s'
+                ' AND slug = %s',
+                (organization_id, slug),
+            )
+            return bool(cur.rowcount)
+
+    async def source_swarms(
+        self, organization_id: str, source_id: uuid.UUID
+    ) -> list[Row]:
+        """Return the slug and name of each swarm of a source."""
+        return await self._all(
+            'SELECT slug, name FROM swarms.swarms WHERE organization_id = %s'
+            ' AND origin = %s ORDER BY slug',
+            (organization_id, str(source_id)),
+        )
+
+    async def locked_source(
+        self, conn: Conn, source_id: uuid.UUID
+    ) -> Row | None:
+        """Read a source on the connection of :meth:`source_lock`."""
+        return await _one(
+            conn,
+            'SELECT * FROM swarms.swarm_sources WHERE id = %s',
+            (source_id,),
+        )
+
+    async def set_source_sync(
+        self, conn: Conn, source_id: uuid.UUID, changes: Row
+    ) -> None:
+        """Record a sync attempt on the connection of
+        :meth:`source_lock`. ``changes`` has ``sync_error``, and on
+        success ``head_sha`` and ``directories``."""
+        ok = changes.get('sync_error') is None
+        await conn.execute(
+            'UPDATE swarms.swarm_sources SET attempted_at = NOW(),'
+            ' sync_error = %s, head_sha = CASE WHEN %s THEN %s ELSE'
+            ' head_sha END, directories = CASE WHEN %s THEN %s ELSE'
+            ' directories END, synced_at = CASE WHEN %s THEN NOW() ELSE'
+            ' synced_at END, updated_at = NOW() WHERE id = %s',
+            (
+                changes.get('sync_error'),
+                ok,
+                changes.get('head_sha'),
+                ok,
+                pg_json.Jsonb(changes.get('directories', [])),
+                ok,
+                source_id,
+            ),
+        )
+
+    @contextlib.asynccontextmanager
+    async def source_lock(
+        self, source_id: uuid.UUID, wait: bool = True
+    ) -> abc.AsyncIterator[Conn | None]:
+        """Hold the lock of a source while the block runs: wait while
+        another sync of the source, in any imbi-api replica, holds it.
+
+        Yield the connection that holds the lock, in its transaction.
+        The sync reads and writes on it, so a sync holds one pool
+        connection, and a waiter holds none between its tries. With
+        ``wait`` false, yield ``None`` when another sync holds the lock.
+        """
+        # ponytail: polls the lock; use LISTEN/NOTIFY if waits get long.
+        while True:
+            async with self._pool.connection() as conn, conn.transaction():
+                cur = await conn.execute(
+                    'SELECT pg_try_advisory_xact_lock('
+                    'hashtextextended(%s, 0))',
+                    (f'swarms.source:{source_id}',),
+                )
+                locked = await cur.fetchone()
+                if locked and locked[0]:
+                    yield conn
+                    return
+            if not wait:
+                yield None
+                return
+            await asyncio.sleep(_LOCK_POLL_SECONDS)
+
+    async def claim_due_source(self, seconds: float) -> Row | None:
+        """Claim one source, in any organization, with no sync attempt
+        in the last ``seconds``: set ``attempted_at`` and return it. A
+        row that another replica claims at the same time is skipped."""
+        return await self._one(
+            'UPDATE swarms.swarm_sources SET attempted_at = NOW()'
+            ' WHERE id = (SELECT id FROM swarms.swarm_sources'
+            ' WHERE attempted_at IS NULL OR attempted_at < NOW()'
+            ' - make_interval(secs => %s) ORDER BY attempted_at'
+            ' NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)'
+            ' RETURNING *',
+            (seconds,),
+        )
+
+    async def save_sourced(
+        self, conn: Conn, source: Row, slug: str, version: Version, git: Row
+    ) -> tuple[
+        typing.Literal['new', 'unchanged', 'slug_in_use', 'source_gone'],
+        int | None,
+    ]:
+        """Write a draft of the swarm ``slug`` of a source when the git
+        tree of its directory changed; make the swarm on the first sync.
+
+        ``git`` has ``url``, ``commit_sha``, ``path``, ``tree_sha``, and
+        ``size`` (the bytes of the definition and of the files in git).
+        A draft of an earlier commit that no one activated is retired, so
+        each draft number stays one commit. Return the result and the
+        number of the newest version. ``source_gone``: the source was
+        removed during the sync, and nothing was written. It writes on
+        ``conn``, the connection of :meth:`source_lock`, so the drafts
+        of a sync commit with its checkpoint, or not at all.
+        """
+        org_id = source['organization_id']
+        name = str(version.definition.get('name') or slug)[:200]
+        description = str(version.definition.get('description') or '')[:4000]
+        await relational.lock_organization_shared(conn, org_id)
+        await conn.execute(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            (f'swarms.sourced:{org_id}:{slug}',),
+        )
+        # The share lock holds off delete_source until this commits.
+        if not await _one(
+            conn,
+            'SELECT 1 AS found FROM swarms.swarm_sources'
+            ' WHERE id = %s FOR SHARE',
+            (source['id'],),
+        ):
+            return 'source_gone', None
+        # Lock the swarm before its draft, in the order of activate.
+        swarm = await _one(
+            conn,
+            'SELECT id, origin FROM swarms.swarms'
+            ' WHERE organization_id = %s AND slug = %s FOR UPDATE',
+            (org_id, slug),
+        )
+        if swarm is None:
+            # An editable swarm can take the slug after the SELECT:
+            # it does not take the slug lock.
+            swarm = await _one(
+                conn,
+                'INSERT INTO swarms.swarms (id, organization_id, slug,'
+                ' name, description, owner_team_id, agent_id, origin,'
+                ' created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)'
+                ' ON CONFLICT (organization_id, slug) DO NOTHING'
+                ' RETURNING id, origin',
+                (
+                    uuid.uuid4(),
+                    org_id,
+                    slug,
+                    name,
+                    description,
+                    source['owner_team_id'],
+                    source['agent_id'],
+                    str(source['id']),
+                    version.author,
+                ),
+            )
+            if swarm is None:
+                return 'slug_in_use', None
+        elif swarm['origin'] != str(source['id']):
+            return 'slug_in_use', None
+        last = await _one(
+            conn,
+            'SELECT version, source_tree_sha FROM swarms.swarm_versions'
+            ' WHERE organization_id = %s AND swarm_id = %s'
+            ' ORDER BY version DESC LIMIT 1',
+            (org_id, swarm['id']),
+        )
+        if last is not None and last['source_tree_sha'] == git['tree_sha']:
+            return 'unchanged', last['version']
+        number = (last['version'] if last else 0) + 1
+        await conn.execute(
+            "UPDATE swarms.swarm_versions SET state = 'retired',"
+            ' updated_at = NOW() WHERE organization_id = %s'
+            " AND swarm_id = %s AND state = 'draft'",
+            (org_id, swarm['id']),
+        )
+        await conn.execute(
+            'INSERT INTO swarms.swarm_versions (organization_id,'
+            ' swarm_id, version, definition, size, created_by,'
+            ' source_url, source_commit_sha, source_path,'
+            ' source_tree_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,'
+            ' %s, %s)',
+            (
+                org_id,
+                swarm['id'],
+                number,
+                pg_json.Jsonb(version.definition),
+                git['size'],
+                version.author,
+                git['url'],
+                git['commit_sha'],
+                git['path'],
+                git['tree_sha'],
+            ),
+        )
+        await conn.execute(
+            'UPDATE swarms.swarms SET name = %s, description = %s,'
+            ' updated_at = NOW() WHERE id = %s',
+            (name, description, swarm['id']),
+        )
+        return 'new', number
+
+
+#: A source with the number of its swarms.
+_SELECT_SOURCE: typing.LiteralString = (
+    'SELECT src.*, (SELECT count(*) FROM swarms.swarms AS s'
+    ' WHERE s.organization_id = src.organization_id'
+    ' AND s.origin = src.id::text) AS swarm_count'
+    ' FROM swarms.swarm_sources AS src WHERE src.organization_id = %s'
+)
 
 #: A swarm with its draft version number.
 _SELECT_SWARM: typing.LiteralString = (

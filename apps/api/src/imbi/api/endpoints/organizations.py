@@ -100,6 +100,7 @@ from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
 from .swarm_harness import swarm_harness_router
+from .swarm_sources import swarm_sources_router
 from .swarms import swarms_router
 from .tags import tags_router
 from .teams import teams_router
@@ -322,6 +323,10 @@ org_router.include_router(
 org_router.include_router(
     swarms_router,
     prefix='/swarms',
+)
+org_router.include_router(
+    swarm_sources_router,
+    prefix='/swarm-sources',
 )
 org_router.include_router(
     secret_providers_router,
@@ -1048,6 +1053,7 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
     ('swarms', 'swarm_files'),
     ('swarms', 'swarm_versions'),
     ('swarms', 'swarms'),
+    ('swarms', 'swarm_sources'),
     ('tickets', 'ticket_dependencies'),
     ('tickets', 'ticket_projects'),
     ('tickets', 'tickets'),

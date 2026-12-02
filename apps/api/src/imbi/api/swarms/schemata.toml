@@ -128,12 +128,56 @@ updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
 activated_by = "TEXT"
 activated_at = "TIMESTAMP WITH TIME ZONE"
 # A sourced version (P5): the commit, the directory, and its git tree.
+# The repository URL is kept here too, so a version still runs after
+# its source is removed.
+source_url = "TEXT"
 source_commit_sha = "TEXT"
 source_path = "TEXT"
 source_tree_sha = "TEXT"
 
 [tables.primary_key]
 columns = ["organization_id", "swarm_id", "version"]
+
+# One row per source: a git repository whose child directories of
+# `path` each hold a `workflow.toml` (ADR 0029, Sources). A sync makes
+# one swarm per directory, owned by `owner_team_id` and run by
+# `agent_id`, and a new draft version when the git tree of the
+# directory changed.
+[[tables]]
+name = "swarm_sources"
+
+[tables.columns]
+id = "UUID NOT NULL"
+organization_id = "TEXT NOT NULL"
+slug = "TEXT NOT NULL"
+name = "TEXT NOT NULL"
+repository_url = "TEXT NOT NULL"
+# A branch, a tag, or a commit. NULL: the default branch.
+ref = "TEXT"
+# The directory that holds the swarm directories. '': the root.
+path = "TEXT NOT NULL DEFAULT ''"
+owner_team_id = "TEXT NOT NULL"
+agent_id = "TEXT NOT NULL"
+# The commit of the last sync that read the repository, and when.
+head_sha = "TEXT"
+synced_at = "TIMESTAMP WITH TIME ZONE"
+# The last sync attempt, and its error. A failed sync keeps head_sha.
+attempted_at = "TIMESTAMP WITH TIME ZONE"
+sync_error = "TEXT"
+# The directories that the last good sync found, with the result of
+# each: [{path, slug, tree_sha, errors, result, version}].
+directories = "JSONB NOT NULL DEFAULT '[]'"
+created_by = "TEXT NOT NULL"
+created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+updated_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+
+[tables.primary_key]
+columns = ["id"]
+
+[[tables.indexes]]
+name = "swarm_sources_organization_slug_key"
+columns = ["organization_id", "slug"]
+unique = true
 
 # One row per other file of a version that Imbi owns (`prompts/`,
 # `templates/`). The files of a sourced version stay in git.

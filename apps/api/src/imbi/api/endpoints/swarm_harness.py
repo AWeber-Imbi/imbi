@@ -146,7 +146,7 @@ class SwarmSource(pydantic.BaseModel):
     """The source of a sourced version: clone ``url`` at ``sha`` and
     read the directory ``path``."""
 
-    url: str | None
+    url: str
     sha: str
     path: str
 
@@ -254,9 +254,8 @@ async def get_swarm_ticket(
         'version': run['version'],
         'definition': snapshot['definition'],
         'files': snapshot['files'],
-        # ponytail: url is None until swarm sources (P5) store it.
         'source': {
-            'url': None,
+            'url': version['source_url'],
             'sha': version['source_commit_sha'],
             'path': version['source_path'] or '.',
         }
