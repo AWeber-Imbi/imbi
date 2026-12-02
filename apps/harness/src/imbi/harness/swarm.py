@@ -248,9 +248,10 @@ class SwarmRun(task.TaskRun):
 
     async def _source(self) -> str | None:
         """Clone a sourced version at its commit; return the directory
-        of its definition. ``None`` for a version that Imbi stores."""
+        of its definition. ``None`` for a version that Imbi stores, or a
+        source with no URL yet (the files come in the ticket)."""
         source: Body | None = self.ticket.get('source')
-        if not source:
+        if not source or not source.get('url'):
             return None
         dest = self.layout.plugins / f'{self.task["short_id"]}-swarm-source'
         await self._marketplace(

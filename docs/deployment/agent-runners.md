@@ -191,6 +191,22 @@ One binding can serve repositories in more than one GitHub organization:
 
 The repositories of one token must all be in one installation.
 
+#### Swarm tasks
+
+A swarm ticket (ADR 0029) uses three more purposes. The runner keeps
+these tokens; the engine of the swarm never gets them.
+
+| Purpose | GitHub permissions | Used for |
+|---|---|---|
+| `swarm_read` | Contents, Pull requests, Actions, Checks: read | The clone, the remote heads, and GitHub reads. For the planner, a token for all repositories of the installation |
+| `swarm_write` | Contents, Pull requests, Workflows: write | The push, the branch delete, and the pull request |
+| `swarm_admin` | Administration: write | The `github` actions of a definition (environments, repository settings) |
+
+1. Give the agent's GitHub App these permissions. A swarm with no
+   `github` action does not need **Administration**.
+2. Add a grant with the purposes `swarm_read`, `swarm_write`, and
+   `swarm_admin`, and the delivery mode `file_descriptor`.
+
 ### 7. Install the chart
 
 ```bash
@@ -697,6 +713,10 @@ Find the error code first:
 | `model_key_unavailable` | The executor could not get the key value | Check the provider of the model: `ai_provider_no_credential` (no key and no workload identity), `ai_provider_disabled`, or a workload identity error |
 | `workspace_checkout_refused` | The broker refused the `workspace_checkout` token | Check the GitHub grants of [step 6](#6-configure-github-access) |
 | `workspace_checkout_failed` | The clone of a project repository failed | Check that the GitHub App can read the repository |
+| `swarm_engine_failed` | The swarm engine stopped with no result. The ticket shows the end of its output | Read the notice on the ticket. Fix the definition, or report the error |
+| `swarm_failed` | A project run of a swarm failed | Read the error in the output of the ticket |
+| `branch_conflict` | The branch of a project run changed on GitHub after the clone, so the runner did not push | Retry the project run. It clones again |
+| `selection_failed` | The planner of a swarm could not select the projects | Read the notice on the ticket |
 | `marketplace_fetch_failed` | The clone of a plugin marketplace or plugin repository failed | When the binding's `repositories` is not empty, put each marketplace and external plugin repository in it. Install the App on each GitHub organization. A marketplace that is not on public github.com needs a token |
 | `plugin_not_pinned` | A plugin in the configuration has no URL or commit | Save the agent again. A save pins each plugin to a commit |
 | `plugin_not_loaded` | The CLI did not load a pinned plugin | Look for the `SDK init` line in the runner log. It lists the plugins that loaded |
