@@ -183,7 +183,6 @@ unset.
 | `IMBI_CLIENT_API_TOKEN` | SecretStr | required | Bearer token for the `imbi.common.api` client |
 | `IMBI_CLIENT_USER_AGENT` | str | none | `User-Agent` for the `imbi.common.api` client. Unset: `imbi-common/<version>`. |
 | `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS` | str | `''` | `true` lets imbi-api and imbi-workflows call an AI provider base URL whose host is not a public address (private, loopback, link-local, unique-local), and imbi-api give it to an agent runner. Set it for an in-cluster gateway. Default: such a base URL is refused. |
-| `IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES` | bool | `false` | `true` lets the [HTTP request step](../admin/workflows.md#http-request) of a workflow send to a host that is not a public address, such as an internal API. Default: imbi-api refuses such a request with `address_not_allowed`. |
 | `POSTHOG_HOST` | str | none | PostHog ingestion host. Default: `https://us.i.posthog.com`. |
 | `POSTHOG_AI_PRIVACY_MODE` | str | none | `false` puts prompt and output text in AI events. Default: `true`. |
 | `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
@@ -267,6 +266,7 @@ unset.
 | `IMBI_ASSISTANT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
 | `IMBI_SLACKBOT_MODEL` | str | `claude-sonnet-4-6` | Claude model |
 | `IMBI_HARNESS_EGRESS_PROXY_SECRET` | SecretStr | `''` | HS256 key that signs the proxy token of a runner claim. The egress proxy has the same key. Unset: no claim gets a proxy token, so host name egress destinations do not work. See [Agent runners](../deployment/agent-runners.md#host-name-destinations). |
+| `IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES` | bool | `false` | `true` lets the [HTTP request step](../admin/workflows.md#http-request) of a workflow send to a host that is not a public address, such as an internal API. Default: imbi-api refuses such a request with `address_not_allowed`. |
 | `IMBI_DRIFT_CLASSIFIER_MODEL` | str | `''` | Slug or id of the TypeSafe decision model the drift classifier asks. Unset: the classifier is off. See [Drift](../user-guide/drift.md). |
 | `IMBI_DRIFT_CLASSIFIER_MIN_PROBABILITY` | float | `0.9` | Lowest probability of an `ecosystem` answer that clears a commit of drift |
 | `IMBI_PURGE_GRACE_DAYS` | int | `30` | Days that the analytics data of a deleted organization stays before the `org-purge` maintenance operation deletes it. The `orphan-purge` operation uses the same days for deleted projects and documents, from the first run that finds them. See [Maintenance](../admin/maintenance.md). |

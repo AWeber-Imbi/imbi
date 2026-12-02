@@ -77,6 +77,7 @@ SECTIONS: list[tuple[str, list[type], list[str], list[Row]]] = [
             api_settings.InternalServices,
             api_settings.AIProviders,
             api_settings.HarnessEgressProxy,
+            api_settings.WorkflowHttp,
             api_settings.DriftClassifier,
             api_settings.Purge,
         ],
@@ -442,6 +443,11 @@ DESCRIPTIONS: dict[str, str] = {
     'claim gets a proxy token, so host name egress destinations do not '
     'work. See [Agent runners](../deployment/agent-runners.md'
     '#host-name-destinations).',
+    'IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES': '`true` lets the '
+    '[HTTP request step](../admin/workflows.md#http-request) of a workflow '
+    'send to a host that is not a public address, such as an internal '
+    'API. Default: imbi-api refuses such a request with '
+    '`address_not_allowed`.',
     # Other services
     'IMBI_INTERNAL_API_URL': 'In-cluster origin of imbi-api',
     'IMBI_INTERNAL_UI_URL': 'In-cluster UI URL for `llms.txt`. Unset: '
