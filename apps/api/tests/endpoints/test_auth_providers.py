@@ -98,6 +98,12 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
         )
+
+        # Cypher in a locked transaction goes to mock_db.execute.
+        async def locked(_key: str, work: typing.Any) -> typing.Any:
+            return await work(self.mock_db.execute)
+
+        self.mock_db.locked.side_effect = locked
         self.client = testclient.TestClient(self.test_app)
 
     def _patch_encryptor(self) -> typing.Any:
@@ -234,6 +240,11 @@ class AuthProvidersEndpointTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 200)
         invalidate.assert_called_once()
         self.assertTrue(response.json()['used_as_login'])
+        # The slug check and the writes run under the slug lock.
+        self.assertEqual(
+            self.mock_db.locked.await_args.args[0],
+            'login-provider-slug:google',
+        )
 
     def test_set_used_as_login_not_found(self) -> None:
         self.mock_db.execute.side_effect = [[], []]

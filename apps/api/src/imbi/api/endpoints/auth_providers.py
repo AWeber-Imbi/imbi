@@ -286,22 +286,32 @@ async def set_used_as_login(
 
     """
     _ = auth
-    if data.used_as_login:
-        await login_repo.ensure_login_slug_free(db, slug, '')
-    # Promote the org-less target first so a missing (or organization-owned)
-    # target returns 404 without first disabling the active SSO provider.
-    updated = await db.execute(
-        _SET_USED_AS_LOGIN,
-        {'slug': slug, 'used_as_login': data.used_as_login},
-        ['integration'],
-    )
-    if not updated:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Login provider with slug {slug!r} not found',
+
+    async def work(
+        execute: graph.CypherExecute,
+    ) -> list[dict[str, typing.Any]]:
+        if data.used_as_login:
+            await login_repo.ensure_login_slug_free(execute, slug, '')
+        # Promote the org-less target first so a missing (or
+        # organization-owned) target returns 404 without first disabling
+        # the active SSO provider.
+        updated = await execute(
+            _SET_USED_AS_LOGIN,
+            {'slug': slug, 'used_as_login': data.used_as_login},
+            ['integration'],
         )
-    if data.used_as_login:
-        await db.execute(_DEMOTE_OTHERS, {'slug': slug}, [])
+        if not updated:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Login provider with slug {slug!r} not found',
+            )
+        if data.used_as_login:
+            await execute(_DEMOTE_OTHERS, {'slug': slug}, [])
+        return updated
+
+    # The lock makes the slug check and the write one step, so two
+    # concurrent promotions of one slug cannot both pass the check.
+    updated = await db.locked(login_repo.login_slug_lock(slug), work)
     login_repo.invalidate_cache()
     return build_response(graph.parse_agtype(updated[0]['integration']))
 

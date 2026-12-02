@@ -115,7 +115,7 @@ export function ScheduledJobForm({ slug }: { slug: null | string }) {
   if (!slug && organizationsLoading) return <Sk h={320} w="100%" />
   return (
     <JobForm
-      key={task?.slug ?? `new:${selectedOrganization?.slug ?? ''}`}
+      key={task?.id ?? `new:${selectedOrganization?.slug ?? ''}`}
       task={task ?? null}
     />
   )

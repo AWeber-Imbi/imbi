@@ -315,6 +315,7 @@ Organization = typing.Annotated[
     fastapi.Query(
         description='The organization of the task. Without a task of'
         ' this organization, the task of no organization with the slug.'
+        ' An empty value selects only the task of no organization.'
         ' Required when the caller can see more than one task with the'
         ' slug.'
     ),

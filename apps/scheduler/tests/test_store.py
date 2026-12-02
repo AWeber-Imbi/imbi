@@ -362,6 +362,26 @@ class CrudTests(StoreTestCase):
                     update={'organization': 'a', 'organization_id': 'org-a'}
                 )
             )
+        # A move into an organization without the slug succeeds. The
+        # moved task then wins over the system task in that organization.
+        moved = await self.tasks.update(
+            second.model_copy(
+                update={'organization': 'c', 'organization_id': 'org-c'}
+            )
+        )
+        assert moved is not None
+        self.assertEqual('org-c', moved.organization_id)
+        self.assertEqual(moved, await self.tasks.get(first.slug, 'c'))
+        self.assertEqual(system, await self.tasks.get(first.slug, 'b'))
+        # '' selects only the task of no organization.
+        self.assertEqual(system, await self.tasks.get(first.slug, ''))
+        # A scoped copy does not see the system task, and cannot change it.
+        self.assertIsNone(await self.tasks.scoped(['org-b']).get(first.slug))
+        self.assertIsNone(
+            await self.tasks.scoped(['org-b']).set_enabled(
+                system.id, enabled=False
+            )
+        )
 
     async def test_update_replaces_and_stamps(self) -> None:
         task = await self.tasks.create(helpers.build_task())

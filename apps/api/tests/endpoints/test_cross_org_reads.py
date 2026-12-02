@@ -21,6 +21,7 @@ from imbi.api import (
 )
 from imbi.api.auth import permissions
 from imbi.api.endpoints import plugin_edges
+from imbi.api.identity import repository as identity_repository
 from imbi.api.storage.dependencies import _get_storage_client
 from imbi.common import graph
 
@@ -594,3 +595,51 @@ class UploadTests(CrossOrgTestCase):
         ):
             response = await self.get(path)
             self.assertEqual(response.status_code, 403, path)
+
+
+class IntegrationSlugAttributionTests(CrossOrgTestCase):
+    """A webhook resolves only through the Integration that owns it."""
+
+    async def connect(self, integration: str, user: str) -> None:
+        self.made.append(user)
+        await self.node(
+            'CREATE (:User {{id: {user}}})-[:HAS_IDENTITY]->'
+            '(:IdentityConnection {{id: {id}, subject: "42",'
+            ' integration_id: {integration}, status: "active"}})'
+            ' RETURN 1 AS ok',
+            id=f'conn-{user}',
+            user=user,
+            integration=integration,
+        )
+
+    async def test_the_organization_integration_wins(self) -> None:
+        slug = f'gh-{uuid.uuid4().hex[:8]}'
+        own, shared = f'{slug}-own', f'{slug}-shared'
+        await self.node(
+            'CREATE (:Integration {{id: {id}, slug: {slug}, org_id: {org}}})'
+            ' RETURN 1 AS ok',
+            id=own,
+            slug=slug,
+            org=self.org,
+        )
+        await self.node(
+            'CREATE (:Integration {{id: {id}, slug: {slug},'
+            ' used_as_login: true}}) RETURN 1 AS ok',
+            id=shared,
+            slug=slug,
+        )
+        await self.connect(shared, f'{slug}-login-user')
+
+        def find(org_id: str) -> typing.Awaitable[str | None]:
+            return identity_repository.find_user_by_integration_slug(
+                self.graph, slug, '42', org_id
+            )
+
+        # The organization's Integration has no connection for the
+        # subject: the login provider must not attribute the webhook.
+        self.assertIsNone(await find(self.org))
+        # Another organization has no Integration with the slug.
+        self.assertEqual(await find(self.other_org), f'{slug}-login-user')
+
+        await self.connect(own, f'{slug}-org-user')
+        self.assertEqual(await find(self.org), f'{slug}-org-user')

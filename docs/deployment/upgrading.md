@@ -180,8 +180,16 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 4. The slugs of teams, webhooks, link definitions, integrations, and
    scheduled tasks are now unique in each organization, not in the
-   install. Two organizations can use the same slug. No manual step is
-   necessary:
+   install. Two organizations can use the same slug.
+
+   Manual step: stop all imbi-api pods of the earlier release before a
+   pod of this release starts. For example, scale the imbi-api
+   Deployment to zero, then deploy. Do not do a rolling update. The
+   startup backfill below runs only while an `(org_id, slug)` index is
+   missing. An earlier pod that creates a team, webhook, link
+   definition, or integration after a new pod made the index makes a
+   node without `org_id`. Later startups do not repair that node, and
+   the lookups of its organization do not find it.
 
     - At startup, imbi-api copies the organization id (`org_id`) onto
       the `Team`, `Webhook`, `LinkDefinition`, and `Integration` nodes,

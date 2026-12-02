@@ -132,6 +132,12 @@ class IntegrationsEndpointTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[graph._inject_graph] = lambda: (
             self.mock_db
         )
+
+        # Cypher in a locked transaction goes to mock_db.execute.
+        async def locked(_key: str, work: typing.Any) -> typing.Any:
+            return await work(self.mock_db.execute)
+
+        self.mock_db.locked.side_effect = locked
         self.client = testclient.TestClient(self.test_app)
 
     # -- list / get ------------------------------------------------------

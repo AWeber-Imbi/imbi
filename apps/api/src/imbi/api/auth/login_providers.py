@@ -192,8 +192,18 @@ async def list_login_apps(
     return apps
 
 
+def login_slug_lock(slug: str) -> str:
+    """Return the advisory lock key that serializes promotions of ``slug``.
+
+    Hold this lock (:meth:`graph.Graph.locked`) across
+    :func:`ensure_login_slug_free` and the ``used_as_login`` write, so
+    that two concurrent promotions cannot both pass the check.
+    """
+    return f'login-provider-slug:{slug}'
+
+
 async def ensure_login_slug_free(
-    db: graph.Graph, slug: str, org_id: str
+    execute: graph.CypherExecute, slug: str, org_id: str
 ) -> None:
     """Raise 409 when a login provider outside ``org_id`` has ``slug``.
 
@@ -201,8 +211,11 @@ async def ensure_login_slug_free(
     callback URL and ``OAuthIdentity`` use the slug of the login
     provider, so the slugs of login providers must be unique in the
     install. ``org_id`` is ``''`` for an org-less login provider.
+
+    Call this in the transaction of the ``used_as_login`` write, under
+    the lock of :func:`login_slug_lock`.
     """
-    if await db.execute(
+    if await execute(
         _LOGIN_SLUG_TAKEN_QUERY, {'slug': slug, 'org_id': org_id}, ['id']
     ):
         raise fastapi.HTTPException(

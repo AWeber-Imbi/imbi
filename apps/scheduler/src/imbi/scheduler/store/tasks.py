@@ -501,13 +501,16 @@ class Tasks:
         it. Left alone, the first tick would read that as a misfire, so
         re-enabling would be indistinguishable from never having recovered.
         """
+        # A scoped copy changes only a task that it can read.
+        scope, scope_params = self._scope()
         statement = sql.SQL(
             'UPDATE {table} SET enabled = %s, updated_at = %s,'
             ' updated_by = COALESCE(%s, updated_by)'
             ' WHERE id = %s'
             ' AND (%s OR organization_id IS NOT DISTINCT FROM %s)'
+            ' AND {scope}'
             ' RETURNING {columns}'
-        ).format(table=self._table, columns=self._columns())
+        ).format(table=self._table, columns=self._columns(), scope=scope)
         now = datetime.datetime.now(datetime.UTC)
         any_org = organization_id is ...
         async with self._pool.connection() as conn, conn.transaction():
@@ -521,6 +524,7 @@ class Tasks:
                     task_id,
                     any_org,
                     None if any_org else organization_id,
+                    *scope_params,
                 ),
             )
             if row is not None and enabled:

@@ -44,9 +44,11 @@ sql = [
 
 # Task slugs are unique in each organization, not in the install. Drop
 # the old unique index on the slug alone; `tasks_slug_organization_id_key`
-# replaces it.
+# replaces it. The step runs after the tables, so the old index keeps the
+# slugs unique until the new index exists.
 [[steps]]
 name = "tasks-drop-slug-key"
+after_tables = true
 when = "SELECT to_regclass('{schema}.tasks_slug_key') IS NOT NULL"
 sql = ["DROP INDEX {schema}.tasks_slug_key"]
 
