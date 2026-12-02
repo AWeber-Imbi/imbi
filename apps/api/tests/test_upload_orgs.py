@@ -22,9 +22,14 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         self.a, self.b = f'upa-{sfx}', f'upb-{sfx}'
         self.ids = {
             name: f'{name}-{sfx}'
-            for name in ('one', 'org', 'proj', 'multi', 'unused')
+            for name in ('one', 'org', 'proj', 'multi', 'unused', 'stolen')
         }
-        self.nodes = [f'{n}-{sfx}' for n in ('ta', 'ta2', 'tb', 'p', 'sa')]
+        self.nodes = [
+            f'{n}-{sfx}' for n in ('ta', 'ta2', 'tb', 'p', 'sa', 'ta3', 'out')
+        ]
+        # A member of b only: the icon of an object of a does not make
+        # their upload one of a.
+        self.outsider = f'out-{sfx}@example.com'
         self.addAsyncCleanup(self._cleanup)
         u = self.ids
         await self.db.execute(
@@ -44,6 +49,11 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
                                       display_name: 'SA',
                                       avatar_url: {sa_avatar}}})
                    -[:MEMBER_OF]->(a)
+            CREATE (:Team {{id: {ta3}, slug: {ta3}, name: 'A3',
+                            icon: {stolen_icon}}})-[:BELONGS_TO]->(a)
+            CREATE (:User {{id: {out}, email: {outsider},
+                            display_name: 'Out', is_active: true}})
+                   -[:MEMBER_OF]->(b)
             RETURN 1 AS ok
             """,
             {
@@ -54,6 +64,10 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
                 'tb': self.nodes[2],
                 'p': self.nodes[3],
                 'sa': self.nodes[4],
+                'ta3': self.nodes[5],
+                'out': self.nodes[6],
+                'outsider': self.outsider,
+                'stolen_icon': f'/uploads/{u["stolen"]}',
                 'org_icon': f'/uploads/{u["org"]}',
                 'one_icon': f'/uploads/{u["one"]}',
                 'multi_icon': f'/uploads/{u["multi"]}',
@@ -62,14 +76,18 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
             },
             ['ok'],
         )
+        # The service account (a member of a) made `one`; the others
+        # have an uploader that no longer exists.
+        uploaders = {u['one']: self.nodes[4], u['stolen']: self.outsider}
         for upload in u.values():
             await self.db.execute(
                 'CREATE (:Upload {{id: {id}, filename: "i.png",'
                 ' content_type: "image/png", size: 1,'
                 ' s3_key: {key}, has_thumbnail: true,'
-                ' thumbnail_s3_key: {thumb}, uploaded_by: "x@example.com"}})'
+                ' thumbnail_s3_key: {thumb}, uploaded_by: {by}}})'
                 ' RETURN 1 AS ok',
                 {
+                    'by': uploaders.get(upload, 'x@example.com'),
                     'id': upload,
                     'key': f'uploads/{upload}/i.png',
                     'thumb': f'uploads/{upload}/thumbnail.webp',
@@ -127,6 +145,9 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         output = '\n'.join(logs.output)
         self.assertIn(u['multi'], output)
         self.assertIn(u['unused'], output)
+        self.assertIn(f'{u["stolen"]} is shown by objects', output)
+        self.assertIn(f'{u["org"]}: its uploader', output)
+        self.assertNotIn(f'{u["one"]}: its uploader', output)
         self.assertEqual(
             {
                 u['one']: self.a,
@@ -134,10 +155,12 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
                 u['proj']: self.a,
                 u['multi']: None,
                 u['unused']: None,
+                u['stolen']: None,
             },
             await self.orgs(),
         )
-        ta, ta2, tb, p, sa = self.nodes
+        ta, ta2, tb, p, sa, ta3, _ = self.nodes
+        self.assertEqual(await self.value(ta3), f'/uploads/{u["stolen"]}')
         new = f'/organizations/{self.a}/uploads'
         self.assertEqual(await self.value(ta), f'{new}/{u["one"]}')
         self.assertEqual(await self.value(self.a), f'{new}/{u["org"]}')
@@ -192,6 +215,6 @@ class UploadOrgsTestCase(unittest.IsolatedAsyncioTestCase):
         # The org purge deletes the uploads of the organization.
         self.storage.delete_many.reset_mock()
         self.assertEqual(3, await org_purge.purge_uploads(self.db, self.a))
-        self.assertEqual({u['multi']}, set(await self.orgs()))
+        self.assertEqual({u['multi'], u['stolen']}, set(await self.orgs()))
         (keys,) = self.storage.delete_many.await_args.args
         self.assertEqual(6, len(keys))

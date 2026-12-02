@@ -144,6 +144,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - an upload that objects of more than one organization show (a
       service account in more than one organization counts as each of
       them). Upload the image again in each organization.
+    - an upload whose uploader is not a member of the organization of
+      the objects that show it. Before this release any user could set
+      an icon to the upload of another organization, so the backfill
+      does not trust the objects alone. Decide who owns such an upload,
+      or upload the image again in that organization. When the uploader
+      no longer exists, the backfill cannot check this: it links the
+      upload and logs that it did not check.
     - an upload that no object of an organization shows. The
       `orphan-purge` operation deletes such an upload (its node and S3
       objects) `IMBI_PURGE_GRACE_DAYS` days after it first finds it,

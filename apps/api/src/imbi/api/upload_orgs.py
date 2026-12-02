@@ -11,9 +11,12 @@ one time after the upgrade. The organization of an upload is the one
 of the objects that show it. The operation links the upload to that
 organization and changes the value of each object to the new form.
 It logs an upload that objects of more than one organization show, and
-does not change it. It also logs an upload that no object of an
-organization shows. The ``orphan-purge`` operation deletes such an
-upload when no object shows it (see :mod:`imbi.api.orphan_purge`).
+does not change it. It also logs, and does not change, an upload whose
+uploader is not a member of that organization: before this change any
+user could show the upload of another organization. It also logs an
+upload that no object of an organization shows. The ``orphan-purge``
+operation deletes such an upload when no object shows it (see
+:mod:`imbi.api.orphan_purge`).
 """
 
 import collections
@@ -73,8 +76,20 @@ _COLUMNS = ['node', 'value', 'org', 'slug']
 
 _UPLOADS: typing.LiteralString = """
 MATCH (u:Upload)
-RETURN u.id AS id, u.org_id AS org
+RETURN u.id AS id, u.org_id AS org, u.uploaded_by AS uploader
 """
+#: Whether the uploader (a user by email, or a service account by
+#: slug) is a member of the organization. No row: no such principal.
+_UPLOADER_MEMBER: tuple[typing.LiteralString, ...] = (
+    """
+MATCH (p:User {{email: {who}}})
+RETURN EXISTS((p)-[:MEMBER_OF]->(:Organization {{id: {org}}})) AS member
+""",
+    """
+MATCH (p:ServiceAccount {{slug: {who}}})
+RETURN EXISTS((p)-[:MEMBER_OF]->(:Organization {{id: {org}}})) AS member
+""",
+)
 _LINK: typing.LiteralString = """
 MATCH (u:Upload {{id: {id}}})
 WHERE u.org_id IS NULL
@@ -157,7 +172,7 @@ async def backfill(db: graph.Graph) -> int:
     uploads linked or changed."""
     refs = await _old_refs(db)
     changed = 0
-    for row in await db.execute(_UPLOADS, {}, ['id', 'org']):
+    for row in await db.execute(_UPLOADS, {}, ['id', 'org', 'uploader']):
         upload_id = str(graph.parse_agtype(row['id']))
         current = graph.parse_agtype(row['org'])
         uses = refs.get(upload_id, [])
@@ -182,6 +197,27 @@ async def backfill(db: graph.Graph) -> int:
             continue
         org = orgs.pop()
         if current is None:
+            uploader = graph.parse_agtype(row['uploader'])
+            member = await _uploader_member(db, uploader, org)
+            if member is False:
+                LOGGER.warning(
+                    'Upload %s is shown by objects of organization %s, '
+                    'but its uploader %s is not a member of it: not '
+                    'changed. An administrator decides who owns it',
+                    upload_id,
+                    org,
+                    uploader,
+                )
+                continue
+            if member is None:
+                LOGGER.warning(
+                    'Upload %s: its uploader %s no longer exists, so '
+                    'the membership in organization %s is not checked; '
+                    'linked to it',
+                    upload_id,
+                    uploader,
+                    org,
+                )
             await db.execute(_LINK, {'id': upload_id, 'org': org}, ['id'])
         elif str(current) != org:
             LOGGER.warning(
@@ -204,6 +240,27 @@ async def backfill(db: graph.Graph) -> int:
     if changed:
         LOGGER.info('Linked %d uploads to their organization', changed)
     return changed
+
+
+async def _uploader_member(
+    db: graph.Graph, uploader: object, org: str
+) -> bool | None:
+    """Whether the uploader is a member of ``org``; ``None`` when no
+    user or service account is the uploader.
+
+    Before uploads had an organization, any user could set an icon to
+    the upload of another organization, so the objects that show an
+    upload do not prove its organization alone.
+    """
+    if not uploader:
+        return None
+    for query in _UPLOADER_MEMBER:
+        rows = await db.execute(
+            query, {'who': str(uploader), 'org': org}, ['member']
+        )
+        if rows:
+            return any(bool(graph.parse_agtype(row['member'])) for row in rows)
+    return None
 
 
 async def used_ids(db: graph.Graph) -> set[str]:
