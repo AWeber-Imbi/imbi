@@ -22,6 +22,9 @@ imbi-api starts it with the key ``<run_id>:<node_key>`` the first time,
 and returns it after that. With ``wait``, the step reads the child
 run's status from ``workflow_runtime`` until it is closed.
 
+A run swarm step asks imbi-api for the swarm run of the step, the same
+way, on each poll, until the run ends.
+
 A script step runs its code in the sandbox of
 :mod:`imbi.common.workflows.script_runner` (ADR 0027).
 
@@ -66,6 +69,7 @@ from imbi.common.workflows.registry import (
     model_decision,
     release,
     rollback,
+    run_swarm,
     run_workflow,
     script,
     search_logs,
@@ -396,6 +400,8 @@ class Executors:
                 return await self._ticket(call)
             case 'run_workflow':
                 return await self._run_workflow(call)
+            case 'run_swarm':
+                return await self._run_swarm(call)
             case 'llm_call':
                 return await self._llm_call(call)
             case 'search_logs':
@@ -716,8 +722,7 @@ class Executors:
         )
         if task['outcome'] is None:
             return Outcome(
-                resume_at=_now()
-                + datetime.timedelta(seconds=self.config.agent_poll_seconds),
+                resume_at=self._agent_poll_at(),
                 state={'task_id': task['task_id']},
             )
         port = 0 if task['outcome'] in agent.SUCCEEDED else 1
@@ -766,6 +771,44 @@ class Executors:
             )
             return Outcome(output={**state, 'status': status}, state=state)
         return self._child_outcome(state, str(child['status']))
+
+    async def _run_swarm(self, call: Call) -> Outcome:
+        # imbi-api reads the target from the step: a pinned
+        # ``{{ trigger.project }}`` renders to nothing here.
+        run = await self.api.request(
+            'POST',
+            await self._step_path(
+                call.organization_id,
+                call.workflow_slug,
+                call.run_id,
+                call.node.id,
+                'swarm-run',
+            ),
+        )
+        state = {'run_id': str(run['run_id'])}
+        if run['state'] not in run_swarm.ENDED:
+            return Outcome(
+                resume_at=self._agent_poll_at(),
+                state=state,
+            )
+        counts: dict[str, int] = run['counts']
+        port = (
+            0
+            if run['state'] == run_swarm.FINISHED
+            and not any(counts.get(s) for s in run_swarm.FAILED_STATES)
+            else 1
+        )
+        return Outcome(
+            output={
+                'swarm': run['swarm'],
+                'run_id': state['run_id'],
+                'state': run['state'],
+                **{s: counts.get(s, 0) for s in run_swarm.COUNTED},
+            },
+            port=port,
+            failed=port == 1,
+            state=state,
+        )
 
     async def _child_run(self, call: Call) -> Outcome:
         status = await self.runs.run_status(
@@ -1001,12 +1044,8 @@ class Executors:
         node_id: str,
     ) -> None:
         """Ask imbi-api to cancel the task of an agent step, if open."""
-        await self.api.request(
-            'POST',
-            await self._step_path(
-                organization_id, slug, run_id, node_id, 'agent-task'
-            )
-            + '/cancel',
+        await self._cancel_step(
+            organization_id, slug, run_id, node_id, 'agent-task'
         )
 
     async def cancel_child_run(
@@ -1018,10 +1057,35 @@ class Executors:
     ) -> None:
         """Ask imbi-api to cancel the child run of a run workflow step,
         if open."""
+        await self._cancel_step(
+            organization_id, slug, run_id, node_id, 'run-workflow'
+        )
+
+    async def cancel_swarm_run(
+        self,
+        organization_id: str,
+        slug: str,
+        run_id: uuid.UUID,
+        node_id: str,
+    ) -> None:
+        """Ask imbi-api to cancel the swarm run of a run swarm step,
+        if open."""
+        await self._cancel_step(
+            organization_id, slug, run_id, node_id, 'swarm-run'
+        )
+
+    async def _cancel_step(
+        self,
+        organization_id: str,
+        slug: str,
+        run_id: uuid.UUID,
+        node_id: str,
+        route: str,
+    ) -> None:
         await self.api.request(
             'POST',
             await self._step_path(
-                organization_id, slug, run_id, node_id, 'run-workflow'
+                organization_id, slug, run_id, node_id, route
             )
             + '/cancel',
         )
@@ -1314,6 +1378,11 @@ class Executors:
         return Outcome(
             resume_at=self._poll_at(),
             state={**state, 'artifact_run_id': artifact},
+        )
+
+    def _agent_poll_at(self) -> datetime.datetime:
+        return _now() + datetime.timedelta(
+            seconds=self.config.agent_poll_seconds
         )
 
     def _poll_at(self) -> datetime.datetime:

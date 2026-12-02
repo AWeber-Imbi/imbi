@@ -57,7 +57,7 @@ export function SourcedSwarm({
   sourceSlug: string
 }) {
   const canWrite = useHasPermission('swarm:write', orgSlug)
-  const [reviewing, setReviewing] = useState<null | number>(null)
+  const [reviewing, setReviewing] = useState<null | SwarmVersion>(null)
   const [duplicating, setDuplicating] = useState(false)
   const swarm = useSwarm(orgSlug, slug)
   const versions = useSwarmVersions(orgSlug, slug)
@@ -135,7 +135,7 @@ export function SourcedSwarm({
             <VersionRow
               canWrite={canWrite}
               key={v.version}
-              onReview={() => setReviewing(v.version)}
+              onReview={() => setReviewing(v)}
               version={v}
             />
           ))}
@@ -146,7 +146,8 @@ export function SourcedSwarm({
           onClose={() => setReviewing(null)}
           orgSlug={orgSlug}
           slug={slug}
-          version={reviewing}
+          updatedAt={reviewing.updated_at}
+          version={reviewing.version}
         />
       )}
       {duplicating && (
@@ -248,11 +249,13 @@ function ReviewDialog({
   onClose,
   orgSlug,
   slug,
+  updatedAt,
   version,
 }: {
   onClose: () => void
   orgSlug: string
   slug: string
+  updatedAt: string
   version: number
 }) {
   const queryClient = useQueryClient()
@@ -262,7 +265,7 @@ function ReviewDialog({
     queryKey: queryKeys.swarms(orgSlug, slug, 'versions', version, 'diff'),
   })
   const activate = useMutation({
-    mutationFn: () => activateSwarm(orgSlug, slug, version),
+    mutationFn: () => activateSwarm(orgSlug, slug, version, updatedAt),
     onError,
     onSuccess: () => {
       void queryClient.invalidateQueries({

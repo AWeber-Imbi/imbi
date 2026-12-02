@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 
 import { GitBranch } from 'lucide-react'
 
@@ -15,6 +15,7 @@ import { useHasPermission } from '@/hooks/useHasPermission'
 import { ProjectRunDetail } from './ProjectRunDetail'
 import { StartSwarmRunDialog } from './StartSwarmRunDialog'
 import { SwarmDetail, SwarmStateBadge } from './SwarmDetail'
+import { SwarmEditor } from './SwarmEditor'
 import { useSwarms } from './swarmQueries'
 import { SwarmRunDetail } from './SwarmRunDetail'
 import type { Swarm } from './types'
@@ -23,7 +24,8 @@ import type { Swarm } from './types'
  * Agents > Swarms (ADR 0029). The URL picks the view: `/agents/swarms`
  * (list), `/agents/swarms/<slug>` (one swarm and its runs),
  * `/agents/swarms/<slug>/runs/<run id>` (one run), and
- * `/agents/swarms/<slug>/runs/<run id>/<project run id>`.
+ * `/agents/swarms/<slug>/runs/<run id>/<project run id>`, and the editor
+ * at `/agents/swarms/new` and `/agents/swarms/<slug>/edit`.
  */
 export function SwarmsManagement() {
   const { action, item, slug, tab } = useParams<{
@@ -39,6 +41,16 @@ export function SwarmsManagement() {
       <div className="text-tertiary p-8 text-center">
         Select an organization to see swarms.
       </div>
+    )
+  }
+  if (slug === 'new' || (slug && action === 'edit')) {
+    const editing = slug === 'new' ? null : slug
+    return (
+      <SwarmEditor
+        key={`${orgSlug}/${editing ?? ''}`}
+        orgSlug={orgSlug}
+        slug={editing}
+      />
     )
   }
   if (slug && action === 'runs' && tab && item) {
@@ -60,6 +72,7 @@ export function SwarmsManagement() {
 
 function SwarmList({ orgSlug }: { orgSlug: string }) {
   const canRun = useHasPermission('swarm:run', orgSlug)
+  const canWrite = useHasPermission('swarm:write', orgSlug)
   const list = useSwarms(orgSlug)
   // Without agent:read the list is not loaded and the column shows —.
   const agents = useAgentList(orgSlug)
@@ -75,7 +88,14 @@ function SwarmList({ orgSlug }: { orgSlug: string }) {
 
   return (
     <div className="flex flex-col gap-6 p-8">
-      <h1 className="text-h1">Swarms</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-h1">Swarms</h1>
+        {canWrite && (
+          <Button asChild>
+            <Link to={agentsPath('swarms', 'new')}>New swarm</Link>
+          </Button>
+        )}
+      </div>
       <AdminSection
         error={list.error}
         errorTitle="Failed to load swarms"

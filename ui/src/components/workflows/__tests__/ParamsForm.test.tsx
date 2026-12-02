@@ -111,3 +111,80 @@ describe('ParamsForm recipients', () => {
     expect(screen.queryByRole('button', { name: 'Pick a user' })).toBeNull()
   })
 })
+
+describe('ParamsForm shownWhen', () => {
+  const fields = [
+    {
+      default: 'project_ids',
+      kind: 'select' as const,
+      label: 'Target',
+      name: 'target',
+      options: [
+        { label: 'Project ids', value: 'project_ids' },
+        { label: 'Repository url', value: 'repository_url' },
+      ],
+      required: false,
+    },
+    {
+      kind: 'text' as const,
+      label: 'Repository url',
+      name: 'repository_url',
+      required: false,
+      shownWhen: { target: 'repository_url' },
+    },
+  ]
+
+  function renderTarget(params: Record<string, unknown>, onChange = vi.fn()) {
+    render(
+      <ParamsForm
+        fields={fields}
+        idPrefix="swarm"
+        onChange={onChange}
+        onRemoveItem={vi.fn()}
+        orgSlug="acme"
+        params={params}
+        references={[]}
+        webhookProject={false}
+      />,
+    )
+  }
+
+  it('hides a field of another target, by the default', () => {
+    renderTarget({})
+    expect(
+      screen.queryByText('Repository url', { selector: 'label' }),
+    ).toBeNull()
+    expect(screen.getByText('Project ids')).toBeVisible()
+  })
+
+  it('shows the field of the chosen target', () => {
+    renderTarget({ target: 'repository_url' })
+    expect(
+      screen.getByText('Repository url', { selector: 'label' }),
+    ).toBeVisible()
+  })
+
+  function chooseTarget(label: string) {
+    fireEvent.click(screen.getByRole('combobox', { name: /^Target/ }))
+    fireEvent.click(screen.getByRole('option', { name: label }))
+  }
+
+  it('removes the value of a field that a target change hides', () => {
+    const onChange = vi.fn()
+    renderTarget({ repository_url: '', target: 'repository_url' }, onChange)
+    chooseTarget('Project ids')
+    expect(onChange.mock.calls[0][0]).toStrictEqual({
+      repository_url: undefined,
+      target: 'project_ids',
+    })
+  })
+
+  it('keeps the value of the field of the chosen target', () => {
+    const onChange = vi.fn()
+    renderTarget({}, onChange)
+    chooseTarget('Repository url')
+    expect(onChange.mock.calls[0][0]).toStrictEqual({
+      target: 'repository_url',
+    })
+  })
+})

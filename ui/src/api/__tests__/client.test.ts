@@ -140,3 +140,45 @@ describe('refreshAccessToken', () => {
     expect(fetchMock).toHaveBeenCalledOnce()
   })
 })
+
+describe('exportSwarmVersion', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  async function load(response: Response) {
+    vi.resetModules()
+    const { useAuthStore } = await import('../../stores/authStore')
+    useAuthStore
+      .getState()
+      .setTokens(makeJwt(Math.floor(Date.now() / 1000) + 3600))
+    const fetchMock = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', fetchMock)
+    return { endpoints: await import('../endpoints'), fetchMock }
+  }
+
+  it('returns the archive as a Blob', async () => {
+    const { endpoints, fetchMock } = await load(
+      new Response('archive', { status: 200 }),
+    )
+    const blob = await endpoints.exportSwarmVersion('org', 'bump', 2)
+    expect(blob.size).toBe('archive'.length)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://localhost:8000/organizations/org/swarms/bump/versions/2/export',
+    )
+  })
+
+  it('throws an ApiError with the error detail of the API', async () => {
+    const detail = { detail: 'Version 2 not found' }
+    const { endpoints } = await load(
+      new Response(JSON.stringify(detail), {
+        status: 404,
+        statusText: 'Not Found',
+      }),
+    )
+    await expect(
+      endpoints.exportSwarmVersion('org', 'bump', 2),
+    ).rejects.toMatchObject({ data: detail, status: 404 })
+  })
+})

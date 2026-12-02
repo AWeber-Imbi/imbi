@@ -499,6 +499,74 @@ class GitHubAppTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     @respx.mock
+    async def test_swarm_purposes_take_what_the_installation_grants(
+        self,
+    ) -> None:
+        """Each swarm permission is optional; administration only for
+        swarm_admin (ADR 0029)."""
+        respx.get(INSTALLATION_URL).mock(
+            return_value=httpx.Response(
+                200,
+                json=INSTALLATION
+                | {
+                    'permissions': {
+                        'actions': 'read',
+                        'administration': 'write',
+                        'contents': 'write',
+                        'metadata': 'read',
+                        'pull_requests': 'write',
+                    }
+                },
+            )
+        )
+        route = respx.post(TOKENS_URL).mock(
+            return_value=httpx.Response(
+                201,
+                json={'token': TOKEN, 'expires_at': '2099-01-01T00:00:00Z'},
+            )
+        )
+        expected = {
+            'swarm_read': {
+                'actions': 'read',
+                'contents': 'read',
+                'metadata': 'read',
+                'pull_requests': 'read',
+            },
+            'swarm_write': {
+                'contents': 'write',
+                'metadata': 'read',
+                'pull_requests': 'write',
+            },
+            'swarm_admin': {'administration': 'write', 'metadata': 'read'},
+        }
+        for purpose, permissions in expected.items():
+            await APP.resolve(CONFIG, LOCATOR, None, _context(purpose))
+            body = json.loads(route.calls.last.request.content)
+            self.assertEqual(body['permissions'], permissions, purpose)
+            self.assertEqual(body['repository_ids'], [101], purpose)
+
+    @respx.mock
+    async def test_swarm_planner_reads_every_repository(self) -> None:
+        """A planner task has no project: swarm_read covers the
+        installation, and no other purpose does."""
+        route = _mock_github()
+        planner = dataclasses.replace(_context('swarm_read'), project_ids=())
+        await APP.resolve(
+            CONFIG, LOCATOR | {'repositories': []}, None, planner
+        )
+        body = json.loads(route.calls.last.request.content)
+        self.assertNotIn('repository_ids', body)
+        self.assertNotIn('repositories', body)
+        with self.assertRaises(secrets.BrokerError) as ctx:
+            await APP.resolve(
+                CONFIG,
+                LOCATOR | {'repositories': []},
+                None,
+                dataclasses.replace(planner, purpose='swarm_write'),
+            )
+        self.assertEqual(ctx.exception.reason, 'no_repositories')
+
+    @respx.mock
     async def test_disallowed_host_gets_no_jwt(self) -> None:
         """A host that left the allowlist after the provider was saved."""
         route = respx.route().mock(return_value=httpx.Response(200))

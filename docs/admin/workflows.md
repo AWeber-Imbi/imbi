@@ -163,6 +163,7 @@ with one output port has no port name.
 | `search_logs` | Search logs | Actions | One |
 | `agent` | Agent task | Actions | `Succeeded`, `Failed` |
 | `run_workflow` | Run workflow | Actions | `Succeeded`, `Failed` |
+| `run_swarm` | Run swarm | Actions | `Succeeded`, `Failed` |
 
 Each step that is not a trigger has a default timeout and a default retry
 count:
@@ -185,6 +186,7 @@ count:
 | `search_logs` | 5 minutes | 2 |
 | `agent` | None. The max run time limits it | 2 |
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
+| `run_swarm` | None. The max run time limits it | 2 |
 
 A retry waits 5 seconds, then 10, doubling each time. When the step got no
 response from imbi-api at all, such as a refused connection while imbi-api
@@ -1488,6 +1490,83 @@ the status that the child run closed with. Without `wait`, it is
 finds that the child run has moved on. The
 step does not return the outputs of the steps of the child run.
 
+### Run swarm
+
+Starts a run of a swarm (ADR 0029) and waits for the run to end. Use it
+to start a swarm from a schedule, a webhook, or a ticket change.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `swarm` | The slug of a swarm of this organization that has an active version | Required |
+| `target` | `project_ids`, `project_type`, `all_projects`, or `repository_url` | `project_ids` |
+| `project_ids` | The projects, for the `project_ids` target. An item can be `{{ trigger.project }}` | None |
+| `project_type` | The slug of a project type, for the `project_type` target | None |
+| `repository_url` | The URL of one repository, for the `repository_url` target | None |
+| `dry_run` | Report what would change. Nothing is pushed | `false` |
+| `concurrency` | Project runs at one time, 1 to 100 | `1` |
+| `exit_on_error` | Cancel the project runs that are not started when one fails | `false` |
+| `cost_limit` | USD. Reaching it pauses the swarm run | The organization limit |
+| `include_archived` | Include archived projects | `false` |
+
+The inspector shows only the field of the target that you choose. The
+filter of the swarm applies to a project type and to all projects. In a
+workflow whose triggers are all webhooks, an item of `project_ids` can be
+**Detected from webhook** (`{{ trigger.project }}`): the project that the
+webhook delivery matched. Imbi reads it from the origin of the run, not
+from the payload.
+
+The run always uses the active version of the swarm. The step takes
+`Succeeded` when the swarm run is `finished` and no project run is
+`failed`, `conflict`, or `interrupted`. It takes `Failed` when a project
+run has one of these results, or when the swarm run is `cancelled` or
+`failed`. A paused swarm run is not ended: the step waits until a person
+resumes or cancels it. The step asks imbi-api for the state of the swarm
+run each `IMBI_WORKFLOWS_AGENT_POLL_SECONDS` (default 30 seconds).
+
+When the step cannot start the swarm run, it fails. It takes `Failed`
+when that port has a connection. The step does not retry these errors:
+
+| Error | Cause |
+|---|---|
+| `swarm_not_found` | The organization has no swarm with the slug |
+| `swarm_not_active` | The swarm has no active version |
+| `invalid_inputs` | The field of the target is empty, or a value is not valid |
+| `trigger_project_missing` | `{{ trigger.project }}` is in `project_ids`, and the run has no project |
+| `forbidden` | The activator of this workflow does not hold `swarm:run` and `project:read` |
+| `lineage_limit_reached` | The depth or the lineage limit is reached |
+
+The start of a swarm run can also fail with the errors of
+`POST /organizations/{org_slug}/swarms/{slug}/runs`, such as
+`cost_limit_too_high` or `too_many_projects`.
+
+An automatic retry of the step never starts a second swarm run. You cannot
+retry a failed swarm step directly. When **Retry step** retries a failed
+agent step, a swarm step that the failure cancelled starts a new swarm run
+when the run goes on.
+
+**Authorization.** The swarm run is started as the person who activated
+this workflow. The planner of the swarm run acts for that person, and the
+project runs act for the person who activated the swarm version, as for a
+run that a person starts. To activate a workflow with this step, you need
+`swarm:run` and `project:read`. When the step runs, Imbi checks these
+permissions of the activator again. Activation refuses (`422`) a step
+whose swarm does not exist or has no active version.
+
+**Depth and lineage.** The swarm run counts as one run of the lineage
+depth of this run. The tickets of the swarm run carry the depth and the
+lineage, so a ticket trigger that a project run starts counts on from
+there. The limits are those of [Run workflow](#run-workflow).
+
+**Cancellation.** When the step ends before the swarm run ends, Imbi
+cancels the swarm run. This happens when this run is cancelled or passes
+its max run time. When the engine cannot send the cancel, the workflow
+run sweep of imbi-api cancels the swarm run later.
+
+**Output:** `swarm`, `run_id`, `state`, and the number of projects with
+each result: `succeeded`, `failed`, `skipped`, `conflict`,
+`interrupted`, and `cancelled`. On the page of this run, the step links
+to the swarm run and shows the counts.
+
 ## References
 
 A parameter can use the output of an earlier step with `{{ }}`. The syntax
@@ -1723,6 +1802,7 @@ only. The permissions that steps need:
 | Deployment recorded | `project:deployment:read` |
 | Agent task | `ticket:create` |
 | Run workflow | `workflow:run` |
+| Run swarm | `swarm:run`, `project:read` |
 | LLM Call | `prompt:run` |
 | Slack message with a `ticket` | `ticket:read` |
 | Assign ticket to role | `ticket:manage` |
@@ -1835,7 +1915,8 @@ Open the run and click **Cancel run**. The engine stops the run before its
 next step. Steps that did not finish become `cancelled`. Imbi cancels the
 task of an agent step and the open child tickets under it that an agent
 holds; a child ticket that a person holds stays open. Imbi cancels a run
-that a Run workflow step waits on. Imbi does not stop a deployment that
+that a Run workflow step waits on, and the swarm run of a Run swarm
+step. Imbi does not stop a deployment that
 already started.
 
 To cancel, you need `workflow:run` and the same `who` as the trigger that

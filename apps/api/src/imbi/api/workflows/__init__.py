@@ -20,6 +20,7 @@ from collections import abc
 
 import fastapi
 
+from imbi.api.swarms import SwarmStore
 from imbi.api.tickets import TicketStore, create_pool
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import (
@@ -99,7 +100,12 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
         stop = asyncio.Event()
         sweep = asyncio.create_task(
             sweeper.run_sweeper(
-                _runs, tasks, trigger, stop=stop, deployments=announcer
+                _runs,
+                tasks,
+                trigger,
+                stop=stop,
+                deployments=announcer,
+                swarm_store=SwarmStore(pool),
             )
         )
         try:

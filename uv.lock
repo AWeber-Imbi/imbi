@@ -1512,6 +1512,7 @@ dependencies = [
     { name = "sentry-sdk" },
     { name = "slack-sdk" },
     { name = "slowapi" },
+    { name = "tomli-w" },
     { name = "typer" },
     { name = "uvicorn" },
     { name = "yarl" },
@@ -1564,6 +1565,7 @@ requires-dist = [
     { name = "sentry-sdk", marker = "extra == 'sentry'" },
     { name = "slack-sdk", specifier = ">=3.43" },
     { name = "slowapi", specifier = "==0.1.9" },
+    { name = "tomli-w", specifier = "~=1.2" },
     { name = "typer" },
     { name = "uvicorn" },
     { name = "yarl" },
@@ -1759,6 +1761,7 @@ dependencies = [
     { name = "claude-agent-sdk" },
     { name = "httpx" },
     { name = "httpx2" },
+    { name = "imbi-swarm", extra = ["engine"] },
     { name = "mcp" },
     { name = "pyjwt" },
 ]
@@ -1769,6 +1772,7 @@ requires-dist = [
     { name = "claude-agent-sdk", specifier = ">=0.2.187" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "httpx2", specifier = ">=2.16.2" },
+    { name = "imbi-swarm", extras = ["engine"], editable = "libraries/swarm" },
     { name = "mcp", specifier = ">=2.3.0" },
     { name = "pyjwt", specifier = ">=2.10.1" },
 ]

@@ -163,6 +163,15 @@ class SourceTestCase(test_swarms.SwarmTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
+    async def activate(self, slug: str, version: int) -> typing.Any:
+        """Activate ``version`` with the ``updated_at`` of a fresh read."""
+        read = await self.client.get(f'{self.base}/{slug}/versions/{version}')
+        self.assertEqual(read.status_code, 200, read.text)
+        return await self.client.post(
+            f'{self.base}/{slug}/activate',
+            json={'version': version, 'updated_at': read.json()['updated_at']},
+        )
+
     async def versions(self, slug: str) -> list[dict[str, typing.Any]]:
         response = await self.client.get(f'{self.base}/{slug}/versions')
         self.assertEqual(response.status_code, 200, response.text)
@@ -428,9 +437,7 @@ class VersionTests(SourceTestCase):
         self.assertEqual(source['directories'][0]['result'], 'new')
 
         load.return_value = (2, platform.AgentPlatformConfig())
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate('bump', 1)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(
             response.json()['detail']['error'], 'invalid_definition'
@@ -444,9 +451,7 @@ class VersionTests(SourceTestCase):
             }
         )
         await self.add()
-        response = await self.client.post(
-            f'{self.base}/bump/activate', json={'version': 1}
-        )
+        response = await self.activate('bump', 1)
         self.assertEqual(response.status_code, 200, response.text)
         shell = (
             DEFINITION + '[[actions]]\nname = "x"\ntype = "shell"\n'

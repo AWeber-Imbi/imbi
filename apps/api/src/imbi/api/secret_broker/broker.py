@@ -78,6 +78,10 @@ SETUP_PURPOSES = frozenset(
         'marketplace_fetch',
         'mcp_header',
         'model_inference',
+        # The GitHub tokens of the broker of a swarm task (ADR 0029).
+        'swarm_admin',
+        'swarm_read',
+        'swarm_write',
         'workspace_checkout',
     }
 )

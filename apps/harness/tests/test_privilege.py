@@ -4,6 +4,7 @@ The real id changes need uid 0 and Linux; ``isolation/`` runs them in a
 pod. Here the ``os`` calls are recorded.
 """
 
+import subprocess
 import typing
 import unittest
 from unittest import mock
@@ -62,3 +63,44 @@ class SpawnAsRootTestCase(unittest.TestCase):
             self.calls.append(('inside', ()))
             raise OSError('exec failed')
         self.assertEqual(self.calls, self.expected(['spawn']))
+
+
+class AgentShimTestCase(unittest.TestCase):
+    def test_the_shim_refuses_a_directory_outside_work(self) -> None:
+        # The shim itself, as the current user: /tmp is not in /work.
+        done = subprocess.run(
+            ['/bin/sh', '-c', privilege.AGENT_SHIM, 'x', '/tmp', 'true'],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 126)
+        self.assertIn('not in /work', done.stderr)
+
+    def test_popen_agent_starts_the_shim_as_agent(self) -> None:
+        with (
+            mock.patch.object(privilege, 'effective') as effective,
+            mock.patch.object(privilege, 'uid', return_value=10003),
+            mock.patch.object(privilege, 'gid', return_value=10003),
+            mock.patch.object(privilege.subprocess, 'Popen') as popen,
+        ):
+            privilege.popen_agent('/work/c', ['git', 'status'], 'n', env={})
+        effective.assert_called_once_with()
+        args, kwargs = popen.call_args
+        self.assertEqual(
+            args[0],
+            [
+                '/bin/sh',
+                '-c',
+                privilege.AGENT_SHIM,
+                'n',
+                '/work/c',
+                'git',
+                'status',
+            ],
+        )
+        self.assertEqual(
+            (kwargs['user'], kwargs['group'], kwargs['extra_groups']),
+            (10003, 10003, []),
+        )
+        self.assertNotIn('cwd', kwargs)
