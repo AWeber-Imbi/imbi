@@ -119,13 +119,17 @@ body.
   A value must reach an inner script only through a single-quoted
   script or a positional argument (`bash -c '... "$1"' _ {{ v }}`).
 
-  Not protected:
-  - `{{ value | raw }}` inserts the plain value. The shell parses it.
-    Use `raw` only for trusted values.
+  Known limits:
+  - `{{ value | raw }}` is not protected. It inserts the plain value,
+    and the shell parses it. Use `raw` only for trusted values.
+  - The shell can parse a value as code when the command gives it to
+    `eval`, to a here-doc, or to a second level of `-c` (for example
+    `bash -c 'sh -c "{{ v }}"'`, `sh -c "$1"`, or `ssh host cmd`).
+  - Inside double quotes that the author puts in a single-quoted inner
+    script (`bash -c 'echo "{{ v }}"'`), the value can split into
+    words.
   - Inside `'...'` with no inner shell, for example `echo '{{ v }}'`,
     the command shows the literal text `"${IMBI_SWARM_0}"`.
-  - A program that runs its arguments as code (`eval`, `sh -c "$1"`,
-    `ssh host cmd`) gets the value as code.
   - The scan knows only `'`, `"`, and `\`. It does not know `$'...'`,
     heredocs, comments, or quotes inside `$(...)`.
 
