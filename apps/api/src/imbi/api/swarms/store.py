@@ -230,12 +230,7 @@ class SwarmStore:
             )
             if swarm is None:
                 return 'missing'
-            if await _one(
-                conn,
-                'SELECT 1 AS found FROM swarms.runs WHERE organization_id = %s'
-                ' AND swarm_id = %s AND NOT (state = ANY(%s)) LIMIT 1',
-                (organization_id, swarm['id'], list(RUN_END_STATES)),
-            ):
+            if await _has_open_runs(conn, organization_id, swarm['id']):
                 return 'open_runs'
             await conn.execute(
                 'DELETE FROM swarms.runs WHERE organization_id = %s'
@@ -246,6 +241,12 @@ class SwarmStore:
                 'DELETE FROM swarms.swarms WHERE id = %s', (swarm['id'],)
             )
             return 'deleted'
+
+    async def has_open_runs(
+        self, organization_id: str, swarm_id: uuid.UUID
+    ) -> bool:
+        async with self._pool.connection() as conn:
+            return await _has_open_runs(conn, organization_id, swarm_id)
 
     async def versions(
         self, organization_id: str, swarm_id: uuid.UUID
@@ -782,11 +783,21 @@ class SwarmStore:
         manifest of ``source``, and keeps the recorded branch heads; a
         followup re-run starts at ``resume`` from the remote heads.
         Return False when ``source`` is not the last attempt of its
-        project, or the swarm has an open project run for the project."""
+        project, the swarm has an open project run for the project, or
+        the run is cancelled, failed, or paused."""
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(
                 conn, source['organization_id']
             )
+            # A cancel or a failure that commits first wins.
+            if not await _one(
+                conn,
+                'SELECT 1 AS found FROM swarms.runs WHERE id = %s'
+                " AND state IN ('finished', 'running', 'selecting')"
+                ' FOR UPDATE',
+                (source['run_id'],),
+            ):
+                return False
             cur = await conn.execute(
                 'INSERT INTO swarms.project_runs (id, organization_id,'
                 ' run_id, swarm_id, project_id, project_slug, attempt,'
@@ -1163,6 +1174,19 @@ _SELECT_SWARM: typing.LiteralString = (
     " AND v.state = 'draft') AS draft_version"
     ' FROM swarms.swarms AS s WHERE s.organization_id = %s'
 )
+
+
+async def _has_open_runs(
+    conn: Conn, organization_id: str, swarm_id: uuid.UUID
+) -> bool:
+    return bool(
+        await _one(
+            conn,
+            'SELECT 1 AS found FROM swarms.runs WHERE organization_id = %s'
+            ' AND swarm_id = %s AND NOT (state = ANY(%s)) LIMIT 1',
+            (organization_id, swarm_id, list(RUN_END_STATES)),
+        )
+    )
 
 
 async def _reopen(conn: Conn, run_id: uuid.UUID) -> None:

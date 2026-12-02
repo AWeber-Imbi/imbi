@@ -73,7 +73,7 @@ BODY_LIMIT = 32 * 1024 * 1024
 #: The request headers that go to GitHub, Imbi, and Jira.
 _FORWARDED = ('accept', 'content-type', 'x-github-api-version')
 #: The response headers that go back to the engine.
-_RETURNED = ('content-type', 'link', 'x-ratelimit-remaining')
+_RETURNED = ('content-type', 'link', 'retry-after', 'x-ratelimit-remaining')
 #: A GitHub repository route: ``/repos/{owner}/{name}`` and the rest.
 _REPOSITORY = re.compile(
     r'/repos/(?P<owner>[A-Za-z0-9_.-]+)/(?P<name>[A-Za-z0-9_.-]+)'
@@ -428,9 +428,14 @@ class Git:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
         )
-        boundary, _ = await asyncio.to_thread(
-            shallow.communicate, None, GIT_TIMEOUT
-        )
+        try:
+            boundary, _ = await asyncio.to_thread(
+                shallow.communicate, None, GIT_TIMEOUT
+            )
+        except subprocess.TimeoutExpired:
+            shallow.kill()
+            await asyncio.to_thread(shallow.communicate)
+            raise GitError('the shallow boundary read timed out') from None
         lines = [
             line for line in boundary.decode().split() if _SHA.fullmatch(line)
         ]
@@ -466,19 +471,26 @@ class Git:
         )
         assert pack.stdin is not None and pack.stdout is not None  # noqa: S101
         # Blocking starts: Popen returns at once, the wait is in a thread.
-        index = subprocess.Popen(  # noqa: S603, ASYNC220
-            [
-                *self._git(credential=False),
-                '-C',
-                str(dest),
-                'index-pack',
-                '--stdin',
-            ],
-            stdin=pack.stdout,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            env=self.env,
-        )
+        try:
+            index = subprocess.Popen(  # noqa: S603, ASYNC220
+                [
+                    *self._git(credential=False),
+                    '-C',
+                    str(dest),
+                    'index-pack',
+                    '--stdin',
+                ],
+                stdin=pack.stdout,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                env=self.env,
+            )
+        except OSError:
+            pack.kill()
+            pack.stdin.close()
+            pack.stdout.close()
+            await asyncio.to_thread(pack.wait)
+            raise
         pack.stdout.close()
         revisions = f'{commit}\n' + (f'^{exclude}\n' if exclude else '')
         pack.stdin.write(revisions.encode())
@@ -607,7 +619,11 @@ class Broker:
                 status, headers, body = await self.reply(*request)
                 head = [f'HTTP/1.1 {status} -']
                 head += [f'{k}: {v}' for k, v in headers.items()]
-                head.append(f'content-length: {len(body)}')
+                # A HEAD or 204 response has no body and no length.
+                if request[0] == 'HEAD' or status == 204:  # noqa: PLR2004
+                    body = b''
+                else:
+                    head.append(f'content-length: {len(body)}')
                 writer.write(
                     ('\r\n'.join(head) + '\r\n\r\n').encode('latin-1')
                 )
@@ -952,4 +968,6 @@ async def listen(
         yield server
     finally:
         server.close()
+        # An idle keep-alive connection blocks wait_closed: close it.
+        server.close_clients()
         await server.wait_closed()

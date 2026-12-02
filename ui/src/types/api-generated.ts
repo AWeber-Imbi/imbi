@@ -8165,7 +8165,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Swarm
-         * @description Delete a swarm and its ended runs. Its tickets stay.
+         * @description Delete a swarm and its ended runs, and their workspace archives.
+         *     Its tickets stay.
          *
          *     Raises:
          *         403: ``owner_team_forbidden``.
@@ -8173,6 +8174,8 @@ export interface paths {
          *         409: ``sourced``: remove a sourced swarm from its source (a
          *             swarm of a removed source can be deleted);
          *             ``open_runs``: a run of the swarm has not ended.
+         *         503: ``archive_delete_failed``: an archive did not delete. The
+         *             swarm stays, so its manifests keep the keys; try again.
          */
         delete: operations["delete_swarm_api_organizations__org_slug__swarms__slug__delete"];
         options?: never;
@@ -23668,6 +23671,15 @@ export interface components {
             has_repository_changes: boolean;
             /** Pull Request Number */
             pull_request_number?: number | null;
+            /**
+             * Push Pending
+             * @default false
+             */
+            push_pending: boolean;
+            /** Variables */
+            variables?: {
+                [key: string]: unknown;
+            };
         };
         /**
          * Role

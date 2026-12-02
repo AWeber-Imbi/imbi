@@ -5,8 +5,8 @@ directory) across many projects. A run selects the projects, and each
 selected project gets one agent ticket. See
 [ADR 0029](../api/adr/0029-automations.md) for the design.
 
-The API is ready. The runner support (phase P3) and the UI come later.
-Until P3, no runner works a swarm ticket.
+The API, the runner support, and the UI (Agents > Swarms) are ready.
+A runner works the planner and project run tickets of a swarm run.
 
 ## How the parts connect
 
@@ -189,15 +189,23 @@ with a manifest on the project run: size, SHA-256, archive format,
 engine version, swarm version, the failed action and stage, the pull
 request, and the branch heads. Imbi deletes the archive 7 days after the
 upload, and when the swarm is deleted. The limit is 100 MiB. A failure
-out of an action (the clone, the push, the pull request) keeps no
-archive. An archive is a stored copy of the repository, with its
-uncommitted changes: do not use the option for a repository that must
-not be copied.
+out of an action (the clone, the primary push, the pull request) keeps
+no archive. When the archive is too large or the upload fails, the
+runner adds a notice to the ticket and the attempt has no archive, so
+**Resume** is not available for it, also with the option on. An archive
+is a stored copy of the repository, with its uncommitted changes: do
+not use the option for a repository that must not be copied.
+
+A swarm delete deletes the archives first. When an archive does not
+delete, the delete returns `503` (`archive_delete_failed`) and the swarm
+stays: try again.
 
 - **Resume** needs the last attempt of the project, in the `failed`
   state, with an archive that has not expired. The new attempt (mode
   `resume`) extracts the archive and starts at the failed action, with
-  no condition check. The actions before it do not run again. It keeps
+  no condition check. The actions before it do not run again: the
+  variables that they set come from the resume point. A followup
+  commit that the broker did not accept is pushed first. It keeps
   the recorded branch heads, so a branch that changed since the failure
   gives `conflict`. An archive of another archive format (a later
   engine) is refused (`workspace_format`): use "Retry failed". The
@@ -214,10 +222,15 @@ not be copied.
 
 The archive keeps the links in the repository. The extraction refuses a
 link or a path out of the working directory, a device file, and an
-archive over the size and file limits. Both actions are refused
-while the run is paused, cancelled, or failed (`run_not_open`), and when
-the project has a later attempt or an open project run
-(`not_last_attempt`). An agent token cannot call them.
+archive over the size and file limits. The refusals:
+
+| Code | Action | Cause |
+|---|---|---|
+| `run_not_open` | Both | The run is paused, cancelled, or failed |
+| `project_run_open` | Re-run followup | The attempt has not ended |
+| `not_last_attempt` | Both | The project has a later attempt or an open project run, or the run was cancelled or failed during the request |
+
+An agent token cannot call them.
 
 A run pauses by itself when its cost reaches `cost_limit` (reason
 `cost_limit`), and when a ticket ends with `spend_cap` or

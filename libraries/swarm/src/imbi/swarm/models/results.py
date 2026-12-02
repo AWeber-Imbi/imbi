@@ -77,6 +77,11 @@ class ResumePoint(pydantic.BaseModel):
     starting_commit: str | None = None
     has_repository_changes: bool = False
     pull_request_number: int | None = pydantic.Field(default=None, ge=1)
+    #: The workspace has a followup commit that the broker did not
+    #: accept: a resume pushes it first.
+    push_pending: bool = False
+    #: The variables that the actions before the failed action set.
+    variables: dict[str, typing.Any] = pydantic.Field(default_factory=dict)
 
 
 class ProjectRunResult(pydantic.BaseModel):

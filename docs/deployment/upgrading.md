@@ -117,8 +117,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `keep_workspace_on_failure`, a failed project run stores its
    workspace archive (up to 100 MiB) in the object storage bucket of
    imbi-api, under `swarms/<organization>/workspaces/`, for 7 days.
-   Make sure that the ingress of imbi-api accepts a request body of
-   100 MiB on `PUT .../tickets/{short_id}/swarm/workspace`. Deploy
+   `PUT .../tickets/{short_id}/swarm/workspace` gets a multipart body:
+   the archive (up to 100 MiB) and some small form fields. Only a proxy
+   that limits the body size, such as nginx with
+   `client_max_body_size`, needs a change: set it to 101 MiB or more, so
+   that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
 
 ## 2.70.0

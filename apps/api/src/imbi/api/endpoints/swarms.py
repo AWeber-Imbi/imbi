@@ -654,7 +654,8 @@ async def delete_swarm(
     storage_client: storage.InjectStorageClient,
     auth: WriteAuth,
 ) -> None:
-    """Delete a swarm and its ended runs. Its tickets stay.
+    """Delete a swarm and its ended runs, and their workspace archives.
+    Its tickets stay.
 
     Raises:
         403: ``owner_team_forbidden``.
@@ -662,6 +663,8 @@ async def delete_swarm(
         409: ``sourced``: remove a sourced swarm from its source (a
             swarm of a removed source can be deleted);
             ``open_runs``: a run of the swarm has not ended.
+        503: ``archive_delete_failed``: an archive did not delete. The
+            swarm stays, so its manifests keep the keys; try again.
 
     """
     swarm = await _swarm(store, org_id, slug)
@@ -670,8 +673,19 @@ async def delete_swarm(
     ):
         raise conflict('sourced', 'A sourced swarm is read-only')
     await require_owner(db, auth, swarm['owner_team_id'])
-    # A swarm with no open run gets no new archive.
+    if await store.has_open_runs(org_id, swarm['id']):
+        raise conflict('open_runs', 'A run of the swarm has not ended')
+    # The archives go first: the manifests are the only record of the
+    # keys, and they go with the runs.
     archives = await store.workspace_keys(org_id, swarm['id'])
+    if len(await workspaces.delete(storage_client, archives)) < len(archives):
+        raise fastapi.HTTPException(
+            status_code=503,
+            detail={
+                'error': 'archive_delete_failed',
+                'message': 'A workspace archive did not delete; try again',
+            },
+        )
     result = await store.delete(org_id, swarm)
     if result == 'missing':
         raise fastapi.HTTPException(
@@ -679,8 +693,6 @@ async def delete_swarm(
         )
     if result == 'open_runs':
         raise conflict('open_runs', 'A run of the swarm has not ended')
-    # ponytail: an archive that fails to delete here stays in storage.
-    await workspaces.delete(storage_client, archives)
 
 
 @swarms_router.get('/{slug}/versions', response_model=list[SwarmVersion])

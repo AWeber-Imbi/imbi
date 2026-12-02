@@ -1,6 +1,7 @@
 """Comprehensive tests for the git module."""
 
 import datetime
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -101,6 +102,17 @@ class GitModuleTestCase(base.AsyncTestCase):
 
     async def test_clone_repository_from_the_runner_mirror(self) -> None:
         """A file:// mirror clones only when the runner gives it."""
+        # No inherited repository location (a git hook sets GIT_DIR), and
+        # no user or system configuration (commit signing).
+        inherited = {
+            k: v for k, v in os.environ.items() if not k.startswith('GIT_')
+        }
+        env = {
+            **inherited,
+            'GIT_CONFIG_GLOBAL': os.devnull,
+            'GIT_CONFIG_NOSYSTEM': '1',
+        }
+        self.enterContext(mock.patch.dict(os.environ, env, clear=True))
         source = self.working_directory / 'source'
         source.mkdir()
         identity = ['-c', 'user.name=t', '-c', 'user.email=t@t']

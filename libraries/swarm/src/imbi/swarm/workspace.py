@@ -8,7 +8,10 @@ a device file. The engine makes the ``workflow`` link again.
 """
 
 import io
+import os
 import pathlib
+import posixpath
+import shutil
 import tarfile
 
 #: Change this when the layout of the archive or the meaning of
@@ -22,6 +25,9 @@ MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MEMBERS = 200_000
 #: The engine makes this link in each working directory.
 _WORKFLOW = 'workflow'
+#: During an extract, ``workflow`` points here, out of the directory, so
+#: a path through ``workflow`` resolves out of the directory.
+_SENTINEL = '/nonexistent-imbi-swarm-workflow'
 
 
 class UnsafeArchiveError(ValueError):
@@ -48,10 +54,21 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
     """Write ``directory``, without the ``workflow`` link, to ``archive``.
 
     Raises:
-        UnsafeArchiveError: The archive is too large. ``archive`` is
-            then removed.
+        UnsafeArchiveError: The archive is too large, or it has more
+            members or file bytes than :func:`extract` accepts.
+            ``archive`` is then removed.
 
     """
+    count = total = 0
+
+    def limit(member: tarfile.TarInfo) -> tarfile.TarInfo:
+        nonlocal count, total
+        count += 1
+        total += member.size
+        if total > MAX_EXTRACTED_BYTES or count > MAX_MEMBERS:
+            raise UnsafeArchiveError('The archive is too large')
+        return member
+
     try:
         with (
             _Capped(archive, 'wb') as capped,
@@ -59,10 +76,67 @@ def create(directory: pathlib.Path, archive: pathlib.Path) -> None:
         ):
             for child in sorted(directory.iterdir()):
                 if child.name != _WORKFLOW:
-                    tar.add(child, child.name)
+                    tar.add(child, child.name, filter=limit)
     except BaseException:
         archive.unlink(missing_ok=True)
         raise
+
+
+def _check_link(member: tarfile.TarInfo) -> None:
+    """Refuse a link that points into ``workflow`` or out of the directory.
+
+    The ``data`` filter cannot see this: the engine makes the
+    ``workflow`` link after the extract, and that link points out of
+    the working directory. A write through such a link then escapes.
+
+    """
+    if member.issym():
+        target = posixpath.join(
+            posixpath.dirname(member.name), member.linkname
+        )
+    else:
+        target = member.linkname
+    target = posixpath.normpath(target)
+    if (
+        target.split('/', 1)[0] == _WORKFLOW
+        or target == '..'
+        or target.startswith('../')
+    ):
+        raise UnsafeArchiveError(f'{member.name}: a link to {member.linkname}')
+
+
+def _check_tree(directory: pathlib.Path) -> None:
+    """Refuse a link in ``directory`` that resolves into ``workflow`` or
+    out of ``directory``.
+
+    The lexical check of each member cannot see a chain of links (``d``
+    to ``.``, then ``e`` to ``d/workflow``), so this check uses the
+    real paths after the extract.
+
+    """
+    root = directory.resolve()
+    workflow = root / _WORKFLOW
+    for parent, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames + filenames:
+            path = pathlib.Path(parent, name)
+            if path == workflow or not path.is_symlink():
+                continue
+            target = pathlib.Path(os.path.realpath(path))
+            if not target.is_relative_to(root) or target.is_relative_to(
+                workflow
+            ):
+                raise UnsafeArchiveError(
+                    f'{path.relative_to(root)}: a link to {path.readlink()}'
+                )
+
+
+def _clear(directory: pathlib.Path) -> None:
+    """Remove the contents of ``directory``. A link is not followed."""
+    for child in directory.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
 
 
 def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
@@ -70,9 +144,10 @@ def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
 
     Raises:
         UnsafeArchiveError: The archive is too large or has too many
-            members, has a member at ``workflow``, or the ``data`` filter
+            members, has a member at ``workflow`` or a link into
+            ``workflow`` or out of ``directory``, or the ``data`` filter
             refuses a member (a link or a path out of ``directory``, or
-            a device file).
+            a device file). ``directory`` is then empty.
 
     """
     if archive.stat().st_size > MAX_ARCHIVE_BYTES:
@@ -83,13 +158,27 @@ def extract(archive: pathlib.Path, directory: pathlib.Path) -> None:
         members: list[tarfile.TarInfo] = []
         total = 0
         for member in tar:
-            if pathlib.PurePosixPath(member.name).parts[:1] == (_WORKFLOW,):
+            # The data filter removes a leading slash, so "/workflow"
+            # extracts at "workflow".
+            name = posixpath.normpath(member.name.lstrip('/'))
+            if name.split('/', 1)[0] == _WORKFLOW:
                 raise UnsafeArchiveError(f'{member.name}: a reserved path')
+            if member.issym() or member.islnk():
+                _check_link(member)
             total += member.size
             members.append(member)
             if total > MAX_EXTRACTED_BYTES or len(members) > MAX_MEMBERS:
                 raise UnsafeArchiveError('The archive is too large')
+        sentinel = directory / _WORKFLOW
+        sentinel.symlink_to(_SENTINEL)
         try:
-            tar.extractall(directory, members=members, filter='data')
-        except tarfile.FilterError as error:
-            raise UnsafeArchiveError(str(error)) from error
+            try:
+                tar.extractall(directory, members=members, filter='data')
+            except tarfile.FilterError as error:
+                raise UnsafeArchiveError(str(error)) from error
+            _check_tree(directory)
+        except BaseException:
+            _clear(directory)
+            raise
+        # The engine makes the real link.
+        sentinel.unlink()

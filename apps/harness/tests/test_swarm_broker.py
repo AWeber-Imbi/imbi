@@ -4,6 +4,7 @@ tests use real git with a local remote."""
 
 import asyncio
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -388,6 +389,15 @@ class BrokerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status, 404)
 
 
+#: The environment of the test git: no inherited repository location
+#: (a git hook sets ``GIT_DIR``), and no user or system configuration.
+GIT_ENV = {
+    **{k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+    'GIT_CONFIG_GLOBAL': os.devnull,
+    'GIT_CONFIG_NOSYSTEM': '1',
+}
+
+
 def git(*args: str, cwd: pathlib.Path | None = None) -> str:
     return subprocess.run(
         ['git', '-c', 'protocol.file.allow=always', *args],
@@ -395,6 +405,7 @@ def git(*args: str, cwd: pathlib.Path | None = None) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env=GIT_ENV,
     ).stdout.strip()
 
 
@@ -690,6 +701,11 @@ class PushTestCase(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(
                 transport=transport, base_url='http://broker'
             ) as http:
+                # A HEAD response has no body: the next response on the
+                # same connection still parses.
+                response = await http.head('/swarm/nothing')
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.content, b'')
                 response = await http.get('/swarm/spec')
                 self.assertEqual(response.json(), {'kind': 'project'})
                 await asyncio.sleep(0)
