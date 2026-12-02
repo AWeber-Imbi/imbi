@@ -361,6 +361,20 @@ class HarnessEgressProxy(pydantic_settings.BaseSettings):
     secret: pydantic.SecretStr = pydantic.SecretStr('')
 
 
+class WorkflowHttp(pydantic_settings.BaseSettings):
+    """The requests of workflow HTTP request steps.
+
+    ``IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES=true`` lets a request
+    go to an address that is not public, such as an internal API.
+    """
+
+    model_config = settings.base_settings_config(
+        env_prefix='IMBI_WORKFLOW_HTTP_'
+    )
+
+    allow_private_addresses: bool = False
+
+
 class DriftClassifier(pydantic_settings.BaseSettings):
     """The drift classifier (ADR 0033).
 
@@ -425,6 +439,7 @@ _harness_egress_proxy: HarnessEgressProxy | None = None
 _slack_settings: Slack | None = None
 _drift_classifier: DriftClassifier | None = None
 _purge: Purge | None = None
+_workflow_http: WorkflowHttp | None = None
 
 
 def get_auth_settings() -> Auth:
@@ -527,6 +542,14 @@ def get_harness_egress_proxy() -> HarnessEgressProxy:
     return _harness_egress_proxy
 
 
+def get_workflow_http() -> WorkflowHttp:
+    """Get the singleton WorkflowHttp settings instance."""
+    global _workflow_http
+    if _workflow_http is None:
+        _workflow_http = WorkflowHttp()
+    return _workflow_http
+
+
 def clear_caches() -> None:
     """Reset the module-level singletons.
 
@@ -536,7 +559,7 @@ def clear_caches() -> None:
     global _auth_settings, _server_config, _storage_settings
     global _internal_services, _iggy_connectors, _ai_providers
     global _harness_egress_proxy, _slack_settings, _anthropic_settings
-    global _drift_classifier, _purge
+    global _drift_classifier, _purge, _workflow_http
     _auth_settings = None
     _server_config = None
     _storage_settings = None
@@ -548,6 +571,7 @@ def clear_caches() -> None:
     _anthropic_settings = None
     _drift_classifier = None
     _purge = None
+    _workflow_http = None
 
 
 def oauth_callback_url(provider_slug: str, base_url: str | None = None) -> str:

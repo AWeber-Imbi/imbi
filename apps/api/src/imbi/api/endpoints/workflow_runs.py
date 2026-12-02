@@ -21,6 +21,10 @@ read, and cancel the agent task of a running ``agent`` step (ADR 0021,
 Agent tasks from workflows). The two run workflow routes start and
 cancel the child run of a running ``run_workflow`` step.
 
+The HTTP request route sends the request of a running ``http`` step.
+imbi-api holds the secret of the step, and reads which secrets the step
+may use from the run's pinned version, not from the engine.
+
 The side-effect routes let an operator (``workflow:recover``) find the
 calls that started and did not finish, resolve each one, and retry its
 step (ADR 0021, unknown-outcome reconciliation). The step retry route
@@ -45,7 +49,7 @@ import pydantic
 from slack_sdk import errors as slack_errors
 from slack_sdk.web import async_client as slack_client
 
-from imbi.api import email, harness, swarms, workflows
+from imbi.api import email, harness, secret_broker, swarms, workflows
 from imbi.api import settings as api_settings
 from imbi.api import tickets as ticket_store
 from imbi.api.auth import organizations, permissions
@@ -53,9 +57,16 @@ from imbi.api.email import client as email_client
 from imbi.api.endpoints import project_deployments, tickets
 from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.plugins.resolution import ResolvedCapability
+from imbi.api.secret_broker import broker as secrets_broker
+from imbi.api.secret_broker import providers as secret_providers
 from imbi.api.swarms import service as swarm_service
 from imbi.api.tickets import store as ticket_rows
-from imbi.api.workflows import manual, ticket_steps, ticket_trigger
+from imbi.api.workflows import (
+    http_calls,
+    manual,
+    ticket_steps,
+    ticket_trigger,
+)
 from imbi.api.workflows import tickets as workflow_tickets
 from imbi.common import graph, lifespan, slack_threads, valkey
 from imbi.common.auth import permissions as common_permissions
@@ -67,6 +78,7 @@ from imbi.common.workflows.registry import assign_ticket as assign_step
 from imbi.common.workflows.registry import create_ticket as create_step
 from imbi.common.workflows.registry import email as email_step
 from imbi.common.workflows.registry import get_ticket as get_step
+from imbi.common.workflows.registry import http as http_step
 from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
@@ -3151,6 +3163,229 @@ async def retry_agent_step(
         raise fastapi.HTTPException(
             status_code=409, detail=f'Step {node_id!r} cannot run again'
         )
+
+
+class HttpStepCall(pydantic.BaseModel):
+    """One call of a running HTTP request step: the request that the
+    engine rendered, without its secrets."""
+
+    #: The attempt of the step. It must be the step's current attempt.
+    attempt: int = pydantic.Field(ge=1)
+    method: http_step.Method
+    url: str = pydantic.Field(min_length=1, max_length=8192)
+    headers: dict[str, str] = {}
+    query: dict[str, str] = {}
+    body: pydantic.JsonValue = None
+    project_id: str | None = None
+    #: Seconds left in the step. The call gets the lesser of this and
+    #: :data:`HTTP_CALL_TIMEOUT`.
+    time_limit_seconds: float | None = pydantic.Field(default=None, gt=0)
+
+
+#: Seconds one request of an HTTP request step may take at most.
+HTTP_CALL_TIMEOUT = 60.0
+#: A ``running`` call older than this did not finish: a repeat of its
+#: idempotency key sets it to ``outcome_unknown``.
+HTTP_STALE_AFTER = HTTP_CALL_TIMEOUT + 15
+#: The HTTP status and the ``retry`` flag of each error code of the
+#: route (``detail={'error': <code>, 'retry': <bool>}``). Any other
+#: code, such as a secret broker refusal, is ``422`` and not retried.
+HTTP_CALL_ERRORS: dict[str, tuple[int, bool]] = {
+    'call_in_progress': (409, True),
+    'outcome_unknown': (409, False),
+    'run_not_active': (409, False),
+    'step_not_running': (409, False),
+    'stale_attempt': (409, False),
+    'http_timeout': (504, True),
+    'http_transport_error': (502, True),
+    'response_too_large': (502, False),
+    'secret_provider_unavailable': (503, True),
+}
+
+
+def _http_error(code: str) -> fastapi.HTTPException:
+    status, retry = HTTP_CALL_ERRORS.get(code, (422, False))
+    return fastapi.HTTPException(
+        status_code=status, detail={'error': code, 'retry': retry}
+    )
+
+
+def _http_repeat(row: dict[str, typing.Any]) -> dict[str, typing.Any]:
+    """The answer to a repeat of an idempotency key."""
+    match row['status']:
+        case 'done':
+            return typing.cast(dict[str, typing.Any], row['result'])
+        case 'running':
+            raise _http_error('call_in_progress')
+        case 'failed':
+            raise _http_error(str(row['error']))
+        case _:
+            raise _http_error('outcome_unknown')
+
+
+async def _http_project(
+    db: graph.Graph,
+    org_slug: str,
+    org_id: str,
+    run: workflows.Row,
+    pinned: http_step.Params,
+    rendered: str | None,
+) -> tuple[str, ...]:
+    """Return the project of the step: the run's origin project for a
+    pinned :data:`agent_step.TRIGGER_PROJECT`, else the rendered one.
+
+    Raises:
+        422: ``project_not_found``: the project is not in the org.
+
+    """
+    project = (
+        _trigger_project(run)
+        if pinned.project_id == agent_step.TRIGGER_PROJECT
+        else (rendered or '').strip()
+    )
+    if not project:
+        return ()
+    try:
+        await organizations.member_project_org_id(
+            org_slug, project, db, org_id
+        )
+    except fastapi.HTTPException:
+        raise _http_error('project_not_found') from None
+    return (project,)
+
+
+@workflow_runs_router.post(
+    '/{slug}/runs/{run_id}/steps/{node_id}/http',
+    response_model=http_step.Output,
+    response_model_exclude={'result'},
+)
+async def run_step_http(
+    org_slug: str,
+    org_id: OrgId,
+    slug: str,
+    run_id: uuid.UUID,
+    node_id: str,
+    data: HttpStepCall,
+    db: graph.Pool,
+    store: workflows.Store,
+    runs: workflows.Runs,
+    calls: workflows.PluginCalls,
+    broker: secret_broker.Broker,
+    auth: EngineAuth,
+    idempotency_key: typing.Annotated[
+        str,
+        fastapi.Header(alias='Idempotency-Key', min_length=1, max_length=256),
+    ],
+) -> dict[str, typing.Any]:
+    """Send the request of a running HTTP request step. Engine only.
+
+    The step's ``secrets`` and ``auth`` come from the run's pinned
+    version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``:
+    a repeat of the key gets the first response and sends nothing. An
+    error has ``detail={'error': <code>, 'retry': <bool>}`` (see
+    :data:`HTTP_CALL_ERRORS`).
+
+    Raises:
+        404: No such workflow, run, or step.
+        409: The run is not running (``run_not_active``), the step is
+            not a running HTTP request step (``step_not_running``),
+            ``attempt`` is not its current attempt (``stale_attempt``),
+            a call with the key still runs (``call_in_progress``), or
+            one did not finish (``outcome_unknown``).
+        422: The request is not valid, the project is not in the org,
+            the secret is refused (a secret broker error code), or the
+            address is not public (``address_not_allowed``).
+        502: No whole response (``http_transport_error``,
+            ``response_too_large``).
+        503: The secret provider is not available.
+        504: No response in time (``http_timeout``).
+
+    """
+    workflow = await _workflow(store, org_id, slug)
+    run = await _run(runs, workflow, run_id)
+    if run['status'] != 'running':
+        raise _http_error('run_not_active')
+    step = next(
+        (s for s in await runs.steps(run_id) if s['node_id'] == node_id),
+        None,
+    )
+    if step is None:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Run {run_id} has no step {node_id!r}'
+        )
+    if step['node_type'] != http_step.STEP.type or step['status'] != 'running':
+        raise _http_error('step_not_running')
+    if step['attempt'] != data.attempt:
+        raise _http_error('stale_attempt')
+    try:
+        pinned = http_step.Params.model_validate(
+            await _pinned_params(store, org_id, slug, run, step)
+        )
+    except pydantic.ValidationError:
+        raise _http_error('invalid_params') from None
+    secret = pinned.secrets[pinned.auth] if pinned.auth else None
+    try:
+        url = http_calls.target(data.url, secret=secret is not None)
+    except http_calls.CallError as error:
+        raise _http_error(error.code) from None
+    projects = await _http_project(
+        db, org_slug, org_id, run, pinned, data.project_id
+    )
+    row, new = await calls.start(
+        {
+            'organization_id': org_id,
+            'principal': auth.principal_name,
+            'idempotency_key': idempotency_key,
+            'run_id': str(run_id),
+            'integration_slug': '',
+            'step_type': http_step.STEP.type,
+        },
+        HTTP_STALE_AFTER,
+    )
+    if not new:
+        return _http_repeat(row)
+    limit = min(
+        HTTP_CALL_TIMEOUT, data.time_limit_seconds or HTTP_CALL_TIMEOUT
+    )
+    request = http_calls.Request(
+        data.method, data.url, data.headers, data.query, data.body
+    )
+    allow_private = api_settings.get_workflow_http().allow_private_addresses
+    try:
+        if secret is None:
+            output = await http_calls.send(
+                request, url, timeout=limit, allow_private=allow_private
+            )
+        else:
+            async with broker.workflow_secret(
+                secrets_broker.WorkflowContext(
+                    organization_id=org_id,
+                    workflow_id=str(workflow['id']),
+                    run_id=run_id,
+                    node_key=step['node_key'],
+                    project_ids=projects,
+                ),
+                secret.reference,
+                secret.purpose,
+                url.host,
+                int(HTTP_CALL_TIMEOUT),
+            ) as material:
+                output = await http_calls.send(
+                    request,
+                    url,
+                    timeout=limit,
+                    allow_private=allow_private,
+                    secret=(secret.header, secret.prefix, material.value),
+                )
+    except (http_calls.CallError, secret_providers.BrokerError) as error:
+        await calls.finish(row['id'], error=error.code)
+        raise _http_error(error.code) from None
+    except Exception:
+        LOGGER.exception('HTTP request step %s failed', node_id)
+        await calls.finish(row['id'], error='http_transport_error')
+        raise _http_error('http_transport_error') from None
+    await calls.finish(row['id'], result=output)
+    return output
 
 
 @workflow_runs_router.post('/{slug}/test-runs', response_model=TestRunResult)
