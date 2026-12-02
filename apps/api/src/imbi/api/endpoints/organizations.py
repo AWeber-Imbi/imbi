@@ -58,6 +58,7 @@ from .operations_log import (
     operations_log_org_router,
     operations_log_project_router,
 )
+from .org_logs import org_logs_router
 from .project_analysis import project_analysis_router
 from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
@@ -359,6 +360,7 @@ org_router.include_router(
     prefix='/projects/{project_id}/configuration',
     dependencies=org_auth.PROJECT_MEMBER,
 )
+org_router.include_router(org_logs_router, prefix='/logs')
 org_router.include_router(
     project_logs_router,
     prefix='/projects/{project_id}/logs',

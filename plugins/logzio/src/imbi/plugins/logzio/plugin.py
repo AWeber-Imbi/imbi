@@ -63,10 +63,11 @@ class LogzioLogs(LogsCapability):
         timestamp_field = str(opts.get('timestamp_field', '@timestamp'))
         message_field = str(opts.get('message_field', 'message'))
         level_field = str(opts.get('level_field', 'level'))
-        raw_bq = opts.get('base_query')
-        base_query_template = str(raw_bq) if raw_bq is not None else None
+        base_query_template = _base_query(ctx)
         raw_ef = opts.get('environment_field')
         environment_field = str(raw_ef) if raw_ef else None
+        raw_sf = opts.get('service_field')
+        service_field = str(raw_sf) if raw_sf else None
 
         ctx_vars = _template_vars(ctx)
 
@@ -134,11 +135,17 @@ class LogzioLogs(LogsCapability):
             message = str(source.get(message_field, ''))
             level_val = source.get(level_field)
             level = str(level_val) if level_val is not None else None
+            service_val = (
+                _field_value(source, service_field) if service_field else None
+            )
             entries.append(
                 LogEntry(
                     timestamp=ts,
                     message=message,
                     level=level,
+                    service=(
+                        str(service_val) if service_val is not None else None
+                    ),
                     raw=source,
                 )
             )
@@ -167,8 +174,7 @@ class LogzioLogs(LogsCapability):
         region, timeout = _connection_opts(ctx)
         timestamp_field = str(opts.get('timestamp_field', '@timestamp'))
         message_field = str(opts.get('message_field', 'message'))
-        raw_bq = opts.get('base_query')
-        base_query_template = str(raw_bq) if raw_bq is not None else None
+        base_query_template = _base_query(ctx)
         raw_ef = opts.get('environment_field')
         environment_field = str(raw_ef) if raw_ef else None
 
@@ -343,6 +349,41 @@ def _overlay_histogram_levels(
             by_ts[ts] = existing.model_copy(update={'levels': new_levels})
 
 
+def _base_query(ctx: PluginContext) -> str | None:
+    """Return the base query template.
+
+    An ad-hoc call (no project) uses ``adhoc_base_query`` and never the
+    project template ``base_query``.
+    """
+    name = 'adhoc_base_query' if ctx.adhoc else 'base_query'
+    raw = ctx.capability_options.get(name)
+    return str(raw) if raw is not None else None
+
+
+def _field_value(source: dict[str, object], path: str) -> object:
+    """Return the value at the dotted ``path`` in ``source``, or None.
+
+    A key can contain dots (e.g. the Kubernetes label
+    ``app.kubernetes.io/name``), so at each level the longest key that
+    exists wins.
+    """
+    value: object = source
+    parts = path.split('.')
+    i = 0
+    while i < len(parts):
+        if not isinstance(value, dict):
+            return None
+        level = cast('dict[str, object]', value)
+        for j in range(len(parts), i, -1):
+            key = '.'.join(parts[i:j])
+            if key in level:
+                value, i = level[key], j
+                break
+        else:
+            return None
+    return value
+
+
 def _template_vars(ctx: PluginContext) -> dict[str, str | None]:
     """Values for the ``${...}`` placeholders in ``base_query``."""
     return {
@@ -422,7 +463,15 @@ class LogzioPlugin(Plugin):
                 description=(
                     'Search Logz.io logs from the Imbi project logs tab.'
                 ),
-                hints={'supports_histogram': True, 'cacheable': False},
+                hints={
+                    'supports_histogram': True,
+                    'supports_adhoc': True,
+                    'cacheable': False,
+                    'query_help': (
+                        'A Lucene query, for example '
+                        'level:ERROR AND message:"timeout".'
+                    ),
+                },
                 handler=LogzioLogs,
                 options=[
                     PluginOption(
@@ -435,6 +484,19 @@ class LogzioPlugin(Plugin):
                             'clause. Supports ${project_slug}, ${org_slug}, '
                             '${team_slug}, ${environment}, ${project_id}, '
                             '${project_type_slug}.'
+                        ),
+                    ),
+                    PluginOption(
+                        name='adhoc_base_query',
+                        label='Ad-hoc Base Query',
+                        type='string',
+                        required=False,
+                        description=(
+                            'Elasticsearch query_string applied as a must '
+                            'clause to searches with no project, in place '
+                            'of the Base Query Template. Leave blank to '
+                            'search the whole account. Supports '
+                            '${org_slug} and ${environment}.'
                         ),
                     ),
                     PluginOption(
@@ -454,6 +516,19 @@ class LogzioPlugin(Plugin):
                         label='Level Field',
                         type='string',
                         default='level',
+                    ),
+                    PluginOption(
+                        name='service_field',
+                        label='Service Field',
+                        type='string',
+                        required=False,
+                        description=(
+                            'Log field that names the service, shown in the '
+                            'Service column of the organization Logs page. '
+                            'Use dots for nested fields (e.g. '
+                            '"kubernetes.labels.app"). Leave blank to show '
+                            'no service.'
+                        ),
                     ),
                     PluginOption(
                         name='environment_field',

@@ -133,6 +133,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
 5. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
+6. Organization log search: new `/organizations/{org_slug}/logs` routes
+   and the new `logs:read` permission. After you deploy imbi-api, run
+   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
+   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
+   that must serve the search. Until you do, the integration is not a
+   source of the search. See
+   [Organization log search](../plugins/index.md#organization-log-search).
+   Logz.io fills the **Service** column only after you set the new
+   `service_field` option on the integration.
 
 5. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

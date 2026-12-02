@@ -47,6 +47,9 @@ const WaitingPage = lazy(() =>
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
 )
+const LogsPage = lazy(() =>
+  import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
+)
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 )
@@ -138,6 +141,14 @@ function App() {
                     </ProtectedRoute>
                   }
                   path="/documents/:subId?/:subAction?"
+                />
+                <Route
+                  element={
+                    <ProtectedRoute>
+                      <LogsPage />
+                    </ProtectedRoute>
+                  }
+                  path="/logs"
                 />
                 <Route
                   element={

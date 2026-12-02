@@ -4,8 +4,8 @@ import datetime
 import unittest
 
 from imbi.common.plugins.base import LogFilter
-from imbi.common.plugins.errors import CursorExpiredError
-from imbi.plugins.aws import query
+from imbi.common.plugins.errors import CursorExpiredError, PluginQueryInvalid
+from imbi.plugins.aws import cloudwatch, query
 
 
 class FilterClauseTestCase(unittest.TestCase):
@@ -99,6 +99,106 @@ class BuildQueryTestCase(unittest.TestCase):
     def test_floors_limit_at_one(self) -> None:
         q = query.build_query(base_filter=None, filters=[], limit=0)
         self.assertIn('limit 1', q)
+
+
+class UserFilterClauseTestCase(unittest.TestCase):
+    def test_none_gives_none(self) -> None:
+        self.assertIsNone(cloudwatch._user_filter_clause(None))
+
+    def test_wraps_in_filter(self) -> None:
+        self.assertEqual(
+            cloudwatch._user_filter_clause('@requestId = "abc"'),
+            'filter @requestId = "abc"',
+        )
+
+    def test_rejects_unquoted_pipe(self) -> None:
+        for value in (
+            '@message like "x" | stats count(*)',
+            '@message like /a|b/',
+            '`a` | fields @message',
+        ):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(PluginQueryInvalid),
+            ):
+                cloudwatch._user_filter_clause(value)
+
+    def test_accepts_pipe_in_quotes(self) -> None:
+        for value in (
+            '@message like "a|b"',
+            "@message like 'a|b'",
+            '`a|b` = "x"',
+            '@message like "say \\"a|b\\" now"',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    cloudwatch._user_filter_clause(value), f'filter {value}'
+                )
+
+    def test_regex_literal_hides_quotes_and_comments(self) -> None:
+        for value in (
+            "@message like /can't/",
+            '@message =~ /a#b/',
+            '@message not like /say "hi"/',
+            'duration / 1000 > 5',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    cloudwatch._user_filter_clause(value), f'filter {value}'
+                )
+
+    def test_rejects_comment_outside_literals(self) -> None:
+        for value in ('status = 500 #', '@message like "a" # x'):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(PluginQueryInvalid),
+            ):
+                cloudwatch._user_filter_clause(value)
+        self.assertEqual(
+            cloudwatch._user_filter_clause('@message like "a#b"'),
+            'filter @message like "a#b"',
+        )
+
+    def test_rejects_unterminated_quote(self) -> None:
+        with self.assertRaises(PluginQueryInvalid):
+            cloudwatch._user_filter_clause('@message like "abc')
+
+    def test_escaped_quote_does_not_end_string(self) -> None:
+        with self.assertRaises(PluginQueryInvalid):
+            cloudwatch._user_filter_clause(
+                '@message like "a\\" | stats count(*)'
+            )
+
+    def test_build_query_keeps_base_filter(self) -> None:
+        q = query.build_query(
+            base_filter='@logStream like "prod"',
+            filters=[],
+            limit=5,
+            user_filter='filter @requestId = "abc"',
+        )
+        self.assertEqual(
+            q,
+            'fields @timestamp, @message, @logStream'
+            ' | filter @logStream like "prod"'
+            ' | filter @requestId = "abc"'
+            ' | sort @timestamp desc'
+            ' | limit 5',
+        )
+
+    def test_histogram_query_keeps_base_filter(self) -> None:
+        q = query.build_histogram_query(
+            base_filter='@logStream like "prod"',
+            filters=[],
+            bin_seconds=60,
+            user_filter='filter @requestId = "abc"',
+        )
+        self.assertEqual(
+            q,
+            'filter @logStream like "prod"'
+            ' | filter @requestId = "abc"'
+            ' | stats count(*) as count by bin(60s) as ts'
+            ' | sort ts asc',
+        )
 
 
 class CursorTestCase(unittest.TestCase):

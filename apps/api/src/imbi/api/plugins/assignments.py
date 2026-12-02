@@ -33,7 +33,9 @@ class CapabilityBinding(typing.NamedTuple):
     """One Integration bound to a project for a capability kind."""
 
     integration: dict[str, typing.Any]  # hydrated Integration node props
-    source: typing.Literal['project', 'project_type', 'default_all']
+    source: typing.Literal[
+        'project', 'project_type', 'default_all', 'organization'
+    ]
     default: bool
     capability_options: dict[str, typing.Any]
     env_payloads: dict[str, dict[str, typing.Any]]
@@ -104,7 +106,8 @@ def merge_env_payloads(
     return merged
 
 
-def _coerce_id(raw: typing.Any) -> str | None:
+def coerce_id(raw: typing.Any) -> str | None:
+    """Return ``raw`` when it is a non-empty string, else ``None``."""
     return str(raw) if isinstance(raw, str) and raw else None
 
 
@@ -197,9 +200,9 @@ async def effective_bindings(
             (ptype_edge or {}).get('env_payloads'),
             (proj_edge or {}).get('env_payloads'),
         )
-        identity_integration_id = _coerce_id(
+        identity_integration_id = coerce_id(
             (proj_edge or {}).get('identity_integration_id')
-        ) or _coerce_id((ptype_edge or {}).get('identity_integration_id'))
+        ) or coerce_id((ptype_edge or {}).get('identity_integration_id'))
 
         source: typing.Literal['project', 'project_type', 'default_all']
         if proj_edge is not None:
@@ -310,6 +313,36 @@ async def org_integrations(
             continue
         if props.get('id'):
             out[str(props['id'])] = hydrate_integration(props)
+    return out
+
+
+async def org_bindings(
+    db: graph.Graph, org_slug: str, kind: str
+) -> list[CapabilityBinding]:
+    """Return each Integration of ``org_slug`` with ``kind`` enabled, as
+    a binding with no project.
+
+    The options and ``identity_integration_id`` come from the
+    Integration capability state. Registry / registration filtering is
+    left to :mod:`imbi.api.plugins.resolution`.
+    """
+    out: list[CapabilityBinding] = []
+    for integration in (await org_integrations(db, org_slug)).values():
+        state = capability_state(integration, kind)
+        if not state.get('enabled'):
+            continue
+        out.append(
+            CapabilityBinding(
+                integration=integration,
+                source='organization',
+                default=False,
+                capability_options=parse_options(state.get('options')),
+                env_payloads={},
+                identity_integration_id=coerce_id(
+                    state.get('identity_integration_id')
+                ),
+            )
+        )
     return out
 
 

@@ -154,7 +154,18 @@ class AWSPlugin(plugins.Plugin):
                     'Search CloudWatch Logs from the Imbi project logs tab.'
                 ),
                 requires_identity=True,
-                hints={'supports_histogram': True, 'cacheable': False},
+                hints={
+                    'supports_histogram': True,
+                    'supports_adhoc': 'adhoc_log_group_names',
+                    'cacheable': False,
+                    'query_help': (
+                        'A Logs Insights filter expression, for example '
+                        '@message like /timeout/ or status = 500. A "|" '
+                        'must be inside a quoted string, so /a|b/ regex '
+                        'alternation is not accepted. A "#" comment must be '
+                        'inside a quoted string or a regex.'
+                    ),
+                },
                 options=[
                     plugins.PluginOption(
                         name='log_group_names',
@@ -174,6 +185,20 @@ class AWSPlugin(plugins.Plugin):
                             'at 50 results per query); `prefix:` entries use '
                             'CloudWatch SOURCE selection and may not be '
                             'combined with other entries (max 5).'
+                        ),
+                    ),
+                    plugins.PluginOption(
+                        name='adhoc_log_group_names',
+                        label='Ad-hoc Log Group Names',
+                        type='string',
+                        required=False,
+                        description=(
+                            'Log group selectors for searches with no '
+                            'project, in the same format as Log Group '
+                            'Names. The integration serves ad-hoc search only '
+                            'when you set it. '
+                            'Supports ${org_slug} and ${environment}. '
+                            'Base Filter Expression does not apply.'
                         ),
                     ),
                     plugins.PluginOption(

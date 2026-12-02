@@ -782,6 +782,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'Read project logs via plugins',
     ),
     (
+        'logs:read',
+        'logs',
+        'read',
+        'Search the logs of an organization with no project (ad-hoc)',
+    ),
+    (
         'project:deployment:read',
         'project',
         'deployment:read',
@@ -1038,6 +1044,7 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
             'project:configuration:read_secrets',
             'project:configuration:write',
             'project:logs:read',
+            'logs:read',
             'scoring_policy:read',
             'project:delete',
             'upload:delete',

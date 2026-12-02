@@ -1359,6 +1359,7 @@ export interface LogEntryResponse {
   level: null | string
   message: string
   raw: Record<string, unknown>
+  service?: null | string
   timestamp: string
 }
 
@@ -1380,6 +1381,8 @@ export interface LogResultResponse {
   next_cursor: null | string
   total: null | number
 }
+
+export type LogSourceResponse = Schemas['LogSourceResponse']
 
 // `ignored_tools` and `extra_headers` are restored to required: the API
 // declares them with `default_factory`, which Pydantic does not emit as a

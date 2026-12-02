@@ -157,6 +157,7 @@ import type {
   LogHistogramBucket,
   LoginRequest,
   LogResultResponse,
+  LogSourceResponse,
   MCPServer,
   MCPServerCreate,
   MCPServerTestConfig,
@@ -3312,6 +3313,11 @@ const configParams = (params: { environment?: string; source?: string }) =>
   ).toString()
 
 // Project Logs
+export type LogHistogramParams = Omit<
+  LogSearchParams,
+  'cursor' | 'level' | 'limit'
+> & { bucket_count?: number }
+
 export interface LogSearchParams {
   cursor?: string
   end_time?: string
@@ -3319,47 +3325,14 @@ export interface LogSearchParams {
   filter?: string[]
   level?: string[]
   limit?: number
+  /** Native query of the source, sent as `q`. */
+  query?: string
   source?: string
   start_time?: string
 }
 
-export const getProjectLogsHistogram = (
-  orgSlug: string,
-  projectId: string,
-  params?: {
-    bucket_count?: number
-    end_time?: string
-    environment?: string | string[]
-    filter?: string[]
-    source?: string
-    start_time?: string
-  },
-  signal?: AbortSignal,
-) => {
-  const query: Record<string, string | string[]> = {}
-  if (params) {
-    if (params.source) query.source = params.source
-    if (params.environment) query.environment = params.environment
-    if (params.start_time) query.start_time = params.start_time
-    if (params.end_time) query.end_time = params.end_time
-    if (params.bucket_count != null)
-      query.bucket_count = String(params.bucket_count)
-    if (params.filter?.length) query.filter = params.filter
-  }
-  return apiClient.get<LogHistogramBucket[]>(
-    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/logs/histogram`,
-    query,
-    signal,
-  )
-}
-
 // fallow-ignore-next-line complexity
-export const searchProjectLogs = (
-  orgSlug: string,
-  projectId: string,
-  params?: LogSearchParams,
-  signal?: AbortSignal,
-) => {
+const logsQuery = (params?: LogSearchParams & { bucket_count?: number }) => {
   const query: Record<string, string | string[]> = {}
   if (params) {
     if (params.source) query.source = params.source
@@ -3368,15 +3341,68 @@ export const searchProjectLogs = (
     if (params.end_time) query.end_time = params.end_time
     if (params.cursor) query.cursor = params.cursor
     if (params.limit != null) query.limit = String(params.limit)
+    if (params.bucket_count != null)
+      query.bucket_count = String(params.bucket_count)
     if (params.filter?.length) query.filter = params.filter
     if (params.level?.length) query.level = params.level
+    if (params.query) query.q = params.query
   }
-  return apiClient.get<LogResultResponse>(
-    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/logs/`,
-    query,
+  return query
+}
+
+export const getProjectLogsHistogram = (
+  orgSlug: string,
+  projectId: string,
+  params?: LogHistogramParams,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<LogHistogramBucket[]>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/logs/histogram`,
+    logsQuery(params),
     signal,
   )
-}
+
+export const searchProjectLogs = (
+  orgSlug: string,
+  projectId: string,
+  params?: LogSearchParams,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<LogResultResponse>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/logs/`,
+    logsQuery(params),
+    signal,
+  )
+
+// Organization Logs (ad-hoc search with no project)
+export const listOrgLogSources = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<LogSourceResponse[]>(
+    `/organizations/${encodeURIComponent(orgSlug)}/logs/sources`,
+    undefined,
+    signal,
+  )
+
+export const getOrgLogsHistogram = (
+  orgSlug: string,
+  params?: LogHistogramParams,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<LogHistogramBucket[]>(
+    `/organizations/${encodeURIComponent(orgSlug)}/logs/histogram`,
+    logsQuery(params),
+    signal,
+  )
+
+export const searchOrgLogs = (
+  orgSlug: string,
+  params?: LogSearchParams,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<LogResultResponse>(
+    `/organizations/${encodeURIComponent(orgSlug)}/logs/`,
+    logsQuery(params),
+    signal,
+  )
 
 export interface IncidentSearchParams {
   cursor?: string

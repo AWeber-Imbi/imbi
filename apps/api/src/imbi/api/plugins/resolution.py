@@ -8,6 +8,8 @@ before -- 404 when nothing is bound, 400 (``?source=<integration_slug>``)
 when several are bound and none is the default.
 """
 
+import asyncio
+import collections.abc
 import logging
 import typing
 
@@ -16,8 +18,10 @@ import fastapi
 from imbi.api.plugins.assignments import (
     CapabilityBinding,
     effective_bindings,
+    org_bindings,
     plugin_declares,
 )
+from imbi.api.plugins.lifecycle import get_enabled_map
 from imbi.common import graph
 from imbi.common.plugins.base import CapabilityHandler, PluginContext
 from imbi.common.plugins.errors import (
@@ -69,17 +73,30 @@ def _resolved(binding: CapabilityBinding, kind: str) -> ResolvedCapability:
     )
 
 
+async def _eligible(
+    binding: CapabilityBinding,
+    kind: str,
+    is_enabled: collections.abc.Callable[
+        [str], collections.abc.Awaitable[bool]
+    ],
+) -> bool:
+    """True when the binding's plugin is loaded, declares ``kind``, and
+    ``is_enabled`` says its ``PluginRegistration`` is enabled."""
+    plugin_slug = str(binding.integration.get('plugin') or '')
+    if not plugin_slug or not plugin_declares(plugin_slug, kind):
+        return False
+    return await is_enabled(plugin_slug)
+
+
 async def _loaded_and_enabled(
     db: graph.Graph, binding: CapabilityBinding, kind: str
 ) -> bool:
-    """True when the binding's plugin is loaded, declares ``kind``, and its
-    ``PluginRegistration`` is enabled."""
+    """:func:`_eligible`, with one registration read for each binding."""
     from imbi.api.plugins.lifecycle import is_plugin_enabled
 
-    plugin_slug = binding.integration.get('plugin')
-    if not plugin_slug or not plugin_declares(str(plugin_slug), kind):
-        return False
-    return await is_plugin_enabled(db, str(plugin_slug))
+    return await _eligible(
+        binding, kind, lambda slug: is_plugin_enabled(db, slug)
+    )
 
 
 async def _candidates(
@@ -98,26 +115,49 @@ async def _candidates(
     return out
 
 
-async def resolve_capability(
-    db: graph.Graph,
-    project_id: str,
-    kind: str,
+def _project_default(
+    candidates: list[CapabilityBinding],
+) -> CapabilityBinding | None:
+    """The default binding: a project default, else a project-type
+    default, else ``None``."""
+    project_defaults = [
+        b for b in candidates if b.source == 'project' and b.default
+    ]
+    type_defaults = [
+        b for b in candidates if b.source == 'project_type' and b.default
+    ]
+    defaults = project_defaults or type_defaults
+    return defaults[0] if defaults else None
+
+
+def _choose(
+    candidates: list[CapabilityBinding],
     source: str | None,
-) -> ResolvedCapability:
-    """Resolve the Integration serving ``project_id`` for ``kind``.
+    kind: str,
+    scope: str,
+    default: collections.abc.Callable[
+        [list[CapabilityBinding]], CapabilityBinding | None
+    ]
+    | None = None,
+) -> CapabilityBinding:
+    """Choose the binding that serves ``kind``.
+
+    ``scope`` (``project`` or ``organization``) is the word in the error
+    text. ``default`` chooses among several candidates when no
+    ``source`` is given.
 
     Raises:
-        fastapi.HTTPException 404: project missing, or nothing bound.
-        fastapi.HTTPException 400: several bound and no default; caller
-            must pass ``source`` = Integration slug.
+        fastapi.HTTPException 404: no candidate, or ``source`` is not a
+            candidate.
+        fastapi.HTTPException 400: several candidates, no ``source``,
+            and no default.
     """
-    candidates = await _candidates(db, project_id, kind)
     if not candidates:
         raise fastapi.HTTPException(
             status_code=404,
             detail=(
                 f'No integration provides the {kind!r} capability for this '
-                f'project'
+                f'{scope}'
             ),
         )
     if source:
@@ -138,28 +178,39 @@ async def resolve_capability(
                 status_code=404,
                 detail=(
                     f'Integration {source!r} does not provide {kind!r} for '
-                    f'this project'
+                    f'this {scope}'
                 ),
             )
-    elif len(candidates) == 1:
-        chosen = candidates[0]
-    else:
-        project_defaults = [
-            b for b in candidates if b.source == 'project' and b.default
-        ]
-        type_defaults = [
-            b for b in candidates if b.source == 'project_type' and b.default
-        ]
-        defaults = project_defaults or type_defaults
-        if not defaults:
-            raise fastapi.HTTPException(
-                status_code=400,
-                detail=(
-                    'Multiple integrations provide this capability; specify '
-                    '?source=<integration_slug>'
-                ),
-            )
-        chosen = defaults[0]
+        return chosen
+    if len(candidates) == 1:
+        return candidates[0]
+    chosen = default(candidates) if default else None
+    if chosen is None:
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=(
+                'Multiple integrations provide this capability; specify '
+                '?source=<integration_slug>'
+            ),
+        )
+    return chosen
+
+
+async def resolve_capability(
+    db: graph.Graph,
+    project_id: str,
+    kind: str,
+    source: str | None,
+) -> ResolvedCapability:
+    """Resolve the Integration serving ``project_id`` for ``kind``.
+
+    Raises:
+        fastapi.HTTPException 404: project missing, or nothing bound.
+        fastapi.HTTPException 400: several bound and no default; caller
+            must pass ``source`` = Integration slug.
+    """
+    candidates = await _candidates(db, project_id, kind)
+    chosen = _choose(candidates, source, kind, 'project', _project_default)
     try:
         return _resolved(chosen, kind)
     except PluginNotFoundError as exc:
@@ -192,6 +243,72 @@ async def resolve_all_capabilities(
                 kind,
             )
     return resolved
+
+
+def _adhoc_hint_met(binding: CapabilityBinding, kind: str) -> bool:
+    """True when the ``supports_adhoc`` hint of ``kind`` is met: the hint
+    is ``True``, or it names a capability option that is set."""
+    capability = get_plugin(
+        str(binding.integration['plugin'])
+    ).manifest.get_capability(kind)
+    hint = capability.hints.get('supports_adhoc') if capability else None
+    if isinstance(hint, str):
+        return bool(str(binding.capability_options.get(hint) or '').strip())
+    return hint is True
+
+
+async def _org_candidates(
+    db: graph.Graph, org_slug: str, kind: str
+) -> list[CapabilityBinding]:
+    """The org bindings that are :func:`_eligible` and meet the
+    ``supports_adhoc`` hint for ``kind``."""
+    bindings, enabled = await asyncio.gather(
+        org_bindings(db, org_slug, kind), get_enabled_map(db)
+    )
+
+    async def is_enabled(slug: str) -> bool:
+        return bool(enabled.get(slug))
+
+    return [
+        b
+        for b in bindings
+        if await _eligible(b, kind, is_enabled) and _adhoc_hint_met(b, kind)
+    ]
+
+
+async def resolve_org_capabilities(
+    db: graph.Graph, org_slug: str, kind: str
+) -> list[ResolvedCapability]:
+    """Return the org Integrations that serve ``kind`` with no project.
+
+    An Integration is a candidate when its ``kind`` capability is
+    enabled, its plugin is loaded and enabled, and the
+    ``supports_adhoc`` hint of the capability is met: ``True``, or the
+    capability option that the hint names is set. The options and
+    ``identity_integration_id`` come from the Integration capability
+    state (see :func:`~imbi.api.plugins.assignments.org_bindings`). With
+    no ``identity_integration_id``, the same-Integration fallback
+    applies.
+    """
+    return [
+        _resolved(b, kind) for b in await _org_candidates(db, org_slug, kind)
+    ]
+
+
+async def resolve_org_capability(
+    db: graph.Graph,
+    org_slug: str,
+    kind: str,
+    source: str | None,
+) -> ResolvedCapability:
+    """Resolve the org Integration that serves ``kind`` with no project.
+
+    ``source`` is an Integration slug or id. The candidates are those of
+    :func:`resolve_org_capabilities`. The errors are those of
+    :func:`_choose`.
+    """
+    candidates = await _org_candidates(db, org_slug, kind)
+    return _resolved(_choose(candidates, source, kind, 'organization'), kind)
 
 
 def build_plugin_context(
