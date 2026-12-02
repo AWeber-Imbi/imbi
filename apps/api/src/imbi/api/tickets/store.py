@@ -78,9 +78,10 @@ ORIGIN_IDEMPOTENCY_KEYS = frozenset(
 )
 
 #: A change hook gets the ticket row after a transaction that created
-#: the ticket, changed its status, or wrote a person's comment that a
-#: workflow can start on commits, and whether the transaction wrote a
-#: ``trigger_outbox`` or ``comment_outbox`` row. The secrets broker
+#: the ticket, changed its status, or wrote a person's comment or a
+#: custom field change that a workflow can start on commits, and whether
+#: the transaction wrote a ``trigger_outbox``, ``comment_outbox``, or
+#: ``fields_outbox`` row. The secrets broker
 #: releases the resolutions of a closed ticket here; the workflow
 #: ``ticket_state_changed`` trigger starts its runs.
 type ChangeHook = abc.Callable[[Row, bool], abc.Awaitable[None]]
@@ -94,6 +95,9 @@ _change_hooks: list[ChangeHook] = []
 _outbox_filter: OutboxFilter | None = None
 #: The same for ``ticket_commented`` runs and ``comment_outbox`` rows.
 _comment_filter: OutboxFilter | None = None
+#: The same for ``ticket_fields_changed`` runs and ``fields_outbox``
+#: rows.
+_fields_filter: OutboxFilter | None = None
 
 #: The event types of a creation and a status change.
 _CHANGE_EVENTS = frozenset({'ticket.created', 'state.changed'})
@@ -123,6 +127,13 @@ def register_comment_filter(comment_filter: OutboxFilter | None) -> None:
     rows."""
     global _comment_filter
     _comment_filter = comment_filter
+
+
+def register_fields_filter(fields_filter: OutboxFilter | None) -> None:
+    """Set the fields filter. ``None`` writes no ``fields_outbox``
+    rows."""
+    global _fields_filter
+    _fields_filter = fields_filter
 
 
 async def after_commit(
@@ -916,7 +927,8 @@ class _Write:
     task: Row
     events: list[Row] = dataclasses.field(default_factory=list[Row])
     ledger: list[Row] = dataclasses.field(default_factory=list[Row])
-    #: Whether the transaction wrote a ``trigger_outbox`` row.
+    #: Whether the transaction wrote a ``trigger_outbox``,
+    #: ``comment_outbox``, or ``fields_outbox`` row.
     outbox: bool = False
     #: The writes of the dependents that a close released.
     released: list[_Write] = dataclasses.field(default_factory=list)
@@ -1369,6 +1381,11 @@ class TicketStore:
                 )
                 row = await _fetch_task(conn, task_id)
                 outbox = await _write_outbox(conn, row, None)
+                # A ticket made with custom fields changes each of them
+                # from nothing.
+                outbox |= await _write_fields_outbox(
+                    conn, row, {}, row['custom_fields'] or {}
+                )
                 linked += await _note_child(conn, parent, row, actor)
                 for prerequisite in prerequisites:
                     relate = _Relate(conn, [prerequisite, row])
@@ -1869,8 +1886,8 @@ class TicketStore:
         return None if body is None else str(body)
 
     async def pending_triggers(self) -> list[Row]:
-        """Return the tickets that have a ``trigger_outbox`` or
-        ``comment_outbox`` row."""
+        """Return the tickets that have a ``trigger_outbox``,
+        ``comment_outbox``, or ``fields_outbox`` row."""
         async with (
             self._pool.connection() as conn,
             conn.cursor(row_factory=rows.dict_row) as cursor,
@@ -1879,7 +1896,8 @@ class TicketStore:
                 _SELECT_TASKS  # noqa: S608 - constant SQL
                 + ' WHERE t.id IN'
                 ' (SELECT ticket_id FROM tickets.trigger_outbox'
-                ' UNION SELECT ticket_id FROM tickets.comment_outbox)'
+                ' UNION SELECT ticket_id FROM tickets.comment_outbox'
+                ' UNION SELECT ticket_id FROM tickets.fields_outbox)'
             )
             return await cursor.fetchall()
 
@@ -1909,6 +1927,30 @@ class TicketStore:
                 (task_id,),
             )
             return await cursor.fetchall()
+
+    async def field_changes(self, task_id: uuid.UUID) -> list[Row]:
+        """Return the ``fields_outbox`` rows of a ticket, oldest
+        first."""
+        async with (
+            self._pool.connection() as conn,
+            conn.cursor(row_factory=rows.dict_row) as cursor,
+        ):
+            await cursor.execute(
+                'SELECT * FROM tickets.fields_outbox WHERE ticket_id = %s'
+                ' ORDER BY created_at, id',
+                (task_id,),
+            )
+            return await cursor.fetchall()
+
+    async def field_changes_started(self, change_ids: list[uuid.UUID]) -> None:
+        """Delete ``fields_outbox`` rows."""
+        if not change_ids:
+            return
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM tickets.fields_outbox WHERE id = ANY(%s)',
+                (change_ids,),
+            )
 
     async def comments_started(self, comment_ids: list[uuid.UUID]) -> None:
         """Delete ``comment_outbox`` rows."""
@@ -2023,8 +2065,8 @@ class TicketStore:
             TaskOpen: The task, or a child or chain task, is not closed,
                 the log of the task is not archived, its harness chain
                 is not done, it has open secret resolutions, or it or a
-                task in its chain has a ``trigger_outbox`` or
-                ``comment_outbox`` row.
+                task in its chain has a ``trigger_outbox``,
+                ``comment_outbox``, or ``fields_outbox`` row.
 
         """
         async with self._pool.connection() as conn, conn.transaction():
@@ -2063,9 +2105,9 @@ class TicketStore:
             # The lease sweep still needs the chain row of a root that
             # waits for its fencers, and Broker.sweep joins the open
             # resolutions of a failed change hook to the task. A pending
-            # trigger_outbox or comment_outbox row of the task, or of a
-            # task in the chain of a root, needs the root for its depth
-            # (ticket_trigger).
+            # trigger_outbox, comment_outbox, or fields_outbox row of the
+            # task, or of a task in the chain of a root, needs the root
+            # for its depth (ticket_trigger).
             cursor = await conn.execute(
                 'SELECT 1 FROM harness.chains WHERE root_ticket_id = %s'
                 " AND state IN ('running', 'fencing', 'stuck')"
@@ -2077,8 +2119,11 @@ class TicketStore:
                 ' UNION ALL SELECT 1 FROM tickets.comment_outbox AS o'
                 ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
                 ' WHERE c.id = %s OR c.chain_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.fields_outbox AS o'
+                ' JOIN tickets.tickets AS c ON c.id = o.ticket_id'
+                ' WHERE c.id = %s OR c.chain_id = %s'
                 ' LIMIT 1',
-                (task['id'],) * 6,
+                (task['id'],) * 8,
             )
             if await cursor.fetchone() is not None:
                 raise TaskOpen(short_id)
@@ -2484,6 +2529,7 @@ class TicketStore:
             if check is not None and not check(write.task):
                 raise TaskChanged(short_id)
             changed: Row = {}
+            before = write.task
             for field, value in changes.items():
                 old = write.task[field]
                 if field == 'custom_fields':
@@ -2506,6 +2552,13 @@ class TicketStore:
                 )
             if changed:
                 await write.update(changed)
+            if 'custom_fields' in changed:
+                write.outbox |= await _write_fields_outbox(
+                    write.conn,
+                    write.task,
+                    before['custom_fields'] or {},
+                    write.task['custom_fields'] or {},
+                )
         return write.task, bool(changed)
 
     @_retry_deadlock
@@ -3987,8 +4040,8 @@ class TicketStore:
             TaskNotFound: No such task.
             TaskOpen: The task is not closed.
             ReopenRefused: The chain of the ticket is pinned, or the
-                workflow runs of an earlier change or comment have not
-                all started.
+                workflow runs of an earlier change, comment, or custom
+                field change have not all started.
             RolesChanged: ``roles_read`` is given and the task has other
                 roles now.
             TaskChanged: ``check`` returns false for the locked row.
@@ -4006,8 +4059,10 @@ class TicketStore:
                 'SELECT EXISTS (SELECT 1 FROM tickets.trigger_outbox'
                 ' WHERE ticket_id = %s'
                 ' UNION ALL SELECT 1 FROM tickets.comment_outbox'
+                ' WHERE ticket_id = %s'
+                ' UNION ALL SELECT 1 FROM tickets.fields_outbox'
                 ' WHERE ticket_id = %s)',
-                (task['id'], task['id']),
+                (task['id'],) * 3,
             )
             row = await cursor.fetchone()
             if row and row[0]:
@@ -5062,6 +5117,42 @@ async def _write_comment_outbox(conn: Conn, task: Row, turn: Row) -> bool:
             turn['actor_id'],
             turn['channel'],
         ),
+    )
+    return True
+
+
+def field_changes(old: Row, new: Row) -> list[Row]:
+    """Return ``{field, from, to}`` for each custom field whose value
+    differs between ``old`` and ``new``, by field name. A missing field
+    is ``None``."""
+    return [
+        {'field': field, 'from': old.get(field), 'to': new.get(field)}
+        for field in sorted(old.keys() | new.keys())
+        if old.get(field) != new.get(field)
+    ]
+
+
+async def _write_fields_outbox(
+    conn: Conn, task: Row, old: Row, new: Row
+) -> bool:
+    """Write the ``fields_outbox`` row of a write that changed the custom
+    fields of ``task`` from ``old`` to ``new``, in its transaction, so
+    its ``ticket_fields_changed`` runs start even when the change hook
+    fails. Written only when a field changed and the fields filter says
+    the org can start a run. Return whether it was."""
+    changes = field_changes(old, new)
+    if (
+        not changes
+        or _fields_filter is None
+        or not await _fields_filter(conn, task['organization_id'])
+    ):
+        return False
+    # clock_timestamp(), as in _write_outbox.
+    await conn.execute(
+        'INSERT INTO tickets.fields_outbox'
+        ' (ticket_id, status, changes, created_at)'
+        ' VALUES (%s, %s, %s, clock_timestamp())',
+        (task['id'], task['status'], pg_json.Jsonb(changes)),
     )
     return True
 

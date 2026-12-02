@@ -56,6 +56,7 @@ from imbi.common.workflows.registry import (
     deployment_recorded,
     model_decision,
     ticket_commented,
+    ticket_fields_changed,
     ticket_state_changed,
     update_ticket,
 )
@@ -71,13 +72,14 @@ Status = typing.Literal['draft', 'active', 'paused']
 
 #: Trigger types that get a binding: a scheduler task, a gateway rule,
 #: or (``ticket_state_changed``, ``ticket_commented``,
-#: ``deployment_recorded``) only the binding, which imbi-api reads when
-#: a ticket changes or a deployment finishes.
+#: ``ticket_fields_changed``, ``deployment_recorded``) only the binding,
+#: which imbi-api reads when a ticket changes or a deployment finishes.
 BOUND_TRIGGERS = (
     'schedule',
     'webhook',
     ticket_state_changed.TYPE,
     ticket_commented.TYPE,
+    ticket_fields_changed.TYPE,
     deployment_recorded.TYPE,
 )
 

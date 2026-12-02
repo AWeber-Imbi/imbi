@@ -14227,8 +14227,9 @@ export interface components {
          *
          *     A ``schedule`` origin also has ``scheduled_task_id``. A ``webhook``
          *     origin also has ``webhook_id`` and ``delivery_id``. A
-         *     ``ticket_state_changed`` or ``ticket_commented`` origin is a
-         *     workflow run that a ticket change or comment started; it also has
+         *     ``ticket_state_changed``, ``ticket_commented``, or
+         *     ``ticket_fields_changed`` origin is a workflow run that a ticket
+         *     change, comment, or custom field change started; it also has
          *     ``task_id``. A ``deployment_recorded`` origin is a workflow run that
          *     a finished deployment started; it also has ``deployment_id``. A
          *     ``workflow`` origin is a workflow run that a ``run_workflow`` step
@@ -14242,7 +14243,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "deployment_recorded" | "service_account" | "workflow" | "swarm_run";
+            kind: "human" | "schedule" | "webhook" | "task" | "ticket" | "ticket_state_changed" | "ticket_commented" | "ticket_fields_changed" | "deployment_recorded" | "service_account" | "workflow" | "swarm_run";
             /** User */
             user?: string | null;
         } & {
