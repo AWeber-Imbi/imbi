@@ -2351,6 +2351,34 @@ async def detach_harness_task_project(
     )
 
 
+async def _check_chain_fits(
+    runners: harness.HarnessStore,
+    chain_id: uuid.UUID,
+    settings: models.AgentSettings,
+    agent_slug: str,
+) -> None:
+    """Raise 409 when the runner of the chain does not have a label
+    that the child agent needs (``runner_label_missing``), or its pod
+    does not have an egress destination of the child agent
+    (``egress_destination_missing``)."""
+    labels = await runners.runner_labels(chain_id) or []
+    missing = sorted(set(settings.required_labels) - set(labels))
+    if missing:
+        raise _conflict(
+            'runner_label_missing',
+            f'The runner of the chain does not have the labels '
+            f'{", ".join(missing)} that agent {agent_slug!r} needs',
+        )
+    held = {g['slug'] for g in await runners.chain_egress(chain_id) or []}
+    missing = sorted(set(settings.egress_destinations) - held)
+    if missing:
+        raise _conflict(
+            'egress_destination_missing',
+            f'The pod of the chain does not have the egress destinations '
+            f'{", ".join(missing)} that agent {agent_slug!r} needs',
+        )
+
+
 async def _chain_tree(
     db: graph.Graph,
     runners: harness.HarnessStore,
@@ -2409,7 +2437,9 @@ async def create_harness_child_task(
     The child agent must be in the subagent tree of the parent's pinned
     agent version: a subagent, or a subagent of a subagent, and so on.
     The root claim froze the tree, so a later change to an agent does
-    not change it for the running chain.
+    not change it for the running chain. A chain that started before
+    Imbi froze the tree reads it at each call, so for it a later change
+    to an agent in the tree does change it.
     ``agent_id``, when set, names it instead of ``agent_slug``.
     With ``output_fields``, the child must return structured output, as
     the agent of a workflow agent step does.
@@ -2495,22 +2525,7 @@ async def create_harness_child_task(
             'agent_disabled', f'Agent {data.agent_slug!r} is disabled'
         )
     settings = _settings(agent.get('settings'))
-    labels = await runners.runner_labels(chain_id) or []
-    missing = sorted(set(settings.required_labels) - set(labels))
-    if missing:
-        raise _conflict(
-            'runner_label_missing',
-            f'The runner of the chain does not have the labels '
-            f'{", ".join(missing)} that agent {data.agent_slug!r} needs',
-        )
-    held = {g['slug'] for g in await runners.chain_egress(chain_id) or []}
-    missing = sorted(set(settings.egress_destinations) - held)
-    if missing:
-        raise _conflict(
-            'egress_destination_missing',
-            f'The pod of the chain does not have the egress destinations '
-            f'{", ".join(missing)} that agent {data.agent_slug!r} needs',
-        )
+    await _check_chain_fits(runners, chain_id, settings, data.agent_slug)
     budget = tasks_api.task_budget(settings, data.budget)
     agent_id = str(agent['id'])
     service_account_id = await agents_api.ensure_service_account(
@@ -2581,6 +2596,11 @@ async def create_harness_child_task(
     except tickets.TaskClosed as e:
         raise _conflict(
             'task_closed', f'Task {parent["short_id"]} is closed'
+        ) from e
+    except tickets.ChainNotRunning as e:
+        raise _conflict(
+            'chain_not_running',
+            f'The chain of task {parent["short_id"]} does not run',
         ) from e
     if not created:
         response.status_code = 200

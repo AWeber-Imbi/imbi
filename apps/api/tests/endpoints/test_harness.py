@@ -1703,6 +1703,33 @@ class ChildTaskTests(RunnerTestCase):
             response.json()['detail']['error'], 'chain_not_running'
         )
 
+    async def test_chain_that_stops_before_the_insert_makes_no_child(
+        self,
+    ) -> None:
+        await self.helper()
+        real = task_store.TicketStore.create
+
+        async def stop_then_create(
+            store: task_store.TicketStore, *args: typing.Any
+        ) -> typing.Any:
+            # The chain stops after the checks, before the insert.
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE harness.chains SET state = 'fencing'"
+                    ' WHERE root_ticket_id = %s',
+                    (uuid.UUID(self.chain_id),),
+                )
+            return await real(store, *args)
+
+        with mock.patch.object(
+            task_store.TicketStore, 'create', stop_then_create
+        ):
+            response = await self.child('helper')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'chain_not_running'
+        )
+
     async def test_root_delegates_to_a_folded_subagent(self) -> None:
         helper_id = await self.make_agent('helper', name='Helper')
         reviewer_id = await self.make_agent('reviewer', name='Reviewer')

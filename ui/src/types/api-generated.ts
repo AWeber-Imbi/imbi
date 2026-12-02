@@ -1437,7 +1437,9 @@ export interface paths {
          *     The child agent must be in the subagent tree of the parent's pinned
          *     agent version: a subagent, or a subagent of a subagent, and so on.
          *     The root claim froze the tree, so a later change to an agent does
-         *     not change it for the running chain.
+         *     not change it for the running chain. A chain that started before
+         *     Imbi froze the tree reads it at each call, so for it a later change
+         *     to an agent in the tree does change it.
          *     ``agent_id``, when set, names it instead of ``agent_slug``.
          *     With ``output_fields``, the child must return structured output, as
          *     the agent of a workflow agent step does.
