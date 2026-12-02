@@ -38,6 +38,7 @@ from imbi.harness import (
     outbound,
     privilege,
     redact,
+    swarm,
     task,
     version,
 )
@@ -524,7 +525,8 @@ class Runner:
             str(claim.get('api_token') or ''),
             str(claim.get('proxy_token') or ''),
         )
-        task_run = task.TaskRun(
+        kind = swarm.SwarmRun if swarm.is_swarm(claim) else task.TaskRun
+        task_run = kind(
             self.api,
             claim,
             self.layout,

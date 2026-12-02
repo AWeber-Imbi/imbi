@@ -18307,6 +18307,8 @@ export interface components {
              * @default []
              */
             repositories: components["schemas"]["BundleRepository"][];
+            /** Github Host */
+            github_host?: string | null;
             /**
              * Subagents
              * @default []

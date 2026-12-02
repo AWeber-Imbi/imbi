@@ -94,13 +94,20 @@ async def select(  # noqa: PLR0913 - keyword-only target options
     github_repository: str | None = None,
     include_archived: bool = False,
     max_concurrency: int = 5,
+    on_candidates: collections.abc.Callable[
+        [list[models.ImbiProject]], collections.abc.Awaitable[None]
+    ]
+    | None = None,
 ) -> models.Selection:
     """Return the candidates of one target, and which of them to run.
 
     Give exactly one target: ``project_ids``, ``project_type``,
     ``all_projects``, or ``github_repository``. The definition filter
     applies to ``project_type`` and ``all_projects`` only; a target that
-    names projects selects them as given.
+    names projects selects them as given. ``on_candidates`` gets the
+    candidates before the GitHub checks start, so that the caller can
+    refuse a list that is too large; an exception from it stops the
+    selection.
 
     Raises:
         ValueError: If not exactly one target is given, a project id or
@@ -134,6 +141,8 @@ async def select(  # noqa: PLR0913 - keyword-only target options
             github_repository,
             include_archived,
         )
+        if on_candidates is not None:
+            await on_candidates(candidates)
         selector = _Selector(
             workflow,
             configuration,
@@ -198,6 +207,7 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     clone_url: str | None = None,
     reporter: hooks.Reporter | None = None,
     cancel_check: hooks.CancelCheck | None = None,
+    on_message: hooks.MessageHook | None = None,
 ) -> models.ProjectRunResult:
     """Run the definition for one project.
 
@@ -205,7 +215,8 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
     a mirror of the runner). ``reporter`` gets each ``ProjectEvent``.
     ``cancel_check`` is called before each action, commit, push, pull
     request, and followup cycle; when it returns True, the run stops
-    with the ``cancelled`` state.
+    with the ``cancelled`` state. ``on_message`` gets each message of the
+    Claude sessions of the run.
 
     This function does not raise for a failure of the run: the result
     has the ``failed`` state and the error.
@@ -220,7 +231,7 @@ async def run_project(  # noqa: PLR0913 - keyword-only callbacks
             configuration,
             project_id,
             clone_url,
-            hooks.Session(reporter, cancel_check),
+            hooks.Session(reporter, cancel_check, on_message),
         )
 
 

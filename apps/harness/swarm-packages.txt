@@ -1,0 +1,16 @@
+# Extra Python packages for the callable actions of swarm definitions
+# (ADR 0029). The runner image installs them into the harness
+# environment, so a callable action can import them.
+#
+# Each package must have:
+#   - a pinned version and a hash (pip install --require-hashes),
+#   - an owner, in a comment above the line,
+#   - a review before it is added.
+#
+# --no-deps is used: add each dependency on its own line with its hash.
+# Example:
+#   # Owner: platform team
+#   migration-tools==1.2.3 --hash=sha256:<hash>
+#
+# migration_tools (used by python3.12-upgrade) is not added yet: it is
+# not on a package index that this build can read.

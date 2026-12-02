@@ -283,6 +283,10 @@ class IdentityBundle(pydantic.BaseModel):
     #: ``github_app`` provider reads it. Empty when the task has no
     #: project or the project has no such link.
     repositories: list[BundleRepository] = []
+    #: The host of the agent's GitHub App provider. ``None`` when the
+    #: agent has no ``github_app`` binding. A swarm planner, which has no
+    #: project, reads GitHub on this host.
+    github_host: str | None = None
     #: The subagents of the pinned agent version, with their slugs.
     subagents: list[BundleSubagent] = []
 
@@ -740,6 +744,34 @@ async def _rendered_prompt(
     )
 
 
+async def _github_config(
+    store: harness.HarnessStore,
+    task: dict[str, typing.Any],
+    settings: models.AgentSettings,
+) -> dict[str, typing.Any] | None:
+    """The configuration of the agent's ``github_app`` provider, or
+    ``None`` when the agent has none."""
+    if settings.github_app_binding is None:
+        return None
+    provider = await store.binding_provider(
+        task['organization_id'], settings.github_app_binding
+    )
+    if provider is None or provider['type'] != 'github_app':
+        return None
+    return provider['config'] or {}
+
+
+async def _github_host(
+    store: harness.HarnessStore,
+    task: dict[str, typing.Any],
+    settings: models.AgentSettings,
+) -> str | None:
+    """The host of the agent's ``github_app`` provider, as the provider
+    reads it (an empty configuration is github.com)."""
+    config = await _github_config(store, task, settings)
+    return None if config is None else str(config.get('host', 'github.com'))
+
+
 async def _repositories(
     db: graph.Graph,
     store: harness.HarnessStore,
@@ -756,13 +788,7 @@ async def _repositories(
     the GitHub integration verified, whatever this link says."""
     if not task['projects']:
         return []
-    config: dict[str, typing.Any] = {}
-    if settings.github_app_binding is not None:
-        provider = await store.binding_provider(
-            task['organization_id'], settings.github_app_binding
-        )
-        if provider is not None and provider['type'] == 'github_app':
-            config = provider['config'] or {}
+    config = await _github_config(store, task, settings) or {}
     found: dict[tuple[str, str], BundleRepository] = {}
     for project in task['projects']:
         url = (
@@ -866,6 +892,7 @@ async def _identity(
                 }
             ),
             'repositories': await _repositories(db, store, task, settings),
+            'github_host': await _github_host(store, task, settings),
             # Delegation depth is capped at 2: a child ticket cannot
             # start children, so it gets no subagents.
             'subagents': (
