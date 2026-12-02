@@ -1,5 +1,20 @@
 import { parseServerTs } from '@/lib/formatDate'
-import type { Document, DocumentTemplate, TagRef } from '@/types'
+import type {
+  Document,
+  DocumentAttachment,
+  DocumentTemplate,
+  TagRef,
+} from '@/types'
+
+/** Display label for each document attachment kind. */
+export const ATTACHMENT_KIND_LABELS: Record<
+  DocumentAttachment['kind'],
+  string
+> = {
+  project: 'Project',
+  project_type: 'Project type',
+  user: 'Personal',
+}
 
 const TITLE_MAX = 120
 const EXCERPT_MAX = 240
@@ -121,9 +136,12 @@ export function attachmentDisplay(document: Document): {
     }
   }
   if (attached.kind === 'project_type') {
-    return { name: attached.name, sub: 'Project type' }
+    return { name: attached.name, sub: ATTACHMENT_KIND_LABELS.project_type }
   }
-  return { name: attached.name || attached.id, sub: 'Personal' }
+  return {
+    name: attached.name || attached.id,
+    sub: ATTACHMENT_KIND_LABELS.user,
+  }
 }
 
 /**

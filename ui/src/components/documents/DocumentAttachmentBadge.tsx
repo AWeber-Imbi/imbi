@@ -4,13 +4,12 @@ import { FolderKanban, Layers, User } from 'lucide-react'
 
 import type { DocumentAttachment } from '@/types'
 
-const KIND_META: Record<
-  DocumentAttachment['kind'],
-  { icon: typeof User; label: string }
-> = {
-  project: { icon: FolderKanban, label: 'Project' },
-  project_type: { icon: Layers, label: 'Project type' },
-  user: { icon: User, label: 'Personal' },
+import { ATTACHMENT_KIND_LABELS } from './documentsHelpers'
+
+const KIND_ICONS: Record<DocumentAttachment['kind'], typeof User> = {
+  project: FolderKanban,
+  project_type: Layers,
+  user: User,
 }
 
 /**
@@ -25,7 +24,8 @@ export function DocumentAttachmentBadge({
 }: {
   attachment: DocumentAttachment
 }) {
-  const { icon: Icon, label } = KIND_META[attachment.kind]
+  const Icon = KIND_ICONS[attachment.kind]
+  const label = ATTACHMENT_KIND_LABELS[attachment.kind]
   const name = attachment.name || attachment.id
 
   return (
