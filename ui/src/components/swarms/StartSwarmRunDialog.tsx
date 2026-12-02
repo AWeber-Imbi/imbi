@@ -333,7 +333,10 @@ export function StartSwarmRunDialog({
             <Button onClick={onClose} type="button" variant="ghost">
               Cancel
             </Button>
-            <Button disabled={!ready || start.isPending} type="submit">
+            <Button
+              disabled={!ready || start.isPending || detail.isFetching}
+              type="submit"
+            >
               {label}
             </Button>
           </DialogFooter>
