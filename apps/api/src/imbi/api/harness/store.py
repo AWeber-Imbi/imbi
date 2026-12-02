@@ -1017,14 +1017,19 @@ class HarnessStore:
         )
 
     async def set_chain_egress(
-        self, chain: Row, grants: list[egress.Grant]
+        self,
+        chain: Row,
+        grants: list[egress.Grant],
+        subagents: list[dict[str, typing.Any]],
     ) -> None:
-        """Keep the egress allowlist that a root claim gave the pod."""
+        """Keep the egress allowlist that a root claim gave the pod, and
+        the subagent tree that it froze."""
         await self._execute(
-            'UPDATE harness.chains SET egress = %s'
+            'UPDATE harness.chains SET egress = %s, subagents = %s'
             ' WHERE root_ticket_id = %s AND attempt = %s',
             (
                 pg_json.Jsonb([g.model_dump(mode='json') for g in grants]),
+                pg_json.Jsonb(subagents),
                 chain['root_ticket_id'],
                 chain['attempt'],
             ),
@@ -1036,6 +1041,15 @@ class HarnessStore:
         if chain is None or chain['state'] != 'running':
             return None
         found: list[Row] = chain['egress']
+        return found
+
+    async def chain_subagents(self, chain_id: uuid.UUID) -> list[Row] | None:
+        """Return the frozen subagent tree of a running chain, or
+        ``None`` when the chain does not run or has no frozen tree."""
+        chain = await self.chain(chain_id)
+        if chain is None or chain['state'] != 'running':
+            return None
+        found: list[Row] | None = chain['subagents']
         return found
 
     async def task_agent(self, task_id: uuid.UUID) -> Row | None:

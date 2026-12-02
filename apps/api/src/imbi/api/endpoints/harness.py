@@ -1211,15 +1211,16 @@ def _proxy_token(
     return token
 
 
-async def _egress_slugs(
+async def _root_pins(
     db: graph.Graph,
     agent_id: str,
     version: int,
     nodes: dict[str, _AgentNode],
-) -> list[str]:
-    """The egress destinations of a pinned agent version and of each
-    enabled agent in its subagent tree: the pod gets them all at the
-    start of the chain, so each child task has its egress."""
+) -> tuple[list[str], list[BundleSubagent]]:
+    """The egress destinations and the subagent tree of a pinned agent
+    version. The egress includes that of each enabled agent in the
+    tree: the pod gets them all at the start of the chain, so each
+    child task has its egress."""
     records = await db.execute(
         _VERSION_QUERY, {'id': agent_id, 'n': version}, ['snapshot']
     )
@@ -1229,12 +1230,13 @@ async def _egress_slugs(
     snapshot: dict[str, typing.Any] = (
         json.loads(raw) if isinstance(raw, str) else raw or {}
     )
-    return _tree_union(
+    slugs = _tree_union(
         _settings(snapshot.get('settings')).egress_destinations,
         agents_api.stored_subagents(snapshot.get('subagents')),
         nodes,
         lambda s: s.egress_destinations,
     )
+    return slugs, _subagents(snapshot, nodes)
 
 
 async def _root_egress(
@@ -1250,18 +1252,21 @@ async def _root_egress(
     A destination whose current generation has no policy yet, or that
     is not for the organization, is left out (fail closed), with an
     ``egress.destination_pending`` event on the task. The chain keeps
-    the list for the claims of its child tasks.
+    the list for the claims of its child tasks, and freezes the subagent
+    tree for ``create_child_task``.
     """
     root = task
     if task['id'] != chain['root_ticket_id']:
         root = await store.task_agent(chain['root_ticket_id']) or task
-    slugs = await _egress_slugs(
+    slugs, tree = await _root_pins(
         db, root['agent_id'], root['agent_version'], nodes
     )
     grants, pending = harness_egress.grants(
         await store.egress_destinations(), slugs, task['organization_id']
     )
-    await store.set_chain_egress(chain, grants)
+    await store.set_chain_egress(
+        chain, grants, [s.model_dump(mode='json') for s in tree]
+    )
     if pending:
         await store.task_events(
             task,
@@ -2362,6 +2367,8 @@ async def create_harness_child_task(
 
     The child agent must be in the subagent tree of the parent's pinned
     agent version: a subagent, or a subagent of a subagent, and so on.
+    The root claim froze the tree, so a later change to an agent does
+    not change it for the running chain.
     ``agent_id``, when set, names it instead of ``agent_slug``.
     With ``output_fields``, the child must return structured output, as
     the agent of a workflow agent step does.
@@ -2426,8 +2433,17 @@ async def create_harness_child_task(
     agent: typing.Any = (
         graph.parse_agtype(records[0]['a']) if records else None
     )
-    snapshot = (await _bundle(db, parent)).snapshot
-    tree = _subagents(snapshot, await _agent_nodes(db))
+    chain_id = parent['chain_id'] or parent['id']
+    # The tree that the root claim froze. A chain that started before
+    # the freeze existed reads it now.
+    frozen = await runners.chain_subagents(chain_id)
+    tree = (
+        [BundleSubagent.model_validate(s) for s in frozen]
+        if frozen is not None
+        else _subagents(
+            (await _bundle(db, parent)).snapshot, await _agent_nodes(db)
+        )
+    )
     if not isinstance(agent, dict):
         raise _unprocessable(
             f'Agent {data.agent_slug!r} not found; the subagents of this '
@@ -2446,7 +2462,6 @@ async def create_harness_child_task(
             'agent_disabled', f'Agent {data.agent_slug!r} is disabled'
         )
     settings = _settings(agent.get('settings'))
-    chain_id = parent['chain_id'] or parent['id']
     labels = await runners.runner_labels(chain_id) or []
     missing = sorted(set(settings.required_labels) - set(labels))
     if missing:

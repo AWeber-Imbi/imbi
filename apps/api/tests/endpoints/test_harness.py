@@ -231,6 +231,15 @@ class RunnerTestCase(test_agent_task_harness.HarnessTestCase):
             },
             ['id'],
         )
+        # The version stands for one that the task pinned before its
+        # claim, so the tree that the claim froze is out of date. With
+        # no frozen tree, a child task reads the tree now.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE harness.chains SET subagents = NULL'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
 
     async def set_agent(self, agent_id: str, **props: typing.Any) -> None:
         """Set properties of an agent node, as JSON."""
@@ -585,6 +594,34 @@ class ClaimTests(RunnerTestCase):
                 {'agent_id': off_id, 'slug': 'off', 'instructions': ''},
             ],
         )
+
+    async def test_claim_freezes_the_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        # A change to the helper after the claim does not widen the
+        # agents that the chain can delegate to.
+        await self.set_agent(helper_id, subagents=[{'agent_id': reviewer_id}])
+
+        async def child(slug: str) -> httpx.Response:
+            return await self.client.post(
+                '/harness/tickets/T-1/children',
+                json={
+                    'agent_slug': slug,
+                    'title': 'Help',
+                    'description': 'Help.',
+                },
+                headers={'Authorization': f'Bearer {claim["agent_token"]}'},
+            )
+
+        response = await child('reviewer')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'subagent_forbidden'
+        )
+        self.assertEqual((await child('helper')).status_code, 201)
 
     async def test_bundle_has_the_opt_in_builtin_tools(self) -> None:
         await self.make_version(

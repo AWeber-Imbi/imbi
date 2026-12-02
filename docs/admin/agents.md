@@ -346,6 +346,9 @@ composed requirements of that tree:
   tree. A destination that a subagent gets after the chain starts is not
   in the pod, and the harness refuses that child with
   `egress_destination_missing`.
+- The tree is frozen. A subagent that an agent gets after the chain
+  starts is not in it, and the harness refuses that child with
+  `subagent_forbidden`.
 
 Each child task keeps the tools and the tool policy of its own agent.
 
