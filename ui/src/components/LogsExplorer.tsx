@@ -311,14 +311,17 @@ export function LogsExplorer({
     return config.levels
   })
   const pluginDefaultsApplied = useRef(envsAtMount)
-  const [customStart, setCustomStart] = useState<Date | undefined>(() => {
-    const p = searchParams.get('start')
-    return p ? new Date(p) : undefined
-  })
-  const [customEnd, setCustomEnd] = useState<Date | undefined>(() => {
-    const p = searchParams.get('end')
-    return p ? new Date(p) : undefined
-  })
+  // A link with a bad date range uses the relative range.
+  const [linkRange] = useState(() =>
+    parseCustomRange(searchParams.get('start'), searchParams.get('end')),
+  )
+  const [customStart, setCustomStart] = useState<Date | undefined>(
+    linkRange?.start,
+  )
+  const [customEnd, setCustomEnd] = useState<Date | undefined>(linkRange?.end)
+  // Refresh increments this, so that a relative range ends at the
+  // time of the refresh.
+  const [refreshCount, setRefreshCount] = useState(0)
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '')
   // The native query that the API received last. It changes only on
   // Enter, so that each key press does not send a request.
@@ -412,7 +415,7 @@ export function LogsExplorer({
   const datetimes = useMemo(
     () => rangeToDatetimes(range, customStart, customEnd),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [range, customStartIso, customEndIso],
+    [range, customStartIso, customEndIso, refreshCount],
   )
 
   const apiFilters = useMemo(() => {
@@ -461,6 +464,7 @@ export function LogsExplorer({
       customEndIso,
       apiFilters,
       envs,
+      refreshCount,
       cursor,
     ],
     // A 400 for a native query is a mistake in the query: a retry
@@ -490,7 +494,15 @@ export function LogsExplorer({
     apiFilters,
     envs,
     nativeQuery,
+    refreshCount,
   ])
+
+  // Start again from the first page. The new query key fetches.
+  const handleRefresh = useCallback(() => {
+    setAccEntries([])
+    setCursor(null)
+    setRefreshCount((n) => n + 1)
+  }, [])
 
   const handleSearch = useCallback(() => {
     setAccEntries([])
@@ -899,7 +911,7 @@ export function LogsExplorer({
                 aria-label="Refresh"
                 className="bg-primary hover:border-primary hover:text-primary size-7 border [&_svg]:size-3"
                 disabled={isFetching}
-                onClick={() => void refetch()}
+                onClick={handleRefresh}
                 size="icon"
                 variant="ghost"
               >
@@ -1048,7 +1060,7 @@ export function LogsExplorer({
                 Try again
               </button>
             </div>
-          ) : displayEntries.length === 0 ? (
+          ) : displayEntries.length === 0 && !logResult?.next_cursor ? (
             <div className="py-10 text-center">
               <div className="text-secondary mb-1 text-sm font-medium">
                 No matching log entries
@@ -1147,9 +1159,15 @@ function extractException(entry: LogEntryResponse): ExceptionInfo | null {
   return null
 }
 
+// Only a string or a number is a source: an object (e.g. a Logz.io
+// ``source``) cannot render as text, so the next field is used.
 function extractSource(entry: LogEntryResponse): string {
   const r = entry.raw
-  return (r?.source ?? r?.logger ?? r?.module ?? r?.service ?? '') as string
+  for (const v of [r?.source, r?.logger, r?.module, r?.service]) {
+    if (typeof v === 'string') return v
+    if (typeof v === 'number') return String(v)
+  }
+  return ''
 }
 
 function fmtBucketInterval(seconds: number): string {
@@ -1762,6 +1780,18 @@ function LogTableSkeleton({
       ))}
     </div>
   )
+}
+
+// The custom range of a link, when both dates are valid and the start
+// is before the end.
+function parseCustomRange(
+  start: null | string,
+  end: null | string,
+): undefined | { end: Date; start: Date } {
+  if (!start || !end) return undefined
+  const s = new Date(start)
+  const e = new Date(end)
+  return s.getTime() < e.getTime() ? { end: e, start: s } : undefined
 }
 
 function rangeToDatetimes(
