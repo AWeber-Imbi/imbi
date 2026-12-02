@@ -12,11 +12,13 @@ from unittest import mock
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_swarms
-from apps.api.tests.endpoints.test_workflow_runs import _node
+from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore, _node
 from imbi.api import models, workflows
 from imbi.api.auth import organizations
 from imbi.api.endpoints import workflow_runs
+from imbi.api.endpoints import workflows as workflows_endpoints
 from imbi.api.workflows import sweeper, ticket_trigger
+from imbi.common.workflows import graph as wf
 from imbi.common.workflows.registry import run_swarm
 
 
@@ -26,7 +28,7 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         await self.active_swarm()
         await workflows.initialize()
         self.workflows = workflows.WorkflowStore(self.pool)
-        self.runs = workflows.RunStore(self.pool)
+        self.runs = HeldRunStore(self.pool)
         overrides = self.test_app.dependency_overrides
         overrides[workflows._inject_store] = lambda: self.workflows
         overrides[workflows.run_store] = lambda: self.runs
@@ -248,6 +250,57 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         assert row is not None
         self.assertEqual(row['state'], 'cancelled')
         self.assertEqual(await sweep(), 0)
+
+    async def test_sweeper_finds_the_swarm_run_of_an_archived_run(
+        self,
+    ) -> None:
+        run_id = await self._run({'swarm': 'bump', 'target': 'all_projects'})
+        swarm_run = uuid.UUID((await self._step(run_id)).json()['run_id'])
+        # The archive of the closed parent run deleted its step rows.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE workflow_runtime.runs SET status = 'cancelled'"
+                ' WHERE id = %s',
+                (run_id,),
+            )
+            await conn.execute(
+                'DELETE FROM workflow_runtime.step_runs WHERE run_id = %s',
+                (run_id,),
+            )
+        found = await sweeper.cancel_orphan_swarm_runs(
+            self.runs, self.swarms, self.store
+        )
+        self.assertEqual(found, 1)
+        row = await self.swarms.run(self.org, swarm_run)
+        assert row is not None
+        self.assertEqual(row['state'], 'cancelled')
+
+    async def test_trigger_project_check_reads_the_target(self) -> None:
+        cases: list[tuple[dict[str, typing.Any], bool]] = [
+            ({'project_ids': [run_swarm.TRIGGER_PROJECT]}, True),
+            (
+                {
+                    'target': 'all_projects',
+                    'project_ids': [run_swarm.TRIGGER_PROJECT],
+                },
+                False,
+            ),
+            ({'project_ids': 42}, False),
+        ]
+        for params, refused in cases:
+            with self.subTest(params):
+                graph = wf.Graph.model_validate(
+                    {
+                        'nodes': [
+                            _node('start', 'manual'),
+                            _node('go', 'run_swarm', params),
+                        ],
+                        'edges': [],
+                    }
+                )
+                result = wf.ValidationResult(issues=[])
+                workflows_endpoints._check_trigger_project(graph, result)
+                self.assertEqual(bool(result.issues), refused)
 
     async def test_activation_needs_an_active_swarm(self) -> None:
         self.permissions |= {'workflow:write', 'workflow:read'}

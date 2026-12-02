@@ -1473,8 +1473,10 @@ The start of a swarm run can also fail with the errors of
 `POST /organizations/{org_slug}/swarms/{slug}/runs`, such as
 `cost_limit_too_high` or `too_many_projects`.
 
-An automatic retry of the step never starts a second swarm run. **Retry
-step** on a failed run starts a new swarm run.
+An automatic retry of the step never starts a second swarm run. You cannot
+retry a failed swarm step directly. When **Retry step** retries a failed
+agent step, a swarm step that the failure cancelled starts a new swarm run
+when the run goes on.
 
 **Authorization.** The swarm run is started as the person who activated
 this workflow. The planner of the swarm run acts for that person, and the

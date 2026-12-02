@@ -539,18 +539,24 @@ class SwarmStore:
             (organization_id, run_id),
         )
 
-    async def counts(self, run_id: uuid.UUID) -> dict[str, int]:
-        """Return the ``counts`` of :meth:`totals` for one run, with no
-        cost: a workflow step polls them."""
-        return {
-            row['state']: int(row['n'])
-            for row in await self._all(
-                'SELECT state, count(*) AS n FROM (SELECT DISTINCT ON'
-                ' (project_id) state FROM swarms.project_runs WHERE'
-                ' run_id = %s ORDER BY project_id, attempt DESC) AS p'
-                ' GROUP BY state',
-                (run_id,),
-            )
+    async def progress(self, run_id: uuid.UUID) -> tuple[str, dict[str, int]]:
+        """Return the state of one run and the ``counts`` of
+        :meth:`totals`, with no cost: a workflow step polls them.
+
+        One statement reads both, so they come from the same snapshot.
+        """
+        rows = await self._all(
+            'SELECT r.state AS run_state, p.state, count(p.state) AS n'
+            ' FROM swarms.runs AS r LEFT JOIN (SELECT DISTINCT ON'
+            ' (project_id) state FROM swarms.project_runs WHERE'
+            ' run_id = %s ORDER BY project_id, attempt DESC) AS p'
+            ' ON TRUE WHERE r.id = %s GROUP BY r.state, p.state',
+            (run_id, run_id),
+        )
+        if not rows:
+            raise LookupError(f'No swarm run {run_id}')
+        return str(rows[0]['run_state']), {
+            row['state']: int(row['n']) for row in rows if row['state']
         }
 
     async def totals(self, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, Row]:

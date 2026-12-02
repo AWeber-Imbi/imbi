@@ -2859,7 +2859,11 @@ async def _swarm_start(
         await _pinned_params(store, org_id, slug, run, step)
     ).get('project_ids') or []
     rendered: dict[str, typing.Any] = dict(step['input'] or {})
-    if run_swarm_step.TRIGGER_PROJECT in pinned:
+    # Only the field that the target names counts.
+    if (
+        rendered.get('target', 'project_ids') == 'project_ids'
+        and run_swarm_step.TRIGGER_PROJECT in pinned
+    ):
         project = _trigger_project(run)
         items: list[typing.Any] = rendered.get('project_ids') or []
         rendered['project_ids'] = [
@@ -3038,17 +3042,19 @@ async def step_swarm_run(
                 step,
                 key,
             )
-        except psycopg.errors.UniqueViolation:
-            # A request at the same time inserted the run.
+        except (psycopg.errors.UniqueViolation, fastapi.HTTPException):
+            # A request at the same time can insert the run before this
+            # request inserts it or refuses to start it.
             found = await swarm_store.run(org_id, swarm_run_id)
             if found is None:
                 raise
+    state, counts = await swarm_store.progress(swarm_run_id)
     step_input: dict[str, typing.Any] = step['input'] or {}
     return {
         'swarm': str(step_input.get('swarm') or ''),
         'run_id': swarm_run_id,
-        'state': found['state'],
-        'counts': await swarm_store.counts(swarm_run_id),
+        'state': state,
+        'counts': counts,
     }
 
 

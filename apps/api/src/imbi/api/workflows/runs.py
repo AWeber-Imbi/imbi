@@ -546,20 +546,22 @@ class RunStore:
         As :meth:`orphan_child_runs`: the parent run is closed, the step
         reached a terminal status, or the swarm run is of an earlier
         attempt of the step (its ``origin.key`` is not the key of the
-        step now).
+        step now). The step row is optional: the archive of a closed
+        parent run deletes it.
         """
         return await self._all(
             'SELECT r.* FROM swarms.runs AS r'
             ' JOIN workflow_runtime.runs AS p'
             " ON p.id = (r.origin->>'parent_run_id')::uuid"
             ' AND p.organization_id = r.organization_id'
-            ' JOIN workflow_runtime.step_runs AS s'
+            ' LEFT JOIN workflow_runtime.step_runs AS s'
             " ON s.run_id = p.id AND s.node_id = r.origin->>'parent_node_id'"
             " WHERE r.state IN ('selecting', 'running', 'paused')"
-            ' AND (p.status = ANY(%s) OR s.status = ANY(%s)'
+            ' AND (p.status = ANY(%s) OR (s.run_id IS NOT NULL'
+            ' AND (s.status = ANY(%s)'
             " OR r.origin->>'key' IS DISTINCT FROM s.run_id::text || ':'"
             ' || s.node_key || CASE WHEN s.task_attempt > 0'
-            " THEN ':r' || s.task_attempt ELSE '' END)",
+            " THEN ':r' || s.task_attempt ELSE '' END)))",
             (list(runtime.CLOSED), list(walk.TERMINAL)),
         )
 

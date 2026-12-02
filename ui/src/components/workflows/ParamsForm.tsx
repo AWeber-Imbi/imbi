@@ -86,7 +86,8 @@ export function ParamsForm({
         .filter((field) => shown(field, fields, params))
         .map((field) => {
           const id = `${idPrefix}-${field.name}`
-          const value = params[field.name]
+          // Show the default that `shown()` applies to a select.
+          const value = params[field.name] ?? field.default
           return (
             <FormField
               description={field.description}

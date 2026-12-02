@@ -528,8 +528,9 @@ def _check_trigger_project(
             and node.params.get('project_id') == agent_step.TRIGGER_PROJECT
         ) or (
             node.type == run_swarm_step.STEP.type
+            and node.params.get('target', 'project_ids') == 'project_ids'
             and run_swarm_step.TRIGGER_PROJECT
-            in (node.params.get('project_ids') or [])
+            in _listed(node.params.get('project_ids'))
         ):
             result.issues.append(
                 wf.ValidationIssue(

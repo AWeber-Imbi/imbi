@@ -154,6 +154,7 @@ describe('ParamsForm shownWhen', () => {
     expect(
       screen.queryByText('Repository url', { selector: 'label' }),
     ).toBeNull()
+    expect(screen.getByText('Project ids')).toBeVisible()
   })
 
   it('shows the field of the chosen target', () => {
