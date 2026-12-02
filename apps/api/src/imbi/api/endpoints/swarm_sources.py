@@ -87,6 +87,7 @@ class SourceLocation(pydantic.BaseModel):
         pure = pathlib.PurePosixPath(path)
         if path and (
             '\\' in path
+            or '\x00' in path
             or str(pure) != path
             or any(part in ('.', '..') for part in pure.parts)
         ):

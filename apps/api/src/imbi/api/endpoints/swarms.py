@@ -751,14 +751,22 @@ async def get_swarm_version(
     },
 )
 async def export_swarm_version(
-    org_id: OrgId, slug: str, version: int, store: swarms.Store, _: ReadAuth
+    org_id: OrgId,
+    org_slug: str,
+    slug: str,
+    version: int,
+    db: graph.Pool,
+    store: swarms.Store,
+    _: ReadAuth,
 ) -> fastapi.responses.Response:
     """Return the directory of a version as a ``.tar.gz``: its
-    ``workflow.toml`` and its other files, under ``<slug>/``.
+    ``workflow.toml`` and its other files, under ``<slug>/``. The files
+    of a sourced version are read from git at its commit.
 
     Raises:
         404: The swarm or the version is not found.
         422: A value of the definition has no TOML form.
+        502: ``source_unreadable``: git cannot be read.
 
     """
     swarm = await _swarm(store, org_id, slug)
@@ -771,10 +779,11 @@ async def export_swarm_version(
         toml = validation.to_toml(row['definition'])
     except (TypeError, ValueError) as err:
         raise _unprocessable(str(err)) from err
-    files = {
-        'workflow.toml': toml,
-        **{f['path']: f['content'] for f in row['files']},
-    }
+    try:
+        files = await sources.files(await _readers(db, org_slug, row), row)
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+    files['workflow.toml'] = toml
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode='w:gz') as archive:
         for path, content in sorted(files.items()):
@@ -914,7 +923,11 @@ async def diff_swarm_version(
     number = base or (
         swarm['active_version'] if swarm['active_version'] != version else None
     )
-    old = await _version_row(store, org_id, swarm, number) if number else None
+    old: Row | None = None
+    if number == version:
+        old = head  # One read: the same version shows no change.
+    elif number:
+        old = await _version_row(store, org_id, swarm, number)
     try:
         return await sources.diff(
             await _readers(db, org_slug, head, old), old, head
@@ -962,12 +975,22 @@ async def duplicate_swarm(
         _check_files(files)
     except ValueError as err:
         raise _unprocessable(str(err)) from err
-    definition = await _validated(runners, org_id, row['definition'])
+    name = data.name or swarm['name']
+    # The name and description of the definition are the swarm's.
+    definition = await _validated(
+        runners,
+        org_id,
+        {
+            **row['definition'],
+            'name': name,
+            'description': swarm['description'] or None,
+        },
+    )
     version = swarms.Version(definition, files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
         raise _unprocessable('The version is larger than 10 MiB')
     fields = swarms.Fields(
-        name=data.name or swarm['name'],
+        name=name,
         description=swarm['description'],
         owner_team_id=swarm['owner_team_id'],
         agent_id=swarm['agent_id'],

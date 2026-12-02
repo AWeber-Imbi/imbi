@@ -22,7 +22,9 @@ organization, then a credential-free reader of a public repository.
 import asyncio
 import collections
 import difflib
+import io
 import json
+import logging
 import posixpath
 import tomllib
 import typing
@@ -37,6 +39,8 @@ from imbi.api.swarms import validation
 from imbi.common import graph
 from imbi.common.plugins import base
 from imbi.swarm.models import workflow
+
+LOGGER = logging.getLogger(__name__)
 
 Row = swarm_store.Row
 
@@ -98,14 +102,27 @@ async def context(
 
 
 async def _gather[T](reads: abc.Iterable[abc.Awaitable[T]]) -> list[T]:
-    """Await ``reads``, at most :data:`_CONCURRENCY` at one time."""
+    """Await ``reads``, at most :data:`_CONCURRENCY` at one time, and
+    return their results in order. When one read fails, cancel and
+    await the others before the error goes up."""
     limit = asyncio.Semaphore(_CONCURRENCY)
+    pending = list(reads)
 
     async def one(read: abc.Awaitable[T]) -> T:
         async with limit:
             return await read
 
-    return await asyncio.gather(*(one(read) for read in reads))
+    tasks = [asyncio.ensure_future(one(read)) for read in pending]
+    try:
+        return await asyncio.gather(*tasks)
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        for read in pending:
+            if asyncio.iscoroutine(read):
+                read.close()  # A read that did not start: no warning.
+        raise
 
 
 async def _tree(
@@ -150,6 +167,14 @@ def _children(
         if slash:
             found.setdefault(prefix + child, []).append(entry)
     return found
+
+
+_RENAME = f'{OLD_FILE}: rename it to {WORKFLOW_FILE}'
+
+
+def _legacy_only(found: SourceDirectory) -> bool:
+    """Whether a directory has a ``config.toml`` and no ``workflow.toml``."""
+    return _RENAME in found.errors
 
 
 def _check(
@@ -205,14 +230,16 @@ async def read(
         raise SyncError(f'{root} is not a directory at {sha[:7]}')
     before = {d.path: d for d in known}
     children = sorted(_children(entries, root).items())
-    # The slug of each directory that is listed, as below.
+    # The slug of each directory with a workflow.toml: a directory with
+    # only a config.toml cannot be saved, so it takes no slug.
     slugs = collections.Counter(
         validation.slug(posixpath.basename(dir_path))
         for dir_path, files in children
-        if {f'{dir_path}/{WORKFLOW_FILE}', f'{dir_path}/{OLD_FILE}'}
-        & {e.path for e in files}
+        if f'{dir_path}/{WORKFLOW_FILE}' in {e.path for e in files}
     )
-    known_slugs = collections.Counter(d.slug for d in known)
+    known_slugs = collections.Counter(
+        d.slug for d in known if not _legacy_only(d)
+    )
     directories: list[SourceDirectory] = []
     pending: list[tuple[SourceDirectory, str, list[base.TreeEntry]]] = []
     for dir_path, files in children:
@@ -233,9 +260,7 @@ async def read(
         )
         if WORKFLOW_FILE not in names:
             if OLD_FILE in names:
-                found.errors.append(
-                    f'{OLD_FILE}: rename it to {WORKFLOW_FILE}'
-                )
+                found.errors.append(_RENAME)
                 directories.append(found)
             continue
         directories.append(_check(found, files))
@@ -280,41 +305,54 @@ async def sync(
     """Sync a source and record the result on its row.
 
     A failed sync keeps ``head_sha`` and the directories of the last
-    good sync, and sets ``sync_error``. The syncs of one source run one
-    at a time, so that the last sync records both the newest drafts
-    and their commit.
+    good sync, writes no draft, and sets ``sync_error``. The syncs of
+    one source run one at a time, so that the last sync records both
+    the newest drafts and their commit.
     """
-    async with store.source_lock(source['id']):
+    async with store.source_lock(source['id']) as conn:
         # A sync that ran while this one waited changed the row.
-        current = await store.source(source['organization_id'], source['slug'])
-        if current is None or current['id'] != source['id']:
+        current = await store.locked_source(conn, source['id'])
+        if current is None:
             return
-        await _sync(store, ctx, current, author)
+        try:
+            # One transaction: the drafts commit with the checkpoint that
+            # records them, or not at all.
+            async with conn.transaction():
+                await _sync(store, conn, ctx, current, author)
+        except SyncError as error:
+            message = marketplaces.safe_text(str(error))
+        except Exception:
+            LOGGER.exception('source %s: the sync failed', current['id'])
+            message = 'The sync failed with an internal error'
+        else:
+            return
+        await store.set_source_sync(
+            conn, current['id'], {'sync_error': message[:2000]}
+        )
 
 
 async def _sync(
-    store: swarm_store.SwarmStore, ctx: Context, source: Row, author: str
+    store: swarm_store.SwarmStore,
+    conn: swarm_store.Conn,
+    ctx: Context,
+    source: Row,
+    author: str,
 ) -> None:
-    try:
-        snapshot = await read(
-            ctx,
-            source['repository_url'],
-            source['ref'],
-            source['path'],
-            source['head_sha'],
-            [SourceDirectory.model_validate(d) for d in source['directories']],
-        )
-    except SyncError as error:
-        await store.set_source_sync(
-            source['id'],
-            {'sync_error': marketplaces.safe_text(str(error))[:2000]},
-        )
-        return
-    for found in snapshot.directories:
+    snapshot = await read(
+        ctx,
+        source['repository_url'],
+        source['ref'],
+        source['path'],
+        source['head_sha'],
+        [SourceDirectory.model_validate(d) for d in source['directories']],
+    )
+    # In slug order, the order of the slug locks of save_sourced.
+    for found in sorted(snapshot.directories, key=lambda d: d.slug):
         if found.path not in snapshot.definitions:
             continue
         definition, size = snapshot.definitions[found.path]
         result, version = await store.save_sourced(
+            conn,
             source,
             found.slug,
             swarm_store.Version(definition, {}, author),
@@ -335,6 +373,7 @@ async def _sync(
                 'not of this source'
             )
     await store.set_source_sync(
+        conn,
         source['id'],
         {
             'sync_error': None,
@@ -431,6 +470,12 @@ def capabilities(definition: Row) -> list[str]:
     return sorted(found)
 
 
+def _lines(text: str | None) -> list[str]:
+    """Split at LF only: not at U+2028 and the other breaks of
+    :meth:`str.splitlines`."""
+    return io.StringIO(text or '', newline='\n').readlines()
+
+
 def _status(before: str | None, after: str | None) -> str:
     if before is None:
         return 'added'
@@ -494,8 +539,8 @@ async def diff(
                     if line.endswith('\n')
                     else line + '\n\\ No newline at end of file\n'
                     for line in difflib.unified_diff(
-                        (before or '').splitlines(keepends=True),
-                        (after or '').splitlines(keepends=True),
+                        _lines(before),
+                        _lines(after),
                         f'a/{path}',
                         f'b/{path}',
                     )

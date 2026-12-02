@@ -96,7 +96,6 @@ export function AddSourceDialog({
         queryKey: queryKeys.swarmSources(orgSlug),
       })
       if (row.sync_error) toast.error(`The sync failed: ${row.sync_error}`)
-      navigate(agentsPath('swarm-sources', row.slug))
     },
   })
   const ready =
@@ -118,7 +117,11 @@ export function AddSourceDialog({
           id="add-swarm-source"
           onSubmit={(e) => {
             e.preventDefault()
-            create.mutate()
+            // A per-call callback: it does not run after the dialog closes.
+            create.mutate(undefined, {
+              onSuccess: (row) =>
+                navigate(agentsPath('swarm-sources', row.slug)),
+            })
           }}
         >
           <FormField htmlFor="source-name" label="Name">

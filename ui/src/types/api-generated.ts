@@ -8343,11 +8343,13 @@ export interface paths {
         /**
          * Export Swarm Version
          * @description Return the directory of a version as a ``.tar.gz``: its
-         *     ``workflow.toml`` and its other files, under ``<slug>/``.
+         *     ``workflow.toml`` and its other files, under ``<slug>/``. The files
+         *     of a sourced version are read from git at its commit.
          *
          *     Raises:
          *         404: The swarm or the version is not found.
          *         422: A value of the definition has no TOML form.
+         *         502: ``source_unreadable``: git cannot be read.
          */
         get: operations["export_swarm_version_api_organizations__org_slug__swarms__slug__versions__version__export_get"];
         put?: never;
@@ -41797,9 +41799,9 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                org_slug: string;
                 slug: string;
                 version: number;
-                org_slug: string;
             };
             cookie?: never;
         };
