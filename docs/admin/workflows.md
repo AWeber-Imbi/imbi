@@ -1124,6 +1124,7 @@ outlives the run.
 | `assignee` | The email of the person who gets the ticket, or one plain reference | The owner |
 | `agent_id` | An agent of the organization, as a literal id. The step makes an agent ticket for it. Not with `assignee`. The owner must be able to make agent tickets | None |
 | `custom_fields` | The custom fields of the ticket, such as `{"stage": "triage"}`. Templates are allowed. The Ticket blueprints that match the ticket check them, as for a ticket that a person makes. See [Custom fields](tickets.md#custom-fields) | None |
+| `requires` | Prerequisites of the ticket, as `[{"ticket": "T-12", "gates": true}]`. `ticket` is a short id or one plain reference, such as `{{ release.task_id }}`. A gating prerequisite (`gates`, the default) that is open makes the ticket start `held`: an agent ticket starts when its last gating prerequisite closes with a `done_*` outcome. With `gates: false` the dependency is a link only. See [Relations and associated projects](tickets.md#relations-and-associated-projects) | None |
 | `idempotency_key` | A key such as `nightly-{{ trigger.fired_at }}`. A repeat with the key returns the ticket that a step of the same workflow made with it for the same run origin, also in another run: the same scheduler task, webhook, or person. A run of another origin, such as another deployment or another ticket of a trigger, makes its own ticket | The run and the step, so a retry makes no second ticket |
 
 The ticket keeps the origin of the run, so a ticket of a webhook run is
@@ -1149,6 +1150,12 @@ flow:
 4. On the outcome, an `update_ticket` step moves the root on, or closes
    it when there was nothing to do.
 
+To start work when other work is done, make the agent ticket with a
+gating prerequisite: `create_ticket` for the person who does the first
+part, then `create_ticket` with `agent_id` and
+`requires: [{"ticket": "{{ first.task_id }}"}]`. The agent ticket waits
+as `held` and starts when the person closes the first ticket as done.
+
 The step takes `Failed`, with the code in `error` and the reason in
 `message`, when Imbi refuses to make the ticket:
 
@@ -1160,6 +1167,7 @@ The step takes `Failed`, with the code in `error` and the reason in
 | `project_not_found`, `team_not_found` | The project is not in the organization |
 | `invalid_due_date`, `invalid_params`, `custom_fields_invalid` | A value is not valid |
 | `task_key_conflict` | A ticket that this workflow did not make has the key, such as one that the person of a manual run made |
+| `prerequisite_not_found` | A ticket in `requires` is not in the organization |
 
 The step fails, and the run follows its failure policy, when the
 activator can no longer make tickets (`forbidden`).
