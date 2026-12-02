@@ -281,6 +281,7 @@ class SecretStore:
         event: AuditEvent | None = None,
         require_grantable: bool = False,
         expect_agent_ids: list[str] | None = None,
+        expect_workflow_ids: list[str] | None = None,
     ) -> Row | None:
         """Change a row; return it, or ``None`` when it is not there.
 
@@ -289,8 +290,9 @@ class SecretStore:
         change must be ``grantable``. When the change does not give
         ``binding_ids``, the stored bindings are checked, and the grant
         changes only while it keeps them; otherwise this returns
-        ``None``. With ``expect_agent_ids``, a grant changes only while
-        it names exactly those agents; otherwise this returns ``None``.
+        ``None``. With ``expect_agent_ids`` (``expect_workflow_ids``), a
+        grant changes only while it names exactly those agents
+        (workflows); otherwise this returns ``None``.
 
         Raises:
             psycopg.errors.UniqueViolation: A name is in use.
@@ -344,7 +346,7 @@ class SecretStore:
                 ' WHERE organization_id = %s AND id = %s{guard}{kept}'
                 ' RETURNING *'
             ).format(
-                guard=_agents_guard(expect_agent_ids),
+                guard=_subjects_guard(expect_agent_ids, expect_workflow_ids),
                 kept=sql.SQL(
                     '' if kept is None else ' AND binding_ids = %s::uuid[]'
                 ),
@@ -360,7 +362,7 @@ class SecretStore:
                     *(_value(v) for v in changes.values()),
                     organization_id,
                     row_id,
-                    *_agents_param(expect_agent_ids),
+                    *_subjects_param(expect_agent_ids, expect_workflow_ids),
                     *([] if kept is None else [kept]),
                 ],
             )
@@ -400,12 +402,14 @@ class SecretStore:
         *,
         event: AuditEvent | None = None,
         expect_agent_ids: list[str] | None = None,
+        expect_workflow_ids: list[str] | None = None,
     ) -> bool:
         """Delete a row; return ``False`` when it is not there.
 
         The audit ``event`` commits with the delete. With
-        ``expect_agent_ids``, a grant goes only while it names exactly
-        those agents; otherwise this returns ``False``.
+        ``expect_agent_ids`` (``expect_workflow_ids``), a grant goes
+        only while it names exactly those agents (workflows); otherwise
+        this returns ``False``.
 
         Raises:
             InUse: A binding uses the provider, or a grant or an active
@@ -423,12 +427,16 @@ class SecretStore:
                             ' AND id = %s{guard} RETURNING *'
                         ).format(
                             table=sql.Identifier(SCHEMA, table),
-                            guard=_agents_guard(expect_agent_ids),
+                            guard=_subjects_guard(
+                                expect_agent_ids, expect_workflow_ids
+                            ),
                         ),
                         (
                             organization_id,
                             row_id,
-                            *_agents_param(expect_agent_ids),
+                            *_subjects_param(
+                                expect_agent_ids, expect_workflow_ids
+                            ),
                         ),
                     )
                     row = await cur.fetchone()
@@ -445,10 +453,20 @@ class SecretStore:
     ) -> None:
         """Remove a deleted agent from every grant of the organization.
 
-        A grant left with no agent matches nothing, so it is deleted.
+        A grant left with no agent and no workflow matches nothing, so
+        it is deleted.
         """
         await self._remove_from_grants(
             organization_id, 'agent', agent_id, actor
+        )
+
+    async def remove_workflow(
+        self, organization_id: str, workflow_id: str, actor: str
+    ) -> None:
+        """Remove a deleted workflow from every grant of the
+        organization, as :meth:`remove_agent`."""
+        await self._remove_from_grants(
+            organization_id, 'workflow', workflow_id, actor
         )
 
     async def remove_agent_from_grant(
@@ -459,8 +477,8 @@ class SecretStore:
         actor: str,
     ) -> bool:
         """Remove an agent from one grant; delete the grant when it
-        names no other agent. Return ``False`` when the grant does not
-        name the agent."""
+        names no other agent and no workflow. Return ``False`` when the
+        grant does not name the agent."""
         return await self._remove_from_grants(
             organization_id, 'agent', agent_id, actor, grant_id
         )
@@ -481,14 +499,15 @@ class SecretStore:
     async def _remove_from_grants(
         self,
         organization_id: str,
-        kind: typing.Literal['agent', 'project'],
+        kind: typing.Literal['agent', 'workflow', 'project'],
         value: str,
         actor: str,
         grant_id: uuid.UUID | None = None,
     ) -> bool:
         """Remove ``value`` from ``<kind>_ids`` of every grant of the
         organization (or of ``grant_id`` only), and delete each grant
-        that it leaves empty. The audit events commit with the change.
+        that it leaves empty: with no project for ``project``, else with
+        no agent and no workflow. The audit events commit with the change.
         Return whether a grant changed."""
         async with (
             self._pool.connection() as conn,
@@ -503,12 +522,21 @@ class SecretStore:
                     ' WHERE organization_id = %(org)s'
                     ' AND %(value)s = ANY({col})'
                     ' AND (%(grant)s::uuid IS NULL OR id = %(grant)s)'
-                    ' RETURNING id, {col} AS remaining'
+                    ' RETURNING id, {col} AS remaining, agent_ids,'
+                    ' workflow_ids'
                 ).format(col=sql.Identifier(f'{kind}_ids')),
                 {'value': value, 'org': organization_id, 'grant': grant_id},
             )
             changed = await cur.fetchall()
-            empty = [r['id'] for r in changed if not r['remaining']]
+            empty = [
+                r['id']
+                for r in changed
+                if not (
+                    r['remaining']
+                    if kind == 'project'
+                    else r['agent_ids'] or r['workflow_ids']
+                )
+            ]
             if empty:
                 await cur.execute(
                     'DELETE FROM secrets.grants WHERE id = ANY(%s)', (empty,)
@@ -570,13 +598,15 @@ class SecretStore:
     async def evaluate(
         self,
         organization_id: str,
-        agent_id: str,
+        agent_id: str | None,
         project_ids: abc.Sequence[str],
         reference: broker.Reference,
         purpose: str,
         delivery_mode: str,
         ttl_seconds: int,
         delivery_target: str | None = None,
+        *,
+        workflow_id: str | None = None,
     ) -> broker.Decision:
         """The grant decision for a request. No provider call.
 
@@ -595,6 +625,7 @@ class SecretStore:
                 delivery_mode,
                 ttl_seconds,
                 delivery_target,
+                workflow_id=workflow_id,
             )
 
     async def resolutions(
@@ -767,14 +798,22 @@ async def _check_role(
         raise RoleInUse('This role cannot be used')
 
 
-def _agents_guard(expect: list[str] | None) -> sql.Composable:
-    """The ``WHERE`` term of ``expect_agent_ids``: the grant still names
-    exactly the agents that the caller checked (#871)."""
-    return sql.SQL('' if expect is None else ' AND agent_ids = %s::text[]')
+def _subjects_guard(
+    agents: list[str] | None, workflows: list[str] | None
+) -> sql.Composable:
+    """The ``WHERE`` terms of ``expect_agent_ids`` and
+    ``expect_workflow_ids``: the grant still names exactly the agents
+    and the workflows that the caller checked (#871)."""
+    return sql.SQL(
+        ('' if agents is None else ' AND agent_ids = %s::text[]')
+        + ('' if workflows is None else ' AND workflow_ids = %s::text[]')
+    )
 
 
-def _agents_param(expect: list[str] | None) -> list[list[str]]:
-    return [] if expect is None else [expect]
+def _subjects_param(
+    agents: list[str] | None, workflows: list[str] | None
+) -> list[list[str]]:
+    return [found for found in (agents, workflows) if found is not None]
 
 
 async def _lock_bindings(

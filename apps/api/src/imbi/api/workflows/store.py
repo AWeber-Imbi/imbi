@@ -150,6 +150,18 @@ class WorkflowStore:
                 (organization_id, slug, email),
             )
 
+    async def owner_teams(
+        self, organization_id: str, workflow_ids: abc.Iterable[str]
+    ) -> dict[str, str]:
+        """Return ``{id: owner team id}`` for the workflows of the
+        organization with these ids. Another id is not in the result."""
+        found = await self._all(
+            'SELECT id::text AS id, owner_team_id FROM workflows.workflows'
+            ' WHERE organization_id = %s AND id::text = ANY(%s)',
+            (organization_id, sorted(set(workflow_ids))),
+        )
+        return {row['id']: row['owner_team_id'] for row in found}
+
     async def get(self, organization_id: str, slug: str) -> Row | None:
         return await self._one(
             _SELECT + ' AND w.slug = %s', (organization_id, slug)

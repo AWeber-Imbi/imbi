@@ -22,7 +22,7 @@ from collections import abc
 import fastapi
 import pydantic
 
-from imbi.api import secret_broker, teams
+from imbi.api import secret_broker, teams, workflows
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints._helpers import (
     conflict_on_unique_violation,
@@ -326,7 +326,12 @@ class SecretBindingValidation(pydantic.BaseModel):
 
 class SecretGrantCreate(pydantic.BaseModel):
     description: str = ''
-    agent_ids: list[Id] = pydantic.Field(min_length=1)
+    agent_ids: list[Id] = []
+    workflow_ids: list[Id] = pydantic.Field(
+        default=[],
+        description='Workflows whose HTTP request steps may use the '
+        'bindings. A grant names at least one agent or workflow.',
+    )
     project_ids: list[Id] = pydantic.Field(
         default=[], description='Empty allows any project, and no project.'
     )
@@ -336,10 +341,17 @@ class SecretGrantCreate(pydantic.BaseModel):
     max_ttl_seconds: Ttl = 900
     enabled: bool = True
 
+    @pydantic.model_validator(mode='after')
+    def _check_subjects(self) -> typing.Self:
+        if not (self.agent_ids or self.workflow_ids):
+            raise ValueError('A grant names at least one agent or workflow')
+        return self
+
 
 class SecretGrantPatch(pydantic.BaseModel):
     description: str | None = None
-    agent_ids: list[Id] | None = pydantic.Field(default=None, min_length=1)
+    agent_ids: list[Id] | None = None
+    workflow_ids: list[Id] | None = None
     project_ids: list[Id] | None = None
     binding_ids: list[uuid.UUID] | None = pydantic.Field(
         default=None, min_length=1
@@ -356,6 +368,7 @@ class SecretGrant(pydantic.BaseModel):
     id: uuid.UUID
     description: str
     agent_ids: list[str]
+    workflow_ids: list[str] = []
     project_ids: list[str]
     binding_ids: list[uuid.UUID]
     purposes: list[str]
@@ -368,7 +381,9 @@ class SecretGrant(pydantic.BaseModel):
 
 
 class SecretGrantEvaluate(pydantic.BaseModel):
-    agent_id: Id
+    agent_id: Id | None = None
+    #: In place of ``agent_id``: a workflow, for its HTTP request steps.
+    workflow_id: Id | None = None
     #: The projects of the task. A grant with project ids must list all.
     project_ids: list[Id] = pydantic.Field(default_factory=list, max_length=50)
     reference: str
@@ -376,6 +391,12 @@ class SecretGrantEvaluate(pydantic.BaseModel):
     delivery_mode: DeliveryMode
     ttl_seconds: Ttl = 300
     delivery_target: DeliveryTarget | None = None
+
+    @pydantic.model_validator(mode='after')
+    def _check_subject(self) -> typing.Self:
+        if (self.agent_id is None) == (self.workflow_id is None):
+            raise ValueError('Give an agent_id or a workflow_id')
+        return self
 
 
 class SecretGrantDecision(pydantic.BaseModel):
@@ -442,6 +463,9 @@ class SecretAuditEvent(pydantic.BaseModel):
     resolution_id: str
     purpose: str
     delivery_mode: str
+    workflow_id: str = ''
+    workflow_run_id: str = ''
+    node_key: str = ''
 
 
 def _resolution(row: store.Row) -> dict[str, typing.Any]:
@@ -1194,27 +1218,82 @@ def _check_setup_delivery(
         )
 
 
+def _writes_bindings(auth: permissions.AuthContext) -> bool:
+    return auth.is_admin or 'secret_binding:write' in auth.permissions
+
+
+async def _owns_workflows(
+    db: graph.Graph,
+    store: workflows.WorkflowStore,
+    auth: permissions.AuthContext,
+    org_id: str,
+    workflow_ids: abc.Iterable[str],
+) -> bool:
+    """Whether every workflow is in the organization, and the caller is
+    a member of its owner team."""
+    ids = set(workflow_ids)
+    owners = await store.owner_teams(org_id, ids)
+    if len(owners) != len(ids):
+        return False
+    for team_id in set(owners.values()):
+        if not await teams.is_member(db, auth, team_id):
+            return False
+    return True
+
+
 async def _scoped_grant_writer(
     db: graph.Graph,
+    store: workflows.WorkflowStore,
     auth: permissions.AuthContext,
     org_id: str,
     agent_ids: abc.Iterable[str],
+    workflow_ids: abc.Iterable[str] = (),
 ) -> bool:
     """Whether the caller may grant only ``grantable`` bindings (#871).
 
     A caller with ``secret_binding:write`` can set the flag, so no limit
     applies to such a caller. Any other caller must be a member of the
-    owner team of each agent, or this raises 403
-    ``grant_agent_forbidden``.
+    owner team of each agent and of each workflow, or this raises 403
+    ``grant_agent_forbidden`` or ``grant_workflow_forbidden``.
     """
-    if auth.is_admin or 'secret_binding:write' in auth.permissions:
+    if _writes_bindings(auth):
         return False
-    if not await teams.owns_agents(db, auth, org_id, agent_ids):
+    agents, flows = set(agent_ids), set(workflow_ids)
+    if (agents or not flows) and not await teams.owns_agents(
+        db, auth, org_id, agents
+    ):
         raise autonomous.forbidden(
             'grant_agent_forbidden',
             'You can grant only to agents of a team that you are in',
         )
+    if flows and not await _owns_workflows(db, store, auth, org_id, flows):
+        raise autonomous.forbidden(
+            'grant_workflow_forbidden',
+            'You can grant only to workflows of a team that you are in',
+        )
     return True
+
+
+async def may_grant_to_workflow(
+    db: graph.Graph,
+    secrets: store.SecretStore,
+    auth: permissions.AuthContext,
+    org_id: str,
+    owner_team_id: str,
+    references: abc.Iterable[str],
+) -> bool:
+    """Whether the caller may grant each binding of ``references`` to a
+    workflow of ``owner_team_id``, by the rule of
+    :func:`_scoped_grant_writer`: ``secret_binding:write``, or a
+    ``grantable`` binding and membership in the owner team."""
+    wanted = set(references)
+    if _writes_bindings(auth) or not wanted:
+        return True
+    for reference in wanted:
+        binding = await secrets.binding_by_reference(org_id, reference)
+        if binding is None or not binding['grantable']:
+            return False
+    return await teams.is_member(db, auth, owner_team_id)
 
 
 def _grant_gone(scoped: bool) -> fastapi.HTTPException:
@@ -1245,22 +1324,26 @@ async def create_grant(
     data: SecretGrantCreate,
     db: graph.Pool,
     secrets: secret_broker.Store,
+    flows: workflows.Store,
     auth: GrantWrite,
 ) -> store.Row:
     """Create an allow rule with exact ids.
 
     Raises:
         403: The caller has no ``secret_binding:write`` and names an
-            agent of a team that the caller is not in
-            (``grant_agent_forbidden``) or a binding that is not
-            ``grantable`` (``grant_binding_forbidden``).
+            agent (``grant_agent_forbidden``) or a workflow
+            (``grant_workflow_forbidden``) of a team that the caller is
+            not in, or a binding that is not ``grantable``
+            (``grant_binding_forbidden``).
         422: A binding is not in the organization or is a provider
             key binding, or a setup purpose has a delivery mode other
             than ``file_descriptor``.
 
     """
     _check_setup_delivery(data.purposes, data.delivery_modes)
-    scoped = await _scoped_grant_writer(db, auth, org_id, data.agent_ids)
+    scoped = await _scoped_grant_writer(
+        db, flows, auth, org_id, data.agent_ids, data.workflow_ids
+    )
     try:
         row = await secrets.create(
             'grants',
@@ -1283,8 +1366,8 @@ async def evaluate_grants(
     secrets: secret_broker.Store,
     _: GrantRead,
 ) -> dict[str, typing.Any]:
-    """Say whether the grants allow a request. No provider call, and
-    no resolution."""
+    """Say whether the grants allow a request of an agent or of a
+    workflow. No provider call, and no resolution."""
     try:
         reference = broker.parse_reference(data.reference)
         target = broker.check_delivery(
@@ -1299,6 +1382,7 @@ async def evaluate_grants(
             data.delivery_mode,
             data.ttl_seconds,
             target,
+            workflow_id=data.workflow_id,
         )
     except providers.BrokerError as err:
         return {'allowed': False, 'error': err.code, 'reason': err.reason}
@@ -1328,21 +1412,24 @@ async def update_grant(
     data: SecretGrantPatch,
     db: graph.Pool,
     secrets: secret_broker.Store,
+    flows: workflows.Store,
     auth: GrantWrite,
 ) -> store.Row:
     """Change a grant. Disabling it stops every unused handle.
 
     Raises:
         403: The caller has no ``secret_binding:write``, and the grant
-            names, before or after the change, an agent of a team that
-            the caller is not in, or after the change a binding that
-            is not ``grantable``.
+            names, before or after the change, an agent or a workflow
+            of a team that the caller is not in, or after the change a
+            binding that is not ``grantable``.
         404: No such grant.
         409: For a caller without ``secret_binding:write``: the
-            grant's agents or bindings changed during the request.
+            grant's agents, workflows, or bindings changed during the
+            request.
         422: A binding is not in the organization or is a provider
-            key binding, or a setup purpose has a delivery mode other
-            than ``file_descriptor``.
+            key binding, a setup purpose has a delivery mode other
+            than ``file_descriptor``, or the change leaves the grant
+            with no agent and no workflow.
 
     """
     changes = data.model_dump(exclude_unset=True, exclude_none=True)
@@ -1350,8 +1437,17 @@ async def update_grant(
     if not changes:
         return current
     merged: store.Row = current | changes
+    if not (merged['agent_ids'] or merged['workflow_ids']):
+        raise _invalid(
+            'A grant names at least one agent or workflow', 'no_subject'
+        )
     scoped = await _scoped_grant_writer(
-        db, auth, org_id, {*current['agent_ids'], *merged['agent_ids']}
+        db,
+        flows,
+        auth,
+        org_id,
+        {*current['agent_ids'], *merged['agent_ids']},
+        {*current['workflow_ids'], *merged['workflow_ids']},
     )
     if 'purposes' in changes or 'delivery_modes' in changes:
         _check_setup_delivery(merged['purposes'], merged['delivery_modes'])
@@ -1363,8 +1459,9 @@ async def update_grant(
             changes,
             event=_event('secret_grant_updated', auth, 'grant_id'),
             require_grantable=scoped,
-            # The agents were checked above: write only if they stay.
+            # The subjects were checked above: write only if they stay.
             expect_agent_ids=current['agent_ids'] if scoped else None,
+            expect_workflow_ids=current['workflow_ids'] if scoped else None,
         )
     except (store.UnknownBindings, store.ProviderKeyBinding) as err:
         raise _invalid(str(err)) from None
@@ -1381,28 +1478,33 @@ async def delete_grant(
     grant_id: uuid.UUID,
     db: graph.Pool,
     secrets: secret_broker.Store,
+    flows: workflows.Store,
     auth: GrantWrite,
 ) -> None:
     """Delete a grant. Unused handles that it allowed stop working.
 
     Raises:
         403: The caller has no ``secret_binding:write`` and the grant
-            names an agent of a team that the caller is not in. Use
+            names an agent or a workflow of a team that the caller is
+            not in. Use
             ``DELETE /{grant_id}/agents/{agent_id}`` to remove only
             the caller's agent.
         404: No such grant.
         409: For a caller without ``secret_binding:write``: the
-            grant's agents changed during the request.
+            grant's agents or workflows changed during the request.
 
     """
     current = await get_grant(org_id, grant_id, secrets, auth)
-    scoped = await _scoped_grant_writer(db, auth, org_id, current['agent_ids'])
+    scoped = await _scoped_grant_writer(
+        db, flows, auth, org_id, current['agent_ids'], current['workflow_ids']
+    )
     if not await secrets.delete(
         'grants',
         org_id,
         grant_id,
         event=_event('secret_grant_deleted', auth, 'grant_id'),
         expect_agent_ids=current['agent_ids'] if scoped else None,
+        expect_workflow_ids=current['workflow_ids'] if scoped else None,
     ):
         raise _grant_gone(scoped)
 
@@ -1414,10 +1516,11 @@ async def remove_grant_agent(
     agent_id: Id,
     db: graph.Pool,
     secrets: secret_broker.Store,
+    flows: workflows.Store,
     auth: GrantWrite,
 ) -> None:
-    """Remove one agent from a grant. A grant left with no agent is
-    deleted. The other agents of a shared grant keep it.
+    """Remove one agent from a grant. A grant left with no agent and no
+    workflow is deleted. The other agents of a shared grant keep it.
 
     Raises:
         403: The caller has no ``secret_binding:write`` and the agent
@@ -1425,7 +1528,7 @@ async def remove_grant_agent(
         404: The grant does not name the agent.
 
     """
-    await _scoped_grant_writer(db, auth, org_id, [agent_id])
+    await _scoped_grant_writer(db, flows, auth, org_id, [agent_id])
     if not await secrets.remove_agent_from_grant(
         org_id, grant_id, agent_id, auth.principal_name
     ):

@@ -996,6 +996,17 @@ ORDER BY (organization_id, at, event_id);
 """
 enabled = true
 
+# Adds the workflow, run, and node key of an HTTP request step to a
+# `secret_audit_events` made before the columns.
+[secret_audit_events_workflow]
+query = """
+ALTER TABLE imbi.secret_audit_events {on_cluster}
+ADD COLUMN IF NOT EXISTS workflow_id String DEFAULT '',
+ADD COLUMN IF NOT EXISTS workflow_run_id String DEFAULT '',
+ADD COLUMN IF NOT EXISTS node_key String DEFAULT '';
+"""
+enabled = true
+
 # The CVE catalog: one row per CVE record from the CVE List
 # (CVEProject/cvelistV5), written by the `cve-sync` maintenance
 # operation. A record that changes upstream is published again with a

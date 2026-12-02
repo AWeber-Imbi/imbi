@@ -70,13 +70,15 @@ allowed_fields = "TEXT[] NOT NULL DEFAULT '{}'"
 allowed_delivery_modes = "TEXT[] NOT NULL DEFAULT '{}'"
 # When not empty, the only delivery targets (environment names, file
 # names) a resolution may use. File descriptors are not limited. The
-# denylist still applies.
+# denylist still applies. `http_header` delivery needs its host here:
+# an empty list allows no host.
 allowed_delivery_targets = "TEXT[] NOT NULL DEFAULT '{}'"
 max_ttl_seconds = "INTEGER NOT NULL"
 enabled = "BOOLEAN NOT NULL DEFAULT TRUE"
 description = "TEXT NOT NULL DEFAULT ''"
 # A caller without `secret_binding:write` can grant only a binding with
-# this flag, and only to agents of a team that the caller is in.
+# this flag, and only to agents and workflows of a team that the caller
+# is in.
 grantable = "BOOLEAN NOT NULL DEFAULT FALSE"
 # Set only on a provider key, for example a GitHub App private key:
 # {"host": ..., "app_id": ..., "consumers": [<binding id>, ...]}. Only
@@ -101,6 +103,8 @@ unique = true
 
 # An allow rule. Ids are exact: no patterns in rev 1. An empty
 # `project_ids` allows tasks of any project and tasks with no project.
+# The subjects are agents (`agent_ids`) and workflows (`workflow_ids`,
+# for their HTTP request steps); a grant names at least one.
 [[tables]]
 name = "grants"
 
@@ -109,6 +113,7 @@ id = "UUID NOT NULL"
 organization_id = "TEXT NOT NULL"
 description = "TEXT NOT NULL DEFAULT ''"
 agent_ids = "TEXT[] NOT NULL DEFAULT '{}'"
+workflow_ids = "TEXT[] NOT NULL DEFAULT '{}'"
 project_ids = "TEXT[] NOT NULL DEFAULT '{}'"
 binding_ids = "UUID[] NOT NULL DEFAULT '{}'"
 purposes = "TEXT[] NOT NULL DEFAULT '{}'"

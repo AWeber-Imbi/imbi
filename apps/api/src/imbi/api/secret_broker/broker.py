@@ -66,9 +66,13 @@ type Conn = psycopg.AsyncConnection[typing.Any]
 type Row = dict[str, typing.Any]
 
 DeliveryMode = typing.Literal[
-    'file_descriptor', 'stdin', 'file', 'environment'
+    'file_descriptor', 'stdin', 'file', 'environment', 'http_header'
 ]
 DELIVERY_MODES: tuple[DeliveryMode, ...] = typing.get_args(DeliveryMode)
+#: The delivery of the secret of a workflow HTTP request step: imbi-api
+#: puts it in one header of a request to a host that the binding lists.
+#: Never the delivery of a task resolution.
+HTTP_HEADER: DeliveryMode = 'http_header'
 
 #: The upper limit of any resolution lifetime, in seconds.
 MAX_TTL_SECONDS = 3600
@@ -126,6 +130,10 @@ _HANDLE_PREFIX = 'imh_'
 PURPOSE = re.compile(r'[a-z][a-z0-9_]{0,63}')
 _ENV_NAME = re.compile(r'[A-Z][A-Z0-9_]{0,127}')
 _FILE_NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
+_HOST_NAME = re.compile(
+    r'(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+    r'(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*'
+)
 #: Environment names that change how a process loads, runs, trusts TLS,
 #: or routes its traffic. A name is refused when it is in this set,
 #: starts with a prefix, or ends with a suffix below.
@@ -179,6 +187,7 @@ def check_delivery(mode: str, target: str | None) -> str | None:
       directory
     - ``file_descriptor``: a descriptor number from 3 to 255
     - ``stdin``: no target
+    - ``http_header``: a lower case host name
 
     Raises:
         BrokerError: ``delivery_mode_not_allowed``.
@@ -195,6 +204,8 @@ def check_delivery(mode: str, target: str | None) -> str | None:
     elif mode == 'stdin':
         ok = not target
         target = None
+    elif mode == HTTP_HEADER:
+        ok = target is not None and _HOST_NAME.fullmatch(target) is not None
     if not ok:
         raise providers.BrokerError(
             'delivery_mode_not_allowed', 'invalid_target'
@@ -293,6 +304,19 @@ class ResolutionContext:
     #: The ``task_kind`` of a task of a swarm run (``swarm_planner`` or
     #: ``swarm``); ``None`` for each other task.
     swarm_task_kind: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class WorkflowContext:
+    """The HTTP request step that asks, from the run that imbi-api
+    loaded: never from the request of the engine."""
+
+    organization_id: str
+    workflow_id: str
+    run_id: uuid.UUID
+    node_key: str
+    #: The project of the step, or none.
+    project_ids: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -436,11 +460,14 @@ PROJECTS_ALLOWED = (
     ' AND %(projects)s::TEXT[] <@ g.project_ids))'
 )
 
+#: The subject is an agent or a workflow; the other is NULL, which
+#: matches nothing.
 _GRANT_MATCH = (
     'SELECT * FROM secrets.grants AS g'  # noqa: S608
     ' WHERE organization_id = %(org)s AND enabled'
     ' AND %(binding)s = ANY(binding_ids)'
-    ' AND %(agent)s = ANY(agent_ids)'
+    ' AND (%(agent)s::TEXT = ANY(agent_ids)'
+    ' OR %(workflow)s::TEXT = ANY(workflow_ids))'
     ' AND %(purpose)s = ANY(purposes)'
     ' AND %(mode)s = ANY(delivery_modes)'
     ' AND ' + PROJECTS_ALLOWED
@@ -491,8 +518,11 @@ _REVOKE_NOW = (
 
 
 def _target_allowed(binding: Row, mode: str, target: str | None) -> bool:
-    """A binding's target list limits every mode but file_descriptor."""
+    """A binding's target list limits every mode but file_descriptor.
+    ``http_header`` needs its host in the list."""
     targets: list[str] = binding['allowed_delivery_targets']
+    if mode == HTTP_HEADER:
+        return target is not None and target in targets
     return (
         mode == 'file_descriptor'
         or target is None
@@ -665,23 +695,28 @@ def _model_key_decision(ai_provider_id: str) -> Decision:
 async def evaluate(
     conn: Conn,
     organization_id: str,
-    agent_id: str,
+    agent_id: str | None,
     project_ids: abc.Sequence[str],
     reference: Reference,
     purpose: str,
     delivery_mode: str,
     ttl_seconds: int,
     delivery_target: str | None = None,
+    *,
+    workflow_id: str | None = None,
 ) -> Decision:
     """Return the decision for a request, or raise the denial.
 
-    No provider call. The binding row is locked ``FOR SHARE`` until the
+    The subject is ``agent_id`` or ``workflow_id``, never both. No
+    provider call. The binding row is locked ``FOR SHARE`` until the
     transaction ends, so it cannot be deleted under a new resolution.
 
     Raises:
         BrokerError: The request is denied.
 
     """
+    if (agent_id is None) == (workflow_id is None):
+        raise providers.BrokerError('secret_access_denied', 'missing_context')
     _check_request(purpose, delivery_mode, ttl_seconds)
     binding = _check_binding(
         await _fetch_one(
@@ -717,6 +752,7 @@ async def evaluate(
             'org': organization_id,
             'binding': binding['id'],
             'agent': agent_id,
+            'workflow': workflow_id,
             'purpose': purpose,
             'mode': delivery_mode,
             'projects': list(project_ids),
@@ -1021,6 +1057,10 @@ class Broker:
                 'secret_access_denied', 'missing_context'
             )
         _check_swarm_purpose(request.purpose, context)
+        if request.delivery_mode == HTTP_HEADER:
+            raise providers.BrokerError(
+                'delivery_mode_not_allowed', 'workflow_delivery_only'
+            )
         reference = parse_reference(request.reference)
         target = check_delivery(request.delivery_mode, request.delivery_target)
         handle = _new_handle()
@@ -1288,6 +1328,7 @@ class Broker:
                 'org': row['organization_id'],
                 'binding': row['binding_id'],
                 'agent': row['agent_id'],
+                'workflow': None,
                 'purpose': row['purpose'],
                 'mode': row['delivery_mode'],
                 'projects': row['project_ids'],
@@ -2057,6 +2098,156 @@ class Broker:
             raise
         await self._record_event(event)
         return material
+
+    @contextlib.asynccontextmanager
+    async def workflow_secret(
+        self,
+        context: WorkflowContext,
+        reference: str,
+        purpose: str,
+        host: str,
+        ttl_seconds: int,
+    ) -> abc.AsyncGenerator[providers.Material]:
+        """Resolve the secret of an HTTP request step for one request
+        to ``host``, and revoke its provider lease when it ends.
+
+        Exactly one enabled grant that names the workflow must allow
+        the binding, the purpose, ``http_header`` delivery, and the
+        project of the step, and the binding must list ``host`` (as
+        :func:`evaluate`). There is no resolution row: the audit events
+        name the workflow, the run, and the node key. A swarm purpose
+        is for a task of a swarm run only.
+
+        Raises:
+            BrokerError: The request is denied, or the provider failed.
+
+        """
+        event = audit.Event(
+            organization_id=context.organization_id,
+            type='secret_materialized',
+            actor=f'workflow:{context.workflow_id}',
+            reason='workflow_http',
+            project_id=','.join(context.project_ids),
+            purpose=purpose,
+            delivery_mode=HTTP_HEADER,
+            workflow_id=context.workflow_id,
+            workflow_run_id=str(context.run_id),
+            node_key=context.node_key,
+        )
+        try:
+            if purpose in SWARM_PURPOSES:
+                raise providers.BrokerError(
+                    'secret_access_denied', 'swarm_purpose_not_allowed'
+                )
+            parsed = parse_reference(reference)
+            async with self._pool.connection() as conn:
+                decision = await evaluate(
+                    conn,
+                    context.organization_id,
+                    None,
+                    context.project_ids,
+                    parsed,
+                    purpose,
+                    HTTP_HEADER,
+                    ttl_seconds,
+                    host,
+                    workflow_id=context.workflow_id,
+                )
+        except providers.BrokerError as err:
+            await self._record_event(
+                event.model_copy(
+                    update={
+                        'type': 'secret_resolution_denied',
+                        'result': 'denied',
+                        'reason': err.reason,
+                    }
+                )
+            )
+            raise
+        event = event.model_copy(
+            update={
+                'binding_id': str(decision.binding['id']),
+                'provider_id': str(decision.provider['id']),
+                'grant_id': str(decision.grant['id']),
+            }
+        )
+        plugin = providers.get(decision.provider['type'])
+        config = decision.provider['config']
+        try:
+            material = await plugin.resolve(
+                config,
+                decision.binding['locator'],
+                parsed.field,
+                providers.ResolveContext(
+                    organization_id=context.organization_id,
+                    task_id=uuid.UUID(int=0),
+                    project_ids=context.project_ids,
+                    purpose=purpose,
+                    ttl_seconds=ttl_seconds,
+                    credential_class=decision.binding['credential_class'],
+                    binding_id=decision.binding['id'],
+                ),
+            )
+            filter_fields(material, decision.binding, parsed.field)
+        except providers.BrokerError as err:
+            await self._record_event(
+                event.model_copy(
+                    update={'result': 'failed', 'reason': err.reason}
+                )
+            )
+            raise
+        except Exception as exc:  # noqa: BLE001 - translated below
+            # The type only: a provider message could hold a value.
+            LOGGER.error(
+                'Provider %s failed: %s',
+                decision.provider['type'],
+                type(exc).__name__,
+            )
+            await self._record_event(
+                event.model_copy(
+                    update={'result': 'failed', 'reason': 'provider_error'}
+                )
+            )
+            raise providers.BrokerError(
+                'secret_materialization_failed', 'provider_error'
+            ) from None
+        await self._record_event(event)
+        try:
+            yield material
+        finally:
+            await self._revoke_lease(plugin, config, material, event)
+
+    async def _revoke_lease(
+        self,
+        plugin: providers.Provider,
+        config: dict[str, typing.Any],
+        material: providers.Material,
+        event: audit.Event,
+    ) -> None:
+        """Revoke the provider lease of a secret with no resolution
+        row, with a new audit event made from ``event``. Never raises."""
+        if material.lease_id is None or not material.revocable:
+            return
+        try:
+            await plugin.revoke(config, material.lease_id)
+        except Exception as exc:  # noqa: BLE001 - recorded, not raised
+            LOGGER.error('Lease revocation failed: %s', type(exc).__name__)
+            await self._record_event(
+                audit.Event.model_validate(
+                    event.model_dump(exclude={'event_id', 'at'})
+                    | {
+                        'type': 'secret_lease_revocation_failed',
+                        'result': 'failed',
+                    }
+                )
+            )
+            return
+        await self._record_event(
+            audit.Event.model_validate(
+                event.model_dump(exclude={'event_id', 'at'})
+                | {'type': 'secret_lease_revoked'}
+            )
+        )
 
     async def get(self, resolution_id: uuid.UUID) -> Row | None:
         async with self._pool.connection() as conn:
