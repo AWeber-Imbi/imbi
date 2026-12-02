@@ -54,6 +54,9 @@ dev = [
   # dependency (it ships only as the runner image), so the dev group
   # installs it for typecheck and tests.
   "imbi-harness",
+  # The swarm engine library is not a meta-package dependency either; the
+  # harness and imbi-api will depend on it.
+  "imbi-swarm[engine]",
   "mypy~=1.19.1",
   "pre-commit>=4.5.1",
   "pytest~=9.0",
@@ -158,6 +161,7 @@ reportDeprecated = "warning"
 typeCheckingMode = "strict"
 extraPaths = [
   "libraries/common/src",
+  "libraries/swarm/src",
   "apps/api/src",
   "apps/assistant/src",
   "apps/gateway/src",
@@ -190,6 +194,31 @@ exclude = [
 
 [[tool.pyright.executionEnvironments]]
 root = "libraries/common/tests"
+extraPaths = ["."]
+reportUnnecessaryIsInstance = "none"
+reportTypedDictNotRequiredAccess = "none"
+reportGeneralTypeIssues = "none"
+reportUnusedVariable = "none"
+reportUnusedClass = "none"
+reportIncompatibleMethodOverride = "none"
+reportArgumentType = "none"
+reportAttributeAccessIssue = "none"
+reportCallIssue = "none"
+reportMissingParameterType = "none"
+reportMissingTypeArgument = "none"
+reportMissingTypeStubs = "none"
+reportOptionalMemberAccess = "none"
+reportOptionalSubscript = "none"
+reportPrivateUsage = "none"
+reportUnknownArgumentType = "none"
+reportUnknownLambdaType = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportUnknownVariableType = "none"
+reportUnusedFunction = "none"
+
+[[tool.pyright.executionEnvironments]]
+root = "libraries/swarm/tests"
 extraPaths = ["."]
 reportUnnecessaryIsInstance = "none"
 reportTypedDictNotRequiredAccess = "none"
@@ -906,6 +935,7 @@ imbi-api = { workspace = true }
 imbi-assistant = { workspace = true }
 imbi-gateway = { workspace = true }
 imbi-harness = { workspace = true }
+imbi-swarm = { workspace = true }
 imbi-mcp = { workspace = true }
 imbi-scheduler = { workspace = true }
 imbi-slackbot = { workspace = true }
