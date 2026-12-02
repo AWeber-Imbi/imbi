@@ -446,8 +446,10 @@ class ActivityFeedTests(_Base):
         """Regression for #1219: each leg filters on the cursor id.
 
         The fakes apply the leg filter and ``LIMIT`` the same way the
-        database does. Five rows of one source share one timestamp, so
-        with ``limit=2`` the second page starts inside the tie.
+        database does, and check that the query text filters on the
+        cursor before its ``LIMIT``. Five rows of one source share one
+        timestamp, so with ``limit=2`` the second page starts inside
+        the tie.
         """
         ts = datetime.datetime(2026, 4, 1, 10, tzinfo=datetime.UTC)
         ids = ['e', 'd', 'c', 'b', 'a']
@@ -465,6 +467,9 @@ class ActivityFeedTests(_Base):
         ) -> list[dict[str, typing.Any]]:
             if source != 'operations_log' or 'FROM operations_log' not in sql:
                 return []
+            self.assertLess(
+                sql.index('{cursor_id:String}'), sql.index('LIMIT')
+            )
             return [
                 {'id': i, 'occurred_at': ts, 'entry_type': 'Deployed'}
                 for i in _leg(ts, params)
@@ -479,6 +484,9 @@ class ActivityFeedTests(_Base):
                 return [{'id': 'u1'}]
             if source != 'upload' or 'MATCH (u:Upload' not in template:
                 return []
+            self.assertLess(
+                template.index('{cursor_id}'), template.index('LIMIT')
+            )
             return [
                 {'id': i, 'ts': ts.isoformat(), 'filename': 'f'}
                 for i in _leg(ts.isoformat(), params)

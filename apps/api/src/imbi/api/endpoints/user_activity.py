@@ -738,7 +738,7 @@ async def _opslog_activity(
         '  AND organization_id IN {org_ids:Array(String)} '
         '  AND occurred_at <= {before:DateTime64(3)} '
         '  AND (occurred_at, id) '
-        '    < ({before:DateTime64(3)}, {cursor_id:String}) '
+        '    < ({before:DateTime64(6)}, {cursor_id:String}) '
         'ORDER BY occurred_at DESC, id DESC '
         'LIMIT {row_limit:UInt32}'
     )
@@ -802,7 +802,7 @@ async def _events_activity(
         '  AND organization_id IN {org_ids:Array(String)} '
         '  AND recorded_at <= {before:DateTime64(3)} '
         '  AND (recorded_at, id) '
-        '    < ({before:DateTime64(3)}, {cursor_id:String}) '
+        '    < ({before:DateTime64(6)}, {cursor_id:String}) '
         'ORDER BY recorded_at DESC, id DESC '
         'LIMIT {row_limit:UInt32}'
     )
