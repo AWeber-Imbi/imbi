@@ -101,22 +101,34 @@ def _scheduled(task: models.Task) -> models.Task:
     operation_id='listTasks',
     dependencies=[dependencies.requires(dependencies.READ)],
 )
-async def list_tasks(
+async def list_tasks(  # noqa: PLR0913 -- one per query filter
     *,
     tasks: dependencies.ReadableTasks,
     organization: str | None = None,
     kind: typing.Literal['system', 'user'] | None = None,
     enabled: bool | None = None,
     tag: str | None = None,
+    include_unscoped: bool = False,
 ) -> list[models.Task]:
     """Return every task matching the filters supplied.
 
     Only the tasks of the organizations of the caller. Unfiltered by
     ownership: reading the schedule is not managing it, and an
     operator debugging why something fired needs to see the task that did it.
+    With `include_unscoped`, `organization` also matches the tasks of no
+    organization (the system tasks). Only a caller that sees everything
+    gets them: for others the flag changes nothing. A caller sees
+    everything when its token is not bound to an organization, the
+    request is not on behalf of a different principal, and the caller is
+    a platform admin or the service account of imbi-scheduler or
+    imbi-workflows.
     """
     return await tasks.search(
-        organization=organization, kind=kind, enabled=enabled, tag=tag
+        organization=organization,
+        kind=kind,
+        enabled=enabled,
+        tag=tag,
+        include_unscoped=include_unscoped,
     )
 
 
@@ -136,8 +148,9 @@ async def create_task(
     """Create a task owned by the authenticated caller.
 
     The caller must be a member of the organization of the task, and have
-    ``scheduled_task:create`` there. Only a platform admin can make a task
-    of no organization.
+    ``scheduled_task:create`` there. Only a caller that sees everything
+    (see :func:`list_tasks`) can make a task of no organization. Only a
+    platform admin can make a task of kind ``system``.
     """
     try:
         task = created(body, auth.principal_name)
@@ -148,7 +161,10 @@ async def create_task(
         raise fastapi.HTTPException(
             status_code=422, detail=_errors(err)
         ) from err
-    organization_id = await scope.resolve(task.organization_slug)
+    reason = models.org_path_error(task.organization, task.target)
+    if reason is not None:
+        raise fastapi.HTTPException(status_code=422, detail=reason)
+    organization_id = await scope.resolve(task.organization)
     dependencies.authorize_system_kind(
         scope.require(dependencies.CREATE, organization_id), body.kind
     )
@@ -220,6 +236,15 @@ async def patch_task(
             status_code=400,
             detail='slug identifies the task and cannot be patched',
         )
+    # Only when the patch changes the path or the organization, so an
+    # older task with such a path can still be changed in other ways.
+    if (updated.organization, updated.target) != (
+        task.organization,
+        task.target,
+    ):
+        reason = models.org_path_error(updated.organization, updated.target)
+        if reason is not None:
+            raise fastapi.HTTPException(status_code=422, detail=reason)
     # Against the *patched* kind, not the stored one. `load_for_management`
     # has already authorized the caller for the task as it exists, which says
     # nothing about what they are turning it into: an owner holding only
@@ -227,10 +252,10 @@ async def patch_task(
     # take a task creation would never have let them make. Deliberately not
     # a readonly path, so an admin can still promote one.
     organization_id, needed = task.organization_id, dependencies.WRITE
-    if updated.organization_slug != task.organization_slug:
+    if updated.organization != task.organization:
         # A patch that moves the task to a different organization needs
         # the membership and the permission there that creation needs.
-        organization_id = await scope.resolve(updated.organization_slug)
+        organization_id = await scope.resolve(updated.organization)
         needed = dependencies.CREATE
         updated = updated.model_copy(
             update={'organization_id': organization_id}
@@ -320,9 +345,11 @@ async def delete_task(
     task = await dependencies.load_for_management(
         tasks, slug, scope, dependencies.DELETE
     )
-    # A task that moved to a different organization since then is not
-    # deleted.
-    if not await tasks.delete(slug, organization_id=task.organization_id):
+    # A task that moved to a different organization since then, or that
+    # was deleted and made again, is not deleted.
+    if not await tasks.delete(
+        slug, organization_id=task.organization_id, task_id=task.id
+    ):
         raise fastapi.HTTPException(
             status_code=404, detail=f'No such scheduled task: {slug}'
         )

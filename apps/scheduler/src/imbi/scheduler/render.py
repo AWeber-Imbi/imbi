@@ -12,6 +12,7 @@ untrusted input rather than as code.
 
 import datetime
 import functools
+import re
 import typing
 from collections import abc
 
@@ -132,17 +133,6 @@ class RenderedRequest(typing.NamedTuple):
     headers: dict[str, str]
 
 
-def _scoped_to(path: str, organization: str) -> bool:
-    """Return whether `path` already addresses `organization`.
-
-    The boundary matters: a bare prefix test lets a task scoped to `acme`
-    reach `/organizations/acme-corp/...` unrewritten, which is a request
-    against a different organization made with the task's credential.
-    """
-    prefix = f'/organizations/{organization}'
-    return path == prefix or path.startswith(f'{prefix}/')
-
-
 def api_request(
     task: models.Task,
     target: models.ApiTarget,
@@ -151,21 +141,27 @@ def api_request(
 ) -> RenderedRequest:
     """Render an `imbi-api` target.
 
-    A bare path resolves under the task's organization when one is set, so a
-    task scoped to an organization does not have to repeat it in every path.
+    The path of a task of an organization is relative to
+    ``/organizations/<slug>``, always. Only a task of no organization (a
+    system task) calls the path from the root of the API.
     """
     path = renderer.text(target.path)
     # Checked here as well as on the model, because `target.path` is a Jinja
     # template: a field validator only ever sees the source, while this sees
-    # what the render actually produced. Checked *before* `_scoped_to`,
-    # because defeating that predicate is exactly what a traversal does.
+    # what the render actually produced. A traversal could otherwise leave
+    # the organization prefix that is added below.
     try:
         models.ensure_not_auth_route(models.ensure_no_traversal(path))
     except ValueError as err:
         raise RenderError(f'{target.path!r}: {err}') from err
-    organization = target.organization or task.organization
-    if organization and not _scoped_to(path, organization):
-        path = f'/organizations/{organization}{path}'
+    if task.organization:
+        prefix = f'/organizations/{task.organization}'
+        # A path from before the upgrade can make the prefix with a
+        # template (``/organizations/{{ 'acme' }}/projects``), which the
+        # startup migration cannot see. Do not add the prefix two times.
+        route = re.split(r'[?#]', path, maxsplit=1)[0]
+        if route != prefix and not route.startswith(prefix + '/'):
+            path = prefix + path
     return RenderedRequest(
         method=target.method,
         url=base_url.rstrip('/') + path,

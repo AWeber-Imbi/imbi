@@ -91,8 +91,8 @@ def ensure_no_traversal(path: str) -> str:
 
     Load-bearing rather than defensive. :func:`imbi.scheduler.render.
     api_request` confines an organization-scoped task by prefixing
-    ``/organizations/<slug>``, and it decides whether the prefix is needed by
-    string comparison — *before* anything normalizes the path. ``httpx``
+    ``/organizations/<slug>`` as a string — *before* anything normalizes
+    the path. ``httpx``
     resolves ``..`` client-side, so ``/../../admin/users`` on a task scoped to
     ``acme`` leaves as ``/admin/users``: the scoping is defeated and the
     request still carries the scheduler's service-account credential.
@@ -156,14 +156,20 @@ class Identity(pydantic.BaseModel):
 
 
 class ApiTarget(pydantic.BaseModel):
-    """An `imbi-api` request made as the task's identity."""
+    """An `imbi-api` request made as the task's identity.
+
+    The path is relative to ``/organizations/<slug>`` of the task, when
+    the task has an organization. The target has no organization of its
+    own: a caller that sends one gets a 422.
+    """
+
+    model_config = pydantic.ConfigDict(extra='forbid')
 
     kind: typing.Literal['api'] = 'api'
     method: HttpMethod
     path: str
     query: dict[str, str] = {}
     body: dict[str, typing.Any] | None = None
-    organization: str | None = None
 
     #: An api call is made *as* somebody, so it needs a principal.
     requires_identity: typing.ClassVar[bool] = True
@@ -202,12 +208,27 @@ class ApiTarget(pydantic.BaseModel):
         # a 422 at create time rather than a failed run months later.
         return ensure_not_auth_route(ensure_no_traversal(value))
 
-    @pydantic.field_validator('organization')
-    @classmethod
-    def _validate_organization(cls, value: str | None) -> str | None:
-        # Interpolated straight into the path by `render.api_request`, so a
-        # slash or dot-segment here is the same escape by another door.
-        return None if value is None else ensure_slug(value)
+
+def org_path_error(organization: str | None, target: 'Target') -> str | None:
+    """Return why the path of `target` is wrong for a task of
+    `organization`, or `None`.
+
+    `render.api_request` puts ``/organizations/<slug>`` in front of the
+    path of a task of an organization, so a path that starts with
+    ``/organizations`` would have it two times.
+    """
+    if not organization or not isinstance(target, ApiTarget):
+        return None
+    # The query and fragment are not part of the route, as in
+    # `ensure_not_auth_route`: ``/organizations?x=1`` is still
+    # ``/organizations``.
+    route = re.split(r'[?#]', target.path, maxsplit=1)[0]
+    if (route + '/').startswith('/organizations/'):
+        return (
+            f'path is relative to /organizations/{organization}, the '
+            'organization of the task: leave /organizations/... out'
+        )
+    return None
 
 
 class GatewayTarget(pydantic.BaseModel):
@@ -307,7 +328,7 @@ class Task(pydantic.BaseModel):
     name: str
     description: str | None = None
     organization: str | None = None
-    #: The ID of the organization that :attr:`organization_slug` named
+    #: The ID of the organization that :attr:`organization` named
     #: when the task was made or last moved. The server sets it. ``None``
     #: for a task of no organization: only a platform admin sees it.
     organization_id: str | None = None
@@ -338,9 +359,8 @@ class Task(pydantic.BaseModel):
     @pydantic.field_validator('organization')
     @classmethod
     def _validate_organization(cls, value: str | None) -> str | None:
-        # The fallback scope `render.api_request` uses when the target names
-        # no organization of its own, and interpolated into the path exactly
-        # the same way.
+        # `render.api_request` puts it into the path, so a slash or a
+        # dot-segment here would let the path escape the organization.
         return None if value is None else ensure_slug(value)
 
     @pydantic.field_validator('timezone')
@@ -383,15 +403,6 @@ class Task(pydantic.BaseModel):
         demand overrides it for that run only (``Engine.run_now``).
         """
         return self.updated_by or self.created_by
-
-    @property
-    def organization_slug(self) -> str | None:
-        """Return the organization that the task acts in.
-
-        The organization of the target first, as `render.api_request`
-        uses it, then the organization of the task.
-        """
-        return getattr(self.target, 'organization', None) or self.organization
 
     @property
     def principal_name(self) -> str:
