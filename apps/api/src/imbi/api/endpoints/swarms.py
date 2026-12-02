@@ -196,7 +196,7 @@ class SwarmVersionDiff(pydantic.BaseModel):
     capabilities: list[SwarmCapability]
 
 
-class RunTarget(pydantic.BaseModel):
+class SwarmRunTarget(pydantic.BaseModel):
     """Exactly one target (ADR 0029, Runs). The ``[filter]`` of the
     definition applies to ``project_type`` and ``all_projects``."""
 
@@ -222,7 +222,7 @@ class RunTarget(pydantic.BaseModel):
         return self
 
 
-class RunOptions(pydantic.BaseModel):
+class SwarmRunOptions(pydantic.BaseModel):
     include_archived: bool = False
     dry_run: bool = False
     concurrency: int = pydantic.Field(
@@ -245,9 +245,9 @@ class RunOptions(pydantic.BaseModel):
     log_level: typing.Literal['debug', 'info', 'warning', 'error'] = 'info'
 
 
-class RunStart(pydantic.BaseModel):
-    target: RunTarget
-    options: RunOptions = pydantic.Field(default_factory=RunOptions)
+class SwarmRunStart(pydantic.BaseModel):
+    target: SwarmRunTarget
+    options: SwarmRunOptions = pydantic.Field(default_factory=SwarmRunOptions)
     version: int | None = pydantic.Field(
         default=None,
         ge=1,
@@ -279,7 +279,7 @@ class SwarmRun(pydantic.BaseModel):
     cost: decimal.Decimal
 
 
-class Selection(pydantic.BaseModel):
+class SwarmSelection(pydantic.BaseModel):
     project_id: str
     selected: bool
     reason: str | None
@@ -287,7 +287,7 @@ class Selection(pydantic.BaseModel):
     recorded_at: datetime.datetime
 
 
-class ProjectRun(pydantic.BaseModel):
+class SwarmProjectRun(pydantic.BaseModel):
     id: uuid.UUID
     project_id: str
     project_slug: str
@@ -836,7 +836,7 @@ async def start_swarm_run(
     org_id: OrgId,
     org_slug: str,
     slug: str,
-    data: RunStart,
+    data: SwarmRunStart,
     db: graph.Pool,
     store: swarms.Store,
     runners: harness.Store,
@@ -995,7 +995,7 @@ async def get_swarm_run(
 
 
 @swarms_router.get(
-    '/{slug}/runs/{run_id}/selections', response_model=list[Selection]
+    '/{slug}/runs/{run_id}/selections', response_model=list[SwarmSelection]
 )
 async def list_swarm_run_selections(
     org_id: OrgId,
@@ -1010,7 +1010,7 @@ async def list_swarm_run_selections(
 
 
 @swarms_router.get(
-    '/{slug}/runs/{run_id}/project-runs', response_model=list[ProjectRun]
+    '/{slug}/runs/{run_id}/project-runs', response_model=list[SwarmProjectRun]
 )
 async def list_swarm_project_runs(
     org_id: OrgId,

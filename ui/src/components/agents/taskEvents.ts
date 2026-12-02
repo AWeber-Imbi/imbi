@@ -1,5 +1,5 @@
 import {
-  Bot,
+  Boxes,
   CircleCheck,
   CornerDownRight,
   MessageSquare,
@@ -99,7 +99,7 @@ export const TRIGGERS = {
   human: { icon: Play, label: 'Manual' },
   schedule: { icon: Timer, label: 'Schedule' },
   service_account: { icon: Play, label: 'Service account' },
-  swarm_run: { icon: Bot, label: 'Swarm run' },
+  swarm_run: { icon: Boxes, label: 'Swarm run' },
   task: { icon: CornerDownRight, label: 'Delegation' },
   // The ADR 0028 name of `task`.
   ticket: { icon: CornerDownRight, label: 'Delegation' },
