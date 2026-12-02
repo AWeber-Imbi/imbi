@@ -9,9 +9,9 @@ export type SourceTest = Schemas['SourceTest']
 export type SwarmSource = Schemas['SwarmSourceResponse']
 export type SwarmSourceCreate = Schemas['SourceCreate']
 export type SwarmSourceDetail = Schemas['SwarmSourceDetail']
+type Schemas = components['schemas']
 type SwarmSummary = Schemas['Swarm']
 type SwarmVersionDiff = Schemas['SwarmVersionDiff']
-type Schemas = components['schemas']
 
 const sources = (orgSlug: string) =>
   `/organizations/${encodeURIComponent(orgSlug)}/swarm-sources`

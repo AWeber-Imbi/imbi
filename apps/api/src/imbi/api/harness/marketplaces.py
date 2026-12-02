@@ -662,7 +662,13 @@ def safe_url(url: str) -> str:
         if '@' in rest:
             return scheme + sep + '***'
     else:
-        rest = netloc.rpartition('@')[2] + after
+        host = netloc.rpartition('@')[2]
+        # A port that is not a number is a password whose user
+        # information ends at an ``@`` after a ``/``.
+        port = host.rpartition(']')[2].partition(':')[2]
+        if port and not port.isdigit():
+            host = '***'
+        rest = host + after
     return scheme + sep + re.split(r'[?#]', rest, maxsplit=1)[0]
 
 

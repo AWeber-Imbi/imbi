@@ -34,6 +34,8 @@ class FakeRepository:
         self.head = ''
         self.fail = False
         self.error = 'GitHub is down'
+        #: Paths that the tree lists but a read does not find.
+        self.missing: set[str] = set()
         #: The tree and file reads, in order.
         self.reads: list[str] = []
 
@@ -107,6 +109,8 @@ class FakeRepository:
     ) -> str | None:
         self._check()
         self.reads.append(f'file {path}')
+        if path in self.missing:
+            return None
         return self.commits[ref].get(path)
 
 
@@ -288,6 +292,20 @@ class SyncTests(SourceTestCase):
         )
         self.assertEqual(source['head_sha'], sha)
         self.assertEqual(len(source['directories']), 1)
+
+    async def test_a_listed_file_that_cannot_be_read_fails_the_sync(
+        self,
+    ) -> None:
+        self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
+        self.repo.missing.add('swarms/bump/workflow.toml')
+        source = await self.add()
+        self.assertIn('cannot be read', source['sync_error'])
+        self.assertIsNone(source['head_sha'])
+        # The next sync at the same commit reads it again.
+        self.repo.missing.clear()
+        source = await self.sync()
+        self.assertIsNone(source['sync_error'])
+        self.assertEqual(source['directories'][0]['result'], 'new')
 
     async def test_a_sync_error_has_no_credential(self) -> None:
         self.repo.fail = True

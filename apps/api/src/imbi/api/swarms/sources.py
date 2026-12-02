@@ -248,7 +248,10 @@ async def read(
     for (found, definition_path, files), text in zip(
         pending, texts, strict=True
     ):
-        parsed = _parse(text or '', ctx.allowed_marketplaces)
+        if text is None:
+            # The tree lists the file: keep the last good sync and retry.
+            raise SyncError(f'{definition_path} cannot be read at {sha[:7]}')
+        parsed = _parse(text, ctx.allowed_marketplaces)
         if isinstance(parsed, list):
             found.errors.extend(parsed)
             continue
@@ -282,7 +285,11 @@ async def sync(
     and their commit.
     """
     async with store.source_lock(source['id']):
-        await _sync(store, ctx, source, author)
+        # A sync that ran while this one waited changed the row.
+        current = await store.source(source['organization_id'], source['slug'])
+        if current is None or current['id'] != source['id']:
+            return
+        await _sync(store, ctx, current, author)
 
 
 async def _sync(

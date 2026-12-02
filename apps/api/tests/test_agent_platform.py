@@ -1900,6 +1900,12 @@ class SafeTextTests(unittest.TestCase):
             ),
             # A / in a password.
             'https://u:pa/ss@host/x': 'https://***@host/x',
+            # A scheme in a password.
+            'failed https://u:secret/https://suffix@host/x': (
+                'failed https://***/https://host/x'
+            ),
+            'https://host:8080/x': 'https://host:8080/x',
+            'https://[::1]:8080/x': 'https://[::1]:8080/x',
             # An @ in the path: too much is removed, as expected.
             'GET https://registry/@scope/pkg failed': (
                 'GET https://***@scope/pkg failed'

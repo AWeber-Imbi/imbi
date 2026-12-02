@@ -126,6 +126,7 @@ export function AddSourceDialog({
               id="source-name"
               onChange={(e) => set({ name: e.target.value })}
               placeholder="Imbi workflows"
+              required
               value={form.name}
             />
           </FormField>
@@ -134,6 +135,7 @@ export function AddSourceDialog({
               id="source-url"
               onChange={(e) => set({ repository_url: e.target.value })}
               placeholder="https://github.com/aweber/imbi-workflows"
+              required
               value={form.repository_url}
             />
           </FormField>
@@ -169,7 +171,7 @@ export function AddSourceDialog({
                 onValueChange={(owner_team) => set({ owner_team })}
                 value={form.owner_team}
               >
-                <SelectTrigger aria-label="Owner team">
+                <SelectTrigger aria-label="Owner team" aria-required="true">
                   <SelectValue placeholder="Select a team" />
                 </SelectTrigger>
                 <SelectContent>
@@ -194,7 +196,7 @@ export function AddSourceDialog({
                 onValueChange={(agent) => set({ agent })}
                 value={form.agent}
               >
-                <SelectTrigger aria-label="Agent">
+                <SelectTrigger aria-label="Agent" aria-required="true">
                   <SelectValue placeholder="Select an agent" />
                 </SelectTrigger>
                 <SelectContent>
