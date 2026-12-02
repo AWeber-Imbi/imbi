@@ -19,13 +19,28 @@ LOGGER = logging.getLogger(__name__)
 roles_router = fastapi.APIRouter(prefix='/roles', tags=['Roles'])
 
 
-def _require_platform_operator(auth: permissions.AuthContext) -> None:
-    """Only a platform operator can set ``platform`` on a role."""
-    if not auth.is_admin:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Only a platform operator can set platform on a role',
-        )
+async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
+    """A role without ``platform`` cannot grant a platform permission or
+    inherit from a platform role (422). ``load_principal_permissions``
+    ignores such grants anyway; this keeps the stored data honest."""
+    if role.platform:
+        return
+    for perm in role.permissions:
+        if permissions.is_platform_permission(perm.name):
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=f'Permission {perm.name!r} is a platform'
+                f' permission; role {role.slug!r} is not a platform role',
+            )
+    if role.parent_role is not None:
+        parents = await db.match(models.Role, {'slug': role.parent_role.slug})
+        if parents and parents[0].platform:
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=f'Role {role.slug!r} is not a platform role and'
+                f' cannot inherit from platform role'
+                f' {role.parent_role.slug!r}',
+            )
 
 
 def _build_relationships(
@@ -66,11 +81,16 @@ async def create_role(
         The created role.
 
     Raises:
+        403: ``platform`` is set and the caller is not a platform
+            operator.
         409: If a role with the same slug already exists.
+        422: A platform permission or a platform parent role on a role
+            without ``platform``.
 
     """
     if role.platform:
-        _require_platform_operator(auth)
+        await permissions.require_platform_operator(auth)
+    await _check_platform_edges(db, role)
     now = datetime.datetime.now(datetime.UTC)
     role.created_at = now
     role.updated_at = now
@@ -375,7 +395,8 @@ async def patch_role(
         ) from e
 
     if role.platform != existing.platform:
-        _require_platform_operator(auth)
+        await permissions.require_platform_operator(auth)
+    await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
     await db.merge(role, match_on=['slug'])

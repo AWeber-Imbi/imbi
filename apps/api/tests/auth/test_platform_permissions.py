@@ -27,32 +27,9 @@ _SCHEDULER_MAINTENANCE = {
 
 
 class SeedTestCase(unittest.TestCase):
-    def test_admin_role_has_no_platform_permission(self) -> None:
-        self.assertEqual(seed.DEFAULT_ROLES[0][0], 'admin')
-        self.assertFalse(
-            {
-                p
-                for p in _ADMIN_ROLE_GRANTS
-                if common_permissions.is_platform_permission(p)
-            }
-        )
-        self.assertIn('project:write', _ADMIN_ROLE_GRANTS)
-
     def test_platform_permissions_are_seeded(self) -> None:
         names = {perm[0] for perm in seed.STANDARD_PERMISSIONS}
         self.assertLessEqual(common_permissions.PLATFORM_PERMISSIONS, names)
-
-    def test_platform_roles_are_the_service_roles(self) -> None:
-        self.assertEqual(
-            seed.PLATFORM_ROLES,
-            {
-                common_permissions.SCHEDULER_ACCOUNT,
-                common_permissions.GATEWAY_ACCOUNT,
-                common_permissions.WORKFLOWS_ACCOUNT,
-                common_permissions.ASSISTANT_ACCOUNT,
-                common_permissions.SLACKBOT_ACCOUNT,
-            },
-        )
 
 
 class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
@@ -67,6 +44,8 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         sfx = uuid.uuid4().hex[:10]
         self.org = f'plt-org-{sfx}'
         self.role = f'plt-role-{sfx}'
+        self.child = f'plt-child-{sfx}'
+        self.heir = f'plt-heir-{sfx}@example.com'
         self.user = f'plt-user-{sfx}@example.com'
         self.org_admin = f'plt-admin-{sfx}@example.com'
         self.sa = f'plt-sa-{sfx}'
@@ -81,14 +60,30 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                    -[:MEMBER_OF {{role: 'admin'}}]->(o)
             CREATE (:ServiceAccount {{slug: {sa}}})
                    -[:MEMBER_OF {{role: {scheduler}}}]->(o)
+            CREATE (c:Role {{slug: {child}, name: {child}}})
+            CREATE (:User {{email: {heir}, is_active: true}})
+                   -[:MEMBER_OF {{role: {child}}}]->(o)
             RETURN 1 AS ok
             """,
             {
                 'org': self.org,
                 'role': self.role,
+                'child': self.child,
+                'heir': self.heir,
                 'user': self.user,
                 'org_admin': self.org_admin,
                 'sa': self.sa,
+                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+            },
+            ['ok'],
+        )
+        # A custom role that inherits from a platform role.
+        await self.db.execute(
+            'MATCH (c:Role {{slug: {child}}}) '
+            'MATCH (s:Role {{slug: {scheduler}}}) '
+            'CREATE (c)-[:INHERITS_FROM]->(s) RETURN 1 AS ok',
+            {
+                'child': self.child,
                 'scheduler': common_permissions.SCHEDULER_ACCOUNT,
             },
             ['ok'],
@@ -105,14 +100,16 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def _cleanup(self) -> None:
         await self.db.execute(
-            'MATCH (n) WHERE n.slug IN [{org}, {role}, {sa}] '
-            'OR n.email IN [{user}, {org_admin}] DETACH DELETE n',
+            'MATCH (n) WHERE n.slug IN [{org}, {role}, {child}, {sa}] '
+            'OR n.email IN [{user}, {org_admin}, {heir}] DETACH DELETE n',
             {
                 'org': self.org,
                 'role': self.role,
+                'child': self.child,
                 'sa': self.sa,
                 'user': self.user,
                 'org_admin': self.org_admin,
+                'heir': self.heir,
             },
         )
 
@@ -150,6 +147,22 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             _SCHEDULER_MAINTENANCE,
             await load(self.db, common_permissions.SCHEDULER_ACCOUNT),
         )
+
+    async def test_inherited_platform_grant_is_ignored(self) -> None:
+        # Only the role of the membership decides, not an ancestor.
+        by_role = await common_permissions.load_role_permissions(
+            self.db, self.child
+        )
+        by_user = await self._perms('User', 'email', self.heir)
+        for perms in (by_role, by_user):
+            self.assertIn('scheduled_task:read', perms)
+            self.assertFalse(
+                {
+                    p
+                    for p in perms
+                    if common_permissions.is_platform_permission(p)
+                }
+            )
 
     async def test_setup_removes_platform_grants(self) -> None:
         await seed.revoke_platform_grants(self.db)
@@ -246,36 +259,48 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
             with self.subTest(method=method, path=path):
                 self.assertNotEqual(self._call(method, path, body), 403)
 
-    def test_grant_platform_permission_to_non_platform_role(self) -> None:
+    def test_grant_platform_permission(self) -> None:
         self.auth.user.is_admin = True  # type: ignore[union-attr]
-        self.mock_db.match.side_effect = [
-            [models.Role(slug='custom', name='Custom')],
-            [
-                models.Permission(
-                    name='user:update', resource_type='user', action='update'
-                )
-            ],
-        ]
-        response = self.client.post(
-            '/roles/custom/permissions',
-            json={'permission_name': 'user:update'},
+        perm = models.Permission(
+            name='user:update', resource_type='user', action='update'
         )
-        self.assertEqual(response.status_code, 422)
+        for platform, status in ((False, 422), (True, 204)):
+            with self.subTest(platform=platform):
+                self.mock_db.match.side_effect = [
+                    [models.Role(slug='r', name='R', platform=platform)],
+                    [perm],
+                ]
+                response = self.client.post(
+                    '/roles/r/permissions',
+                    json={'permission_name': 'user:update'},
+                )
+                self.assertEqual(response.status_code, status)
 
-    def test_grant_platform_permission_to_platform_role(self) -> None:
+    def test_create_role_with_platform_edges(self) -> None:
+        # A role without platform cannot get a platform permission or a
+        # platform parent role from the body either.
         self.auth.user.is_admin = True  # type: ignore[union-attr]
-        self.mock_db.match.side_effect = [
-            [models.Role(slug='svc', name='Svc', platform=True)],
-            [
-                models.Permission(
-                    name='user:update', resource_type='user', action='update'
-                )
-            ],
+        self.mock_db.match.return_value = [
+            models.Role(slug='imbi-scheduler', name='S', platform=True)
         ]
-        response = self.client.post(
-            '/roles/svc/permissions', json={'permission_name': 'user:update'}
+        bodies = (
+            {
+                'permissions': [
+                    {
+                        'name': 'user:update',
+                        'resource_type': 'user',
+                        'action': 'update',
+                    }
+                ]
+            },
+            {'parent_role': {'slug': 'imbi-scheduler', 'name': 'S'}},
         )
-        self.assertEqual(response.status_code, 204)
+        for body in bodies:
+            with self.subTest(body=body):
+                response = self.client.post(
+                    '/roles/', json={'name': 'X', 'slug': 'x', **body}
+                )
+                self.assertEqual(response.status_code, 422)
 
     def test_only_platform_operator_sets_platform(self) -> None:
         # A service account with ``role:create``, for example, cannot

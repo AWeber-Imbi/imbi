@@ -50,9 +50,11 @@ sets it only on the roles of the Imbi service accounts, for example
 `imbi-scheduler`, which runs the maintenance operations. Only a platform
 administrator can set `platform` on a role.
 
-Imbi ignores a platform permission that a role without `platform`
-grants. `POST /roles/{slug}/permissions` refuses to grant one to such a
-role (`422`). `imbi-api setup-permissions` removes the old grants.
+Imbi ignores a platform permission unless the role of the membership has
+`platform`. A role that inherits from a platform role does not get its
+platform permissions. The roles routes refuse (`422`) a platform
+permission or a platform parent role for a role without `platform`.
+`imbi-api setup-permissions` removes the old grants.
 
 These global routes use permission names that also apply in an
 organization. Thus only a platform administrator can use them:

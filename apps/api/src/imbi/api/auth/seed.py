@@ -5,6 +5,7 @@ import typing
 
 import nanoid
 
+from imbi.api.auth import internal_services
 from imbi.common import graph
 from imbi.common.auth import permissions as common_permissions
 
@@ -1297,13 +1298,7 @@ if sum(role[5] for role in DEFAULT_ROLES) != 1:
 # ``platform = true`` on them, so their platform permissions (for
 # example the scheduler's ``admin:maintenance:*``) count.
 PLATFORM_ROLES: frozenset[str] = frozenset(
-    {
-        common_permissions.SCHEDULER_ACCOUNT,
-        common_permissions.GATEWAY_ACCOUNT,
-        common_permissions.WORKFLOWS_ACCOUNT,
-        common_permissions.ASSISTANT_ACCOUNT,
-        common_permissions.SLACKBOT_ACCOUNT,
-    }
+    s.role_slug for s in internal_services.INTERNAL_SERVICES
 )
 
 
