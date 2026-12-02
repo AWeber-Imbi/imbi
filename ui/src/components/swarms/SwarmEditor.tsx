@@ -83,11 +83,8 @@ export function SwarmEditor({
 }) {
   const swarm = useSwarm(orgSlug, slug ?? '', slug !== null)
   const s = swarm.data
-  const version = useSwarmVersion(
-    orgSlug,
-    slug ?? '',
-    s ? (s.draft_version ?? s.active_version) : null,
-  )
+  const versionNumber = s ? (s.draft_version ?? s.active_version) : null
+  const version = useSwarmVersion(orgSlug, slug ?? '', versionNumber)
   const schema = useQuery({
     queryFn: ({ signal }) => getSwarmSchema(orgSlug, signal),
     // Not under the swarms key: a save does not refetch the schema.
@@ -107,8 +104,10 @@ export function SwarmEditor({
   // After the form shows, a save can move the swarm to a new draft
   // version; the form stays mounted while that version loads.
   const [shown, setShown] = useState(false)
+  // A paused query (offline) is not isLoading; wait for the data itself.
   const loading =
-    (slug !== null && (!s || (version.isLoading && !shown))) ||
+    (slug !== null &&
+      (!s || (versionNumber !== null && !version.data && !shown))) ||
     !schema.data ||
     (canReadAgents && !agents.data) ||
     !teams.data
@@ -168,7 +167,9 @@ function ActivateDialog({
   const queryClient = useQueryClient()
   const canPush = useHasPermission('swarm:push_default_branch', orgSlug)
   const version = useSwarmVersion(orgSlug, swarm.slug, swarm.draft_version)
-  const [confirmed, setConfirmed] = useState(false)
+  // The draft revision the push was confirmed for; a new revision needs
+  // a new confirmation.
+  const [confirmedAt, setConfirmedAt] = useState<null | string>(null)
   const activate = useMutation({
     // The revision makes the API refuse a draft that changed after this read.
     mutationFn: (updatedAt: string) =>
@@ -176,7 +177,7 @@ function ActivateDialog({
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         toast.error('The draft changed. Review it again.')
-        setConfirmed(false)
+        setConfirmedAt(null)
         void queryClient.invalidateQueries({
           queryKey: queryKeys.swarms(orgSlug, swarm.slug),
         })
@@ -198,6 +199,7 @@ function ActivateDialog({
     (a) => a.type === 'shell' || a.type === 'callable',
   )
   const pushes = v?.pushes_default_branch ?? false
+  const confirmed = v !== undefined && confirmedAt === v.updated_at
 
   return (
     <Dialog onOpenChange={(open) => !open && onClose()} open>
@@ -228,7 +230,9 @@ function ActivateDialog({
                 <label className="flex items-start gap-2">
                   <Checkbox
                     checked={confirmed}
-                    onCheckedChange={(c) => setConfirmed(c === true)}
+                    onCheckedChange={(c) =>
+                      setConfirmedAt(c === true ? v.updated_at : null)
+                    }
                   />
                   I understand that this swarm pushes to the default branch of
                   each repository with no review.
