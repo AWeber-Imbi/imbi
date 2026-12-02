@@ -440,17 +440,19 @@ async def get_dashboard_metrics(
             ' GROUP BY day, organization_id, environment_slug',
             params,
         ),
-        # Each release action (cut, publish on every rollout, blocker
-        # removal) writes a row, so count each (project, version) once,
-        # on the day of its first action.
+        # A library writes a 'Released' row for each release action, so
+        # count each (project, version) once, on the day of its first
+        # action. A blocker delete is not a release: any project writes
+        # one.
         # ponytail: scans all time to find the first action; store a
         # first-release timestamp if operations_log grows large.
         clickhouse.query(
             'SELECT toDate(first, {tz:String}) AS day, count() AS c'
             ' FROM (SELECT min(occurred_at) AS first'
             ' FROM operations_log FINAL'
-            " WHERE is_deleted = 0 AND entry_type = 'Deployed'"
-            " AND environment_slug = ''"
+            " WHERE is_deleted = 0 AND entry_type = 'Released'"
+            " AND JSONExtractString(description, 'action')"
+            " != 'blocker-deleted'"
             ' AND organization_id IN {org_ids:Array(String)}'
             ' GROUP BY project_id, version'
             ' HAVING first >= {since:DateTime64(3)})'
