@@ -72,6 +72,7 @@ from imbi.common.workflows.registry import run_workflow as run_workflow_step
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.common.workflows.registry import (
     ticket_commented,
+    ticket_fields_changed,
     ticket_state_changed,
 )
 from imbi.common.workflows.registry import update_ticket as update_step
@@ -1033,6 +1034,7 @@ def _run_for(
     from_task = run['origin_kind'] in (
         ticket_state_changed.TYPE,
         ticket_commented.TYPE,
+        ticket_fields_changed.TYPE,
     )
     child = run['origin_kind'] == workflows.runs.CHILD_KIND
     task_content = (

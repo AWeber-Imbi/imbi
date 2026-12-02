@@ -273,7 +273,8 @@ class RunStore:
 
     async def lineage_runs(self, organization_id: str, lineage: str) -> int:
         """Return how many ``ticket_state_changed``, ``ticket_commented``,
-        and ``workflow`` runs have ``lineage`` in their origin
+        ``ticket_fields_changed``, and ``workflow`` runs have ``lineage``
+        in their origin
         (:mod:`imbi.api.workflows.ticket_trigger`)."""
         async with self._pool.connection() as conn:
             return await _lineage_runs(conn, organization_id, lineage)
@@ -830,9 +831,13 @@ async def _lineage_runs(
         " AND organization_id = %s AND origin->>'lineage' = %s"
         ' UNION ALL'
         ' SELECT count(*) FROM workflow_runtime.runs'
+        " WHERE origin_kind = 'ticket_fields_changed'"
+        " AND organization_id = %s AND origin->>'lineage' = %s"
+        ' UNION ALL'
+        ' SELECT count(*) FROM workflow_runtime.runs'
         " WHERE origin_kind = 'workflow'"
         " AND organization_id = %s AND origin->>'lineage' = %s",
-        (organization_id, lineage) * 3,
+        (organization_id, lineage) * 4,
     )
     return sum(int(row[0]) for row in await cur.fetchall())
 

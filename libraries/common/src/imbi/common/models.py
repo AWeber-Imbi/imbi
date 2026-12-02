@@ -730,6 +730,12 @@ class Delivery(typing.NamedTuple):
     deployable: bool
     releasable: bool
 
+    @property
+    def releases_only(self) -> bool:
+        """True for a project that releases and does not deploy (a
+        library): the one kind that records release actions."""
+        return self.releasable and not self.deployable
+
 
 def resolve_delivery(
     mode: DeliveryMode | str | None, *, deployable: bool, releasable: bool
@@ -2649,12 +2655,13 @@ class Embedding(pydantic.BaseModel):
     embedding: list[float]
 
 
-_OPSLOG_ENTRY_TYPES = typing.Literal[
+OPSLOG_ENTRY_TYPES = typing.Literal[
     'Configured',
     'Decommissioned',
     'Deployed',
     'Migrated',
     'Provisioned',
+    'Released',
     'Restarted',
     'Rolled Back',
     'Scaled',
@@ -2680,7 +2687,7 @@ class OperationLog(pydantic.BaseModel):
     project_id: str
     project_slug: str
     environment_slug: str
-    entry_type: _OPSLOG_ENTRY_TYPES
+    entry_type: OPSLOG_ENTRY_TYPES
     description: str
     link: str | None = None
     notes: str | None = None

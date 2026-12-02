@@ -17,7 +17,10 @@ from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore
 from imbi.api import workflows
 from imbi.api.workflows import runs as runs_module
 from imbi.api.workflows import ticket_trigger, tickets
-from imbi.common.workflows.registry import ticket_state_changed
+from imbi.common.workflows.registry import (
+    ticket_fields_changed,
+    ticket_state_changed,
+)
 
 # ``activated_at`` comes from the Postgres clock and the change time from
 # the test clock. Fixed times far from now keep their order when the two
@@ -59,6 +62,44 @@ class FakeTasks:
             uuid.UUID, list[dict[str, typing.Any]]
         ] = {}
         self.comments_done: list[uuid.UUID] = []
+        self.pending_fields: dict[uuid.UUID, list[dict[str, typing.Any]]] = {}
+        self.fields_done: list[uuid.UUID] = []
+
+    def fields(
+        self,
+        task: dict[str, typing.Any],
+        *changes: tuple[str, typing.Any, typing.Any],
+        status: str = 'open',
+        created_at: datetime.datetime = CLOSED_AFTER_ACTIVATION,
+    ) -> dict[str, typing.Any]:
+        """Add a ``fields_outbox`` row for ``task`` with each
+        ``(field, from, to)`` of ``changes`` and return it."""
+        row = {
+            'id': uuid.uuid4(),
+            'ticket_id': task['id'],
+            'status': status,
+            'changes': [
+                {'field': field, 'from': old, 'to': new}
+                for field, old, new in changes
+                or [('stage', 'triage', 'implementing')]
+            ],
+            'created_at': created_at,
+        }
+        self.pending_fields.setdefault(task['id'], []).append(row)
+        return row
+
+    async def field_changes(
+        self, task_id: uuid.UUID
+    ) -> list[dict[str, typing.Any]]:
+        done = set(self.fields_done)
+        return [
+            f
+            for f in self.pending_fields.get(task_id, [])
+            if f['id'] not in done
+        ]
+
+    async def field_changes_started(self, change_ids: list[uuid.UUID]) -> None:
+        self.fields_done.extend(change_ids)
 
     def comment(
         self,
@@ -166,6 +207,24 @@ class ParamsTestCase(unittest.TestCase):
     def test_unknown_outcome_is_refused(self) -> None:
         with self.assertRaises(pydantic.ValidationError):
             ticket_state_changed.Params.model_validate({'outcomes': ['done']})
+
+
+class FieldsParamsTestCase(unittest.TestCase):
+    def test_to_values_keep_their_type(self) -> None:
+        params = ticket_fields_changed.Params.model_validate(
+            {'to_values': ['implementing', '', None, 3, True]}
+        )
+        self.assertEqual(params.to_values, ['implementing', '', None, 3, True])
+        self.assertIsInstance(params.to_values[4], bool)
+
+    def test_nested_value_is_refused(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            ticket_fields_changed.Params.model_validate({'to_values': [['a']]})
+
+    def test_sample_output_is_valid(self) -> None:
+        ticket_fields_changed.Output.model_validate(
+            ticket_fields_changed.STEP.sample_output
+        )
 
 
 class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
@@ -829,3 +888,276 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
             [r['origin_kind'] for r in found],
             ['workflow'] * ticket_trigger.MAX_LINEAGE_RUNS,
         )
+
+    async def _fields(
+        self,
+        task: dict[str, typing.Any],
+        *changes: tuple[str, typing.Any, typing.Any],
+        **row: typing.Any,
+    ) -> list[dict[str, typing.Any]]:
+        """Add a ``fields_outbox`` row, call the trigger, and return the
+        runs."""
+        self.tasks.fields(task, *changes, **row)
+        await self.trigger(task)
+        return await self._runs()
+
+    async def test_field_change_starts_one_run(self) -> None:
+        """One write of several fields starts one run, with every
+        change and the first one that matched."""
+        await self._activate(
+            ticket_trigger.FIELDS_KIND,
+            fields=['stage'],
+            to_values=['implementing'],
+        )
+        task = _task(
+            organization_id=self.org,
+            agent_id=None,
+            assignee_kind='person',
+            assignee='owner@example.com',
+            custom_fields={'stage': 'implementing', 'sev': 'sev2'},
+        )
+        [run] = await self._fields(
+            task,
+            ('sev', 'sev3', 'sev2'),
+            ('stage', 'triage', 'implementing'),
+        )
+        self.assertEqual(run['origin_kind'], 'ticket_fields_changed')
+        self.assertEqual(
+            run['origin'],
+            {
+                'kind': 'ticket_fields_changed',
+                'task_id': 'T-7',
+                'depth': 1,
+                'lineage': str(task['id']),
+            },
+        )
+        payload = run['payload']
+        self.assertEqual(
+            {
+                k: payload[k]
+                for k in (
+                    'task_id',
+                    'changes',
+                    'field',
+                    'from_value',
+                    'to_value',
+                    'status',
+                    'origin_kind',
+                    'owner',
+                    'assignee_kind',
+                    'assignee',
+                    'description',
+                    'title',
+                    'custom_fields',
+                )
+            },
+            {
+                'task_id': 'T-7',
+                'changes': [
+                    {'field': 'sev', 'from': 'sev3', 'to': 'sev2'},
+                    {'field': 'stage', 'from': 'triage', 'to': 'implementing'},
+                ],
+                'field': 'stage',
+                'from_value': 'triage',
+                'to_value': 'implementing',
+                'status': 'open',
+                'origin_kind': 'human',
+                'owner': 'owner@example.com',
+                'assignee_kind': 'person',
+                'assignee': 'owner@example.com',
+                'description': 'The build fails on main.',
+                'title': 'Fix the build',
+                'custom_fields': {'stage': 'implementing', 'sev': 'sev2'},
+            },
+        )
+        ticket_fields_changed.Output.model_validate(payload)
+        self.assertEqual(await self.tasks.field_changes(task['id']), [])
+
+    async def test_empty_field_params_match_the_first_change(self) -> None:
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        task = _task(organization_id=self.org)
+        [run] = await self._fields(task, ('sev', None, 'sev1'), ('x', 1, 2))
+        self.assertEqual(
+            (run['payload']['field'], run['payload']['to_value']),
+            ('sev', 'sev1'),
+        )
+
+    async def test_fields_and_to_values_filter(self) -> None:
+        await self._activate(
+            ticket_trigger.FIELDS_KIND,
+            fields=['stage'],
+            to_values=['implementing', 'review'],
+        )
+        task = _task(organization_id=self.org)
+        # Another field, another value, and a value of another field.
+        self.assertEqual(await self._fields(task, ('sev', 1, 2)), [])
+        self.assertEqual(
+            await self._fields(task, ('stage', 'triage', 'testing')), []
+        )
+        self.assertEqual(
+            await self._fields(task, ('owner_team', None, 'review')), []
+        )
+        # The row is done: the binding does not match it.
+        self.assertEqual(await self.tasks.field_changes(task['id']), [])
+        [run] = await self._fields(task, ('stage', 'implementing', 'review'))
+        self.assertEqual(run['payload']['to_value'], 'review')
+
+    async def test_null_to_value_matches_a_cleared_field(self) -> None:
+        await self._activate(
+            ticket_trigger.FIELDS_KIND, fields=['stage'], to_values=[None]
+        )
+        task = _task(organization_id=self.org)
+        self.assertEqual(
+            await self._fields(task, ('stage', None, 'triage')), []
+        )
+        [run] = await self._fields(task, ('stage', 'triage', None))
+        self.assertIsNone(run['payload']['to_value'])
+        self.assertEqual(run['payload']['from_value'], 'triage')
+
+    async def test_true_is_not_one(self) -> None:
+        await self._activate(ticket_trigger.FIELDS_KIND, to_values=[1])
+        task = _task(organization_id=self.org)
+        self.assertEqual(await self._fields(task, ('flag', False, True)), [])
+        [run] = await self._fields(task, ('count', 0, 1))
+        self.assertEqual(run['payload']['field'], 'count')
+
+    async def test_creation_counts_as_a_change_from_null(self) -> None:
+        """The store writes a ticket made with custom fields as a change
+        of each from ``None``; ``to_values`` matches it."""
+        await self._activate(
+            ticket_trigger.FIELDS_KIND,
+            fields=['stage'],
+            to_values=['analysis'],
+        )
+        task = _task(organization_id=self.org)
+        [run] = await self._fields(task, ('stage', None, 'analysis'))
+        self.assertIsNone(run['payload']['from_value'])
+
+    async def test_field_change_before_activation_starts_nothing(
+        self,
+    ) -> None:
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        task = _task(organization_id=self.org)
+        self.assertEqual(
+            await self._fields(task, created_at=CLOSED_BEFORE_ACTIVATION), []
+        )
+
+    async def test_field_change_starts_no_other_binding(self) -> None:
+        """A field change starts no state or comment run, and a state
+        change or a comment starts no fields run."""
+        await self._activate()
+        task = _task(organization_id=self.org)
+        self.assertEqual(await self._fields(task), [])
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        self.tasks.comment(task)
+        await self._trigger(task)
+        self.assertEqual(await self._runs(), [])
+
+    async def test_field_change_failure_keeps_the_row(self) -> None:
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        task = _task(organization_id=self.org)
+        row = self.tasks.fields(task)
+        runs = typing.cast(typing.Any, self.trigger)._runs
+        with mock.patch.object(
+            runs, 'create', mock.AsyncMock(side_effect=RuntimeError('down'))
+        ):
+            await self.trigger(task)
+        self.assertEqual(self.tasks.fields_done, [])
+        await self.trigger(task)
+        self.assertEqual(self.tasks.fields_done, [row['id']])
+        self.assertEqual(len(await self._runs()), 1)
+
+    async def test_one_per_ticket_key(self) -> None:
+        """The settings can key runs by ``task_id``: a dedupe key on the
+        ticket and the new value skips a repeat of the same move."""
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE workflows.workflow_versions SET settings = %s'
+                ' WHERE workflow_id = (SELECT id FROM workflows.workflows'
+                ' WHERE organization_id = %s)',
+                (
+                    pg_json.Jsonb(
+                        {
+                            'concurrency_mode': 'one_per_key',
+                            'concurrency_key': '{{ trigger.task_id }}',
+                            'dedupe_key': '{{ trigger.task_id }}:'
+                            '{{ trigger.to_value }}',
+                        }
+                    ),
+                    self.org,
+                ),
+            )
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        task = _task(organization_id=self.org)
+        for _ in range(2):
+            await self._fields(task, ('stage', 'triage', 'implementing'))
+        await self._fields(task, ('stage', 'implementing', 'review'))
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                'SELECT status, concurrency_key, dedupe_key'
+                ' FROM workflow_runtime.runs WHERE organization_id = %s'
+                ' ORDER BY created_at',
+                (self.org,),
+            )
+            found = await cur.fetchall()
+        self.assertEqual(
+            [(s, d) for s, _, d in found],
+            [
+                ('queued', 'T-7:implementing'),
+                ('skipped', 'T-7:implementing'),
+                ('queued', 'T-7:review'),
+            ],
+        )
+        self.assertTrue(all(str(k).endswith('T-7') for _, k, _ in found))
+
+    async def test_workflow_that_sets_its_own_field_stops(self) -> None:
+        """A workflow whose ``update_ticket`` step moves the field that
+        starts it writes a new row on the same ticket each run. The
+        ticket's runs share one lineage, so the lineage cap stops the
+        loop."""
+        await self._activate(ticket_trigger.FIELDS_KIND, fields=['stage'])
+        task = _task(organization_id=self.org)
+        with mock.patch.object(ticket_trigger, 'MAX_LINEAGE_RUNS', 3):
+            for n in range(6):
+                await self._fields(task, ('stage', f's{n}', f's{n + 1}'))
+        found = await self._runs()
+        self.assertEqual(len(found), 3)
+        self.assertEqual(
+            {r['origin']['lineage'] for r in found}, {str(task['id'])}
+        )
+        # Every row is cleared, also past the cap.
+        self.assertEqual(len(self.tasks.fields_done), 6)
+
+    async def test_fields_run_ticket_keeps_the_chain_depth(self) -> None:
+        """A ticket that an agent step of a fields run makes carries the
+        run origin; its runs are one level deeper, and stop at
+        :data:`ticket_trigger.MAX_DEPTH`."""
+        await self._activate(ticket_trigger.FIELDS_KIND)
+
+        def made_by_a_run(depth: int) -> dict[str, typing.Any]:
+            return _task(
+                organization_id=self.org,
+                origin_kind='ticket_fields_changed',
+                origin={
+                    'kind': 'ticket_fields_changed',
+                    'depth': depth,
+                    'lineage': 'first',
+                },
+            )
+
+        self.assertEqual(
+            await self._fields(made_by_a_run(ticket_trigger.MAX_DEPTH)), []
+        )
+        [run] = await self._fields(made_by_a_run(2))
+        self.assertEqual(run['origin']['depth'], 3)
+        self.assertEqual(run['origin']['lineage'], 'first')
+
+    async def test_lineage_cap_counts_fields_runs(self) -> None:
+        """Fields runs count in the lineage of state change runs."""
+        await self._activate(ticket_trigger.FIELDS_KIND)
+        task = _task(organization_id=self.org)
+        await self._fields(task)
+        count = await typing.cast(typing.Any, self.trigger)._runs.lineage_runs(
+            self.org, str(task['id'])
+        )
+        self.assertEqual(count, 1)

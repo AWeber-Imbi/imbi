@@ -3727,6 +3727,33 @@ class RunForTestCase(unittest.TestCase):
             found['payload'], {'task_id': 'T-1', 'status': 'needs_review'}
         )
 
+    def test_ticket_fields_changed_run_hides_the_values(self) -> None:
+        """The field values are ticket content: only the ticket and its
+        status stay."""
+        auth = mock.Mock(is_admin=False, permissions=set())
+        payload = {
+            'task_id': 'T-1',
+            'status': 'open',
+            'changes': [{'field': 'stage', 'from': None, 'to': 'x'}],
+            'field': 'stage',
+            'from_value': None,
+            'to_value': 'Secret value',
+            'custom_fields': {'stage': 'Secret value'},
+            'title': 'Secret title',
+        }
+        found = workflow_runs._run_for(
+            auth,
+            {
+                **self.RUN,
+                'origin_kind': 'ticket_fields_changed',
+                'payload': payload,
+            },
+        )
+        self.assertIsNone(found['dedupe_key'])
+        self.assertEqual(
+            found['payload'], {'task_id': 'T-1', 'status': 'open'}
+        )
+
     def test_run_without_agent_content_is_unchanged(self) -> None:
         auth = mock.Mock(is_admin=False, permissions=set())
         self.assertEqual(

@@ -537,6 +537,7 @@ class RegistryTestCase(unittest.TestCase):
                 'webhook',
                 'ticket_state_changed',
                 'ticket_commented',
+                'ticket_fields_changed',
                 'deployment_recorded',
                 'wait',
                 'model_decision',

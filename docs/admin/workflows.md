@@ -143,6 +143,7 @@ with one output port has no port name.
 | `webhook` | Webhook | Triggers | One |
 | `ticket_state_changed` | Ticket state changed | Triggers | One |
 | `ticket_commented` | Ticket commented | Triggers | One |
+| `ticket_fields_changed` | Ticket fields changed | Triggers | One |
 | `deployment_recorded` | Deployment recorded | Triggers | One |
 | `wait` | Wait | Logic | One |
 | `model_decision` | Model decision | Logic | One for each branch |
@@ -353,6 +354,69 @@ and `custom_fields`.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a comment started.
+
+### Ticket fields changed
+
+Starts a run when a write changes the [custom
+fields](tickets.md#custom-fields) of a ticket, such as the `stage`
+field. A person in the UI, an API caller, a Slack form, and an [Update
+ticket](#update-ticket) or [Create ticket](#create-ticket) step all
+start it. A write that leaves every custom field at its value starts no
+run. Labels, roles, the due date, the type, and the team are not custom
+fields and start no run.
+
+| Parameter | What to enter | Default |
+|---|---|---|
+| `fields` | Start a run only when one of these custom fields changed, for example `["stage"]` | None (any custom field) |
+| `to_values` | Start a run only when one of those fields changed to one of these values, for example `["implementing"]`. `null` matches a field that was cleared. A value matches by type: `"3"` does not match `3`, and `true` does not match `1`. The editor takes text values; send numbers, `true`, `false`, and `null` in the workflow JSON | None (any value) |
+
+One write starts one run of each trigger that it matches, also when it
+changes several fields. A ticket made with custom fields counts as a
+change of each field from `null`, so a ticket that a person or a
+`create_ticket` step makes in stage `analysis` matches `to_values:
+["analysis"]`.
+
+Runs that field changes start count in the same chain limits as `Ticket
+state changed` runs: five levels, and 25 runs for the tickets of one
+first ticket. A workflow that triggers on a field and sets that field
+on the same ticket starts a run for each change, until the ticket's
+runs reach 25. Use `stage_from` on the Update ticket step, or `to_values`
+on the trigger, so that a run does not move the ticket back to a value
+that starts it again.
+
+During a rolling deploy, a field change that a pod of the previous
+release writes starts no run.
+
+**Output:** the changes and the attributes of the ticket. Use
+`{{ trigger.<field> }}`.
+
+| Field | Value |
+|---|---|
+| `task_id` | The short id of the ticket, for example `T-12` |
+| `changes` | Every custom field that the write changed, by field name, as `{field, from, to}`. `from` is `null` for a field that had no value, and `to` is `null` for a field that was cleared |
+| `field` | The name of the first change that matched `fields` and `to_values` |
+| `from_value` | The value of `field` before the write |
+| `to_value` | The value of `field` after the write |
+| `status` | The status of the ticket at the write |
+| `origin_kind` | How the ticket was made: `human`, `schedule`, `webhook`, a workflow run, or a parent ticket |
+| `owner` | The email of the person accountable for the ticket |
+| `assignee_kind` | `agent` or `person`: who holds the ticket |
+| `assignee` | The email of the person who holds the ticket, or `null` when an agent holds it |
+| `description` | The description of the ticket |
+
+The output also has the ticket attributes of [Ticket state
+changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
+`cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
+and `custom_fields`. `custom_fields` holds the values when the run
+starts, which a later write can have changed; `changes` holds the values
+of the write.
+
+To start one run per ticket at a time, set the concurrency key to
+`{{ trigger.task_id }}`. To skip a repeat of the same move, set the
+dedupe key to `{{ trigger.task_id }}:{{ trigger.to_value }}`.
+
+A person who cannot read tickets sees only `task_id` and `status` of a
+run that a field change started.
 
 ### Deployment recorded
 
@@ -955,8 +1019,9 @@ Changes a ticket: its stage, labels, roles, or due date. It can also
 comment on the ticket, reopen it, and hand it to someone. Each change
 goes through the same ticket writes that people use, with the workflow
 service account as the actor, so the ticket activity shows each one,
-and a change of status starts `Ticket state changed` runs. A comment of a
-workflow starts no `Ticket commented` run, and an agent does not read it:
+a change of status starts `Ticket state changed` runs, and a change of
+the stage starts [Ticket fields changed](#ticket-fields-changed) runs.
+A comment of a workflow starts no `Ticket commented` run, and an agent does not read it:
 give an agent context in `hand_off.note` instead.
 
 | Parameter | What to enter |
@@ -1064,7 +1129,8 @@ outlives the run.
 The ticket keeps the origin of the run, so a ticket of a webhook run is
 untrusted text for an agent, as the tickets of its agent steps are, and
 a ticket of a [Ticket state changed](#ticket-state-changed) run counts
-in the depth of its chain. It is not the task of a step:
+in the depth of its chain. A ticket made with `custom_fields` starts
+[Ticket fields changed](#ticket-fields-changed) runs. It is not the task of a step:
 
 - The run does not cancel or close it when it ends, and the workflow
   sweep does not cancel it.
