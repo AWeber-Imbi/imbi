@@ -163,14 +163,14 @@ A binding gives one AWS secret a reference in Imbi.
    names that may receive the value, for example `GRAFANA_TOKEN`. The list
    also limits the JSON members that go into their own variables. It does
    not apply to `file_descriptor` delivery, so one binding can serve both
-   a command and the runner. For `http_header`, list the hosts that may
-   receive the secret, in lower case, for example `api.github.com`. This
-   list is required for `http_header`: with no host listed, the secret
-   goes to no host.
-9. Optional: select **Grantable by agent owners**. A user without
+   a command and the runner.
+9. For `http_header`: in **Allowed hosts**, list the hosts that may
+   receive the secret, in lower case, for example `api.github.com`. With
+   no host listed, the secret goes to no host.
+10. Optional: select **Grantable by agent owners**. A user without
    `secret_binding:write` can then grant this binding to an agent of a
    team that the user is in. Leave it clear for production credentials.
-10. Click **Create binding**.
+11. Click **Create binding**.
 
 Click **Validate** on the binding row to check that the role can see the
 AWS secret.
@@ -225,7 +225,7 @@ The grant form has these fields:
 | Field | What to enter |
 |---|---|
 | Agents | The agents that may use the bindings |
-| Workflows | The workflows whose HTTP request steps may use the bindings. A grant names at least one agent or workflow |
+| Workflows | The workflows whose HTTP request steps may use the bindings, from the organization. A grant names at least one agent or workflow |
 | Bindings | The bindings this grant covers |
 | Purposes | The purposes this grant allows. See [Purposes](#purposes) |
 | Delivery modes | How the value may be delivered. See [Delivery modes](#delivery-modes) |
@@ -244,7 +244,9 @@ example the `developer` role, can:
 - Change or delete a grant only when they are a member of the owner team
   of each agent and each workflow in it, before and after the change.
 - Remove one of their agents from any grant, with
-  `DELETE /organizations/{org}/secret-grants/{grant_id}/agents/{agent_id}`.
+  `DELETE /organizations/{org}/secret-grants/{grant_id}/agents/{agent_id}`,
+  or one of their workflows, with
+  `DELETE /organizations/{org}/secret-grants/{grant_id}/workflows/{workflow_id}`.
   A grant left with no agent or workflow is deleted.
 
 A user with `secret_binding:write` can set **Grantable**, so these limits
@@ -261,9 +263,9 @@ mode.
 A grant that names a workflow lets the workflow's
 [HTTP request steps](workflows.md#http-request) send a secret in a
 header. Such a grant needs the delivery mode `http_header`, and each of
-its bindings must allow `http_header` and list the host of the request.
-Its maximum TTL must be at least 60 seconds. Only a workflow can use
-`http_header`: an agent's request in that mode is refused.
+its bindings must allow `http_header` and list the host of the request
+in **Allowed hosts**. Only a workflow can use `http_header`: an agent's
+request in that mode is refused.
 
 - **Projects:** when the grant lists projects, the step's `project_id`
   must be one of them. A step with no project matches only a grant for
@@ -272,6 +274,13 @@ Its maximum TTL must be at least 60 seconds. Only a workflow can use
   A runner purpose and a swarm purpose are refused.
 - **Bindings:** a binding of a provider key (for example a GitHub App
   key) is refused.
+- **Fields:** a header gets one string. For a secret that is a JSON
+  object, the step's reference must name one field, for example
+  `secret://github/app#token`, or the broker refuses it with
+  `secret_field_not_allowed`.
+- **TTL:** the secret lives for the least of the request's time limit,
+  the binding's maximum TTL, and the grant's. The request ends when the
+  secret does.
 
 When a workflow is deleted, Imbi removes it from each grant, and deletes
 each grant that names no agent or workflow after that.

@@ -185,7 +185,7 @@ count:
 | `create_ticket` | 1 minute | 2 |
 | `deploy`, `release`, `rollback` | 1 hour | 2 |
 | `search_logs` | 5 minutes | 2 |
-| `http` | 1 minute | 2 for `GET` and `HEAD`. Another method retries only when the node sets `retries` |
+| `http` | 1 minute | 2. With a method other than `GET` or `HEAD`, a timeout or a transport error is retried only when the node sets `retries` |
 | `agent` | None. The max run time limits it | 2 |
 | `run_workflow` | 1 hour. It covers the whole wait for the child run | 2 |
 | `run_swarm` | None. The max run time limits it | 2 |
@@ -1332,40 +1332,47 @@ workflow engine never sees the secret value.
 |---|---|---|
 | `method` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, or `DELETE` | `GET` |
 | `url` | An `http` or `https` URL. A template | Required |
-| `headers` | Header names and values. Never put a secret here. A value can be a template | None |
+| `headers` | Header names and values. Never put a secret here. A value can be a template. imbi-api sets `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, and `Accept-Encoding` itself, so a step cannot set them | None |
 | `query` | Query parameter names and values, added to those of the URL. A value can be a template | None |
 | `body` | A JSON value, sent as JSON, or text. A template. `GET` and `HEAD` have no body | None |
 | `secrets` | The secrets of the step, by name. Each has a `reference` (`secret://...`), a `purpose`, a `header` (default `Authorization`), and a `prefix` (default `Bearer `). Never a template | None |
 | `auth` | The name of the secret to send. Its header gets the prefix and the secret value. Never a template | None |
-| `project_id` | The project that the request is for. A template. A secret of a project, such as a GitHub App token, needs it | None |
+| `project_id` | The project that the request is for. A template, or `{{ trigger.project }}` for the project of the run's origin. A secret of a project, such as a GitHub App token, needs it | None |
 | `output_fields` | The fields to take from a JSON response, as for an agent step | None |
 
 `secrets` and `auth` are saved as written and never rendered, so each
 version shows which secrets it uses. When the step runs, imbi-api reads
-them from the version that the run pinned, not from the engine.
+them, and whether the step has a project, from the version that the run
+pinned, not from the engine.
 
 **Rules of every request:**
 
-- A request with `auth` must use `https`.
+- A request with `auth` must use `https` on port 443.
+- A URL cannot hold a user name or password.
 - No redirect is followed. A `3xx` response is the result.
 - The host must resolve to public addresses only. imbi-api refuses a
   private, loopback, or link-local address with `address_not_allowed`.
   An operator can allow them with
   `IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES=true` on imbi-api.
-- The response body can be at most 64 KiB, or the step fails with
-  `response_too_large`.
-- Each exact occurrence of the secret value in the response headers and
-  body is replaced with `[redacted]`.
+- The response body can be at most 64 KiB as sent, or the step fails
+  with `response_too_large`. imbi-api asks for an uncompressed response
+  and refuses a compressed one with `response_encoded`.
+- The secret value is replaced with `[redacted]` in the response headers
+  and body: as sent, JSON escaped, and percent-encoded, and in each
+  string of a JSON response.
 - One request takes at most 60 seconds, and less when the step timeout
-  has less left.
+  has less left. The time to read the secret counts.
 
 **The secret.** A [Secret Grant](secrets.md#grants-for-workflows) that
 names the workflow must allow the secret's reference and purpose, with
 the delivery mode `http_header`. The binding must allow `http_header`
-and list the URL's host in its allowed delivery targets. When the grant
-lists projects, the step's `project_id` must be one of them. The
-broker reads the secret for this one request and revokes its lease
-after the response.
+and list the URL's host in its **Allowed hosts**. When the grant lists
+projects, the step's `project_id` must be one of them. A secret that is a
+JSON object needs a field in its reference, such as
+`secret://github/app#token`. The broker reads the secret for this one
+request and revokes its lease after the response. The request ends
+when the secret's TTL does: the least of the request's time limit and
+the maximum TTL of the binding and of the grant.
 
 **Ports.** A `2xx` status takes `Succeeded`. Any other status takes
 `Failed`, and the step counts as failed. A request that gets no
@@ -1383,14 +1390,19 @@ other properties are left out. Use `{{ <key>.json.<property> }}` or
 
 | Error | Cause |
 |---|---|
-| `invalid_url` | The rendered URL is not an `http` or `https` URL with a host |
-| `https_required` | The request has `auth` and the URL uses `http` |
+| `invalid_url` | The rendered URL is not an `http` or `https` URL with a host, or it has a user name or password |
+| `https_required` | The request has `auth` and the URL uses `http` or a port other than 443 |
+| `header_not_allowed` | A header that imbi-api sets, or a second header of the secret |
+| `invalid_request` | A header value that is not ASCII, or another request that cannot be sent |
 | `address_not_allowed` | The host resolves to an address that is not public |
 | `project_not_found` | The project is not in the organization |
-| `http_timeout`, `http_transport_error` | No whole response. The step retries |
+| `trigger_project_missing` | `project_id` is `{{ trigger.project }}`, and the run's origin has no project |
+| `http_timeout`, `http_transport_error` | No whole response. The step retries as the table of [step types](#step-types) says |
 | `response_too_large` | The response body is more than 64 KiB |
+| `response_encoded` | The server sent a compressed response |
 | `http_result_invalid` | The JSON response does not match `output_fields` |
-| `secret_access_denied`, `delivery_mode_not_allowed` | The broker refused the secret. The run's audit events say why |
+| `secret_access_denied`, `delivery_mode_not_allowed`, `secret_field_not_allowed` | The broker refused the secret. The run's audit events say why |
+| `secret_provider_unavailable` | The secret provider did not answer. The step retries |
 
 **Example: copy a pull request body.** The step `fetch_pr` reads a pull
 request from GitHub Enterprise with a token, and a later step uses its
@@ -1952,13 +1964,14 @@ only. The permissions that steps need:
 | Assign ticket to role | `ticket:manage` |
 | Get ticket | `ticket:read` |
 | Update ticket | `ticket:manage`, and `ticket:create` with a `hand_off.agent_id` |
-| HTTP request with `secrets` | `secret_binding:write`; or membership of the owner team, and each binding is **Grantable** |
+| HTTP request with `secrets` | `secret_grant:write`, and either `secret_binding:write` or membership of the owner team with each binding **Grantable** |
 
-An HTTP request step with `secrets` follows the activator: the person who
-activates the workflow must be able to grant each binding that its steps
-declare, as for [grants by owners](secrets.md#grants-by-owners). The
-activation does not make a grant; a grant that names the workflow must
-still exist when the step runs.
+An HTTP request step with `secrets` follows the activator, as every
+permission in this table does: the person who activates the workflow
+must be able to grant each binding that its steps declare, as for
+[grants by owners](secrets.md#grants-by-owners). An admin can always.
+The activation does not make a grant; a grant that names the workflow
+must still exist when the step runs.
 
 Imbi records who activated the workflow. A workflow cannot do more than
 that person can do. When a run starts, the engine checks the person again.

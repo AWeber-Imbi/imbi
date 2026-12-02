@@ -183,6 +183,7 @@ unset.
 | `IMBI_CLIENT_API_TOKEN` | SecretStr | required | Bearer token for the `imbi.common.api` client |
 | `IMBI_CLIENT_USER_AGENT` | str | none | `User-Agent` for the `imbi.common.api` client. Unset: `imbi-common/<version>`. |
 | `IMBI_AI_ALLOW_PRIVATE_ENDPOINTS` | str | `''` | `true` lets imbi-api and imbi-workflows call an AI provider base URL whose host is not a public address (private, loopback, link-local, unique-local), and imbi-api give it to an agent runner. Set it for an in-cluster gateway. Default: such a base URL is refused. |
+| `IMBI_WORKFLOW_HTTP_ALLOW_PRIVATE_ADDRESSES` | bool | `false` | `true` lets the [HTTP request step](../admin/workflows.md#http-request) of a workflow send to a host that is not a public address, such as an internal API. Default: imbi-api refuses such a request with `address_not_allowed`. |
 | `POSTHOG_HOST` | str | none | PostHog ingestion host. Default: `https://us.i.posthog.com`. |
 | `POSTHOG_AI_PRIVACY_MODE` | str | none | `false` puts prompt and output text in AI events. Default: `true`. |
 | `SERVICE` | str | `unknown` | Server name sent to Sentry, and the `service` property of PostHog events |
