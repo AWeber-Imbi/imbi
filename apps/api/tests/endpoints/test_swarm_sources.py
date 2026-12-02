@@ -349,6 +349,8 @@ class SyncTests(SourceTestCase):
                 + 'description = "a\\u0000b"\n',
                 'swarms/key/workflow.toml': '"a\\u0000" = 1\n' + DEFINITION,
                 'swarms/latin/workflow.toml': b'name = "Caf\xe9"\n',
+                # Nesting deeper than the recursion limit permits.
+                'swarms/deep/workflow.toml': 'a.' * 899 + 'b = "x"\n',
             }
         )
         source = await self.add()
@@ -360,6 +362,9 @@ class SyncTests(SourceTestCase):
         self.assertEqual(found['key'], nul)
         self.assertEqual(
             found['latin'], ['workflow.toml: the file is not UTF-8 text']
+        )
+        self.assertEqual(
+            found['deep'], ['workflow.toml: name: Field required']
         )
         self.assertEqual(found['bump'], [])
 

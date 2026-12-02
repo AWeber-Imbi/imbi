@@ -158,14 +158,22 @@ async def _tree(
 
 
 def _has_nul(value: object) -> bool:
-    """Whether a key or a value of a parsed definition has a NUL."""
-    if isinstance(value, str):
-        return '\x00' in value
-    if isinstance(value, dict):
-        items = typing.cast('dict[str, object]', value).items()
-        return any(_has_nul(k) or _has_nul(v) for k, v in items)
-    if isinstance(value, list):
-        return any(_has_nul(v) for v in typing.cast('list[object]', value))
+    """Whether a key or a value of a parsed definition has a NUL.
+
+    An explicit stack, because tomllib accepts nesting deeper than
+    the recursion limit permits.
+    """
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if '\x00' in item:
+                return True
+        elif isinstance(item, dict):
+            for k, v in typing.cast('dict[str, object]', item).items():
+                pending.extend((k, v))
+        elif isinstance(item, list):
+            pending.extend(typing.cast('list[object]', item))
     return False
 
 
