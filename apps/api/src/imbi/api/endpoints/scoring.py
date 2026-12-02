@@ -11,6 +11,7 @@ import fastapi
 
 from imbi.api.auth import organizations, permissions
 from imbi.api.domain import scoring as scoring_models
+from imbi.api.endpoints import _helpers
 from imbi.api.endpoints.scoring_policies import load_policy
 from imbi.api.scoring import OptionalValkeyClient
 from imbi.api.scoring import queue as score_queue
@@ -548,6 +549,27 @@ async def rescore(
             status_code=403,
             detail=f'Permission denied: {required} required',
         )
+    if (
+        body.project_id
+        and required == 'scoring_policy:rescore'
+        and not auth.is_admin
+    ):
+        # The caller must be a member of the project's organization and
+        # hold the permission through their role in it.
+        org_slug = await _helpers.lookup_project_organization_slug(
+            db, body.project_id
+        )
+        if org_slug is None:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Project {body.project_id!r} not found',
+            )
+        await organizations.check_member(org_slug, db, auth)
+        if required not in auth.permissions:
+            raise fastapi.HTTPException(
+                status_code=403,
+                detail=f'Permission denied: {required} required',
+            )
     project_ids: list[str] = []
     if body.project_id:
         project_ids = [body.project_id]

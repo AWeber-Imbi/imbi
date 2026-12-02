@@ -242,6 +242,11 @@ The API (`POST /scoring/rescore`) also accepts a `policy_slug`, a
 `blueprint_slug`, or a `project_type_slug`. Each of these needs
 `scoring_policy:rescore_all`.
 
+To recompute one project, a user who is not an administrator must be a
+member of the organization of the project, and their role in that
+organization must give `scoring_policy:rescore`. If not, the API
+returns `403`.
+
 ## Related pages
 
 - [Blueprints](blueprints.md)
