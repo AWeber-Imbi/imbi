@@ -1102,7 +1102,7 @@ class WebhookResponse(models.WebhookIntegrationEdge):
     icon: str | None = None
     notification_path: str
     integration: dict[str, typing.Any] | None = None
-    rules: list[WebhookRuleResponse] = pydantic.Field(default_factory=list)
+    rules: list[WebhookRuleResponse] = pydantic.Field(default=[])
 
     @classmethod
     def from_graph_record(
