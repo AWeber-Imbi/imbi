@@ -313,9 +313,25 @@ def _replace_markers(command: str, prefix: str) -> str:
             i = match.end()
             continue
         char = command[i]
-        if char == '\\' and quote != "'" and not marker.match(command, i + 1):
+        if char == '\\' and marker.match(command, i + 1):
+            # The quoted reference is literal already. A backslash
+            # before it would escape its opening quote.
+            i += 1
+            continue
+        if char == '\\' and quote != "'":
             out.append(command[i : i + 2])
             i += 2
+            continue
+        if (
+            quote is None
+            and char == '#'
+            and (i == 0 or command[i - 1] in ' \t\n;&|(')
+        ):
+            # A comment: its quote characters do not open a string
+            end = command.find('\n', i)
+            end = len(command) if end == -1 else end
+            out.append(command[i:end])
+            i = end
             continue
         if quote is None and char in '"\'':
             quote = char

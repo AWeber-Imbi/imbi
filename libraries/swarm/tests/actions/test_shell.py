@@ -307,6 +307,11 @@ class ShellTestCase(base.AsyncTestCase):
             # Inside a single-quoted inner script: one argument
             ("bash -c 'set -- {{ v }}; echo $#'", '1\n'),
             ('bash -c \'printf "%s|" {{ v }}\'', f'{value}|'),
+            # A quote in a comment does not open a string
+            ("# \"\nprintf '%s|' {{ v }}", f'{value}|'),
+            # An escape before the value; a paired backslash stays
+            ("printf '%s|' \\{{ v }}", f'{value}|'),
+            ("printf '%s|' \\\\{{ v }}", f'\\{value}|'),
         ):
             with self.subTest(command=command):
                 self.assertEqual(await self._run(command), expected)
@@ -329,6 +334,10 @@ class ShellTestCase(base.AsyncTestCase):
             'echo "{{ v }}"',
             'bash -c "{{ v }}"',
             'bash -lc "echo a {{ v }}"',
+            # A command substitution inside double quotes
+            'printf "%s" "$(printf x {{ v }})"',
+            # Also for a -c option that is not a shell
+            'grep -c "{{ v }}" file',
         ):
             with self.subTest(command=command):
                 action = models.WorkflowShellAction(
