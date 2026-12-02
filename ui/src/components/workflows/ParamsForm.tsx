@@ -631,9 +631,19 @@ function paramsPatch(
   next: unknown,
 ): Record<string, unknown> {
   const trigger = targetTrigger(fields, name)
-  return trigger && next !== previous
-    ? { [name]: next, [trigger.name]: null }
-    : { [name]: next }
+  const patch: Record<string, unknown> =
+    trigger && next !== previous
+      ? { [name]: next, [trigger.name]: null }
+      : { [name]: next }
+  // A field that this change hides loses its value, because a hidden
+  // value that is not valid (such as a cleared URL) blocks the save.
+  for (const field of fields) {
+    const expected = field.shownWhen?.[name]
+    if (expected !== undefined && next !== expected) {
+      patch[field.name] = undefined
+    }
+  }
+  return patch
 }
 
 /**
