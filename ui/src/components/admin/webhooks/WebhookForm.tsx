@@ -146,6 +146,9 @@ export function WebhookForm({
       newErrors.event_type_selector =
         'Event type selector requires an integration'
     }
+    if (secret.trim() && !integrationSlug && !signature) {
+      newErrors.secret = 'A secret requires a signature'
+    }
     for (let i = 0; i < rules.length; i++) {
       if (!rules[i].filter_expression.trim()) {
         newErrors[`rule_${i}_filter`] = 'Filter expression is required'
@@ -403,7 +406,7 @@ export function WebhookForm({
                 )}
               </Label>
               <Input
-                className=""
+                className={errors.secret ? 'border-red-500' : ''}
                 disabled={isLoading}
                 onChange={(e) => setSecret(e.target.value)}
                 placeholder={
@@ -412,6 +415,14 @@ export function WebhookForm({
                 type="password"
                 value={secret}
               />
+              {errors.secret && (
+                <div
+                  className={'text-danger mt-1 flex items-center gap-1 text-xs'}
+                >
+                  <AlertCircle className="size-3" />
+                  {errors.secret}
+                </div>
+              )}
             </div>
 
             <div>

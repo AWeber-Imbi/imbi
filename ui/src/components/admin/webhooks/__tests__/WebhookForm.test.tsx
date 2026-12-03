@@ -128,4 +128,18 @@ describe('WebhookForm with no integration', () => {
     expect(data.signature).toBeNull()
     expect(data.secret).toBeNull()
   })
+
+  it('rejects a secret when there is no signature', async () => {
+    const onSave = vi.fn()
+    const { WebhookForm } = await import('../WebhookForm')
+    render(
+      <WebhookForm onCancel={vi.fn()} onSave={onSave} webhook={webhook()} />,
+    )
+    fireEvent.change(screen.getByPlaceholderText('(unchanged)'), {
+      target: { value: 's3cret' },
+    })
+    fireEvent.click(screen.getByText('Save Changes'))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getByText('A secret requires a signature')).toBeTruthy()
+  })
 })

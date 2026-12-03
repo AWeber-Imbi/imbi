@@ -297,6 +297,7 @@ class WebhookCreateModelTestCase(unittest.TestCase):
         for fields in (
             {'signature': self._SIGNATURE},
             {'secret': 's'},
+            {'signature': self._SIGNATURE, 'secret': ''},
         ):
             with (
                 self.subTest(fields=list(fields)),

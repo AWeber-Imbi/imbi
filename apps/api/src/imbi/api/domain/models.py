@@ -1096,7 +1096,7 @@ class WebhookCreate(models.WebhookIntegrationEdge, OrgWebhookFields):
     name: str = pydantic.Field(min_length=1, max_length=128)
     description: str | None = None
     icon: str | None = None
-    secret: str | None = None
+    secret: str | None = pydantic.Field(default=None, min_length=1)
     integration_slug: str | None = None
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
@@ -1128,7 +1128,7 @@ class WebhookUpdate(models.WebhookIntegrationEdge, OrgWebhookFields):
     )
     description: str | None = None
     icon: str | None = None
-    secret: str | None = None
+    secret: str | None = pydantic.Field(default=None, min_length=1)
     integration_slug: str | None = None
     rules: list[WebhookRuleCreate] = pydantic.Field(
         default_factory=list,
