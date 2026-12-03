@@ -22,6 +22,7 @@ dotenv.load_dotenv()
 
 ORG = 'test-deployments-org'
 PROJECT_ID = 'test-deployments-project'
+OTHER_PROJECT_ID = 'test-deployments-project-2'
 RELEASE_ID = 'test-deployments-release'
 OTHER_RELEASE_ID = 'test-deployments-release-2'
 ENV = 'test-deployments-env'
@@ -72,6 +73,7 @@ class DeploymentNodeTestCase(unittest.IsolatedAsyncioTestCase):
         )
         for label, key, value in (
             ('Project', 'id', PROJECT_ID),
+            ('Project', 'id', OTHER_PROJECT_ID),
             ('Release', 'id', RELEASE_ID),
             ('Release', 'id', OTHER_RELEASE_ID),
             ('Environment', 'slug', ENV),
@@ -1325,13 +1327,13 @@ class StateReaderTests(DeploymentNodeTestCase):
             ' CREATE (o:Project {{id: {other},'
             ' deployment_state: p.deployment_state}})'
             ' RETURN o.id AS id',
-            {'project_id': PROJECT_ID, 'other': 'other-project'},
+            {'project_id': PROJECT_ID, 'other': OTHER_PROJECT_ID},
             ['id'],
         )
         self.assertEqual(
             [],
             await deployments.current_and_latest_from_state(
-                self.graph, ['other-project']
+                self.graph, [OTHER_PROJECT_ID]
             ),
         )
 
