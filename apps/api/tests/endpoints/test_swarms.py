@@ -1392,6 +1392,78 @@ class LostPodTests(SwarmTestCase):
         self.assertEqual(states[written['short_id']], 'interrupted')
         self.assertEqual(states[clean['short_id']], 'active')
 
+    async def lose_runner(
+        self, ticket: dict[str, typing.Any], *, running: bool = True
+    ) -> dict[str, typing.Any]:
+        """Open a session on ``ticket``, then requeue its chain as for a
+        lost runner; return the new ticket row."""
+        if running:
+            await test_agent_tasks.AgentTaskTestCase.open_session(
+                self, str(ticket['id'])
+            )
+        else:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    'INSERT INTO tickets.sessions (id, ticket_id)'
+                    ' VALUES (%s, %s)',
+                    (uuid.uuid4(), ticket['id']),
+                )
+        actor = ticket_store.Actor('system', 'imbi', 'test')
+        async with self.pool.connection() as conn, conn.transaction():
+            await ticket_store.requeue_chain(
+                conn, ticket['chain_id'], 2, actor
+            )
+        row = await self.store.get(self.org, ticket['short_id'])
+        assert row is not None
+        return row
+
+    async def test_a_runner_lost_too_often_fails_the_project_run(
+        self,
+    ) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        for count in range(1, ticket_store.RUNNER_LOST_LIMIT):
+            ticket = await self.lose_runner(ticket)
+            self.assertEqual(
+                (ticket['status'], ticket['runner_lost_count']),
+                ('queued', count),
+            )
+        ticket = await self.lose_runner(ticket)
+        self.assertEqual(
+            (ticket['status'], ticket['outcome'], ticket['outcome_reason']),
+            ('closed', 'failed_external', ticket_store.RUNNER_LOST),
+        )
+        await service.reconcile(
+            self.graph, self.swarms, self.store, uuid.UUID(run['id']), self.org
+        )
+        project_run = (await self.project_runs(run['id']))[0]
+        self.assertEqual(project_run['state'], 'failed')
+
+    async def test_a_paused_ticket_does_not_count_a_lost_runner(
+        self,
+    ) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE tickets.tickets SET control = 'pause',"
+                " status = 'paused' WHERE id = %s",
+                (ticket['id'],),
+            )
+        for _ in range(ticket_store.RUNNER_LOST_LIMIT + 1):
+            ticket = await self.lose_runner(ticket, running=False)
+        self.assertEqual(
+            (ticket['status'], ticket['runner_lost_count']), ('paused', 0)
+        )
+
 
 class RaceTests(SwarmTestCase):
     """Each write that a concurrent change can make stale."""

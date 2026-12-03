@@ -71,6 +71,15 @@ SWARM_RUN_ORIGIN = 'swarm_run'
 #: runner reported an external write (``external_write_at``, ADR 0029).
 EXTERNAL_WRITE_REPORTED = 'external_write_reported'
 
+#: The outcome reason of a ticket that a lost runner stopped after
+#: ``RUNNER_LOST_LIMIT`` runners left it in the middle of the work
+#: (``runner_lost_count``).
+RUNNER_LOST = 'runner_lost'
+
+#: How many times a runner can leave a ``running`` ticket in one agent
+#: period before :func:`requeue_chain` closes the ticket.
+RUNNER_LOST_LIMIT = 5
+
 #: The names of the unique index of idempotency keys. It keeps its ADR
 #: 0020 name until a later release renames it (ADR 0028).
 ORIGIN_IDEMPOTENCY_KEYS = frozenset(
@@ -4100,6 +4109,7 @@ class TicketStore:
                 'acknowledged_by': None,
                 'chain_id': task['id'],
                 'period_started_at': datetime.datetime.now(datetime.UTC),
+                'runner_lost_count': 0,
                 **await _assignee_columns(write.conn, task, to),
             }
             payload: Row = {
@@ -4270,7 +4280,10 @@ async def requeue_chain(
     with the new ``attempt``, and set the status as for a task with no
     session (see :meth:`TicketStore.close_session`): ``cancel`` closes
     it, ``pause`` makes it ``paused``, an open request makes it
-    ``blocked``, else it is ``queued``.
+    ``blocked``, else it is ``queued``. A ``running`` task increments
+    ``runner_lost_count``: the runner left in the middle of the work.
+    At ``RUNNER_LOST_LIMIT``, the task closes as ``failed_external``
+    (``runner_lost``).
 
     Return the write of each task, to publish after the commit
     (:func:`after_commit`).
@@ -4305,6 +4318,10 @@ async def requeue_chain(
             {'attempt': attempt, 'reason': 'runner_lost'},
             actor,
         )
+        if task['status'] == 'running':
+            await write.update(
+                {'runner_lost_count': task['runner_lost_count'] + 1}
+            )
         status: Status = 'queued'
         if task['status'] == 'held':
             status = 'held'
@@ -4321,6 +4338,9 @@ async def requeue_chain(
             await _close(
                 write, 'failed_external', EXTERNAL_WRITE_REPORTED, actor
             )
+        elif write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
+            # The runner fails the same way each time: a person decides.
+            await _close(write, 'failed_external', RUNNER_LOST, actor)
         elif task['status'] != status:
             await _set_status(write, status, 'runner_lost', actor)
         write.task = await _fetch_task(conn, task['id'])
@@ -4746,6 +4766,7 @@ async def _hand_off(
         'status': status,
         'control': 'run',
         'period_started_at': datetime.datetime.now(datetime.UTC),
+        'runner_lost_count': 0,
         **await _assignee_columns(write.conn, task, to),
     }
     if to.assignee_kind == 'agent':
