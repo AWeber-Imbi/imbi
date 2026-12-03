@@ -281,9 +281,17 @@ async def _upsert_announced(
 
 
 def _upsert_query(
-    *, external_run_id: str | None, release_id: str | None
+    *, external_run_id: str | None, release_id: str | None, link: bool
 ) -> typing.LiteralString:
-    """Assemble the upsert for the identity the caller can offer."""
+    """Assemble the upsert for the identity the caller can offer.
+
+    With *link*, the same statement ``MERGE``s the
+    ``Project -[:DEPLOYED_IN]-> Environment`` edge.  A ``success`` can
+    target an environment that the project is not configured to deploy
+    in, and the edge is how the environment shows on the project and in
+    reports.  One statement means that the edge commits with the
+    deployment or not at all.
+    """
     query: typing.LiteralString = """
     MATCH (p:Project {{id: {project_id}}})
     MATCH (e:Environment {{slug: {env_slug}}})
@@ -292,6 +300,10 @@ def _upsert_query(
     if release_id is not None:
         query += """
     MATCH (p)-[:HAS_RELEASE]->(r:Release {{id: {release_id}}})
+    """
+    if link:
+        query += """
+    MERGE (p)-[:DEPLOYED_IN]->(e)
     """
     if external_run_id:
         query += _UPSERT_MERGE.replace(
@@ -368,7 +380,9 @@ async def upsert_deployment(
         datetime.UTC
     )
     query = _upsert_query(
-        external_run_id=external_run_id, release_id=release_id
+        external_run_id=external_run_id,
+        release_id=release_id,
+        link=status == 'success',
     )
     params: dict[str, typing.Any] = {
         'project_id': project_id,

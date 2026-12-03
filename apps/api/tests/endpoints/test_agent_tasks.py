@@ -16,6 +16,7 @@ import json
 import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 import fastapi
@@ -237,6 +238,58 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
         await self.graph.close()
 
     # -- Fixtures ------------------------------------------------------
+
+    async def act_as_internal_service(
+        self,
+        slug: str,
+        permissions_: abc.Iterable[str] = ('ticket:create', 'ticket:read'),
+        on_behalf_of: str | None = None,
+        accountable: str | None = None,
+    ) -> None:
+        """Authenticate as one of Imbi's own services, a member of
+        ``org``, narrowed to the user ``on_behalf_of`` when set (as
+        ``narrow_to_accountable`` does). ``accountable`` alone names an
+        admin accountable principal, which is not narrowed.
+
+        The account can already exist in the shared database, from the
+        setup of another test, so it is only deleted when made here.
+        """
+        if not await self.graph.execute(
+            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.slug AS slug',
+            {'slug': slug},
+            ['slug'],
+        ):
+            self.addAsyncCleanup(
+                self.graph.execute,
+                'MATCH (s:ServiceAccount {{slug: {slug}}}) DETACH DELETE s'
+                ' RETURN 1 AS ok',
+                {'slug': slug},
+                ['ok'],
+            )
+        await self.graph.execute(
+            """
+            MATCH (o:Organization {{slug: {org}}})
+            MERGE (s:ServiceAccount {{slug: {slug}}})
+            MERGE (s)-[:MEMBER_OF]->(o)
+            RETURN s.slug AS slug
+            """,
+            {'org': self.org, 'slug': slug},
+            ['slug'],
+        )
+        ctx = permissions.AuthContext(
+            service_account=models.ServiceAccount(
+                slug=slug, display_name=slug
+            ),
+            auth_method='client_credentials',
+            permissions=set(permissions_),
+            on_behalf_of=(
+                ('User', 'email', on_behalf_of) if on_behalf_of else None
+            ),
+            accountable=on_behalf_of or accountable,
+        )
+        self.test_app.dependency_overrides[permissions.get_current_user] = (
+            lambda: ctx
+        )
 
     async def act_as_service_account(self, *, member: bool) -> None:
         """Authenticate as a service account, a member of ``org`` or not."""
@@ -734,47 +787,6 @@ class TriggerOriginTests(AgentTaskTestCase):
             'X-Imbi-Webhook': webhook_id or self.webhook_id,
             'X-Imbi-Delivery': delivery_id,
         }
-
-    async def act_as_internal_service(self, slug: str) -> None:
-        """Authenticate as one of Imbi's own services, a member of ``org``.
-
-        The account can already exist in the shared database, from the
-        setup of another test, so it is only deleted when made here.
-        """
-        if not await self.graph.execute(
-            'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN s.slug AS slug',
-            {'slug': slug},
-            ['slug'],
-        ):
-            self.addAsyncCleanup(
-                self.graph.execute,
-                'MATCH (s:ServiceAccount {{slug: {slug}}}) DETACH DELETE s'
-                ' RETURN 1 AS ok',
-                {'slug': slug},
-                ['ok'],
-            )
-        await self.graph.execute(
-            """
-            MATCH (o:Organization {{slug: {org}}})
-            MERGE (s:ServiceAccount {{slug: {slug}}})
-            MERGE (s)-[:MEMBER_OF]->(o)
-            RETURN s.slug AS slug
-            """,
-            {'org': self.org, 'slug': slug},
-            ['slug'],
-        )
-        account = models.ServiceAccount(slug=slug, display_name=slug)
-
-        async def service_account() -> permissions.AuthContext:
-            return permissions.AuthContext(
-                service_account=account,
-                auth_method='client_credentials',
-                permissions={'ticket:create', 'ticket:read'},
-            )
-
-        self.test_app.dependency_overrides[permissions.get_current_user] = (
-            service_account
-        )
 
     async def post(
         self, headers: dict[str, str], **body: typing.Any

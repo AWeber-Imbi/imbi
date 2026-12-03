@@ -77,6 +77,17 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Swarms: imbi-api now records each workspace archive that no manifest
+   names (an archive that a repeat upload replaced, or an archive of a
+   deleted swarm) in the new table `swarms.orphaned_archives`, in the
+   same transaction that removes the manifest. The hourly purge deletes
+   these archives and tries a failed delete again. A replaced archive
+   now stays until the next purge (up to about one hour). imbi-api adds
+   the table at startup. Keep the bucket lifecycle rule on
+   `swarms/*/workspaces/` from 2.73.0 (8 days or more) as a second
+   safeguard: an object that a failed delete left before this release
+   has no record, and an upload whose manifest write and cleanup both
+   fail while the database is not available cannot be recorded.
 1. The Iggy topics now have a message expiry. The default is 7 days. Set
    `IGGY_MESSAGE_EXPIRY` to change it. Before, a topic kept its messages
    for the server default. The services set the expiry only on the topics

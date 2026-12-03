@@ -2229,7 +2229,9 @@ async def list_projects(
         ),
     ] = None,
 ) -> list[ProjectListItem] | list[ProjectResponse]:
-    """List projects in the organization.
+    """List projects in the organization. Pass ``slim=true`` unless you
+    need full records: the full listing of a large organization runs to
+    megabytes.
 
     By default archived projects are excluded.  Pass
     ``include_archived=true`` to include them.

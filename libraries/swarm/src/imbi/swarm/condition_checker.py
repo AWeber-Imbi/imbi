@@ -90,6 +90,9 @@ class ConditionChecker(mixins.WorkflowLoggerMixin):
                 )
             elif condition.when is not None:
                 results.append(self._check_when(context, condition))
+            elif not is_remote(condition):
+                # A local condition with an empty value does not pass
+                results.append(False)
 
         # If no local conditions checked, the remote check decides
         if not results:

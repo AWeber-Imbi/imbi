@@ -1,4 +1,5 @@
 import { session } from '@/lib/storage'
+import { markApiDown, trackApiResponse } from '@/stores/apiStatusStore'
 import { useAuthStore } from '@/stores/authStore'
 import type { TokenResponse } from '@/types'
 
@@ -138,8 +139,13 @@ const SKIP_AUTH_PATHS = [
 ]
 
 export class ApiClient {
+  // Only imbi-api failures drive the API-unavailable screen.
+  private readonly tracksApi: boolean
+
   // Another service on this origin, e.g. imbi-scheduler, passes its own base.
-  constructor(private readonly baseUrl: string = API_BASE_URL) {}
+  constructor(private readonly baseUrl: string = API_BASE_URL) {
+    this.tracksApi = baseUrl === API_BASE_URL
+  }
 
   async delete<T>(
     url: string,
@@ -168,6 +174,7 @@ export class ApiClient {
           signal,
         }),
       signal,
+      this.tracksApi,
     )
     await throwIfError(response)
     return response.blob()
@@ -198,6 +205,7 @@ export class ApiClient {
         })
       },
       signal,
+      this.tracksApi,
     )
 
     if (!response.ok) {
@@ -249,6 +257,7 @@ export class ApiClient {
         })
       },
       signal,
+      this.tracksApi,
     )
 
     return parseResponse<T>(response)
@@ -296,6 +305,7 @@ export class ApiClient {
         return fetch(fullUrl, init)
       },
       signal,
+      this.tracksApi,
     )
 
     return parseResponse<T>(response)
@@ -308,15 +318,20 @@ export class ApiClient {
  * the `refreshPromise` lock (via `refreshAccessToken`), and the terminal
  * behavior when the refresh endpoint itself returns 401 (clear tokens +
  * redirect to login). URLs matching SKIP_AUTH_PATHS are passed a `null` token
- * and never retried.
+ * and never retried. Set `tracksApi` for imbi-api requests so a network
+ * failure or gateway status shows the API-unavailable screen.
  */
 export async function withAuthRetry(
   url: string,
   fetcher: (token: null | string) => Promise<Response>,
   signal?: AbortSignal,
+  tracksApi = false,
 ): Promise<Response> {
+  const send = tracksApi
+    ? (t: null | string) => trackedFetch(fetcher, t)
+    : fetcher
   const token = await resolveAuthToken(url)
-  const response = await fetcher(token)
+  const response = await send(token)
 
   if (response.status !== 401) return response
   if (shouldSkipAuth(url)) return response
@@ -324,7 +339,7 @@ export async function withAuthRetry(
 
   try {
     const newToken = await refreshAccessToken()
-    return await fetcher(newToken)
+    return await send(newToken)
   } catch (refreshError) {
     console.error(
       '[API] Token refresh failed, redirecting to login',
@@ -418,6 +433,24 @@ async function throwIfError(response: Response): Promise<void> {
     /* no body */
   }
   throw new ApiError(response.status, response.statusText, errorData)
+}
+
+// Feeds the API-unavailable screen: a network failure or a gateway status
+// means imbi-api is down. An aborted request says nothing about the API.
+async function trackedFetch(
+  fetcher: (token: null | string) => Promise<Response>,
+  token: null | string,
+): Promise<Response> {
+  try {
+    const response = await fetcher(token)
+    trackApiResponse(response)
+    return response
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      markApiDown()
+    }
+    throw error
+  }
 }
 
 export const apiClient = new ApiClient()

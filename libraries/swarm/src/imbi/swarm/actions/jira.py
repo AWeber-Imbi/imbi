@@ -9,6 +9,7 @@ summary and description; project_key, issue_type, labels, and components
 come from the action config and cannot be overridden by the agent.
 """
 
+import asyncio
 import logging
 import typing
 
@@ -262,87 +263,96 @@ class JiraActions(mixins.WorkflowLoggerMixin):
         tool wrapper.
         """
 
+        # The agent can call the tool concurrently: hold the lock from
+        # the one-ticket check until the create is recorded.
+        lock = asyncio.Lock()
+
         async def create_jira_issue(
             args: dict[str, typing.Any],
         ) -> dict[str, typing.Any]:
-            # One ticket per action: refuse a second call after a create.
-            if self._created_issue is not None or self._would_write:
-                return {
-                    'content': [
-                        {
-                            'type': 'text',
-                            'text': 'The ticket is already created. Stop now.',
-                        }
-                    ],
-                    'is_error': True,
-                }
-            summary = args.get('summary')
-            description = args.get('description')
-            if not summary or not description:
+            async with lock:
+                # One ticket per action: refuse a second call after a create.
+                if self._created_issue is not None or self._would_write:
+                    return {
+                        'content': [
+                            {
+                                'type': 'text',
+                                'text': (
+                                    'The ticket is already created. Stop now.'
+                                ),
+                            }
+                        ],
+                        'is_error': True,
+                    }
+                summary = args.get('summary')
+                description = args.get('description')
+                if not summary or not description:
+                    return {
+                        'content': [
+                            {
+                                'type': 'text',
+                                'text': (
+                                    'Both summary and description are '
+                                    'required.'
+                                ),
+                            }
+                        ],
+                        'is_error': True,
+                    }
+
+                try:
+                    issue = await jira_client.create_issue(
+                        project_key=project_key,
+                        summary=summary,
+                        issue_type=issue_type,
+                        description=description,
+                        labels=list(labels) or None,
+                        components=list(components) or None,
+                        priority=priority,
+                    )
+                except httpx.HTTPStatusError as err:
+                    err_text = (
+                        f'Jira returned HTTP {err.response.status_code}: '
+                        f'{err.response.text}'
+                    )
+                    self._last_tool_error = err_text
+                    return {
+                        'content': [{'type': 'text', 'text': err_text}],
+                        'is_error': True,
+                    }
+                except httpx.HTTPError as err:
+                    err_text = f'Jira request failed: {err}'
+                    self._last_tool_error = err_text
+                    return {
+                        'content': [{'type': 'text', 'text': err_text}],
+                        'is_error': True,
+                    }
+
+                if isinstance(issue, broker.DryRunValue):
+                    self._would_write = True
+                    return {
+                        'content': [
+                            {
+                                'type': 'text',
+                                'text': (
+                                    'Dry run: Jira did not create the issue. '
+                                    'Stop now.'
+                                ),
+                            }
+                        ]
+                    }
+
+                self._created_issue = issue
                 return {
                     'content': [
                         {
                             'type': 'text',
                             'text': (
-                                'Both summary and description are required.'
-                            ),
-                        }
-                    ],
-                    'is_error': True,
-                }
-
-            try:
-                issue = await jira_client.create_issue(
-                    project_key=project_key,
-                    summary=summary,
-                    issue_type=issue_type,
-                    description=description,
-                    labels=list(labels) or None,
-                    components=list(components) or None,
-                    priority=priority,
-                )
-            except httpx.HTTPStatusError as err:
-                err_text = (
-                    f'Jira returned HTTP {err.response.status_code}: '
-                    f'{err.response.text}'
-                )
-                self._last_tool_error = err_text
-                return {
-                    'content': [{'type': 'text', 'text': err_text}],
-                    'is_error': True,
-                }
-            except httpx.HTTPError as err:
-                err_text = f'Jira request failed: {err}'
-                self._last_tool_error = err_text
-                return {
-                    'content': [{'type': 'text', 'text': err_text}],
-                    'is_error': True,
-                }
-
-            if isinstance(issue, broker.DryRunValue):
-                self._would_write = True
-                return {
-                    'content': [
-                        {
-                            'type': 'text',
-                            'text': (
-                                'Dry run: Jira did not create the issue. '
-                                'Stop now.'
+                                f'Created Jira issue {issue.key} '
+                                f'(id={issue.id}).'
                             ),
                         }
                     ]
                 }
-
-            self._created_issue = issue
-            return {
-                'content': [
-                    {
-                        'type': 'text',
-                        'text': (
-                            f'Created Jira issue {issue.key} (id={issue.id}).'
-                        ),
-                    }
-                ]
-            }
 
         return create_jira_issue

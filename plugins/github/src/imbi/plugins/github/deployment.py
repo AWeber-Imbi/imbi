@@ -2187,8 +2187,8 @@ class GitHubDeployment(DeploymentCapability):
             )
             if resp.status_code == 404:
                 # NOT ``none``, though the listing path treats a 404 as
-                # "nothing to import".  Here ``none`` authorizes the host
-                # to clear the environment's current-release pointer, and
+                # "nothing to import".  Here ``none`` tells the host that
+                # nothing serves the environment, and
                 # GitHub answers 404 for a repo that was renamed or
                 # transferred, or one this installation lost access to --
                 # the very conditions link writeback exists to self-heal.
