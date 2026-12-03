@@ -25,6 +25,7 @@ import re
 import time
 import typing
 
+import pydantic_core
 import pydantic_monty
 from fastmcp import exceptions
 from fastmcp import tools as fastmcp_tools
@@ -231,9 +232,7 @@ def _bounded(result: object) -> object:
     """Return the result of a run, or refuse one too big for a context."""
     if result is None:
         return NO_RESULT
-    size = len(
-        json.dumps(result, default=str, ensure_ascii=False).encode('utf-8')
-    )
+    size = len(pydantic_core.to_json(result, fallback=str))
     if size > MAX_RESULT_BYTES:
         raise exceptions.ToolError(
             'The code ran to the end, so any changes it made stand, but '

@@ -319,6 +319,10 @@ class CodeModeServerTestCase(_TestCase):
             self.assertFalse(result.is_error, _text(result))
             self.assertEqual('0', _text(result))
 
+    async def test_result_with_tuple_keys_is_returned(self) -> None:
+        result = await self.run_code('exec_read', 'return {(1, 2): 3}')
+        self.assertFalse(result.is_error, _text(result))
+
     async def test_unknown_parameter_is_refused(self) -> None:
         result = await self.run_code(
             'exec_read',
