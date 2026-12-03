@@ -3,7 +3,6 @@ dry run, push to the default branch, cancel, conflict, and select."""
 
 import asyncio
 import http
-import os
 import pathlib
 import shlex
 import subprocess
@@ -17,15 +16,11 @@ from imbi.swarm import broker, entrypoints, errors, models
 from libraries.swarm.tests import base, factories
 from libraries.swarm.tests import test_workflow_engine_execution as tee
 
-GIT_ENV = {
+GIT_IDENTITY = {
     'GIT_AUTHOR_NAME': 'Test',
     'GIT_AUTHOR_EMAIL': 'test@example.com',
     'GIT_COMMITTER_NAME': 'Test',
     'GIT_COMMITTER_EMAIL': 'test@example.com',
-    # Do not read the user and system configuration (commit signing,
-    # the default object format, the default branch).
-    'GIT_CONFIG_GLOBAL': os.devnull,
-    'GIT_CONFIG_NOSYSTEM': '1',
 }
 
 
@@ -53,9 +48,7 @@ class RunProjectBase(base.AsyncTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        patcher = mock.patch.dict(os.environ, GIT_ENV)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.enterContext(base.isolated_git_env(**GIT_IDENTITY))
         # The origin is a local file:// repository, which the production
         # clone command refuses.
         patcher = mock.patch('imbi.swarm.git._CLONE_COMMAND', ('git',))

@@ -29,7 +29,7 @@ import pydantic
 import slugify
 
 from imbi.api import harness, storage, swarms, teams, tickets
-from imbi.api.auth import organizations, permissions
+from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import tickets as tickets_api
 from imbi.api.endpoints._helpers import (
     conflict_on_unique_violation,
@@ -39,6 +39,7 @@ from imbi.api.harness import marketplaces, platform
 from imbi.api.swarms import service, sources, validation, workspaces
 from imbi.api.swarms import store as swarm_store
 from imbi.common import graph, models
+from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import resolve as llm_resolve
 from imbi.swarm.models import results
 
@@ -296,6 +297,16 @@ class SwarmRunStart(pydantic.BaseModel):
         description='Defaults to the active version. A dry run can name '
         'the draft.',
     )
+    updated_at: datetime.datetime | None = pydantic.Field(
+        default=None,
+        description=(
+            'The ``updated_at`` of the version that the caller checked: '
+            'of the version read, or of the save response for the draft '
+            '(a save writes both in one transaction). A save after that '
+            'makes the start fail with 409. Optional: omit it to start '
+            'the version as it is.'
+        ),
+    )
 
 
 class SwarmRun(pydantic.BaseModel):
@@ -410,6 +421,30 @@ def conflict(error: str, message: str) -> fastapi.HTTPException:
     return fastapi.HTTPException(
         status_code=409, detail={'error': error, 'message': message}
     )
+
+
+def _refuse_internal(name: str) -> None:
+    """Raise 403 ``internal_accountable`` when ``name`` is one of
+    Imbi's own service accounts: it acts with no limit in every
+    organization that it is a member of, so it cannot be accountable for
+    a swarm."""
+    if name in common_permissions.INTERNAL_ACCOUNTABLE:
+        raise autonomous.forbidden(
+            'internal_accountable',
+            f'{name!r} cannot be accountable for a swarm',
+        )
+
+
+def _check_unchanged(
+    row: Row, number: int, updated_at: datetime.datetime
+) -> None:
+    """Raise 409 ``draft_changed`` when a save changed version
+    ``number`` after the read whose ``updated_at`` the caller sent."""
+    if row['updated_at'] != updated_at:
+        raise conflict(
+            'draft_changed',
+            f'Version {number} changed since you read it; review it again',
+        )
 
 
 async def _swarm(store: swarms.SwarmStore, org_id: str, slug: str) -> Row:
@@ -899,9 +934,9 @@ async def activate_swarm(
     needs ``swarm:push_default_branch`` too (D6).
 
     Raises:
-        403: ``owner_team_forbidden``, or the version pushes to the
-            default branch and the caller lacks
-            ``swarm:push_default_branch``.
+        403: ``owner_team_forbidden``; ``internal_accountable`` (see
+            :func:`_refuse_internal`); or the version pushes to the default
+            branch and the caller lacks ``swarm:push_default_branch``.
         404: No such swarm or version.
         409: ``not_draft``: the version is not the draft, or a save
             changed it while the gates ran. ``draft_changed``: a save
@@ -912,6 +947,8 @@ async def activate_swarm(
         502: ``source_unreadable``: git cannot be read.
 
     """
+    activator = auth.accountable_principal
+    _refuse_internal(activator)
     swarm = await _swarm(store, org_id, slug)
     row = await store.version(org_id, swarm['id'], data.version)
     if row is None:
@@ -920,19 +957,14 @@ async def activate_swarm(
         )
     if row['state'] != 'draft':
         raise conflict('not_draft', f'Version {data.version} is not a draft')
-    if row['updated_at'] != data.updated_at:
-        raise conflict(
-            'draft_changed',
-            f'Version {data.version} changed since you read it; review it '
-            'again',
-        )
+    _check_unchanged(row, data.version, data.updated_at)
     await _check_runnable(db, runners, org_id, org_slug, swarm, row, auth)
     # The store compares ``updated_at`` again in its transaction.
     if not await store.activate(
         org_id,
         swarm['id'],
         data.version,
-        auth.principal_name,
+        activator,
         data.updated_at,
     ):
         raise conflict(
@@ -1124,9 +1156,11 @@ async def start_swarm_run(
     act for the starter.
 
     Raises:
-        403: The caller cannot read projects.
+        403: The caller cannot read projects; ``internal_accountable``
+            (see :func:`start_run`).
         404: No such swarm or version.
-        409: ``no_active_version``; ``version_not_active`` (only a dry
+        409: ``draft_changed``: ``updated_at`` does not match the
+            version; ``no_active_version``; ``version_not_active`` (only a dry
             run can name the draft; no run can name a retired version);
             ``unsupported_driver`` or another model error (see
             :func:`_check_model`); or the agent is disabled.
@@ -1134,6 +1168,9 @@ async def start_swarm_run(
             the project type is not in the org.
 
     """
+    # Before the gates of a draft, so that they cannot hide this error.
+    # start_run keeps the check for its other callers.
+    _refuse_internal(auth.accountable_principal)
     swarm = await _swarm(store, org_id, slug)
     number = data.version or swarm['active_version']
     if number is None:
@@ -1150,6 +1187,9 @@ async def start_swarm_run(
             f'Version {number} is {version["state"]}; a dry run can use '
             'the draft',
         )
+    # The run snapshots this read, so the check holds to the end.
+    if data.updated_at is not None:
+        _check_unchanged(version, number, data.updated_at)
     for needed in ('project:read', *(() if active else ('swarm:write',))):
         if not (auth.is_admin or permissions.holds(needed, auth.permissions)):
             raise fastapi.HTTPException(
@@ -1171,7 +1211,7 @@ async def start_swarm_run(
         version,
         data,
         plugins,
-        started_by=auth.principal_name,
+        started_by=auth.accountable_principal,
     )
 
 
@@ -1197,14 +1237,21 @@ async def start_run(
     started the run; its tickets copy its depth and lineage.
 
     Raises:
+        403: ``internal_accountable``: ``started_by``, or the activator
+            of an active version, is one of Imbi's own service accounts
+            (see :func:`_refuse_internal`).
         409: The model cannot be used (see :func:`_check_model`).
         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
             the project type is not in the org.
 
     """
+    _refuse_internal(started_by)
     org_id: str = swarm['organization_id']
     number: int = version['version']
     active = version['state'] == 'active'
+    accountable = version['activated_by'] if active else started_by
+    # A version activated before #1310 can have an internal activator.
+    _refuse_internal(accountable)
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit
@@ -1250,7 +1297,7 @@ async def start_run(
                 'cost_limit': None if cost_limit is None else str(cost_limit),
             },
             'started_by': started_by,
-            'accountable': version['activated_by'] if active else started_by,
+            'accountable': accountable,
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],

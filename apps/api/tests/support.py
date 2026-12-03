@@ -137,6 +137,27 @@ def lock_on_execute(db: mock.AsyncMock) -> mock.AsyncMock:
     return db
 
 
+def lock_on_match(db: mock.AsyncMock) -> mock.AsyncMock:
+    """Like :func:`lock_on_execute`, but a model read in the work
+    (``cypher.match``, ``MATCH (n:...``) returns ``db.match``."""
+
+    async def execute(
+        query: str,
+        params: dict[str, typing.Any] | None = None,
+        columns: list[str] | None = None,
+    ) -> typing.Any:
+        if query.startswith('MATCH (n:'):
+            found = await db.match(None, params)
+            return [{'n': m.model_dump(mode='json')} for m in found]
+        return await db.execute(query, params, columns)
+
+    async def locked(_key: str, work: typing.Any) -> typing.Any:
+        return await work(execute)
+
+    db.locked.side_effect = locked
+    return db
+
+
 def _reset(case: unittest.TestCase, test_app: fastapi.FastAPI) -> None:
     """Clear shared-app state and close any per-test TestClient."""
     test_app.dependency_overrides.clear()

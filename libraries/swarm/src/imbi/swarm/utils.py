@@ -408,11 +408,33 @@ def sanitize(url: str | pydantic.AnyUrl) -> str:
     return pattern.sub(r'\1******\3', str(url))
 
 
+@typing.overload
 async def run_command(
     command: list[str],
     cwd: pathlib.Path | None = None,
     timeout_seconds: float = 3600,
-) -> tuple[int, str, str]:
+    *,
+    binary: typing.Literal[False] = False,
+) -> tuple[int, str, str]: ...
+
+
+@typing.overload
+async def run_command(
+    command: list[str],
+    cwd: pathlib.Path | None = None,
+    timeout_seconds: float = 3600,
+    *,
+    binary: typing.Literal[True],
+) -> tuple[int, bytes, str]: ...
+
+
+async def run_command(
+    command: list[str],
+    cwd: pathlib.Path | None = None,
+    timeout_seconds: float = 3600,
+    *,
+    binary: bool = False,
+) -> tuple[int, str | bytes, str]:
     """
     Run a command and return return code, stdout, stderr.
 
@@ -422,6 +444,7 @@ async def run_command(
         command: Command and arguments
         cwd: Working directory
         timeout_seconds: Timeout in seconds (None for no timeout)
+        binary: Return stdout as bytes, not decoded (binary file content)
 
     """
     LOGGER.debug('Running command: %s', ' '.join(command))
@@ -455,15 +478,22 @@ async def run_command(
         except TimeoutError:
             process.kill()
             await process.wait()
-        return -1, '', f'Command timed out after {timeout_seconds} seconds'
+        return (
+            -1,
+            b'' if binary else '',
+            f'Command timed out after {timeout_seconds} seconds',
+        )
     else:
-        stdout_str = stdout.decode('utf-8')
-        stderr_str = stderr.decode('utf-8')
-
-        if stdout_str:
-            LOGGER.debug('STDOUT: %s', stdout_str)
+        # Git can echo non-UTF-8 path bytes in error messages.
+        stderr_str = stderr.decode('utf-8', errors='replace')
         if stderr_str:
             LOGGER.debug('STDERR: %s', stderr_str)
+        if binary:
+            return process.returncode or 0, stdout, stderr_str
+
+        stdout_str = stdout.decode('utf-8')
+        if stdout_str:
+            LOGGER.debug('STDOUT: %s', stdout_str)
 
         return process.returncode, stdout_str, stderr_str
 

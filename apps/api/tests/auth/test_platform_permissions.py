@@ -1,6 +1,7 @@
 """Platform permissions: only a platform operator (``is_admin``) or a
 role with ``platform = true`` has them."""
 
+import asyncio
 import datetime
 import unittest
 import uuid
@@ -293,7 +294,7 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             current_user
         )
-        self.mock_db = mock.AsyncMock(spec=graph.Graph)
+        self.mock_db = support.lock_on_match(mock.AsyncMock(spec=graph.Graph))
         self.mock_db.match.return_value = []
         self.mock_db.execute.return_value = []
         self.test_app.dependency_overrides[graph._inject_graph] = (
@@ -366,7 +367,7 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
         for record, status in cases:
             with self.subTest(record=record):
                 counts = {'user_count': '0', 'permission_count': '1'}
-                self.mock_db.execute.side_effect = [[record], [counts]]
+                self.mock_db.execute.side_effect = [[record], [], [counts]]
                 response = self.client.patch(
                     '/roles/r',
                     json=[
@@ -443,21 +444,22 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             {'a': self.role, 'b': self.other, 'c': self.new},
         )
 
-    async def _rename(self, new_slug: str) -> dict[str, object]:
+    async def _patch(
+        self, slug: str, path: str, value: object
+    ) -> dict[str, object]:
         from imbi.api.endpoints import roles
         from imbi.common import patch as json_patch
 
         return await roles.patch_role(
-            self.role,
-            [
-                json_patch.PatchOperation(
-                    op='replace', path='/slug', value=new_slug
-                )
-            ],
+            slug,
+            [json_patch.PatchOperation(op='replace', path=path, value=value)],
             self.request,
             self.db,  # type: ignore[arg-type]
             self.auth,
         )
+
+    async def _rename(self, new_slug: str) -> dict[str, object]:
+        return await self._patch(self.role, '/slug', new_slug)
 
     async def test_rename_onto_existing_role_conflicts(self) -> None:
         import fastapi
@@ -486,21 +488,8 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_rename_platform_role_is_refused(self) -> None:
         import fastapi
 
-        from imbi.api.endpoints import roles
-        from imbi.common import patch as json_patch
-
         with self.assertRaises(fastapi.HTTPException) as ctx:
-            await roles.patch_role(
-                self.other,
-                [
-                    json_patch.PatchOperation(
-                        op='replace', path='/slug', value=self.new
-                    )
-                ],
-                self.request,
-                self.db,  # type: ignore[arg-type]
-                self.auth,
-            )
+            await self._patch(self.other, '/slug', self.new)
         self.assertEqual(ctx.exception.status_code, 422)
         self.assertEqual(
             len(await self.db.match(models.Role, {'slug': self.other})), 1
@@ -558,3 +547,86 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             ['n'],
         )
         self.assertEqual(graph.parse_agtype(stale[0]['n']), 0)
+
+    async def test_patch_waits_for_the_role_lock(self) -> None:
+        # The lock serializes the writes of one role: a PATCH waits
+        # while another holder (here the test) has the lock.
+        from imbi.api.endpoints import roles
+
+        held, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(_execute: graph.CypherExecute) -> None:
+            held.set()
+            await release.wait()
+
+        holder = asyncio.create_task(
+            self.db.locked(roles._role_lock(self.role), hold)
+        )
+        await held.wait()
+        patch = asyncio.create_task(
+            self._patch(self.role, '/description', 'changed')
+        )
+        try:
+            await asyncio.sleep(0.5)
+            self.assertFalse(patch.done())
+        finally:
+            # Release the holder and finish both tasks also when the
+            # assertion fails.
+            release.set()
+            await asyncio.wait([holder, patch])
+        holder.result()
+        patch.result()
+        role = (await self.db.match(models.Role, {'slug': self.role}))[0]
+        self.assertEqual(role.description, 'changed')
+
+    async def test_demote(self) -> None:
+        with mock.patch.object(permissions, 'require_platform_operator'):
+            await self._patch(self.other, '/platform', False)
+        role = (await self.db.match(models.Role, {'slug': self.other}))[0]
+        self.assertFalse(role.platform)
+
+    async def test_concurrent_demotion_and_platform_grant(self) -> None:
+        # Both requests check the platform state of the role. Run
+        # together, one of them is refused, so the role never ends up
+        # without platform and with a platform grant.
+        import fastapi
+
+        from imbi.api.endpoints import roles
+
+        perm = f'admin:maintenance:ren-{uuid.uuid4().hex[:10]}'
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (p:Permission {{name: {perm}}}) DETACH DELETE p',
+            {'perm': perm},
+        )
+        await self.db.execute(
+            'CREATE (:Permission {{name: {perm}}}) RETURN 1 AS ok',
+            {'perm': perm},
+            ['ok'],
+        )
+        with mock.patch.object(permissions, 'require_platform_operator'):
+            results = await asyncio.gather(
+                self._patch(self.other, '/platform', False),
+                roles.grant_permission(
+                    self.other,
+                    self.db,  # type: ignore[arg-type]
+                    self.auth,
+                    permission_name=perm,
+                ),
+                return_exceptions=True,
+            )
+        refused = [
+            r
+            for r in results
+            if isinstance(r, fastapi.HTTPException) and r.status_code == 422
+        ]
+        self.assertEqual(len(refused), 1, results)
+        role = (await self.db.match(models.Role, {'slug': self.other}))[0]
+        grants = await self.db.execute(
+            'MATCH (:Role {{slug: {slug}}})-[g:GRANTS]->'
+            '(:Permission {{name: {perm}}}) RETURN count(g) AS n',
+            {'slug': self.other, 'perm': perm},
+            ['n'],
+        )
+        granted = graph.parse_agtype(grants[0]['n']) == 1
+        self.assertEqual(role.platform, granted)

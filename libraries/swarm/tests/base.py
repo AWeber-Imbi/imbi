@@ -6,6 +6,7 @@ import pathlib
 import sys
 import typing
 import unittest
+from unittest import mock
 
 import httpx
 import yarl
@@ -23,7 +24,6 @@ class AsyncTestCase(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         super().setUp()
-        ia_http.HTTPClient._instances.clear()
         self.http_client_transport = httpx.MockTransport(
             self._handle_mock_request
         )
@@ -87,6 +87,20 @@ class AsyncTestCase(unittest.IsolatedAsyncioTestCase):
     def _load_test_data(self, path: str) -> dict[str, typing.Any]:
         with self.TEST_DATA.joinpath(path).open() as f:
             return json.load(f)
+
+
+def isolated_git_env(
+    **variables: str,
+) -> mock._patch_dict:
+    """Patch ``os.environ`` for real git commands in a test.
+
+    Remove the inherited ``GIT_*`` variables (a git hook sets
+    ``GIT_DIR``) and do not read the user and system configuration
+    (commit signing, the default branch). Add ``variables``.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env |= {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    return mock.patch.dict(os.environ, env | variables, clear=True)
 
 
 class TestEnvMixin:

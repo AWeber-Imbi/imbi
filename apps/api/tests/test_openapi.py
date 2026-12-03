@@ -689,6 +689,38 @@ class MarkAiExcludedOperationsTestCase(unittest.TestCase):
         self.assertNotIn('x-imbi-ai-tool', schema['paths']['/teams/']['get'])
 
 
+class StringDetail422TestCase(unittest.TestCase):
+    """A 422 is a validation error or ``{detail: string}``."""
+
+    def setUp(self) -> None:
+        _reset_openapi_module_state()
+        self.addCleanup(_reset_openapi_module_state)
+
+    def test_422_documents_both_bodies(self) -> None:
+        app = fastapi.FastAPI(title='Test', version='1.0.0')
+
+        @app.get('/items/{slug}')
+        async def get_item(slug: str) -> dict:
+            return {}
+
+        schema = openapi.create_custom_openapi(app)()
+
+        media = schema['paths']['/items/{slug}']['get']['responses']['422']
+        self.assertEqual(
+            media['content']['application/json']['schema'],
+            {
+                'anyOf': [
+                    {'$ref': '#/components/schemas/HTTPValidationError'},
+                    {'$ref': '#/components/schemas/HTTPError'},
+                ]
+            },
+        )
+        self.assertEqual(
+            schema['components']['schemas']['HTTPError']['required'],
+            ['detail'],
+        )
+
+
 class MarkRequiredPermissionsTestCase(unittest.TestCase):
     """Test cases for _mark_required_permissions."""
 

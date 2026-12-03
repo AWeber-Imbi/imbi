@@ -41,7 +41,7 @@ class RoleEndpointsTestCase(support.SharedAppTestCase):
             mock_get_current_user
         )
 
-        self.mock_db = mock.AsyncMock(spec=graph.Graph)
+        self.mock_db = support.lock_on_match(mock.AsyncMock(spec=graph.Graph))
         self.test_app.dependency_overrides[graph._inject_graph] = (
             lambda: self.mock_db
         )
@@ -58,15 +58,6 @@ class RoleEndpointsTestCase(support.SharedAppTestCase):
 
     def test_create_role_success(self) -> None:
         """Test successful role creation."""
-        created_role = models.Role(
-            name='New Role',
-            slug='new-role',
-            description='A new role',
-            priority=100,
-            is_system=False,
-        )
-        self.mock_db.create.return_value = created_role
-
         response = self.client.post(
             '/roles/',
             json={
@@ -82,11 +73,13 @@ class RoleEndpointsTestCase(support.SharedAppTestCase):
         data = response.json()
         self.assertEqual(data['name'], 'New Role')
         self.assertEqual(data['slug'], 'new-role')
-        self.mock_db.create.assert_called_once()
+        self.assertIn(
+            'CREATE (n:Role', self.mock_db.execute.call_args_list[0].args[0]
+        )
 
     def test_create_role_duplicate(self) -> None:
         """Test creating duplicate role returns 409."""
-        self.mock_db.create.side_effect = psycopg.errors.UniqueViolation(
+        self.mock_db.execute.side_effect = psycopg.errors.UniqueViolation(
             'Constraint violation'
         )
 
@@ -555,6 +548,7 @@ class RoleEndpointsTestCase(support.SharedAppTestCase):
         )
         self.mock_db.match.return_value = [existing_role]
         self.mock_db.execute.side_effect = [
+            [],  # the merge
             [{'user_count': 5, 'permission_count': 0}],
         ]
 
