@@ -75,6 +75,30 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.72.0
+
+1. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
+2. Organization log search: new `/organizations/{org_slug}/logs` routes
+   and the new `logs:read` permission. After you deploy imbi-api, run
+   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
+   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
+   that must serve the search. Until you do, the integration is not a
+   source of the search. See
+   [Organization log search](../plugins/index.md#organization-log-search).
+   Logz.io fills the **Service** column only after you set the new
+   `service_field` option on the integration.
+3. Rescoring one project has a new route,
+   `POST /organizations/{org_slug}/projects/{project_id}/score/rescore`,
+   that checks membership of the project's organization.
+   `POST /scoring/rescore` now needs `scoring_policy:rescore_all` for every
+   form, so an API client that has only `scoring_policy:rescore` and sends
+   a `project_id` to it gets `403`. Change it to the new route.
+4. A webhook with an integration now needs an `identifier_selector`. The
+   API refuses a create or update without one (`422`). imbi-gateway
+   fails each delivery to an older webhook that has none (`500`) and logs
+   an error. These deliveries also failed before this release. Set an
+   `identifier_selector` on each such webhook.
+
 ## 2.71.0
 
 1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and
@@ -132,16 +156,6 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `client_max_body_size`, needs a change: set it to 101 MiB or more, so
    that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
-5. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
-6. Organization log search: new `/organizations/{org_slug}/logs` routes
-   and the new `logs:read` permission. After you deploy imbi-api, run
-   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
-   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
-   that must serve the search. Until you do, the integration is not a
-   source of the search. See
-   [Organization log search](../plugins/index.md#organization-log-search).
-   Logz.io fills the **Service** column only after you set the new
-   `service_field` option on the integration.
 
 5. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.
