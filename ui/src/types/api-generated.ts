@@ -12460,7 +12460,8 @@ export interface paths {
          *             operator.
          *         404: Role not found.
          *         409: The patch changes ``slug`` to the slug of another role.
-         *         422: Patch test failed, or the role loses ``platform`` while it
+         *         422: Patch test failed, the patch changes the ``slug`` of a
+         *             platform role, or the role loses ``platform`` while it
          *             still has platform grants or a platform parent role.
          */
         patch: operations["patch_role_api_roles__slug__patch"];

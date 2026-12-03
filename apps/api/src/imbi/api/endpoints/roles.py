@@ -394,7 +394,8 @@ async def patch_role(
             operator.
         404: Role not found.
         409: The patch changes ``slug`` to the slug of another role.
-        422: Patch test failed, or the role loses ``platform`` while it
+        422: Patch test failed, the patch changes the ``slug`` of a
+            platform role, or the role loses ``platform`` while it
             still has platform grants or a platform parent role.
 
     """
@@ -428,6 +429,13 @@ async def patch_role(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
+    # The internal service accounts find their platform role by a slug
+    # that is fixed in code, so a platform role keeps its slug.
+    if role.slug != slug and (existing.platform or role.platform):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Role {slug!r} is a platform role; its slug is fixed',
+        )
     if role.platform != existing.platform:
         await permissions.require_platform_operator(auth)
     if existing.platform and not role.platform:
@@ -439,10 +447,18 @@ async def patch_role(
         # Rename the node at the URL slug first, so the merge below
         # writes the node that the checks above examined. The unique
         # slug index refuses a rename onto an existing role (409).
+        # MEMBER_OF edges (users and service accounts) store the role
+        # slug, so the same write moves them to the new slug. Otherwise
+        # the members lose the role, and a new role with the old slug
+        # gets their memberships.
         rename_query: typing.LiteralString = (
             'MATCH (r:Role {{slug: {slug}}})'
             ' SET r.slug = {new_slug}'
-            ' RETURN r.slug AS slug'
+            ' WITH r'
+            ' OPTIONAL MATCH ()-[m:MEMBER_OF]->()'
+            ' WHERE m.role = {slug}'
+            ' SET m.role = {new_slug}'
+            ' RETURN DISTINCT r.slug AS slug'
         )
         with conflict_on_unique_violation(
             f'Role with slug {role.slug!r} already exists',

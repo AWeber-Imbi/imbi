@@ -449,3 +449,75 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         renamed = await self.db.match(models.Role, {'slug': self.new})
         self.assertEqual(len(renamed), 1)
         self.assertEqual(renamed[0].name, self.role)
+
+    async def test_rename_platform_role_is_refused(self) -> None:
+        import fastapi
+
+        from imbi.api.endpoints import roles
+        from imbi.common import patch as json_patch
+
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await roles.patch_role(
+                self.other,
+                [
+                    json_patch.PatchOperation(
+                        op='replace', path='/slug', value=self.new
+                    )
+                ],
+                self.request,
+                self.db,  # type: ignore[arg-type]
+                self.auth,
+            )
+        self.assertEqual(ctx.exception.status_code, 422)
+        self.assertEqual(
+            len(await self.db.match(models.Role, {'slug': self.other})), 1
+        )
+        self.assertEqual(
+            await self.db.match(models.Role, {'slug': self.new}), []
+        )
+
+    async def test_rename_keeps_member_permissions(self) -> None:
+        sfx = uuid.uuid4().hex[:10]
+        org, user, sa = (
+            f'ren-org-{sfx}',
+            f'ren-user-{sfx}@example.com',
+            f'ren-sa-{sfx}',
+        )
+        self.addAsyncCleanup(
+            self.db.execute,
+            'MATCH (n) WHERE n.slug IN [{org}, {sa}] OR n.email = {user}'
+            ' DETACH DELETE n',
+            {'org': org, 'sa': sa, 'user': user},
+        )
+        await seed.seed_permissions_and_roles(self.db)
+        await self.db.execute(
+            'MATCH (r:Role {{slug: {role}}})'
+            " MATCH (p:Permission {{name: 'project:read'}})"
+            ' CREATE (r)-[:GRANTS]->(p)'
+            ' CREATE (o:Organization {{id: {org}, slug: {org}, name: {org}}})'
+            ' CREATE (:User {{email: {user}, is_active: true}})'
+            '        -[:MEMBER_OF {{role: {role}}}]->(o)'
+            ' CREATE (:ServiceAccount {{slug: {sa}}})'
+            '        -[:MEMBER_OF {{role: {role}}}]->(o)'
+            ' RETURN 1 AS ok',
+            {'role': self.role, 'org': org, 'user': user, 'sa': sa},
+            ['ok'],
+        )
+        await self._rename(self.new)
+        load = common_permissions.load_principal_permissions
+        self.assertEqual(
+            await load(self.db, 'User', 'email', user), {'project:read'}
+        )
+        self.assertEqual(
+            await load(self.db, 'ServiceAccount', 'slug', sa),
+            {'project:read'},
+        )
+        # No edge keeps the old slug, so a new role with that slug
+        # gets no memberships.
+        stale = await self.db.execute(
+            'MATCH ()-[m:MEMBER_OF]->() WHERE m.role = {role}'
+            ' RETURN count(m) AS n',
+            {'role': self.role},
+            ['n'],
+        )
+        self.assertEqual(graph.parse_agtype(stale[0]['n']), 0)
