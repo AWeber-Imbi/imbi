@@ -897,6 +897,16 @@ GATEWAY_ACCOUNT = 'imbi-gateway'
 WORKFLOWS_ACCOUNT = 'imbi-workflows'
 ASSISTANT_ACCOUNT = 'imbi-assistant'
 SLACKBOT_ACCOUNT = 'imbi-slackbot'
+#: All the internal service accounts.
+INTERNAL_ACCOUNTS = frozenset(
+    {
+        SCHEDULER_ACCOUNT,
+        GATEWAY_ACCOUNT,
+        WORKFLOWS_ACCOUNT,
+        ASSISTANT_ACCOUNT,
+        SLACKBOT_ACCOUNT,
+    }
+)
 
 #: Accountable principals that are Imbi's own services. Only an admin
 #: can make or change the tasks that they own (system tasks and the

@@ -2143,14 +2143,12 @@ seeded roles by name. When only one organization exists, you can omit
 `--organization`. The command does not change an account or a credential
 that already exists.
 
-You can also add the accounts in the Admin UI:
-
-1. Open **Admin > Global Admin > Service Accounts**.
-2. Open `imbi-workflows`. Under **Organization Memberships**, click **Add to
-   Organization**.
-3. Select the organization and the `imbi-workflows` role.
-4. Do steps 2 and 3 again for `imbi-scheduler` with the `imbi-scheduler`
-   role, and for `imbi-gateway` with the `imbi-gateway` role.
+A platform operator can also add an account to an organization with the
+API: `POST /service-accounts/imbi-workflows/organizations` with
+`{"organization_slug": "<slug>", "role_slug": "imbi-workflows"}`. Do the
+same for `imbi-scheduler` and `imbi-gateway` with the role of the same
+name. The Admin UI does not show the internal service accounts, because
+no organization owns them.
 
 For deploy, release, and rollback steps, the `imbi-workflows` account also
 needs the bounds of

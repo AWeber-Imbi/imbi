@@ -89,6 +89,22 @@ class BackfillOrgIdTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("SQL('Tag')" in q for q in queries))
         self.assertTrue(any("SQL('Environment')" in q for q in queries))
 
+    async def test_service_accounts_use_their_membership(self) -> None:
+        cur = cursor(index_exists=False, duplicates=[])
+        schemata = {
+            'vlabel_indexes': [
+                {
+                    'vlabel': 'ServiceAccount',
+                    'attributes': ['org_id', 'slug'],
+                    'unique': True,
+                },
+            ],
+        }
+        await initializer._backfill_org_id(cur, 'imbi', schemata)
+        (query,) = [q for q in executed(cur) if 'SET n.org_id' in q]
+        self.assertIn('MEMBER_OF', query)
+        self.assertIn("Literal('imbi-scheduler')", query)
+
 
 class DropRetiredIndexesTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_each_retired_index_is_dropped(self) -> None:

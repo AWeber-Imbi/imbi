@@ -72,6 +72,7 @@ OAuthClientRegistrationRequest = _domain.OAuthClientRegistrationRequest
 OAuthClientRegistrationResponse = _domain.OAuthClientRegistrationResponse
 OAuthIdentity = _domain.OAuthIdentity
 OrgMembership = _domain.OrgMembership
+OrgServiceAccountCreate = _domain.OrgServiceAccountCreate
 OrganizationEdge = _domain.OrganizationEdge
 PasswordChangeRequest = _domain.PasswordChangeRequest
 Permission = _domain.Permission

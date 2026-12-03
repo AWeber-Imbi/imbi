@@ -264,6 +264,7 @@ it.
 | `service_account:read` | View service accounts | yes | yes |  |  |  |  |  |  |  |
 | `service_account:update` | Update service accounts |  |  |  |  |  |  |  |  |  |
 | `service_account:delete` | Delete service accounts |  |  |  |  |  |  |  |  |  |
+| `service_account:manage` | Create, change and delete the service accounts of the organization, with their keys and credentials | yes |  |  |  |  |  |  |  |  |
 | `operations_log:create` | Create operations log entries | yes | yes |  |  |  |  |  |  |  |
 | `operations_log:read` | View operations log entries | yes | yes | yes | yes | yes |  |  |  |  |
 | `operations_log:update` | Update operations log entries | yes | yes |  |  |  |  |  |  |  |

@@ -48,6 +48,8 @@ interface ClientCredentialsSectionProps {
   onNewlyCreatedCredentialChange: (
     credential: ClientCredentialCreated | null,
   ) => void
+  /** The organization that owns the account. */
+  orgSlug: string
   revokeCredentialMutation: UseMutationResult<unknown, unknown, string>
   rotateCredentialMutation: UseMutationResult<
     ClientCredentialCreated,
@@ -68,6 +70,7 @@ export function ClientCredentialsSection({
   onConfirmRevoke,
   onConfirmRotate,
   onNewlyCreatedCredentialChange,
+  orgSlug,
   revokeCredentialMutation,
   rotateCredentialMutation,
 }: ClientCredentialsSectionProps) {
@@ -87,8 +90,9 @@ export function ClientCredentialsSection({
     error: credentialsError,
     isLoading: credentialsLoading,
   } = useQuery({
-    queryFn: ({ signal }) => listClientCredentials(account.slug, signal),
-    queryKey: ['clientCredentials', account.slug],
+    queryFn: ({ signal }) =>
+      listClientCredentials(orgSlug, account.slug, signal),
+    queryKey: ['clientCredentials', orgSlug, account.slug],
   })
 
   const resetCredentialForm = () => {
