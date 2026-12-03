@@ -1199,10 +1199,10 @@ export const deleteScoringPolicy = (slug: string) =>
 export const rescoreAll = () =>
   apiClient.post<{ enqueued: number }>('/scoring/rescore')
 
-export const rescoreProject = (projectId: string) =>
-  apiClient.post<{ enqueued: number }>('/scoring/rescore', {
-    project_id: projectId,
-  })
+export const rescoreProject = (orgSlug: string, projectId: string) =>
+  apiClient.post<{ enqueued: number }>(
+    `/organizations/${encodeURIComponent(orgSlug)}/projects/${encodeURIComponent(projectId)}/score/rescore`,
+  )
 
 // Global maintenance operations (admin Maintenance page)
 

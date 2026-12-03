@@ -634,6 +634,7 @@ class RunTests(SwarmTestCase):
         planner = await self.store.get(self.org, 'T-2')
         assert planner is not None
         self.assertEqual(str(planner['id']), run['planner_ticket_id'])
+        self.assertEqual(run['planner_ticket_short_id'], 'T-2')
         self.assertEqual(planner['origin_kind'], 'swarm_run')
         self.assertIsNone(planner['prompt_version'])
         self.assertEqual(planner['team_id'], self.team_id)

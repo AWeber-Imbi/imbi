@@ -551,6 +551,7 @@ class ReopenHistoryEntryTests(unittest.TestCase):
         event = {
             'type': 'reopened',
             'at': datetime.datetime.now(datetime.UTC),
+            'actor_kind': 'system',
             'actor_id': 'workflows',
             'payload': {
                 'outcome': 'done_acted',

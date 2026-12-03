@@ -23,7 +23,7 @@ class PermissionLoadingTestCase(unittest.IsolatedAsyncioTestCase):
         """Test loading permissions from direct role assignment."""
         mock_db = mock.AsyncMock()
         mock_db.execute.return_value = [
-            {'permissions': ['blueprint:read', 'blueprint:write']}
+            {'permissions': ['blueprint:read', 'project:write']}
         ]
 
         with mock.patch(
@@ -34,7 +34,7 @@ class PermissionLoadingTestCase(unittest.IsolatedAsyncioTestCase):
                 mock_db, 'User', 'email', 'testuser'
             )
 
-        self.assertEqual(perms, {'blueprint:read', 'blueprint:write'})
+        self.assertEqual(perms, {'blueprint:read', 'project:write'})
 
     async def test_load_user_permissions_empty(self) -> None:
         """Test loading permissions for user with no roles."""

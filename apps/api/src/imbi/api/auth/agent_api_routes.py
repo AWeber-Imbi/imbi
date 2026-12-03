@@ -252,6 +252,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'POST /organizations/{org_slug}/projects/{project_id}/relationships/{target_id}',
         'POST /organizations/{org_slug}/projects/{project_id}/releases/',
         'POST /organizations/{org_slug}/projects/{project_id}/releases/{release_id}/environments/{env_slug}',
+        'POST /organizations/{org_slug}/projects/{project_id}/score/rescore',
         'POST /organizations/{org_slug}/projects/{project_id}/services/',
         'POST /organizations/{org_slug}/projects/{project_id}/unarchive',
         'POST /organizations/{org_slug}/prompts/render',

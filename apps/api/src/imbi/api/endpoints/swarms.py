@@ -310,6 +310,8 @@ class SwarmRun(pydantic.BaseModel):
     accountable: str
     cost_limit: decimal.Decimal | None
     planner_ticket_id: uuid.UUID | None
+    #: The short id of the planner ticket (``T-12``), for its link.
+    planner_ticket_short_id: str | None
     selection_done_at: datetime.datetime | None
     created_at: datetime.datetime
     updated_at: datetime.datetime

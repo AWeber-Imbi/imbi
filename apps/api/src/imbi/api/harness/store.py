@@ -1017,14 +1017,19 @@ class HarnessStore:
         )
 
     async def set_chain_egress(
-        self, chain: Row, grants: list[egress.Grant]
+        self,
+        chain: Row,
+        grants: list[egress.Grant],
+        subagents: list[dict[str, typing.Any]],
     ) -> None:
-        """Keep the egress allowlist that a root claim gave the pod."""
+        """Keep the egress allowlist that a root claim gave the pod, and
+        the subagent tree that it froze."""
         await self._execute(
-            'UPDATE harness.chains SET egress = %s'
+            'UPDATE harness.chains SET egress = %s, subagents = %s'
             ' WHERE root_ticket_id = %s AND attempt = %s',
             (
                 pg_json.Jsonb([g.model_dump(mode='json') for g in grants]),
+                pg_json.Jsonb(subagents),
                 chain['root_ticket_id'],
                 chain['attempt'],
             ),

@@ -231,6 +231,25 @@ class RunnerTestCase(test_agent_task_harness.HarnessTestCase):
             },
             ['id'],
         )
+        # The version stands for one that the task pinned before its
+        # claim, so the tree that the claim froze is out of date. With
+        # no frozen tree, a child task reads the tree now.
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE harness.chains SET subagents = NULL'
+                ' WHERE organization_id = %s',
+                (self.org,),
+            )
+
+    async def set_agent(self, agent_id: str, **props: typing.Any) -> None:
+        """Set properties of an agent node, as JSON."""
+        for name, value in props.items():
+            await self.graph.execute(
+                f'MATCH (a:Agent {{{{id: {{id}}}}}}) SET a.{name} = {{value}}'
+                ' RETURN a.id AS id',
+                {'id': agent_id, 'value': json.dumps(value)},
+                ['id'],
+            )
 
     def fencer(self, result: bool) -> sweeper.Fencer:
         """Register a fencer that returns ``result`` for this test."""
@@ -537,6 +556,90 @@ class ClaimTests(RunnerTestCase):
                 {'agent_id': 'gone', 'slug': None, 'instructions': ''},
             ],
         )
+
+    async def test_bundle_folds_the_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        off_id = await self.make_agent('off', name='Off', enabled=False)
+        hidden_id = await self.make_agent('hidden', name='Hidden')
+        await self.make_version(
+            {'subagents': [{'agent_id': helper_id, 'instructions': 'Fix.'}]}
+        )
+        await self.set_agent(
+            helper_id,
+            subagents=[
+                {'agent_id': reviewer_id, 'instructions': 'Review it.'},
+                {'agent_id': off_id},
+            ],
+        )
+        # A cycle back to the helper, and a subagent behind a disabled
+        # agent, add nothing.
+        await self.set_agent(reviewer_id, subagents=[{'agent_id': helper_id}])
+        await self.set_agent(off_id, subagents=[{'agent_id': hidden_id}])
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(
+            claim['bundle']['subagents'],
+            [
+                {
+                    'agent_id': helper_id,
+                    'slug': 'helper',
+                    'instructions': 'Fix.',
+                },
+                {
+                    'agent_id': reviewer_id,
+                    'slug': 'reviewer',
+                    'instructions': 'Review it.',
+                },
+                {'agent_id': off_id, 'slug': 'off', 'instructions': ''},
+            ],
+        )
+
+    async def test_cycle_to_the_root_uses_the_pinned_root(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        stranger_id = await self.make_agent('stranger', name='Stranger')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        await self.set_agent(
+            helper_id, subagents=[{'agent_id': self.agent_id}]
+        )
+        # The current root has a subagent that the pinned version has not.
+        await self.set_agent(
+            self.agent_id, subagents=[{'agent_id': stranger_id}]
+        )
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        self.assertEqual(
+            [s['agent_id'] for s in claim['bundle']['subagents']],
+            [helper_id, self.agent_id],
+        )
+
+    async def test_claim_freezes_the_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        claim = await self.claim(await self.register())
+        assert claim is not None
+        # A change to the helper after the claim does not widen the
+        # agents that the chain can delegate to.
+        await self.set_agent(helper_id, subagents=[{'agent_id': reviewer_id}])
+
+        async def child(slug: str) -> httpx.Response:
+            return await self.client.post(
+                '/harness/tickets/T-1/children',
+                json={
+                    'agent_slug': slug,
+                    'title': 'Help',
+                    'description': 'Help.',
+                },
+                headers={'Authorization': f'Bearer {claim["agent_token"]}'},
+            )
+
+        response = await child('reviewer')
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'subagent_forbidden'
+        )
+        self.assertEqual((await child('helper')).status_code, 201)
 
     async def test_bundle_has_the_opt_in_builtin_tools(self) -> None:
         await self.make_version(
@@ -934,6 +1037,23 @@ class LabelTests(RunnerTestCase):
         runner = await self.register(pool)
         await self.harness.update_pool(pool, {'labels': ['general']})
         self.assertIsNone(await self.claim(runner))
+
+
+class SubagentLabelTests(RunnerTestCase):
+    async def test_root_needs_the_labels_of_its_subagent_tree(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        gpu_id = await self.make_agent(
+            'gpu-helper', name='GPU', settings={'required_labels': ['gpu']}
+        )
+        await self.set_agent(
+            self.agent_id, subagents=[{'agent_id': helper_id}]
+        )
+        await self.set_agent(helper_id, subagents=[{'agent_id': gpu_id}])
+        self.assertIsNone(await self.claim(await self.register()))
+        pool = await self.make_pool(['general', 'gpu'], [self.org], 'gpu')
+        claim = await self.claim(await self.register(pool))
+        assert claim is not None
+        self.assertEqual(claim['task']['short_id'], 'T-1')
 
 
 class ConcurrencyTests(RunnerTestCase):
@@ -1559,6 +1679,65 @@ class ChildTaskTests(RunnerTestCase):
         self.assertEqual(
             (await self.child('helper')).status_code, 201, 'a subagent'
         )
+
+    async def test_chain_that_does_not_run_makes_no_child(self) -> None:
+        await self.helper()
+        real = harness_store.HarnessStore.chain
+        calls = 0
+
+        async def stops_after_the_token_check(
+            store: harness_store.HarnessStore, chain_id: uuid.UUID
+        ) -> typing.Any:
+            nonlocal calls
+            calls += 1
+            row = await real(store, chain_id)
+            # The token check reads the chain first; then it stops.
+            return row if calls == 1 else {**row, 'state': 'fencing'}
+
+        with mock.patch.object(
+            harness_store.HarnessStore, 'chain', stops_after_the_token_check
+        ):
+            response = await self.child('helper')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'chain_not_running'
+        )
+
+    async def test_chain_that_stops_before_the_insert_makes_no_child(
+        self,
+    ) -> None:
+        await self.helper()
+        real = task_store.TicketStore.create
+
+        async def stop_then_create(
+            store: task_store.TicketStore, *args: typing.Any
+        ) -> typing.Any:
+            # The chain stops after the checks, before the insert.
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE harness.chains SET state = 'fencing'"
+                    ' WHERE root_ticket_id = %s',
+                    (uuid.UUID(self.chain_id),),
+                )
+            return await real(store, *args)
+
+        with mock.patch.object(
+            task_store.TicketStore, 'create', stop_then_create
+        ):
+            response = await self.child('helper')
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'chain_not_running'
+        )
+
+    async def test_root_delegates_to_a_folded_subagent(self) -> None:
+        helper_id = await self.make_agent('helper', name='Helper')
+        reviewer_id = await self.make_agent('reviewer', name='Reviewer')
+        await self.make_version({'subagents': [{'agent_id': helper_id}]})
+        await self.set_agent(helper_id, subagents=[{'agent_id': reviewer_id}])
+        response = await self.child('reviewer')
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['agent_id'], reviewer_id)
 
     async def test_refusals_name_the_subagents(self) -> None:
         await self.helper()

@@ -725,6 +725,10 @@ class SlackChannelNotConnected(ValueError):
     """The Slack channel is not the code channel of the ticket."""
 
 
+class ChainNotRunning(ValueError):
+    """The chain of a child ticket is claimed, but does not run."""
+
+
 class ChainPinned(ValueError):
     """A runner holds the chain of the ticket (ADR 0022): it is
     ``running``, ``fencing``, or ``stuck``."""
@@ -1247,6 +1251,8 @@ class TicketStore:
 
         Raises:
             TaskClosed: The origin is a task that is closed or gone.
+            ChainNotRunning: The chain of a child ticket is claimed,
+                but does not run.
             TaskNotFound: A prerequisite is not in the organization.
             ParentNotFound: ``task.parent`` is not in the organization.
 
@@ -1273,6 +1279,14 @@ class TicketStore:
                     )
                     if await cursor.fetchone() is None:
                         raise TaskClosed(task.origin_id)
+                    # A fence updates the chain row, so a chain that
+                    # stops while the child is made waits for the lock
+                    # or refuses the child.
+                    state = await _chain_state(
+                        conn, {'chain_id': task.chain_id, 'id': task.origin_id}
+                    )
+                    if state not in (None, 'running'):
+                        raise ChainNotRunning(task.chain_id)
                 # Locked as a close locks them, so a prerequisite that
                 # closes now waits, then sees the new dependency rows.
                 gates = dict(task.requires)

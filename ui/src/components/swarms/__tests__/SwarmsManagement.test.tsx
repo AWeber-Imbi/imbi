@@ -77,7 +77,8 @@ const RUN: SwarmRun = {
   ended_at: null,
   id: 'run-1',
   options: { concurrency: 5, dry_run: false },
-  planner_ticket_id: null,
+  planner_ticket_id: '00000000-0000-0000-0000-000000000007',
+  planner_ticket_short_id: 'T-7',
   reason: null,
   selection_done_at: '2026-12-01T00:01:00Z',
   started_by: 'a@example.com',
@@ -239,6 +240,13 @@ describe('SwarmsManagement', () => {
         'retry-failed',
       ),
     )
+  })
+
+  it('links a run to its planner ticket', async () => {
+    renderAt('/agents/swarms/python-312/runs/run-1')
+    expect(
+      await screen.findByRole('link', { name: 'Planner ticket T-7' }),
+    ).toHaveAttribute('href', '/tickets/acme/T-7')
   })
 
   it('hides the run controls without swarm:run', async () => {
