@@ -2075,3 +2075,36 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
         workflow = await self.store.get(self.org, 'fetch')
         assert workflow is not None
         self.assertEqual(workflow['status'], 'draft')
+
+    async def test_recreated_during_the_check_is_a_conflict(self) -> None:
+        await self._binding(grantable=True)
+
+        async def recreated(*_: typing.Any) -> bool:
+            checked = await self.store.get(self.org, 'fetch')
+            assert checked is not None
+            await self.store.delete(self.org, 'fetch')
+            await self.store.create(
+                self.org,
+                'fetch',
+                workflows.Definition(
+                    name=checked['name'],
+                    description=checked['description'],
+                    owner_team_id=checked['owner_team_id'],
+                    graph=checked['graph'],
+                    settings=checked['settings'],
+                    validation=checked['validation'],
+                    author=self.email,
+                ),
+            )
+            return True
+
+        with mock.patch.object(
+            workflows_endpoints.secrets_api,
+            'may_grant_to_workflow',
+            recreated,
+        ):
+            response = await self._activate()
+        self.assertEqual(response.status_code, 409, response.text)
+        workflow = await self.store.get(self.org, 'fetch')
+        assert workflow is not None
+        self.assertEqual(workflow['status'], 'draft')

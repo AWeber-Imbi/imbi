@@ -345,6 +345,7 @@ class WorkflowStore:
         email: str,
         triggers: list[Trigger],
         *,
+        workflow_id: str | None = None,
         owner_team_id: str | None = None,
     ) -> bool:
         """Make ``version`` active and write the desired trigger bindings.
@@ -354,8 +355,10 @@ class WorkflowStore:
         version does not have marked ``removed``. The reconciler in
         imbi-workflows then writes the scheduler and the gateway.
 
-        With ``owner_team_id``, the workflow is activated only while
-        that team still owns it. Returns whether it was activated.
+        With ``workflow_id``, only the workflow with that id is
+        activated, not one created again under the slug. With
+        ``owner_team_id``, the workflow is activated only while that
+        team still owns it. Returns whether it was activated.
         """
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
@@ -364,6 +367,7 @@ class WorkflowStore:
                 ' active_version = %s, activated_by = %s,'
                 ' activated_at = NOW(), updated_at = NOW()'
                 ' WHERE organization_id = %s AND slug = %s'
+                ' AND (%s::text IS NULL OR id::text = %s)'
                 ' AND (%s::text IS NULL OR owner_team_id = %s)'
                 ' RETURNING id',
                 (
@@ -371,6 +375,8 @@ class WorkflowStore:
                     email,
                     organization_id,
                     slug,
+                    workflow_id,
+                    workflow_id,
                     owner_team_id,
                     owner_team_id,
                 ),

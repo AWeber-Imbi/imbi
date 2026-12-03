@@ -1583,6 +1583,7 @@ async def activate_workflow(
             for node in wf_graph.nodes
             if node.type in BOUND_TRIGGERS
         ],
+        workflow_id=str(workflow['id']),
         owner_team_id=workflow['owner_team_id'],
     ):
         raise fastapi.HTTPException(
