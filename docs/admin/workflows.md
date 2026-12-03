@@ -1599,7 +1599,8 @@ when that port has a connection. The step does not retry these errors:
 | `workflow_not_active` | The target is a draft or is paused |
 | `no_manual_trigger` | The active version of the target has no manual trigger, or `trigger` names none |
 | `invalid_inputs` | An input is missing, is not declared, or has the wrong type |
-| `forbidden` | The activator of this workflow does not pass the `who` of the target's manual trigger |
+| `principal_unavailable` | The `who` of the target's manual trigger is not `anyone`, and the activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
+| `forbidden` | The activator of this workflow, or the person of this run's origin, does not pass the `who` of the target's manual trigger |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 
 An automatic retry of the step never starts a second child run. It gets
@@ -1608,13 +1609,21 @@ run (see [Runs](#runs)) is different: when the failure cancelled this
 step, the step runs again with a new key and starts a new child run.
 
 **Authorization.** The child run is authorized as the person who activated
-this workflow, not as the person who started this run. To activate a
-workflow with this step, you need `workflow:run`, and you must pass the
-`who` of each target's manual trigger. An admin passes both. When the step
-runs, Imbi checks the `who` of the target against the activator again. If
-that check fails, the step fails with `forbidden`, and this workflow does
-not pause. So a person who can start this workflow can cause runs of a
-workflow that they could not start themselves. When a person started this
+this workflow, and as the person of this run's origin when it has one. To
+activate a workflow with this step, you need `workflow:run`, and you must
+pass the `who` of each target's manual trigger. An admin passes both. When
+the step runs, Imbi checks the `who` of the target against the activator
+again. When a person started this run, or a webhook delivery of this run
+names an Imbi user, Imbi also checks the `who` of the target against that
+person. A child run keeps that person, so the check applies at each depth.
+Only an active member of the owner team passes `owner_team`. If a check
+fails, the step fails with `forbidden`, and this workflow does not pause.
+When the activator or that person is not an Imbi user, or is not active,
+the step fails with `principal_unavailable` before the check. When the
+`who` of the target is `anyone`, Imbi does not do these checks, so
+`principal_unavailable` does not apply. So a
+person who can start this workflow cannot cause runs of a workflow that
+they could not start themselves. When a person started this
 run, that person also owns the agent tasks of the child run.
 
 **Activation.** Activation refuses (`422`) a step whose target does not
@@ -1688,7 +1697,8 @@ when that port has a connection. The step does not retry these errors:
 | `swarm_not_active` | The swarm has no active version |
 | `invalid_inputs` | The field of the target is empty, or a value is not valid |
 | `trigger_project_missing` | `{{ trigger.project }}` is in `project_ids`, and the run has no project |
-| `forbidden` | The activator of this workflow does not hold `swarm:run` and `project:read` |
+| `principal_unavailable` | The activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
+| `forbidden` | The activator of this workflow, or the person of this run's origin, does not hold `swarm:run` and `project:read` |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 
 The start of a swarm run can also fail with the errors of
@@ -1705,7 +1715,9 @@ this workflow. The planner of the swarm run acts for that person, and the
 project runs act for the person who activated the swarm version, as for a
 run that a person starts. To activate a workflow with this step, you need
 `swarm:run` and `project:read`. When the step runs, Imbi checks these
-permissions of the activator again. Activation refuses (`422`) a step
+permissions of the activator again. When a person started this run, or a
+webhook delivery of this run names an Imbi user, Imbi also checks the
+permissions of that person. Activation refuses (`422`) a step
 whose swarm does not exist or has no active version.
 
 **Depth and lineage.** The swarm run counts as one run of the lineage

@@ -19,6 +19,7 @@ the ticket's agent, in the chain of the token.
 
 import datetime
 import hashlib
+import logging
 import typing
 import uuid
 
@@ -40,6 +41,8 @@ from imbi.api.swarms import store as swarm_store
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
 from imbi.swarm.models import results
+
+LOGGER = logging.getLogger(__name__)
 
 Row = swarms.Row
 
@@ -487,9 +490,8 @@ async def upload_swarm_workspace(
     now = datetime.datetime.now(datetime.UTC)
     await storage_client.upload(key, archive.file, workspaces.CONTENT_TYPE)
     try:
-        # Delete only the key that this write replaced: a concurrent
-        # upload replaces (and deletes) a different one.
-        previous = await store.set_workspace(
+        # The write records the replaced key for the purge.
+        await store.set_workspace(
             project_run['id'],
             {
                 'key': key,
@@ -504,16 +506,21 @@ async def upload_swarm_workspace(
                 'expires_at': (now + workspaces.RETENTION).isoformat(),
             },
         )
-    except LookupError as error:
-        await workspaces.delete(storage_client, [key])
-        raise conflict(
-            'attempt_superseded', 'A later attempt replaced this attempt'
-        ) from error
-    except Exception:
-        await workspaces.delete(storage_client, [key])
+    except Exception as error:
+        if not await workspaces.delete(storage_client, [key]):
+            # A failed record must not replace the original error. The
+            # bucket lifecycle rule then deletes the archive.
+            try:
+                await store.orphan_archives(
+                    project_run['organization_id'], [key]
+                )
+            except Exception:
+                LOGGER.exception('Could not record orphaned archive %s', key)
+        if isinstance(error, LookupError):
+            raise conflict(
+                'attempt_superseded', 'A later attempt replaced this attempt'
+            ) from error
         raise
-    if previous and previous != key:
-        await workspaces.delete(storage_client, [previous])
 
 
 @swarm_harness_router.get(
