@@ -3427,6 +3427,15 @@ class TicketStore:
                 session_id=session_id,
             )
             if not await _session_open(write.conn, task['id']):
+                running = task['status'] == 'running'
+                if running and reason == 'heartbeat_lost':
+                    # The runner left in the middle of the work, as in
+                    # requeue_chain: count it before the control value
+                    # applies. The first path to see it counts it; the
+                    # other then sees ``queued`` or ``paused``.
+                    await write.update(
+                        {'runner_lost_count': task['runner_lost_count'] + 1}
+                    )
                 if task['control'] == 'cancel':
                     await _close(
                         write,
@@ -3434,37 +3443,27 @@ class TicketStore:
                         CANCELLED_WITHOUT_SESSION,
                         actor,
                     )
+                elif (
+                    running
+                    and write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT
+                ):
+                    # As in requeue_chain, a reported external write
+                    # comes first.
+                    await _close(
+                        write,
+                        'failed_external',
+                        EXTERNAL_WRITE_REPORTED
+                        if task['external_write_at'] is not None
+                        else RUNNER_LOST,
+                        actor,
+                    )
                 elif task['control'] == 'pause':
                     if task['status'] not in ('paused', 'held'):
                         await _set_status(
                             write, 'paused', 'session_closed', actor
                         )
-                elif task['status'] == 'running':
-                    if reason == 'heartbeat_lost':
-                        # The runner left in the middle of the work, as
-                        # in requeue_chain. The first path to see it
-                        # counts it; the other then sees ``queued``.
-                        await write.update(
-                            {
-                                'runner_lost_count': task['runner_lost_count']
-                                + 1
-                            }
-                        )
-                    if write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
-                        # As in requeue_chain, a reported external write
-                        # comes first.
-                        await _close(
-                            write,
-                            'failed_external',
-                            EXTERNAL_WRITE_REPORTED
-                            if task['external_write_at'] is not None
-                            else RUNNER_LOST,
-                            actor,
-                        )
-                    else:
-                        await _set_status(
-                            write, 'queued', 'session_closed', actor
-                        )
+                elif running:
+                    await _set_status(write, 'queued', 'session_closed', actor)
         return write.task
 
     async def stale_sessions(self, stale_seconds: int) -> list[Row]:
