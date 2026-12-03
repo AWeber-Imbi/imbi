@@ -1,12 +1,12 @@
 import { useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Trash2 } from 'lucide-react'
+import { AlertCircle, Building2, Trash2 } from 'lucide-react'
 
 import { getRoles } from '@/api/endpoints'
 import { FormHeader } from '@/components/admin/form-header'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { AvatarPicker } from '@/components/ui/icon-picker'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,7 +21,6 @@ import {
 import { Sk } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { initialsOf } from '@/components/ui/user-identity'
-import { useOrganization } from '@/contexts/OrganizationContext'
 import { useDirtyState } from '@/hooks/useDirtyState'
 import { useFormScaffold } from '@/hooks/useFormScaffold'
 import type {
@@ -34,7 +33,6 @@ import type {
 
 import { ApiKeysSection } from './ApiKeysSection'
 import { ClientCredentialsSection } from './ClientCredentialsSection'
-import { OrgMembershipsCard } from './OrgMembershipsCard'
 import { useServiceAccountMutations } from './useServiceAccountMutations'
 
 // ── Interfaces (alphabetical) ─────────────────────────────────────────────
@@ -47,13 +45,6 @@ interface ActiveToggleRowProps {
   value: boolean
 }
 
-interface EditSectionsLeftProps {
-  account: ServiceAccount
-  availableRoles: Role[]
-  rolesError: boolean
-  rolesLoading: boolean
-}
-
 interface IdentityCardEditProps {
   account: ServiceAccount
   description: string
@@ -64,8 +55,29 @@ interface IdentityCardEditProps {
   onBlurDisplayName: () => void
   onDescriptionChange: (v: string) => void
   onDisplayNameChange: (v: string) => void
+  orgSlug: string
   touched: Record<string, boolean>
   validationErrors: Record<string, string>
+}
+
+interface RoleCardProps {
+  account: ServiceAccount
+  availableRoles: Role[]
+  orgSlug: string
+  rolesError: boolean
+  rolesLoading: boolean
+}
+
+interface RoleSelectProps {
+  ariaLabel?: string
+  availableRoles: Role[]
+  disabled: boolean
+  id?: string
+  onChange: (roleSlug: string) => void
+  placeholder: string
+  rolesError: boolean
+  rolesLoading: boolean
+  value: string
 }
 
 interface ServiceAccountFormProps {
@@ -77,6 +89,8 @@ interface ServiceAccountFormProps {
   onCancel: () => void
   onDelete?: () => void
   onSave: (data: ServiceAccountCreate) => void
+  /** The organization that owns the account. */
+  orgSlug: string
 }
 
 // ── Components (alphabetical) ─────────────────────────────────────────────
@@ -89,6 +103,7 @@ export function ServiceAccountForm({
   onCancel,
   onDelete,
   onSave,
+  orgSlug,
 }: ServiceAccountFormProps) {
   const isEditing = !!account
 
@@ -98,10 +113,6 @@ export function ServiceAccountForm({
   const [description, setDescription] = useState(account?.description || '')
   const [isActive, setIsActive] = useState(account?.is_active ?? true)
 
-  const { organizations } = useOrganization()
-  const [organizationSlug, setOrganizationSlug] = useState(
-    organizations.length === 1 ? organizations[0].slug : '',
-  )
   const [roleSlug, setRoleSlug] = useState('')
 
   const {
@@ -125,7 +136,6 @@ export function ServiceAccountForm({
     description: account?.description ?? '',
     display_name: account?.display_name ?? '',
     is_active: account?.is_active ?? true,
-    organization_slug: organizations.length === 1 ? organizations[0].slug : '',
     role_slug: '',
     slug: account?.slug ?? '',
   }))
@@ -133,7 +143,6 @@ export function ServiceAccountForm({
     description,
     display_name: displayName,
     is_active: isActive,
-    organization_slug: organizationSlug,
     role_slug: roleSlug,
     slug,
   }
@@ -161,16 +170,11 @@ export function ServiceAccountForm({
     const displayNameError = validateDisplayName(displayName)
     if (displayNameError) errors.display_name = displayNameError
 
-    if (!isEditing) {
-      if (!organizationSlug)
-        errors.organization_slug = 'Organization is required'
-      if (!roleSlug) errors.role_slug = 'Role is required'
-    }
+    if (!isEditing && !roleSlug) errors.role_slug = 'Role is required'
 
     setValidationErrors(errors)
     setTouched({
       display_name: true,
-      organization_slug: true,
       role_slug: true,
       slug: true,
     })
@@ -184,7 +188,6 @@ export function ServiceAccountForm({
       description: description.trim() || null,
       display_name: displayName.trim(),
       is_active: isActive,
-      organization_slug: organizationSlug,
       role_slug: roleSlug,
       slug: slug.trim(),
     })
@@ -282,19 +285,21 @@ export function ServiceAccountForm({
                 setDisplayName(v)
                 handleFieldChange('display_name')
               }}
+              orgSlug={orgSlug}
               touched={touched}
               validationErrors={validationErrors}
             />
-            <EditSectionsLeft
+            <RoleCard
               account={account}
               availableRoles={availableRoles}
+              orgSlug={orgSlug}
               rolesError={rolesError}
               rolesLoading={rolesLoading}
             />
           </div>
 
           {/* Right column: credentials + API keys */}
-          <EditSectionsRight account={account} />
+          <EditSectionsRight account={account} orgSlug={orgSlug} />
         </div>
 
         {/* Danger zone (full width) */}
@@ -401,89 +406,38 @@ export function ServiceAccountForm({
         </CardContent>
       </Card>
 
-      {/* Organization Membership (creation only) */}
+      {/* Role in the organization (creation only) */}
       <Card>
         <CardContent className="space-y-4 pt-6">
-          <p className="text-secondary mb-4 text-sm">
-            Service accounts must belong to at least one organization with a
-            role to have any permissions.
+          <p className="text-secondary text-sm">
+            The organization owns the service account. The account has the
+            permissions of this role in the organization.
           </p>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <Label
-                className="text-secondary mb-1.5 block text-sm"
-                htmlFor="service-account-org"
-              >
-                Organization <RequiredAsterisk />
-              </Label>
-              <Select
-                disabled={isLoading || organizations.length === 1}
-                onValueChange={(v) => {
-                  setOrganizationSlug(v)
-                  handleFieldChange('organization_slug')
-                }}
-                value={organizationSlug}
-              >
-                <SelectTrigger id="service-account-org">
-                  <SelectValue placeholder="Select an organization..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {organizations.map((org) => (
-                    <SelectItem key={org.slug} value={org.slug}>
-                      {org.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {touched.organization_slug &&
-                validationErrors.organization_slug && (
-                  <p className="mt-1 text-sm text-red-600">
-                    {validationErrors.organization_slug}
-                  </p>
-                )}
-            </div>
-
-            <div>
-              <Label
-                className="text-secondary mb-1.5 block text-sm"
-                htmlFor="service-account-role"
-              >
-                Role <RequiredAsterisk />
-              </Label>
-              {rolesLoading ? (
-                <p className="text-secondary text-sm">Loading roles...</p>
-              ) : rolesError ? (
-                <p className="text-danger text-sm">
-                  Failed to load roles. Please refresh and try again.
-                </p>
-              ) : (
-                <Select
-                  disabled={isLoading}
-                  onValueChange={(v) => {
-                    setRoleSlug(v)
-                    handleFieldChange('role_slug')
-                  }}
-                  value={roleSlug}
-                >
-                  <SelectTrigger id="service-account-role">
-                    <SelectValue placeholder="Select a role..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {availableRoles.map((role) => (
-                      <SelectItem key={role.slug} value={role.slug}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-              {touched.role_slug && validationErrors.role_slug && (
-                <p className="mt-1 text-sm text-red-600">
-                  {validationErrors.role_slug}
-                </p>
-              )}
-            </div>
+          <div className="w-1/2 pr-2">
+            <Label
+              className="text-secondary mb-1.5 block text-sm"
+              htmlFor="service-account-role"
+            >
+              Role <RequiredAsterisk />
+            </Label>
+            <RoleSelect
+              availableRoles={availableRoles}
+              disabled={isLoading}
+              id="service-account-role"
+              onChange={(v) => {
+                setRoleSlug(v)
+                handleFieldChange('role_slug')
+              }}
+              placeholder="Select a role..."
+              rolesError={rolesError}
+              rolesLoading={rolesLoading}
+              value={roleSlug}
+            />
+            {touched.role_slug && validationErrors.role_slug && (
+              <p className="mt-1 text-sm text-red-600">
+                {validationErrors.role_slug}
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -573,34 +527,13 @@ function DangerZoneCard({
   )
 }
 
-function EditSectionsLeft({
+function EditSectionsRight({
   account,
-  availableRoles,
-  rolesError,
-  rolesLoading,
-}: EditSectionsLeftProps) {
-  const { addOrgMutation, removeOrgMutation, updateOrgRoleMutation } =
-    useServiceAccountMutations(account)
-
-  return (
-    <OrgMembershipsCard
-      account={account}
-      addOrgMutation={addOrgMutation}
-      availableRoles={availableRoles}
-      onConfirmRemove={(orgSlug, orgName) => {
-        if (confirm(`Remove ${account.display_name} from ${orgName}?`)) {
-          removeOrgMutation.mutate(orgSlug)
-        }
-      }}
-      removeOrgMutation={removeOrgMutation}
-      rolesError={rolesError}
-      rolesLoading={rolesLoading}
-      updateOrgRoleMutation={updateOrgRoleMutation}
-    />
-  )
-}
-
-function EditSectionsRight({ account }: { account: ServiceAccount }) {
+  orgSlug,
+}: {
+  account: ServiceAccount
+  orgSlug: string
+}) {
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<ApiKeyCreated | null>(
     null,
   )
@@ -614,7 +547,7 @@ function EditSectionsRight({ account }: { account: ServiceAccount }) {
     revokeCredentialMutation,
     rotateApiKeyMutation,
     rotateCredentialMutation,
-  } = useServiceAccountMutations(account)
+  } = useServiceAccountMutations(orgSlug, account)
 
   return (
     <div className="space-y-6">
@@ -641,6 +574,7 @@ function EditSectionsRight({ account }: { account: ServiceAccount }) {
           }
         }}
         onNewlyCreatedCredentialChange={setNewlyCreatedCredential}
+        orgSlug={orgSlug}
         revokeCredentialMutation={revokeCredentialMutation}
         rotateCredentialMutation={rotateCredentialMutation}
       />
@@ -666,6 +600,7 @@ function EditSectionsRight({ account }: { account: ServiceAccount }) {
           }
         }}
         onNewlyCreatedKeyChange={setNewlyCreatedKey}
+        orgSlug={orgSlug}
         revokeApiKeyMutation={revokeApiKeyMutation}
         rotateApiKeyMutation={rotateApiKeyMutation}
       />
@@ -683,11 +618,12 @@ function IdentityCardEdit({
   onBlurDisplayName,
   onDescriptionChange,
   onDisplayNameChange,
+  orgSlug,
   touched,
   validationErrors,
 }: IdentityCardEditProps) {
   const { removeAvatarMutation, setAvatarMutation } =
-    useServiceAccountMutations(account)
+    useServiceAccountMutations(orgSlug, account)
   return (
     <Card>
       <CardContent className="space-y-4 pt-6">
@@ -768,6 +704,76 @@ function IdentityCardEdit({
         />
       </CardContent>
     </Card>
+  )
+}
+
+function RoleCard({
+  account,
+  availableRoles,
+  orgSlug,
+  rolesError,
+  rolesLoading,
+}: RoleCardProps) {
+  const { updateRoleMutation } = useServiceAccountMutations(orgSlug, account)
+  const membership = account.organizations?.find(
+    (o) => o.organization_slug === orgSlug,
+  )
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center gap-2 space-y-0 pb-4">
+        <Building2 className="text-secondary size-5" />
+        <CardTitle>Role</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <RoleSelect
+          ariaLabel="Role in the organization"
+          availableRoles={availableRoles}
+          disabled={updateRoleMutation.isPending}
+          onChange={(roleSlug) => updateRoleMutation.mutate(roleSlug)}
+          placeholder="No role"
+          rolesError={rolesError}
+          rolesLoading={rolesLoading}
+          value={membership?.role ?? ''}
+        />
+      </CardContent>
+    </Card>
+  )
+}
+
+function RoleSelect({
+  ariaLabel,
+  availableRoles,
+  disabled,
+  id,
+  onChange,
+  placeholder,
+  rolesError,
+  rolesLoading,
+  value,
+}: RoleSelectProps) {
+  if (rolesLoading) {
+    return <p className="text-secondary text-sm">Loading roles...</p>
+  }
+  if (rolesError) {
+    return (
+      <p className="text-danger text-sm">
+        Failed to load roles. Please refresh and try again.
+      </p>
+    )
+  }
+  return (
+    <Select disabled={disabled} onValueChange={onChange} value={value}>
+      <SelectTrigger aria-label={ariaLabel} id={id}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {availableRoles.map((role) => (
+          <SelectItem key={role.slug} value={role.slug}>
+            {role.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

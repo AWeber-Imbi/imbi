@@ -48,6 +48,12 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'delete',
         'Delete organizations',
     ),
+    (
+        'organization:members:manage',
+        'organization',
+        'members:manage',
+        'Add, invite, and remove organization members and change their roles',
+    ),
     # Team management
     ('team:create', 'team', 'create', 'Create teams'),
     ('team:read', 'team', 'read', 'View teams'),
@@ -318,6 +324,13 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'service_account',
         'delete',
         'Delete service accounts',
+    ),
+    (
+        'service_account:manage',
+        'service_account',
+        'manage',
+        'Create, change and delete the service accounts of the '
+        'organization, with their keys and credentials',
     ),
     # Operations log management
     (

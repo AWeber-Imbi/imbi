@@ -11,10 +11,11 @@ import urllib.parse
 import fastapi
 import psycopg
 
-from imbi.api.auth import internal_services, permissions
+from imbi.api.auth import permissions
 from imbi.common import graph
 from imbi.common import models as common_models
 from imbi.common import patch as json_patch
+from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins import errors as plugin_errors
 from imbi.common.plugins import registry as plugin_registry
 from imbi.common.plugins.base import (
@@ -28,9 +29,7 @@ LOGGER = logging.getLogger(__name__)
 T = typing.TypeVar('T')
 
 
-_INTERNAL_SLUGS = frozenset(
-    s.slug for s in internal_services.INTERNAL_SERVICES
-)
+_INTERNAL_SLUGS = common_permissions.INTERNAL_ACCOUNTS
 
 
 async def guard_internal_service_accounts(
@@ -112,6 +111,49 @@ RETURN m.role AS role
 _ROLE_EXISTS_QUERY: typing.LiteralString = (
     'MATCH (r:Role {{slug: {role_slug}}}) RETURN r.slug AS slug'
 )
+
+_USER_SET_MEMBERSHIP_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}}), (o:Organization {{slug: {org_slug}}})
+MERGE (u)-[m:MEMBER_OF]->(o)
+SET m.role = {role_slug}
+RETURN u.email AS email
+"""
+
+_USER_REMOVE_MEMBERSHIP_QUERY: typing.LiteralString = """
+MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->
+      (:Organization {{slug: {org_slug}}})
+DELETE m
+RETURN 1 AS removed
+"""
+
+
+async def set_user_membership(
+    db: graph.Graph, email: str, org_slug: str, role_slug: str
+) -> bool:
+    """Make the user a member of the organization with ``role_slug``,
+    or change the role. Return ``False`` when the user or the
+    organization does not exist. The caller checks the role."""
+    return bool(
+        await db.execute(
+            _USER_SET_MEMBERSHIP_QUERY,
+            {'email': email, 'org_slug': org_slug, 'role_slug': role_slug},
+            ['email'],
+        )
+    )
+
+
+async def remove_user_membership(
+    db: graph.Graph, email: str, org_slug: str
+) -> bool:
+    """Remove the user from the organization. Return ``False`` when the
+    user is not a member."""
+    return bool(
+        await db.execute(
+            _USER_REMOVE_MEMBERSHIP_QUERY,
+            {'email': email, 'org_slug': org_slug},
+            ['removed'],
+        )
+    )
 
 
 async def update_membership_role(

@@ -63,7 +63,7 @@ async def engine_hook() -> 'abc.AsyncGenerator[engine_module.Engine]':
             executor_module.Executor(client, resolver, config),
             config,
         )
-        async with engine.listening(pool):
+        async with engine.listening():
             loop = asyncio.create_task(engine.run_forever(stop))
             try:
                 yield engine

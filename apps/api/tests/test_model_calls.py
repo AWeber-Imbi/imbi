@@ -9,7 +9,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from imbi.api import model_calls, workflows
+from imbi.api import model_calls, tickets, workflows
 from imbi.api.maintenance import operations
 from imbi.common import relational
 
@@ -41,7 +41,7 @@ class ModelCallStoreTestCase(unittest.IsolatedAsyncioTestCase):
         self.org = f'mc-{uuid.uuid4().hex[:10]}'
         await workflows.initialize()
         await model_calls.initialize()
-        self.pool = model_calls.create_pool()
+        self.pool = tickets.create_pool()
         await self.pool.open()
         self.addAsyncCleanup(self._cleanup)
         self.store = model_calls.ModelCallStore(self.pool)

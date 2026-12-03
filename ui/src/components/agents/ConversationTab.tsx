@@ -92,6 +92,7 @@ import {
 } from './subagentRuns'
 import { Prose, Todos, ToolReadable } from './taskEntryViews'
 import {
+  agentVersions,
   formatCost,
   formatElapsed,
   formatTokens,
@@ -126,6 +127,7 @@ import { readableText } from './toolText'
 import { scrollToFound, useVirtualRows } from './virtualRows'
 
 interface Ctx {
+  agentVersion: (e: TicketEvent) => null | number
   isOpen: (id: string, byDefault: boolean) => boolean
   isWhole: (id: string) => boolean
   mode: ConversationMode
@@ -242,8 +244,13 @@ export function ConversationTab({
   const follow = useRef(true)
   const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set())
   const subagents = useMemo(() => subagentUsage(events), [events])
+  const agentVersion = useMemo(
+    () => agentVersions(events, task),
+    [events, task],
+  )
   const ctx: Ctx = useMemo(
     () => ({
+      agentVersion,
       isOpen: searching ? () => true : isOpen,
       isWhole: (id: string) => whole.has(id),
       mode: searching ? 'verbose' : mode,
@@ -264,6 +271,7 @@ export function ConversationTab({
       task,
     }),
     [
+      agentVersion,
       isOpen,
       mode,
       onInspect,
@@ -1239,21 +1247,23 @@ function TurnView({
                   </TraceLine>
                 </Trace>
               )
-            case 'reply':
+            case 'reply': {
+              const e = item.entry.event
+              const version = e ? ctx.agentVersion(e) : null
               return (
                 <Message key={item.id}>
                   <MessageContent>
-                    {item.id === firstReply && (
+                    {item.id === firstReply && e && (
                       <MessageHeader className="px-0">
-                        {actorName(ctx.task.agent_id)} v{ctx.task.agent_version}
+                        {actorName(e.actor_id)}
+                        {version !== null && ` v${version}`}
                       </MessageHeader>
                     )}
-                    <Prose>
-                      {String(item.entry.event?.payload.body ?? '')}
-                    </Prose>
+                    <Prose>{String(e?.payload.body ?? '')}</Prose>
                   </MessageContent>
                 </Message>
               )
+            }
           }
         })}
         {footer && (

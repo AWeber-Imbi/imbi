@@ -21,7 +21,7 @@ import orjson
 
 from apps.api.tests import secret_support
 from apps.api.tests.secret_support import MATERIAL
-from imbi.api import secret_broker
+from imbi.api import secret_broker, tickets
 from imbi.api.endpoints import secret_broker as secrets_api
 from imbi.api.harness import sweeper
 from imbi.api.secret_broker import (
@@ -2155,7 +2155,10 @@ class TaskEventTestCase(secret_support.SecretCase):
 
 class LifespanTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_registers_the_fencer_and_the_change_hook(self) -> None:
-        async with secret_broker.store_lifespan():
+        async with (
+            tickets.store_lifespan(),
+            secret_broker.store_lifespan(),
+        ):
             service = secret_broker.get_broker()
             self.assertIn(service.release_runner_resolutions, sweeper._fencers)
             self.assertIn(service.ticket_changed, task_store._change_hooks)

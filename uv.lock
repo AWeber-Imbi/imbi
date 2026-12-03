@@ -1687,7 +1687,7 @@ requires-dist = [
     { name = "clickhouse-connect", extras = ["async"], marker = "extra == 'databases'", specifier = "==1.0.0" },
     { name = "cryptography", specifier = ">=42.0.4" },
     { name = "fastapi", marker = "extra == 'server'", specifier = ">=0.115.0" },
-    { name = "fastembed", marker = "extra == 'databases'", specifier = ">=0.6" },
+    { name = "fastembed", marker = "extra == 'databases'", specifier = ">=0.7.4" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.3,<5" },
     { name = "google-re2", specifier = ">=1.1" },
     { name = "httpx", specifier = ">=0.28.1,<1" },

@@ -22,6 +22,7 @@ import pathlib
 import tarfile
 import typing
 import uuid
+from collections import abc
 
 import fastapi
 import pydantic
@@ -312,6 +313,11 @@ class SwarmRun(pydantic.BaseModel):
     planner_ticket_id: uuid.UUID | None
     #: The short id of the planner ticket (``T-12``), for its link.
     planner_ticket_short_id: str | None
+    #: The outcome reason of the planner ticket.
+    planner_outcome_reason: str | None
+    #: The newest warning notice of the planner ticket. Only the run
+    #: page of a run with a reason reads it; else ``None``.
+    planner_notice: str | None = None
     selection_done_at: datetime.datetime | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
@@ -370,6 +376,8 @@ class SwarmProjectRun(pydantic.BaseModel):
     ticket_status: str | None
     outcome: str | None
     outcome_reason: str | None
+    #: The newest warning notice of the ticket.
+    last_notice: str | None = None
     cost_total: decimal.Decimal | None
     result: dict[str, typing.Any] | None
     external_write_at: datetime.datetime | None
@@ -481,13 +489,18 @@ async def _fields(
 
 
 async def _validated(
-    runners: harness.HarnessStore, org_id: str, definition: Row
+    runners: harness.HarnessStore,
+    org_id: str,
+    definition: Row,
+    files: abc.Collection[str],
 ) -> Row:
-    """Validate a definition with the marketplaces of the org, or raise
-    422 ``invalid_definition``."""
+    """Validate a definition and the paths of its files with the
+    marketplaces of the org, or raise 422 ``invalid_definition``."""
     _, config = await platform.load(runners, org_id)
     try:
-        return validation.validate(definition, config.allowed_marketplaces)
+        return validation.validate(
+            definition, config.allowed_marketplaces, files
+        )
     except validation.InvalidDefinition as err:
         raise _unprocessable(
             {'error': 'invalid_definition', 'errors': err.errors}
@@ -498,23 +511,32 @@ async def _check_runnable(
     db: graph.Graph,
     runners: harness.HarnessStore,
     org_id: str,
+    org_slug: str,
     swarm: Row,
     version: Row,
     auth: permissions.AuthContext,
 ) -> list[models.AgentPlugin]:
     """The gates of a version that is about to run shell commands as
     the agent: an activation, or a dry run of a version that is not
-    active. Return the plugins of the definition, pinned.
+    active. Return the plugins of the definition, pinned. The files of
+    a sourced version are the paths of its git tree.
 
     Raises:
         403: ``owner_team_forbidden``, or the version pushes to the
             default branch and the caller lacks
             ``swarm:push_default_branch``.
         422: ``invalid_definition``, or a plugin cannot be pinned.
+        502: ``source_unreadable``: git cannot be read.
 
     """
     await require_owner(db, auth, swarm['owner_team_id'])
-    await _validated(runners, org_id, version['definition'])
+    try:
+        paths = await sources.paths(
+            await _readers(db, org_slug, version), version
+        )
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+    await _validated(runners, org_id, version['definition'], paths)
     if validation.pushes_default_branch(version['definition']) and not (
         auth.is_admin
         or permissions.holds('swarm:push_default_branch', auth.permissions)
@@ -570,6 +592,7 @@ async def _version(
             'name': data.name,
             'description': data.description or None,
         },
+        data.files,
     )
     version = swarms.Version(definition, data.files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
@@ -860,6 +883,7 @@ async def export_swarm_version(
 @swarms_router.post('/{slug}/activate', response_model=Swarm)
 async def activate_swarm(
     org_id: OrgId,
+    org_slug: str,
     slug: str,
     data: SwarmActivate,
     db: graph.Pool,
@@ -885,6 +909,7 @@ async def activate_swarm(
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
+        502: ``source_unreadable``: git cannot be read.
 
     """
     swarm = await _swarm(store, org_id, slug)
@@ -901,7 +926,7 @@ async def activate_swarm(
             f'Version {data.version} changed since you read it; review it '
             'again',
         )
-    await _check_runnable(db, runners, org_id, swarm, row, auth)
+    await _check_runnable(db, runners, org_id, org_slug, swarm, row, auth)
     # The store compares ``updated_at`` again in its transaction.
     if not await store.activate(
         org_id,
@@ -1042,6 +1067,7 @@ async def duplicate_swarm(
             'name': name,
             'description': description or None,
         },
+        files,
     )
     version = swarms.Version(definition, files, auth.principal_name)
     if version.size > validation.MAX_VERSION_BYTES:
@@ -1132,7 +1158,9 @@ async def start_swarm_run(
     plugins = (
         await pinned_plugins(runners, org_id, version['definition'])
         if active
-        else await _check_runnable(db, runners, org_id, swarm, version, auth)
+        else await _check_runnable(
+            db, runners, org_id, org_slug, swarm, version, auth
+        )
     )
     return await start_run(
         db,
@@ -1289,16 +1317,26 @@ async def list_swarm_runs(
     )
 
 
+def _may_read_tickets(auth: permissions.AuthContext) -> bool:
+    """Return whether the caller can read ticket text (notices)."""
+    return auth.is_admin or permissions.holds('ticket:read', auth.permissions)
+
+
 @swarms_router.get('/{slug}/runs/{run_id}', response_model=SwarmRun)
 async def get_swarm_run(
     org_id: OrgId,
     slug: str,
     run_id: uuid.UUID,
     store: swarms.Store,
-    _: ReadAuth,
+    auth: ReadAuth,
 ) -> Row:
     run = (await _swarm_run(store, org_id, slug, run_id))[1]
-    return (await _run_responses(store, [run]))[0]
+    response = (await _run_responses(store, [run]))[0]
+    planner = run['planner_ticket_id']
+    if run['reason'] and planner and _may_read_tickets(auth):
+        notices = await tickets.log.last_notices(org_id, [str(planner)])
+        response['planner_notice'] = notices.get(str(planner))
+    return response
 
 
 @swarms_router.get(
@@ -1324,11 +1362,22 @@ async def list_swarm_project_runs(
     slug: str,
     run_id: uuid.UUID,
     store: swarms.Store,
-    _: ReadAuth,
+    auth: ReadAuth,
 ) -> list[Row]:
-    """Return each attempt of each selected project, with its ticket."""
+    """Return each attempt of each selected project, with its ticket
+    and the newest warning notice of that ticket. The notice is ticket
+    text, so it is only filled for admins and for callers with the
+    ``ticket:read`` permission."""
     await _swarm_run(store, org_id, slug, run_id)
-    return await store.project_runs(org_id, run_id)
+    rows = await store.project_runs(org_id, run_id)
+    if not _may_read_tickets(auth):
+        return rows
+    notices = await tickets.log.last_notices(
+        org_id, [str(r['ticket_id']) for r in rows if r['ticket_id']]
+    )
+    return [
+        {**r, 'last_notice': notices.get(str(r['ticket_id']))} for r in rows
+    ]
 
 
 @swarms_router.post('/{slug}/runs/{run_id}/pause', response_model=SwarmRun)
