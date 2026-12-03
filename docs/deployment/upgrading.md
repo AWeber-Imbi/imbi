@@ -98,6 +98,54 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    fails each delivery to an older webhook that has none (`500`) and logs
    an error. These deliveries also failed before this release. Set an
    `identifier_selector` on each such webhook.
+5. Platform permissions: the `admin` role no longer gives the
+   [platform permissions](../admin/roles-and-permissions.md#platform-permissions),
+   for example `user:update`, `role:update`, `organization:delete`,
+   `auth_providers:write` and `admin:maintenance:*`. Only a platform
+   administrator (`is_admin`) has them. Imbi ignores them on all roles
+   that do not have `platform = true`, from the moment that you deploy.
+   Each new imbi-api process applies this rule at once. After a later
+   change to a role, an API key can keep its old permissions for up to
+   60 seconds (the API-key cache).
+   Thus an organization `admin` without `is_admin` can no longer
+   create, update or delete users.
+   `/login-providers/*`, `GET /roles/{slug}/users` and
+   `GET /roles/{slug}/service-accounts` are for platform administrators
+   only.
+    1. Before you deploy imbi-api, find the users without `is_admin`
+       whose role in an organization (or a role that it inherits from)
+       grants a platform permission. This includes the `admin` role and
+       custom roles:
+
+        ```cypher
+        MATCH (u:User)-[m:MEMBER_OF]->(o:Organization)
+        WHERE u.is_admin IS NULL OR u.is_admin = false
+        MATCH (r:Role {slug: m.role})
+        OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(a:Role)
+        WITH u, o, r, collect(DISTINCT a) + [r] AS roles
+        UNWIND roles AS role
+        MATCH (role)-[:GRANTS]->(p:Permission)
+        WHERE p.name STARTS WITH 'admin:maintenance:' OR p.name IN [
+          'user:create', 'user:update', 'user:delete',
+          'role:create', 'role:update', 'role:delete',
+          'organization:create', 'organization:delete',
+          'service_account:create', 'service_account:update',
+          'service_account:delete',
+          'auth_providers:read', 'auth_providers:write',
+          'admin:plugins:manage', 'admin:dashboard:read',
+          'admin:events:read',
+          'blueprint:write', 'blueprint:delete',
+          'scoring_policy:write', 'scoring_policy:delete',
+          'scoring_policy:rescore_all']
+        RETURN DISTINCT u.email, o.slug, r.slug
+        ```
+
+       These users lose the platform functions. Set **Account type** to
+       **Administrator** on each user that must keep them.
+    2. After you deploy imbi-api, run `imbi-api setup-permissions`. It
+       sets `platform` on the roles of the Imbi service accounts and
+       removes the platform permissions from every role without
+       `platform = true`.
 
 ## 2.71.0
 

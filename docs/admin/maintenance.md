@@ -17,18 +17,18 @@ is the first page that the Admin menu opens.
 
 | Permission | Lets you | Roles that have it |
 |---|---|---|
-| `admin:maintenance:read` | View global maintenance operations | `admin` |
-| `admin:maintenance:manage` | Run and cancel global maintenance operations | `admin` |
-| `admin:maintenance:marketplace-sync` | Start the marketplace-sync maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:org-purge` | Start the org-purge maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | `admin`, `imbi-scheduler` |
-| `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | `admin` |
-| `admin:dashboard:read` | View the admin system-health dashboard | `admin` |
+| `admin:maintenance:read` | View global maintenance operations | none |
+| `admin:maintenance:manage` | Run and cancel global maintenance operations | none |
+| `admin:maintenance:marketplace-sync` | Start the marketplace-sync maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:org-purge` | Start the org-purge maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | `imbi-scheduler` |
+| `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | none |
+| `admin:dashboard:read` | View the admin system-health dashboard | none |
 
 <!-- END GENERATED -->
 

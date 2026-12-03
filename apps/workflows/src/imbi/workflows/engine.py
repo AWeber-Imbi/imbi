@@ -50,18 +50,6 @@ WHERE u.is_active = true
 RETURN u.is_admin AS is_admin, m.role AS role
 """
 
-#: The permissions of one role and the roles it inherits from, as in
-#: ``imbi.common.auth.permissions.load_principal_permissions``.
-_ROLE_PERMISSIONS_QUERY: typing.LiteralString = """
-MATCH (r:Role {{slug: {role}}})
-OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role)
-WITH r, collect(DISTINCT ancestor) AS ancestors
-UNWIND ancestors + [r] AS role
-WITH DISTINCT role
-OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission)
-RETURN collect(DISTINCT perm.name) AS permissions
-"""
-
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
@@ -363,18 +351,8 @@ class Engine:
             required |= step.required_permissions(node.params)
         if not required:
             return True
-        records = await self.steps.db.execute(
-            _ROLE_PERMISSIONS_QUERY,
-            {'role': graph.parse_agtype(found[0]['role'])},
-            ['permissions'],
-        )
-        raw: typing.Any = (
-            graph.parse_agtype(records[0]['permissions']) if records else []
-        )
-        held = (
-            {str(p) for p in typing.cast('list[typing.Any]', raw)}  # type: ignore[redundant-cast]
-            if isinstance(raw, list)
-            else set[str]()
+        held = await auth_permissions.load_role_permissions(
+            self.steps.db, str(graph.parse_agtype(found[0]['role']))
         )
         return all(auth_permissions.holds(name, held) for name in required)
 

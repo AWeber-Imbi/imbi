@@ -12390,7 +12390,11 @@ export interface paths {
          *         The created role.
          *
          *     Raises:
+         *         403: ``platform`` is set and the caller is not a platform
+         *             operator.
          *         409: If a role with the same slug already exists.
+         *         422: A platform permission or a platform parent role on a role
+         *             without ``platform``.
          */
         post: operations["create_role_api_roles__post"];
         delete?: never;
@@ -12452,8 +12456,13 @@ export interface paths {
          *
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
+         *         403: ``platform`` changes and the caller is not a platform
+         *             operator.
          *         404: Role not found.
-         *         422: Patch test failed.
+         *         409: The patch changes ``slug`` to the slug of another role.
+         *         422: Patch test failed, the patch changes the ``slug`` of a
+         *             platform role, or the role loses ``platform`` while it
+         *             still has platform grants or a platform parent role.
          */
         patch: operations["patch_role_api_roles__slug__patch"];
         trace?: never;
@@ -12536,7 +12545,11 @@ export interface paths {
          *         permission_name: Permission name to grant.
          *
          *     Raises:
+         *         403: The permission is a platform permission and the caller is
+         *             not a platform operator.
          *         404: If the role or the permission does not exist.
+         *         422: If the permission is a platform permission and the role
+         *             is not a platform role.
          */
         post: operations["role_permissions_api_roles__slug__permissions_post"];
         delete?: never;
@@ -24053,6 +24066,11 @@ export interface components {
              */
             is_system: boolean;
             /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
+            /**
              * Permissions
              * @default []
              */
@@ -24091,6 +24109,11 @@ export interface components {
              * @default false
              */
             is_system: boolean;
+            /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
             /**
              * Permissions
              * @default []

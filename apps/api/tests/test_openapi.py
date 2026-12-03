@@ -12,7 +12,6 @@ import imbi.common.models
 from imbi.api import models as imbi_models
 from imbi.api import openapi
 from imbi.api.auth import permissions
-from imbi.api.endpoints import graph_query
 from imbi.common import graph
 
 
@@ -785,13 +784,13 @@ class MarkRequiredPermissionsTestCase(unittest.TestCase):
         )
 
     def test_admin_dependency_stamps_sentinel(self) -> None:
-        """require_admin is reported as the ``admin`` sentinel."""
+        """require_platform_operator is reported as the ``admin`` sentinel."""
 
         @self.app.post('/graph/query')
         async def query(
             _auth: typing.Annotated[
                 permissions.AuthContext,
-                fastapi.Depends(graph_query.require_admin),
+                fastapi.Depends(permissions.require_platform_operator),
             ],
         ) -> dict:
             return {}

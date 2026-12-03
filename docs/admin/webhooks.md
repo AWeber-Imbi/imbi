@@ -27,7 +27,7 @@ Each webhook belongs to one organization.
 | `webhook:read` | View webhooks | `admin`, `developer`, `default`, `readonly`, `imbi-scheduler` |
 | `webhook:update` | Update webhooks | `admin`, `developer` |
 | `webhook:delete` | Delete webhooks | `admin` |
-| `admin:events:read` | List events across every organization (audit / support) | `admin` |
+| `admin:events:read` | List events across every organization (audit / support) | none |
 
 <!-- END GENERATED -->
 

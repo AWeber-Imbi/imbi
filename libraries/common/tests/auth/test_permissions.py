@@ -25,7 +25,7 @@ class OrgMembershipPermissionTestCase(unittest.IsolatedAsyncioTestCase):
             {
                 'permissions': [
                     'blueprint:read',
-                    'blueprint:write',
+                    'project:write',
                     'project:read',
                 ]
             }
@@ -41,7 +41,7 @@ class OrgMembershipPermissionTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             perms,
-            {'blueprint:read', 'blueprint:write', 'project:read'},
+            {'blueprint:read', 'project:write', 'project:read'},
         )
 
     async def test_load_permissions_with_role_inheritance(self) -> None:
@@ -51,7 +51,7 @@ class OrgMembershipPermissionTestCase(unittest.IsolatedAsyncioTestCase):
             {
                 'permissions': [
                     'blueprint:read',
-                    'blueprint:write',
+                    'project:write',
                     'project:read',  # From parent role
                 ]
             }
@@ -67,7 +67,7 @@ class OrgMembershipPermissionTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             perms,
-            {'blueprint:read', 'blueprint:write', 'project:read'},
+            {'blueprint:read', 'project:write', 'project:read'},
         )
 
     async def test_load_permissions_multiple_org_memberships(
@@ -79,7 +79,7 @@ class OrgMembershipPermissionTestCase(unittest.IsolatedAsyncioTestCase):
             {
                 'permissions': [
                     'blueprint:read',
-                    'blueprint:write',
+                    'project:write',
                     'role:read',
                     'user:read',
                 ]
@@ -145,7 +145,7 @@ class PermissionDeduplicationTestCase(
                 'permissions': [
                     'blueprint:read',
                     'blueprint:read',  # Duplicate
-                    'blueprint:write',
+                    'project:write',
                     'project:read',
                     'project:read',  # Duplicate
                 ]
@@ -163,7 +163,7 @@ class PermissionDeduplicationTestCase(
         # Should be deduplicated to a set
         self.assertEqual(
             perms,
-            {'blueprint:read', 'blueprint:write', 'project:read'},
+            {'blueprint:read', 'project:write', 'project:read'},
         )
         self.assertEqual(len(perms), 3)  # No duplicates
 
