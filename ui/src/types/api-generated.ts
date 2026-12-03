@@ -9147,7 +9147,7 @@ export interface paths {
          *         403: ``missing_permissions``: the caller does not hold every
          *             permission that the steps of the version need.
          *             ``secret_grant_forbidden``: an HTTP request step declares a
-         *             secret that the caller cannot grant to the workflow.
+         *             secret that the activator cannot grant to the workflow.
          *             ``internal_accountable``: only one of Imbi's own services is
          *             accountable for the request (see
          *             :func:`autonomous.refuse_internal`).
@@ -9156,7 +9156,7 @@ export interface paths {
          *             the workflow was deleted, during the activation.
          *         422: ``validation_failed``: the version has issues other than
          *             advisory warnings, a ``run_workflow`` step has a target
-         *             that the caller cannot start, or a ``run_swarm`` step has a
+         *             that the activator cannot start, or a ``run_swarm`` step has a
          *             swarm that is missing or not active.
          */
         post: operations["activate_workflow_api_organizations__org_slug__workflows__slug__activate_post"];
