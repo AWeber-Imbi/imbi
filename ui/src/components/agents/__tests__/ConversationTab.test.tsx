@@ -72,6 +72,40 @@ describe('ConversationTab', () => {
     expect(screen.queryByText(/Ran a command/)).not.toBeInTheDocument()
   })
 
+  it('names the agent and version over its reply', () => {
+    renderTab('closed')
+    expect(screen.getByText('agt-1 v3')).toBeInTheDocument()
+  })
+
+  it('keeps the agent and version of a reply after a hand-off to a person', () => {
+    const t = task({
+      agent_id: null,
+      agent_version: null,
+      assignee: 'dev@example.com',
+      assignee_kind: 'person',
+      status: 'needs_review',
+    }) as unknown as Ticket
+    const events = [
+      ...LOG,
+      event(5, 'handed_off', {
+        from: { agent_id: 'agt-1', agent_version: 3, kind: 'agent' },
+        to: { assignee: 'dev@example.com', kind: 'person' },
+      }),
+    ]
+    render(
+      <div className="flex h-150 flex-col">
+        <ConversationTab
+          events={events}
+          orgSlug="acme"
+          requests={[]}
+          task={t}
+        />
+      </div>,
+    )
+    expect(screen.getByText('agt-1 v3')).toBeInTheDocument()
+    expect(screen.queryByText(/Unknown/)).not.toBeInTheDocument()
+  })
+
   it('wraps a warning instead of clipping it', async () => {
     const user = userEvent.setup()
     const warning = `Retrying the build. ${'Step '.repeat(60)}then report.`
