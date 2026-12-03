@@ -8358,11 +8358,13 @@ export interface paths {
          *
          *     Raises:
          *         403: ``forbidden``: the activator or the person of the origin
-         *             does not pass ``who``.
+         *             is an active user that does not pass ``who``.
          *         404: No such workflow, run, or step; ``workflow_not_found``.
          *         409: The step is not a ``run_workflow`` step;
          *             ``step_not_running``, ``workflow_not_active``,
-         *             ``lineage_limit_reached``.
+         *             ``lineage_limit_reached``; ``principal_unavailable``: the
+         *             activator or the person of the origin is not an Imbi user,
+         *             or is not active.
          *         422: ``no_manual_trigger``, ``invalid_inputs``.
          */
         post: operations["step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_post"];
@@ -8430,11 +8432,13 @@ export interface paths {
          *
          *     Raises:
          *         403: ``forbidden``: the activator or the person of the origin
-         *             cannot run swarms.
+         *             is an active user that cannot run swarms.
          *         404: No such workflow, run, or step; ``swarm_not_found``.
          *         409: The step is not a ``run_swarm`` step; ``step_not_running``,
          *             ``swarm_not_active``, ``lineage_limit_reached``, or an error
-         *             of the start of a swarm run.
+         *             of the start of a swarm run; ``principal_unavailable``: the
+         *             activator or the person of the origin is not an Imbi user,
+         *             or is not active.
          *         422: ``invalid_inputs``, ``trigger_project_missing``, or an
          *             error of the start of a swarm run.
          */

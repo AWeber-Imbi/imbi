@@ -1599,6 +1599,7 @@ when that port has a connection. The step does not retry these errors:
 | `workflow_not_active` | The target is a draft or is paused |
 | `no_manual_trigger` | The active version of the target has no manual trigger, or `trigger` names none |
 | `invalid_inputs` | An input is missing, is not declared, or has the wrong type |
+| `principal_unavailable` | The activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
 | `forbidden` | The activator of this workflow, or the person of this run's origin, does not pass the `who` of the target's manual trigger |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 
@@ -1615,9 +1616,12 @@ the step runs, Imbi checks the `who` of the target against the activator
 again. When a person started this run, or a webhook delivery of this run
 names an Imbi user, Imbi also checks the `who` of the target against that
 person. A child run keeps that person, so the check applies at each depth.
-If a check fails, the step fails with `forbidden`, and this workflow does
-not pause. So a person who can start this workflow cannot cause runs of a
-workflow that they could not start themselves. When a person started this
+Only an active member of the owner team passes `owner_team`. If a check
+fails, the step fails with `forbidden`, and this workflow does not pause.
+When the activator or that person is not an Imbi user, or is not active,
+the step fails with `principal_unavailable` before the check. So a
+person who can start this workflow cannot cause runs of a workflow that
+they could not start themselves. When a person started this
 run, that person also owns the agent tasks of the child run.
 
 **Activation.** Activation refuses (`422`) a step whose target does not
@@ -1691,6 +1695,7 @@ when that port has a connection. The step does not retry these errors:
 | `swarm_not_active` | The swarm has no active version |
 | `invalid_inputs` | The field of the target is empty, or a value is not valid |
 | `trigger_project_missing` | `{{ trigger.project }}` is in `project_ids`, and the run has no project |
+| `principal_unavailable` | The activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
 | `forbidden` | The activator of this workflow, or the person of this run's origin, does not hold `swarm:run` and `project:read` |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 

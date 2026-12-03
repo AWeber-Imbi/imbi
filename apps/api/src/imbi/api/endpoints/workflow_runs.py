@@ -2566,6 +2566,7 @@ _CHILD_REFUSALS: dict[str, int] = {
     manual.NoManualTrigger.code: 422,
     manual.InvalidInputs.code: 422,
     manual.Forbidden.code: 403,
+    manual.PrincipalUnavailable.code: 409,
     'lineage_limit_reached': 409,
     'step_not_running': 409,
     'swarm_not_found': 404,
@@ -2647,6 +2648,26 @@ def _run_principals(run: workflows.Row) -> set[str]:
     return {p for p in (run['activated_by'], origin.get('user')) if p}
 
 
+async def _checked_principals(
+    db: graph.Graph, run: workflows.Row
+) -> dict[str, bool]:
+    """Return each principal of ``run`` (:func:`_run_principals`) and
+    whether it is an admin.
+
+    Raises:
+        HTTPException: ``principal_unavailable``: a principal is not
+            an Imbi user, or is not active.
+
+    """
+    checked: dict[str, bool] = {}
+    for principal in _run_principals(run):
+        try:
+            checked[principal] = await manual.check_principal(db, principal)
+        except manual.Refused as error:
+            raise _child_refused(error.code, str(error)) from error
+    return checked
+
+
 async def _start_child(
     db: graph.Graph,
     store: workflows.WorkflowStore,
@@ -2683,13 +2704,11 @@ async def _start_child(
     try:
         trigger = manual.manual_trigger(wf_graph, step_input.get('trigger'))
         if trigger.params.get('who') != 'anyone':
-            for principal in _run_principals(run):
+            for principal, admin in (
+                await _checked_principals(db, run)
+            ).items():
                 await manual.check_who(
-                    db,
-                    trigger,
-                    target['owner_team_id'],
-                    principal,
-                    await manual.is_admin(db, principal),
+                    db, trigger, target['owner_team_id'], principal, admin
                 )
         payload: dict[str, typing.Any] = manual.check_inputs(
             trigger, step_input.get('inputs') or {}, convert=True
@@ -2782,11 +2801,13 @@ async def step_run_workflow(
 
     Raises:
         403: ``forbidden``: the activator or the person of the origin
-            does not pass ``who``.
+            is an active user that does not pass ``who``.
         404: No such workflow, run, or step; ``workflow_not_found``.
         409: The step is not a ``run_workflow`` step;
             ``step_not_running``, ``workflow_not_active``,
-            ``lineage_limit_reached``.
+            ``lineage_limit_reached``; ``principal_unavailable``: the
+            activator or the person of the origin is not an Imbi user,
+            or is not active.
         422: ``no_manual_trigger``, ``invalid_inputs``.
 
     """
@@ -2969,7 +2990,7 @@ async def _start_swarm_run(
         raise _child_refused(
             'swarm_not_active', f'Swarm {slug!r} has no active version'
         )
-    for principal in _run_principals(run):
+    for principal in await _checked_principals(db, run):
         if not await can_run_swarms(db, org_slug, principal):
             raise _child_refused(
                 manual.Forbidden.code,
@@ -3039,11 +3060,13 @@ async def step_swarm_run(
 
     Raises:
         403: ``forbidden``: the activator or the person of the origin
-            cannot run swarms.
+            is an active user that cannot run swarms.
         404: No such workflow, run, or step; ``swarm_not_found``.
         409: The step is not a ``run_swarm`` step; ``step_not_running``,
             ``swarm_not_active``, ``lineage_limit_reached``, or an error
-            of the start of a swarm run.
+            of the start of a swarm run; ``principal_unavailable``: the
+            activator or the person of the origin is not an Imbi user,
+            or is not active.
         422: ``invalid_inputs``, ``trigger_project_missing``, or an
             error of the start of a swarm run.
 

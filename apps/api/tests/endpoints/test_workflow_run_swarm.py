@@ -44,11 +44,31 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.stranger = await self._user()
         self.slug = f'wf-{uuid.uuid4().hex[:8]}'
         await self._workflow({'swarm': 'bump', 'target': 'all_projects'})
 
     async def _can_run(self, _db: typing.Any, _org: str, email: str) -> bool:
-        return self.allowed and email != 'stranger@example.com'
+        return self.allowed and email != self.stranger
+
+    async def _user(self, *, is_active: bool = True) -> str:
+        email = f'user-{uuid.uuid4().hex[:8]}@example.com'
+        await self.graph.execute(
+            """
+            CREATE (u:User {{id: {email}, email: {email},
+                             display_name: 'User', is_active: {active}}})
+            RETURN u.id AS id
+            """,
+            {'email': email, 'active': is_active},
+            ['id'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (u:User {{id: {email}}}) DETACH DELETE u RETURN 1 AS ok',
+            {'email': email},
+            ['ok'],
+        )
+        return email
 
     async def _drop_workflows(self) -> None:
         async with self.pool.connection() as conn:
@@ -225,11 +245,40 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         # cannot, so the run cannot start a swarm for them.
         run_id = await self._run(
             {'swarm': 'bump', 'target': 'all_projects'},
-            origin={'kind': 'human', 'user': 'stranger@example.com'},
+            origin={'kind': 'human', 'user': self.stranger},
         )
         response = await self._step(run_id)
         self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(response.json()['detail']['error'], 'forbidden')
+
+    async def test_unavailable_origin_person_is_principal_unavailable(
+        self,
+    ) -> None:
+        # A missing or a deactivated person gets its own code, not
+        # ``forbidden``, even when ``can_run_swarms`` would pass.
+        inactive = await self._user(is_active=False)
+        cases = [
+            ('nobody@example.com', 'is not an Imbi user'),
+            (inactive, 'is not an active user'),
+        ]
+        for person, message in cases:
+            with self.subTest(person):
+                run_id = await self._run(
+                    {'swarm': 'bump', 'target': 'all_projects'},
+                    origin={'kind': 'human', 'user': person},
+                )
+                response = await self._step(run_id)
+                self.assertEqual(response.status_code, 409, response.text)
+                detail = response.json()['detail']
+                self.assertEqual(detail['error'], 'principal_unavailable')
+                self.assertIs(detail['retry'], False)
+                self.assertEqual(detail['message'], f'{person} {message}')
+                self.assertIsNone(
+                    await self.swarms.run(
+                        self.org,
+                        workflow_runs._swarm_run_id(self.org, f'{run_id}:go'),
+                    )
+                )
 
     async def test_cancel_cancels_the_swarm_run(self) -> None:
         run_id = await self._run({'swarm': 'bump', 'target': 'all_projects'})
