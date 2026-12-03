@@ -43,15 +43,19 @@ export function useActiveVersion(orgSlug: string, slug: string) {
 }
 
 /** How many runs `useOrgRuns` finds, with no limit (#769). Refreshes
- * while one is open and not stuck. */
-export function useOrgRunCounts(orgSlug: string | undefined, days: number) {
+ * while one is open and not stuck, or while `live` is true. */
+export function useOrgRunCounts(
+  orgSlug: string | undefined,
+  days: number,
+  live = false,
+) {
   const canRead = useHasPermission('workflow:read', orgSlug)
   return useQuery({
     enabled: !!orgSlug && canRead,
     queryFn: ({ signal }) => countWorkflowOrgRuns(orgSlug!, days, signal),
     queryKey: [...queryKeys.workflowOrgRuns(orgSlug ?? '', days), 'counts'],
     refetchInterval: (query) =>
-      query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
+      live || query.state.data?.some((c) => isOpen(c.status) && !c.stuck)
         ? LIST_MS
         : false,
   })

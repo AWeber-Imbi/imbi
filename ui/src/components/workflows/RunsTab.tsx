@@ -78,7 +78,12 @@ export function RunsTab({
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
   const runs = useOrgRuns(orgSlug, days)
-  const totals = useOrgRunCounts(orgSlug, days)
+  // The counts refresh while the list shows a run that is open.
+  const totals = useOrgRunCounts(
+    orgSlug,
+    days,
+    runs.data?.some((r) => isOpen(r.status) && !r.stuck),
+  )
   const q = search.trim().toLowerCase()
 
   const base = useMemo(() => {
@@ -196,7 +201,7 @@ export function RunsTab({
       {totals.error && (
         <ErrorBanner
           message={
-            totals.data
+            totals.data && !q
               ? 'The totals and the failure causes can be stale.'
               : 'The totals and the failure causes count only the listed runs, so they can be low.'
           }
