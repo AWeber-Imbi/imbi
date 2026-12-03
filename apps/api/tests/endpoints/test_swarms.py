@@ -695,6 +695,23 @@ class RunTests(SwarmTestCase):
             response.json()['detail']['error'], 'internal_accountable'
         )
 
+    async def test_scheduler_acts_for_an_admin_accountable(self) -> None:
+        """``narrow_to_accountable`` does not narrow an admin, but the
+        run still records the admin, not the scheduler."""
+        await self.active_swarm()
+        admin = f'admin-{self.org}@example.com'
+        await self.act_as_internal_service(
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+            accountable=admin,
+        )
+        response = await self.start()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['started_by'], admin)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(planner['origin']['accountable'], admin)
+
     async def test_draft_start_refuses_content_saved_after_the_token(
         self,
     ) -> None:

@@ -533,6 +533,7 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             ('User', 'email', 'dev@example.com'), narrowed.on_behalf_of
         )
+        self.assertEqual('dev@example.com', narrowed.accountable_principal)
         # A copy: a cached context must not change.
         self.assertEqual({'project:read', 'workflow:run'}, ctx.permissions)
 
@@ -586,10 +587,12 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
         for accountable in permissions.INTERNAL_ACCOUNTABLE:
             self.assertIs(ctx, await self._narrow(ctx, accountable))
         admin = self._user(is_admin=True)
-        self.assertIs(
-            ctx,
-            await self._narrow(ctx, 'dev@example.com', principals=[admin]),
-        )
+        named = await self._narrow(ctx, 'dev@example.com', principals=[admin])
+        # An admin keeps the permissions, but is the accountable name.
+        self.assertEqual(ctx.permissions, named.permissions)
+        self.assertIsNone(named.on_behalf_of)
+        self.assertEqual('dev@example.com', named.accountable_principal)
+        self.assertIsNone(ctx.accountable)
 
     async def test_ignores_the_header_from_any_other_caller(self) -> None:
         ctx = permissions.AuthContext(

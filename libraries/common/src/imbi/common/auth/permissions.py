@@ -143,6 +143,11 @@ class AuthContext(pydantic.BaseModel):
         ]
         | None
     ) = None
+    #: For a request from imbi-scheduler: the name of the principal
+    #: accountable for the scheduled task, also for an admin, whose
+    #: permissions :func:`narrow_to_accountable` does not limit (so it
+    #: sets no ``on_behalf_of``). ``None`` for every other request.
+    accountable: str | None = None
 
     def identity_for(self, plugin_slug: str) -> str | None:
         """Return the subject for the given plugin_slug, or None."""
@@ -164,7 +169,10 @@ class AuthContext(pydantic.BaseModel):
     def accountable_principal(self) -> str:
         """Return the name of the principal that the request acts for:
         for a scheduler request, the principal accountable for the task
-        (``on_behalf_of``), else :attr:`principal_name`."""
+        (``accountable`` or ``on_behalf_of``), else
+        :attr:`principal_name`."""
+        if self.accountable:
+            return self.accountable
         if self.on_behalf_of:
             return self.on_behalf_of[2]
         return self.principal_name
@@ -939,9 +947,10 @@ async def narrow_to_accountable(
     Applies to any service account that sends the header, not only to
     the scheduler's: the slug of that account is configurable, and the
     limit can only remove permissions, so another account gains nothing
-    by sending it. Returns ``ctx`` unchanged for a user, for an internal
-    accountable principal, and for an admin. Otherwise returns a copy,
-    so a cached context is never changed.
+    by sending it. Returns ``ctx`` unchanged for a user and for an
+    internal accountable principal. For an admin, returns a copy with
+    ``accountable`` only: the permissions stay. Otherwise returns a
+    narrowed copy, so a cached context is never changed.
 
     Returns ``ctx`` unchanged when it already acts for a principal: the
     ``accountable`` claim of an agent API token is signed, and a request
@@ -984,7 +993,7 @@ async def narrow_to_accountable(
             ),
         )
     if isinstance(principal, models.User) and principal.is_admin:
-        return ctx
+        return ctx.model_copy(update={'accountable': accountable})
     granted = await load_principal_permissions(
         db, label, match_prop, accountable
     )
@@ -992,6 +1001,7 @@ async def narrow_to_accountable(
         update={
             'permissions': held(ctx.permissions, granted),
             'on_behalf_of': (label, match_prop, accountable),
+            'accountable': accountable,
         }
     )
 

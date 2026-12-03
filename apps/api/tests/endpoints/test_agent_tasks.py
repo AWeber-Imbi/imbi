@@ -244,10 +244,12 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
         slug: str,
         permissions_: abc.Iterable[str] = ('ticket:create', 'ticket:read'),
         on_behalf_of: str | None = None,
+        accountable: str | None = None,
     ) -> None:
         """Authenticate as one of Imbi's own services, a member of
         ``org``, narrowed to the user ``on_behalf_of`` when set (as
-        ``narrow_to_accountable`` does).
+        ``narrow_to_accountable`` does). ``accountable`` alone names an
+        admin accountable principal, which is not narrowed.
 
         The account can already exist in the shared database, from the
         setup of another test, so it is only deleted when made here.
@@ -283,6 +285,7 @@ class AgentTaskTestCase(support.SharedAppAsyncTestCase):
             on_behalf_of=(
                 ('User', 'email', on_behalf_of) if on_behalf_of else None
             ),
+            accountable=on_behalf_of or accountable,
         )
         self.test_app.dependency_overrides[permissions.get_current_user] = (
             lambda: ctx
