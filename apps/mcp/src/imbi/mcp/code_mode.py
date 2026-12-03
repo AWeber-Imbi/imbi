@@ -20,13 +20,18 @@ by name) asks for the tools mode with ``?mode=tools`` or the
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import time
 import typing
 
+import pydantic_monty
 from fastmcp import exceptions
 from fastmcp import tools as fastmcp_tools
 from fastmcp.experimental.transforms import code_mode as fastmcp_code_mode
+from fastmcp.server import context as fastmcp_context
 from fastmcp.server import dependencies
+from fastmcp.server.transforms.search import base as search_base
 
 from imbi.common import cache
 from imbi.common import mcp as common_mcp
@@ -35,7 +40,6 @@ from mcp import types as mcp_types
 if typing.TYPE_CHECKING:
     from collections import abc
 
-    from fastmcp.server import context as fastmcp_context
     from fastmcp.server import transforms
     from fastmcp.utilities import versions
 
@@ -55,14 +59,26 @@ CATALOG_MAX_ENTRIES = 1024
 MAX_TOOL_CALLS = 50
 WALL_CLOCK_SECONDS = 120
 SEARCH_LIMIT = 8
+MAX_RESULT_BYTES = 50_000
+
+#: Run before the caller's code, so `asyncio.gather` works as the tool
+#: descriptions say. Error line numbers are shifted back by its length.
+_PRELUDE = 'import asyncio\n'
+_PRELUDE_LINES = _PRELUDE.count('\n')
+
+NO_RESULT = (
+    'The code ran and returned nothing. End it with `return <value>` to '
+    'get a result.'
+)
 
 _HOW_TO = (
     'Find tools with `search` and read their parameters with '
     '`get_schema` first. In the code, `await call_tool(name, params)` '
     'calls one tool and returns its parsed JSON result. Run independent '
-    'calls together with `asyncio.gather`. End with `return` and return '
-    'only what you need: filter and count in the code rather than '
-    'returning whole lists. At most '
+    'calls together with `asyncio.gather` (`asyncio` is already '
+    'imported). End with `return` and return only what you need: filter '
+    'and count in the code rather than returning whole lists. A result '
+    f'over {MAX_RESULT_BYTES // 1000} KB is refused. At most '
     f'{MAX_TOOL_CALLS} tool calls per run. The code runs in a sandbox '
     'with a subset of Python and of its standard library.'
 )
@@ -102,6 +118,224 @@ def requested_mode(default: Mode) -> Mode:
     if value == 'code':
         return 'code'
     return default
+
+
+def summary(description: str | None) -> str:
+    """Return the first paragraph of a tool description on one line."""
+    if not description:
+        return ''
+    first = re.split(r'\n\s*\n', description.strip(), maxsplit=1)[0]
+    return ' '.join(first.split())
+
+
+def _summarized(
+    get_catalog: fastmcp_code_mode.GetToolCatalog,
+) -> fastmcp_code_mode.GetToolCatalog:
+    """Wrap a catalog so each tool's description is its summary.
+
+    `search` and `tags` list many tools at once, where the full
+    descriptions cost more than they help; `get_schema` keeps them.
+    """
+
+    async def catalog(
+        ctx: fastmcp_context.Context,
+    ) -> abc.Sequence[fastmcp_tools.Tool]:
+        return [
+            tool.model_copy(update={'description': summary(tool.description)})
+            for tool in await get_catalog(ctx)
+        ]
+
+    return catalog
+
+
+def _properties(tool: fastmcp_tools.Tool) -> dict[str, object] | None:
+    properties: object = (tool.parameters or {}).get('properties')
+    if not isinstance(properties, dict):
+        return None
+    return typing.cast('dict[str, object]', properties)
+
+
+def _parameter_details(tool: fastmcp_tools.Tool) -> list[str]:
+    lines: list[str] = []
+    for name, field in (_properties(tool) or {}).items():
+        if isinstance(field, dict):
+            field = typing.cast('dict[str, object]', field)
+            description = ' '.join(str(field.get('description') or '').split())
+            if description:
+                lines.append(f'- `{name}`: {description}')
+    return ['**Parameter details**', *lines] if lines else []
+
+
+def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
+    blocks: list[str] = []
+    for tool in tools:
+        block = search_base.serialize_tools_for_output_markdown([tool])
+        if details := _parameter_details(tool):
+            block = '\n\n'.join([block, '\n'.join(details)])
+        blocks.append(block)
+    return '\n\n'.join(blocks)
+
+
+class GetSchemas:
+    """`get_schema`, with each parameter's description at `detailed`.
+
+    FastMCP's `detailed` level leaves parameter descriptions to `full`,
+    which returns raw JSON Schema; the descriptions are where the API
+    documents value grammars such as the project `filter`.
+    """
+
+    def __call__(
+        self, get_catalog: fastmcp_code_mode.GetToolCatalog
+    ) -> fastmcp_tools.Tool:
+        async def get_schema(
+            tools: typing.Annotated[
+                list[str], 'List of tool names to get schemas for'
+            ],
+            detail: typing.Annotated[
+                fastmcp_code_mode.ToolDetailLevel,
+                "'brief' for names and summaries, 'detailed' for "
+                'parameters with their descriptions as markdown, '
+                "'full' for complete JSON schemas",
+            ] = 'detailed',
+            ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+        ) -> str:
+            """Get parameter schemas for specific tools.
+
+            Use after searching to get the detail needed to call a tool.
+            """
+            by_name = {tool.name: tool for tool in await get_catalog(ctx)}
+            matched = [by_name[name] for name in tools if name in by_name]
+            missing = [name for name in tools if name not in by_name]
+            if not matched:
+                return f'Tools not found: {", ".join(missing)}'
+            if detail == 'full':
+                data = search_base.serialize_tools_for_output_json(matched)
+                if missing:
+                    data.append({'not_found': missing})
+                return json.dumps(data, indent=2)
+            if detail == 'brief':
+                rendered = '\n'.join(
+                    f'- {tool.name}: {summary(tool.description)}'
+                    for tool in matched
+                )
+            else:
+                rendered = _render_detailed(matched)
+            if missing:
+                rendered += f'\n\nTools not found: {", ".join(missing)}'
+            return rendered
+
+        return fastmcp_tools.Tool.from_function(
+            fn=get_schema, name='get_schema'
+        )
+
+
+def _size(n: int) -> str:
+    return f'{n / 1000:,.0f} KB'
+
+
+def _bounded(result: object) -> object:
+    """Return the result of a run, or refuse one too big for a context."""
+    if result is None:
+        return NO_RESULT
+    size = len(
+        json.dumps(result, default=str, ensure_ascii=False).encode('utf-8')
+    )
+    if size > MAX_RESULT_BYTES:
+        raise exceptions.ToolError(
+            f'The code ran to the end, so any changes it made stand, but '
+            f'its result is {_size(size)}, over the '
+            f'{_size(MAX_RESULT_BYTES)} limit. Return only what you need: '
+            'filter, count, or pick fields in the code.'
+        )
+    return result
+
+
+def _syntax_error(code: str, error: pydantic_monty.MontySyntaxError) -> str:
+    message = error.display('type-msg')
+    frames = error.traceback()
+    if not frames:
+        return message
+    line = frames[-1].line - _PRELUDE_LINES
+    source = code.splitlines()
+    text = source[line - 1].strip() if 0 < line <= len(source) else ''
+    location = f'line {line}, column {frames[-1].column}'
+    return f'{message} (at {location}: {text})' if text else message
+
+
+def _unknown_parameters(tool: fastmcp_tools.Tool, params: object) -> list[str]:
+    properties = _properties(tool)
+    extra: object = (tool.parameters or {}).get('additionalProperties', False)
+    if (
+        not isinstance(params, dict)
+        or properties is None
+        or extra is not False
+    ):
+        return []
+    names = typing.cast('dict[str, object]', params)
+    return sorted(name for name in names if name not in properties)
+
+
+def _parameter_list(tool: fastmcp_tools.Tool) -> str:
+    required: object = (tool.parameters or {}).get('required')
+    needed = (
+        set(typing.cast('list[str]', required))
+        if isinstance(required, list)
+        else set[str]()
+    )
+    return ', '.join(
+        name + ('*' if name in needed else '')
+        for name in _properties(tool) or {}
+    )
+
+
+class _Sandbox(fastmcp_code_mode.MontySandboxProvider):
+    """Monty, with `asyncio` imported and agent-readable results.
+
+    Checks each `call_tool`'s parameters against the tool's schema, so a
+    misspelled filter fails instead of being dropped, and bounds what a
+    run returns.
+    """
+
+    def __init__(self, get_catalog: fastmcp_code_mode.GetToolCatalog) -> None:
+        super().__init__()
+        self._get_catalog = get_catalog
+
+    def _checked(
+        self, call_tool: abc.Callable[..., typing.Any]
+    ) -> abc.Callable[..., abc.Awaitable[typing.Any]]:
+        async def checked(tool_name: str, params: typing.Any) -> typing.Any:
+            catalog = await self._get_catalog(dependencies.get_context())
+            tool = next((t for t in catalog if t.name == tool_name), None)
+            if tool is not None and (
+                unknown := _unknown_parameters(tool, params)
+            ):
+                raise exceptions.ToolError(
+                    f'call_tool({tool_name!r}) failed: unknown '
+                    f'parameter(s): {", ".join(unknown)}\nValid parameters '
+                    f'for {tool_name} (* = required): {_parameter_list(tool)}'
+                )
+            return await call_tool(tool_name, params)
+
+        return checked
+
+    async def run(
+        self,
+        code: str,
+        *,
+        inputs: dict[str, typing.Any] | None = None,
+        external_functions: dict[str, abc.Callable[..., typing.Any]]
+        | None = None,
+    ) -> typing.Any:
+        functions = dict(external_functions or {})
+        if 'call_tool' in functions:
+            functions['call_tool'] = self._checked(functions['call_tool'])
+        try:
+            result = await super().run(
+                _PRELUDE + code, inputs=inputs, external_functions=functions
+            )
+        except pydantic_monty.MontySyntaxError as error:
+            raise exceptions.ToolError(_syntax_error(code, error)) from error
+        return _bounded(result)
 
 
 def _is_read_only(tool: fastmcp_tools.Tool) -> bool:
@@ -172,13 +406,15 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
     """Code mode for imbi-mcp, or the tools mode when a request asks."""
 
     def __init__(self, *, default_mode: Mode = 'code') -> None:
-        sandbox = fastmcp_code_mode.MontySandboxProvider()
+        sandbox = _Sandbox(lambda ctx: self.get_tool_catalog(ctx))
+        tags = fastmcp_code_mode.GetTags()
+        search = fastmcp_code_mode.Search(default_limit=SEARCH_LIMIT)
         super().__init__(
             sandbox_provider=sandbox,
             discovery_tools=[
-                fastmcp_code_mode.GetTags(),
-                fastmcp_code_mode.Search(default_limit=SEARCH_LIMIT),
-                fastmcp_code_mode.GetSchemas(),
+                lambda get_catalog: tags(_summarized(get_catalog)),
+                lambda get_catalog: search(_summarized(get_catalog)),
+                GetSchemas(),
             ],
             execute_tool_name=WRITE_TOOL,
             execute_description=WRITE_DESCRIPTION,
