@@ -4929,6 +4929,20 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self._compare(('pyproject.toml', toml.format('1'), toml.format('1.0')))
         await self._assert_the_bump_needs_its_own_approval()
 
+    async def test_a_true_to_one_change_in_package_json_is_refused(
+        self,
+    ) -> None:
+        """#1291: ``True == 1`` in Python, but the text changed."""
+        pkg = '{{"version": "{}", "config": {{"enabled": {}}}}}'
+        self._compare(
+            (
+                'package.json',
+                pkg.format('2.45.2', 'true'),
+                pkg.format('2.45.3', '1'),
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
     async def test_a_version_added_on_one_side_is_refused(self) -> None:
         """#1291: each side must set the project's version."""
         toml = '[project]\nname = "app"\n'
