@@ -243,6 +243,25 @@ class UserEndpointsTestCase(support.SharedAppTestCase):
         self.assertEqual(len(data), 3)
         self.assertNotIn('password_hash', data[0])
 
+    def test_list_users_filters_on_membership_ids(self) -> None:
+        """A non-admin sees the users of their orgs, matched on the ids
+        of the memberships. A match on slugs could reach an org that
+        took a renamed slug (#1306)."""
+        from imbi.api.auth import permissions
+
+        self.admin_user.is_admin = False
+        self.mock_db.execute.return_value = []
+        with mock.patch.object(
+            permissions,
+            'member_organizations',
+            mock.AsyncMock(return_value={'eng': 'org-1'}),
+        ):
+            response = self.client.get('/users/')
+        self.assertEqual(response.status_code, 200)
+        query, params = self.mock_db.execute.call_args.args[:2]
+        self.assertIn('o.id IN {org_ids}', query)
+        self.assertEqual(['org-1'], params['org_ids'])
+
     def test_list_users_filtered_active(self) -> None:
         """Test listing users filtered by active status."""
         mock_users = [

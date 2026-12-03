@@ -602,9 +602,10 @@ async def _resolve_and_context(
 
     An *authenticated* userless principal pays for that fallback with
     the gates in :mod:`imbi.api.auth.autonomous` --
-    ``integration:act-as-service`` plus membership in the organization
-    owning the project -- enforced here so every deployment endpoint
-    inherits them rather than each remembering to.  Imbi's own
+    ``integration:act-as-service``, enforced here so every deployment
+    endpoint inherits it rather than each remembering to.  Membership in
+    the organization that owns the project is checked before this, by
+    ``PROJECT_MEMBER`` on the project routes (#1138).  Imbi's own
     in-process workers are exempt (see
     :func:`~imbi.api.auth.autonomous.is_autonomous`).
 
@@ -621,17 +622,6 @@ async def _resolve_and_context(
         autonomous.require_act_as_service(
             auth, integration_id=resolved.integration_id
         )
-        await autonomous.require_organization_membership(
-            db, auth, org_slug=org_slug
-        )
-        if not await _project_in_org(db, org_slug, project_id):
-            raise fastapi.HTTPException(
-                status_code=404,
-                detail=(
-                    f'Project {project_id!r} not found in organization '
-                    f'{org_slug!r}'
-                ),
-            )
 
     project_slug, team_slug, org_id = await lookup_project_owner(
         db, project_id
@@ -2867,14 +2857,6 @@ async def ingest_drift_notes(
     """
     from imbi.api import drift
 
-    if not await _project_in_org(db, org_slug, project_id):
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=(
-                f'Project {project_id!r} not found in organization '
-                f'{org_slug!r}'
-            ),
-        )
     try:
         updated = await drift.apply_notes_diff(
             db,
@@ -2923,16 +2905,8 @@ async def record_unattached_deployment(
     that only lacks the lookup does not create a correlation backlog.
     """
     # The permission is global, and the upsert matches the project and
-    # the org-scoped environment independently -- so without this the
-    # org in the path would not have to own the project.
-    if not await _project_in_org(db, org_slug, project_id):
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=(
-                f'Project {project_id!r} not found in organization '
-                f'{org_slug!r}'
-            ),
-        )
+    # the org-scoped environment independently: PROJECT_MEMBER on the
+    # mount makes the org in the path own the project.
     # Releases store the short form, so a caller reporting a full SHA
     # would otherwise never match one.
     committish = (
@@ -5705,30 +5679,25 @@ async def complete_promote_build(
         )
         return in_flight
 
-    # A period may have started since the request-time gate.  Gate the
-    # requested commit again, not the tag: the build may tag a version
-    # bump commit, which no approval can name before the build.
-    # ponytail: does not check that the bump commit adds only the bump
-    # (#1134).
-    await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, to_environment, [approved]
+    # A period may have started since the request-time gate, so gate
+    # again, on what the tag ships.
+    await release_periods.assert_promote_can_ship(
+        db,
+        org_slug,
+        project_id,
+        to_environment,
+        approved=approved,
+        tag=tag,
+        tagged_sha=tagged.sha if tagged is not None else None,
+        compare=lambda base, head: _best_effort(
+            handler.compare(ctx, creds, base=base, head=head),
+            f'compare {base}...{head} for project {project_id}',
+        ),
+        get_file=lambda path, ref: _best_effort(
+            handler.get_file(ctx, creds, path, ref),
+            f'read {path} at {ref} for project {project_id}',
+        ),
     )
-    # During a period, a tag that does not resolve ships an unknown
-    # commit: refuse it (fail closed).
-    if tagged is None:
-        periods = await release_periods.load(db, org_slug)
-        if periods.active(to_environment):
-            raise fastapi.HTTPException(
-                status_code=409,
-                detail={
-                    'error': release_periods.BLOCKED_ERROR,
-                    'message': (
-                        f'Environment {to_environment!r} is in a sensitive '
-                        f'release period, and Imbi cannot confirm which '
-                        f'commit tag {tag!r} ships.'
-                    ),
-                },
-            )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.

@@ -16,6 +16,12 @@ import { cn } from '@/lib/utils'
 
 interface RelativeTimeProps {
   className?: string
+  /**
+   * Add a Tab stop, so that a keyboard user can open the tooltip. Use it
+   * only where the time is the main content of a detail field, not in
+   * table rows.
+   */
+  focusable?: boolean
   /** Show a tooltip with the full absolute timestamp on hover. Defaults to true. */
   tooltip?: boolean
   /** ISO string or millisecond timestamp. */
@@ -33,6 +39,7 @@ type RelativeTimeVariant = 'long' | 'narrow' | 'short'
 
 export function RelativeTime({
   className,
+  focusable = false,
   tooltip = true,
   value,
   variant = 'short',
@@ -48,21 +55,30 @@ export function RelativeTime({
     <time
       className={cn(className)}
       dateTime={isoString}
+      tabIndex={focusable && tooltip ? 0 : undefined}
       title={tooltip ? undefined : absoluteText}
     >
       {displayText}
     </time>
   )
 
-  if (!tooltip) return timeEl
+  // Screen readers read the absolute time without a Tab stop.
+  const srText = <span className="sr-only"> ({absoluteText})</span>
 
   return (
-    <TooltipProvider delayDuration={250}>
-      <Tooltip>
-        <TooltipTrigger asChild>{timeEl}</TooltipTrigger>
-        <TooltipContent>{absoluteText}</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
+    <>
+      {tooltip ? (
+        <TooltipProvider delayDuration={250}>
+          <Tooltip>
+            <TooltipTrigger asChild>{timeEl}</TooltipTrigger>
+            <TooltipContent>{absoluteText}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      ) : (
+        timeEl
+      )}
+      {srText}
+    </>
   )
 }
 

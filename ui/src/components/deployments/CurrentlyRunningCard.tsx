@@ -126,6 +126,7 @@ export function CurrentlyRunningCard({
                 <Clock size={13} />
                 Deployed{' '}
                 <RelativeTime
+                  focusable
                   value={stage.current.last_event_at}
                   variant="long"
                 />

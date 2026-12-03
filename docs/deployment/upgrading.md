@@ -77,6 +77,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Scheduler: imbi-api now reads the `X-Imbi-Scheduled-Task-Accountable`
+   header only from the `imbi-scheduler` service account (#1316). Before,
+   any service account could send it and act as the user that it named.
+   If you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, set it back
+   to `imbi-scheduler` before you deploy imbi-api. Otherwise imbi-api
+   ignores the header, and scheduled tasks run with all the permissions
+   of the scheduler's service account, not those of their accountable
+   person.
 1. Swarms: imbi-api now records each workspace archive that no manifest
    names (an archive that a repeat upload replaced, or an archive of a
    deleted swarm) in the new table `swarms.orphaned_archives`, in the
@@ -88,7 +96,18 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    safeguard: an object that a failed delete left before this release
    has no record, and an upload whose manifest write and cleanup both
    fail while the database is not available cannot be recorded.
-2. Deployment state: run `imbi-api setup-permissions`. It gives the
+1. The Iggy topics now have a message expiry. The default is 7 days. Set
+   `IGGY_MESSAGE_EXPIRY` to change it. Before, a topic kept its messages
+   for the server default. The services set the expiry only on the topics
+   that they create. After you deploy, make sure that the ClickHouse sink
+   consumers have no lag, then run `imbi-api setup-iggy` to set the
+   expiry on the existing topics. `imbi-api setup` also sets this
+   expiry, so do the same lag check before you run it. Iggy then
+   deletes the older messages,
+   so a message that the sink did not read before its expiry can be lost.
+   Iggy deletes whole segments, so a message can stay longer than the
+   expiry (see [Apache Iggy](operations.md#apache-iggy)).
+1. Deployment state: run `imbi-api setup-permissions`. It gives the
    scheduler's role the new permission
    `admin:maintenance:deployment-state-backfill`. At startup,
    imbi-scheduler then creates the `deployment-state-backfill` system

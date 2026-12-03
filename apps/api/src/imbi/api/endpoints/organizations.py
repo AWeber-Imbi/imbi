@@ -198,11 +198,89 @@ org_router.include_router(
     projects_router,
     prefix='/projects',
 )
-org_router.include_router(
-    project_stars_router,
+# Every route under /projects/{project_id} also checks that the project
+# is in the organization. Mount each project sub-router here.
+# projects_router stays on org_router with its own per-route checks,
+# because it shares paths with /projects/{project_type_slug}/{slug}.
+project_router = fastapi.APIRouter(
     prefix='/projects/{project_id}',
     dependencies=org_auth.PROJECT_MEMBER,
 )
+project_router.include_router(project_stars_router)
+project_router.include_router(
+    events_project_router,
+    prefix='/events',
+)
+project_router.include_router(
+    operations_log_project_router,
+    prefix='/operations-log',
+)
+project_router.include_router(
+    releases_router,
+    prefix='/releases',
+)
+project_router.include_router(
+    project_services_router,
+    prefix='/services',
+)
+project_router.include_router(release_period_status_router)
+project_router.include_router(
+    documents_project_router,
+    prefix='/documents',
+)
+project_router.include_router(
+    comments_router,
+    prefix='/documents/{document_id}/comments',
+)
+project_router.include_router(
+    project_configuration_router,
+    prefix='/configuration',
+)
+project_router.include_router(
+    project_logs_router,
+    prefix='/logs',
+)
+project_router.include_router(
+    project_incidents_router,
+    prefix='/incidents',
+)
+project_router.include_router(
+    project_lifecycle_router,
+    prefix='/lifecycle',
+)
+project_router.include_router(
+    project_deployments_router,
+    prefix='/deployments',
+)
+project_router.include_router(
+    project_analysis_router,
+    prefix='/analysis',
+)
+project_router.include_router(
+    project_commit_sync_router,
+    prefix='/commits',
+)
+project_router.include_router(
+    project_pr_sync_router,
+    prefix='/pull-requests',
+)
+project_router.include_router(
+    pull_requests_project_router,
+    prefix='/pull-requests',
+)
+project_router.include_router(
+    project_integrations_router,
+    prefix='/integrations',
+)
+project_router.include_router(
+    project_plugins_router,
+    prefix='/plugins',
+)
+project_router.include_router(
+    project_scoring_router,
+    prefix='/score',
+)
+org_router.include_router(project_router)
 org_router.include_router(
     integrations_router,
     prefix='/integrations',
@@ -216,28 +294,8 @@ org_router.include_router(
     prefix='/webhooks',
 )
 org_router.include_router(
-    events_project_router,
-    prefix='/projects/{project_id}/events',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
     operations_log_org_router,
     prefix='/operations-log',
-)
-org_router.include_router(
-    operations_log_project_router,
-    prefix='/projects/{project_id}/operations-log',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    releases_router,
-    prefix='/projects/{project_id}/releases',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_services_router,
-    prefix='/projects/{project_id}/services',
-    dependencies=org_auth.PROJECT_MEMBER,
 )
 org_router.include_router(
     tags_router,
@@ -245,11 +303,6 @@ org_router.include_router(
 )
 org_router.include_router(
     release_periods_router,
-)
-org_router.include_router(
-    release_period_status_router,
-    prefix='/projects/{project_id}',
-    dependencies=org_auth.PROJECT_MEMBER,
 )
 org_router.include_router(
     documents_router,
@@ -271,22 +324,12 @@ org_router.include_router(
     prefix='/documents/{document_id}',
 )
 org_router.include_router(
-    documents_project_router,
-    prefix='/projects/{project_id}/documents',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
     documents_project_type_router,
     prefix='/project-types/{type_slug}/documents',
 )
 org_router.include_router(
     documents_user_router,
     prefix='/users/{email}/documents',
-)
-org_router.include_router(
-    comments_router,
-    prefix='/projects/{project_id}/documents/{document_id}/comments',
-    dependencies=org_auth.PROJECT_MEMBER,
 )
 # Attachment-agnostic comment routes — the same handlers resolve the
 # document through whichever vertex it is attached to.
@@ -376,52 +419,7 @@ org_router.include_router(
     secret_audit_router,
     prefix='/secret-audit-events',
 )
-org_router.include_router(
-    project_configuration_router,
-    prefix='/projects/{project_id}/configuration',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
 org_router.include_router(org_logs_router, prefix='/logs')
-org_router.include_router(
-    project_logs_router,
-    prefix='/projects/{project_id}/logs',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_incidents_router,
-    prefix='/projects/{project_id}/incidents',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_lifecycle_router,
-    prefix='/projects/{project_id}/lifecycle',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_deployments_router,
-    prefix='/projects/{project_id}/deployments',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_analysis_router,
-    prefix='/projects/{project_id}/analysis',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_commit_sync_router,
-    prefix='/projects/{project_id}/commits',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    project_pr_sync_router,
-    prefix='/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
-org_router.include_router(
-    pull_requests_project_router,
-    prefix='/projects/{project_id}/pull-requests',
-    dependencies=org_auth.PROJECT_MEMBER,
-)
 org_router.include_router(
     pull_requests_router,
     prefix='/pull-requests',
@@ -440,18 +438,6 @@ org_router.include_router(
 )
 org_router.include_router(
     search_router,
-)
-org_router.include_router(
-    project_integrations_router,
-    prefix='/projects/{project_id}/integrations',
-)
-org_router.include_router(
-    project_plugins_router,
-    prefix='/projects/{project_id}/plugins',
-)
-org_router.include_router(
-    project_scoring_router,
-    prefix='/projects/{project_id}/score',
 )
 org_router.include_router(
     org_scores_router,
@@ -597,11 +583,11 @@ async def list_organizations(
     mine = (
         []
         if auth.is_admin
-        else list(await permissions.member_organizations(db, auth))
+        else list((await permissions.member_organizations(db, auth)).values())
     )
     query: typing.LiteralString = (
         'MATCH (o:Organization)'
-        ' WHERE {all} OR o.slug IN {slugs}'
+        ' WHERE {all} OR o.id IN {org_ids}'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
         ' OPTIONAL MATCH (u:User)-[:MEMBER_OF]->(o)'
         ' WITH o, count(DISTINCT t) AS team_count,'
@@ -616,7 +602,7 @@ async def list_organizations(
     organizations: list[dict[str, typing.Any]] = []
     records = await db.execute(
         query,
-        {'all': auth.is_admin, 'slugs': mine},
+        {'all': auth.is_admin, 'org_ids': mine},
         columns=['o', 'team_count', 'member_count', 'project_count'],
     )
     for record in records:

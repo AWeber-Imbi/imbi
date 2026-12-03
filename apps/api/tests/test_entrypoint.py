@@ -77,6 +77,13 @@ class SetupTestCase(unittest.TestCase):
             )
         )
 
+        # Iggy
+        self.mock_iggy_setup = self.enterContext(
+            mock.patch.object(
+                entrypoint, '_setup_iggy_async', new_callable=mock.AsyncMock
+            )
+        )
+
         # Seed and admin checks
         self.mock_check_seeded = self.enterContext(
             mock.patch.object(
@@ -171,6 +178,7 @@ class SetupTestCase(unittest.TestCase):
         self.assertIn('Created 5 permissions and 3 roles', result.output)
         self.assertIn('Created admin user: admin@example.com', result.output)
         self.assertIn('ClickHouse schema created', result.output)
+        self.mock_iggy_setup.assert_awaited_once()
 
         self.mock_create_admin.assert_awaited_once_with(
             mock.ANY,
@@ -686,6 +694,53 @@ class SetupClickhouseTestCase(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn('Failed to set up ClickHouse schema', result.output)
         self.mock_ch_close.assert_awaited_once()
+
+
+class SetupIggyTestCase(unittest.TestCase):
+    """Test cases for the ``setup-iggy`` command."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.runner = typer.testing.CliRunner()
+        patch = mock.patch.object
+
+        def async_patch(name: str) -> mock.AsyncMock:
+            return self.enterContext(
+                patch(entrypoint.iggy, name, new_callable=mock.AsyncMock)
+            )
+
+        self.mock_init = async_patch('initialize')
+        self.mock_init.return_value = True
+        self.mock_apply = async_patch('apply_message_expiry')
+        self.mock_apply.return_value = [('events', 'gateway')]
+        self.mock_close = async_patch('aclose')
+
+    def test_applies_expiry(self) -> None:
+        result = self.runner.invoke(entrypoint.main, ['setup-iggy'])
+
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn('events/gateway', result.output)
+        self.mock_apply.assert_awaited_once()
+        self.mock_close.assert_awaited_once()
+
+    def test_exhausted_connection_attempts(self) -> None:
+        self.mock_init.return_value = False
+
+        result = self.runner.invoke(entrypoint.main, ['setup-iggy'])
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('Failed to connect to Iggy', result.output)
+        self.mock_apply.assert_not_awaited()
+        self.mock_close.assert_awaited_once()
+
+    def test_update_failure_closes_connection(self) -> None:
+        self.mock_apply.side_effect = entrypoint.iggy.PublishError('boom')
+
+        result = self.runner.invoke(entrypoint.main, ['setup-iggy'])
+
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn('Failed to set up Iggy', result.output)
+        self.mock_close.assert_awaited_once()
 
 
 class SetupPostgresTestCase(unittest.TestCase):
