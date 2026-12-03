@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { listServiceAccounts } from '@/api/endpoints'
+import { getServiceAccount, listServiceAccounts } from '@/api/endpoints'
 import { render, screen } from '@/test/utils'
 import type { ServiceAccount } from '@/types'
 
 import { ServiceAccountManagement } from './ServiceAccountManagement'
+
+const routeParams = vi.hoisted(
+  () => ({}) as { action?: string; section?: string; slug?: string },
+)
+
+vi.mock('react-router-dom', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('react-router-dom')>()),
+  useParams: () => routeParams,
+}))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/api/endpoints', () => ({
@@ -40,5 +49,18 @@ describe('ServiceAccountManagement', () => {
       'acme',
       expect.any(AbortSignal),
     )
+  })
+
+  it('shows an error, not skeletons, when the account fails to load', async () => {
+    Object.assign(routeParams, { action: 'edit', slug: 'other-bot' })
+    vi.mocked(listServiceAccounts).mockResolvedValue([])
+    vi.mocked(getServiceAccount).mockRejectedValue(new Error('Not found'))
+    render(<ServiceAccountManagement />)
+    expect(
+      await screen.findByText('Failed to load service account'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Back to service accounts' }),
+    ).toBeInTheDocument()
   })
 })

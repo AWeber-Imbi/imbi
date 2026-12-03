@@ -11,6 +11,8 @@ import {
   updateServiceAccount,
 } from '@/api/endpoints'
 import { AdminTable } from '@/components/ui/admin-table'
+import { Button } from '@/components/ui/button'
+import { ErrorBanner } from '@/components/ui/error-banner'
 import {
   Select,
   SelectContent,
@@ -90,12 +92,13 @@ export function ServiceAccountManagement() {
   })
 
   // Fetch full SA detail (with orgs) when viewing/editing a specific account
-  const { data: selectedAccount = null } = useQuery({
-    enabled: !!orgSlug && !!selectedAccountSlug && viewMode === 'edit',
-    queryFn: ({ signal }) =>
-      getServiceAccount(orgSlug, selectedAccountSlug!, signal),
-    queryKey: ['serviceAccount', orgSlug, selectedAccountSlug],
-  })
+  const { data: selectedAccount = null, error: selectedAccountError } =
+    useQuery({
+      enabled: !!orgSlug && !!selectedAccountSlug && viewMode === 'edit',
+      queryFn: ({ signal }) =>
+        getServiceAccount(orgSlug, selectedAccountSlug!, signal),
+      queryKey: ['serviceAccount', orgSlug, selectedAccountSlug],
+    })
 
   const handleDelete = (account: ServiceAccount) => {
     deleteMutation.mutate(account.slug)
@@ -122,6 +125,22 @@ export function ServiceAccountManagement() {
 
   const handleCancel = () => {
     goToList()
+  }
+
+  // A 404 (another org's account, or a stale deep link) would otherwise
+  // leave the form on its loading skeleton.
+  if (viewMode === 'edit' && selectedAccountError) {
+    return (
+      <div className="space-y-4">
+        <ErrorBanner
+          error={selectedAccountError}
+          title="Failed to load service account"
+        />
+        <Button onClick={goToList} variant="outline">
+          Back to service accounts
+        </Button>
+      </div>
+    )
   }
 
   if (viewMode === 'create' || viewMode === 'edit') {

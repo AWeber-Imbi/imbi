@@ -19,8 +19,11 @@ A service account authenticates with one of two credentials:
 A service account has an owner organization (`org_id`). An owned
 service account is a member of only that organization. The admins of that
 organization manage it. A service account with no owner is an internal
-service account, or a member of more than one organization. Only a
-platform operator manages it, with the `/service-accounts/*` API.
+service account, or a member of more than one organization. A removed
+membership does not give the owner back: an account that was in more
+than one organization and now has one membership also has no owner. Only
+a platform operator manages a service account with no owner, with the
+`/service-accounts/*` API.
 
 To manage the service accounts of an organization, select the
 organization, then open **Admin > Service Accounts** in the organization
@@ -55,8 +58,13 @@ or a credential to it, you must also have all the permissions of its
 current role (`403`). `service_account:create`, `:update`, and
 `:delete` are platform permissions for the global routes.
 
-The global `/service-accounts/*` routes are for platform operators. They
-use the union of your roles in all your organizations. See
+The global `/service-accounts/*` routes use the union of your roles in
+all your organizations. The list and detail routes need
+`service_account:read`, so a `developer` or an `admin` can read all
+service accounts in the install, without an organization filter. The
+routes that create, change, or delete an account, or change its
+memberships, need the platform permissions `service_account:create`,
+`:update`, and `:delete`, which only platform operators have. See
 [Permissions across organizations](roles-and-permissions.md#permissions-across-organizations).
 
 ## Create a service account

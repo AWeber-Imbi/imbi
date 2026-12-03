@@ -331,6 +331,20 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
         )
         self.assertEqual(taken.status_code, 409, taken.text)
 
+    async def test_patch_keeps_the_owner(self) -> None:
+        self.assertEqual((await self._create()).status_code, 201)
+        patched = await self.client.patch(
+            f'{self._base()}/{self.slug}',
+            json=[{'op': 'replace', 'path': '/display_name', 'value': 'New'}],
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        owner = await self._run(
+            'MATCH (s:ServiceAccount {{slug: {slug}}})'
+            ' RETURN s.org_id IS NOT NULL AS ok',
+            slug=self.slug,
+        )
+        self.assertEqual(owner, [True])
+
     async def test_second_organization_removes_the_owner(self) -> None:
         self.assertEqual((await self._create()).status_code, 201)
         self.user.is_admin = True

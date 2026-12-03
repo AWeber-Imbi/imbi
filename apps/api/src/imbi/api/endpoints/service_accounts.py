@@ -320,7 +320,10 @@ async def patch_service_account(
                 if 'avatar_url' in patched
                 else existing.avatar_url
             ),
-            org_id=existing.org_id,
+            # None keeps org_id out of the MERGE SET clause. A PATCH
+            # must not write back an owner that a concurrent
+            # membership change removed.
+            org_id=None,
             created_at=existing.created_at,
             last_authenticated=existing.last_authenticated,
         )
