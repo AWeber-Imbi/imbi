@@ -8348,14 +8348,17 @@ export interface paths {
          *     that overlaps that write gets its run, never a refusal.
          *
          *     The target's ``who`` is checked against the activator of the
-         *     parent run. A string that a template rendered for a ``number`` or
-         *     ``boolean`` input is converted when it parses as one.
+         *     parent run, and against the person of the parent's origin
+         *     (``origin['user']``) when it has one. A string that a template
+         *     rendered for a ``number`` or ``boolean`` input is converted when it
+         *     parses as one.
          *
          *     A refused child run has ``detail.error`` and ``detail.retry``
          *     (``False``).
          *
          *     Raises:
-         *         403: ``forbidden``: the activator does not pass ``who``.
+         *         403: ``forbidden``: the activator or the person of the origin
+         *             does not pass ``who``.
          *         404: No such workflow, run, or step; ``workflow_not_found``.
          *         409: The step is not a ``run_workflow`` step;
          *             ``step_not_running``, ``workflow_not_active``,
@@ -8417,15 +8420,17 @@ export interface paths {
          *     ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after
          *     operator retry ``n``: a repeat returns that run with no other check.
          *
-         *     The activator of the workflow run must hold ``swarm:run`` and
-         *     ``project:read``, as at activation. The swarm run counts as one
+         *     The activator of the workflow run, and the person of its origin
+         *     when it has one, must hold ``swarm:run`` and ``project:read``, as at
+         *     activation. The swarm run counts as one
          *     level of the depth of the run's lineage, and its tickets carry it.
          *
          *     A refused run has ``detail.error``, and ``detail.retry`` (``False``)
          *     for the errors of the step.
          *
          *     Raises:
-         *         403: ``forbidden``: the activator cannot run swarms.
+         *         403: ``forbidden``: the activator or the person of the origin
+         *             cannot run swarms.
          *         404: No such workflow, run, or step; ``swarm_not_found``.
          *         409: The step is not a ``run_swarm`` step; ``step_not_running``,
          *             ``swarm_not_active``, ``lineage_limit_reached``, or an error
