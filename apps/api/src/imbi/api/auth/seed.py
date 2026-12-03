@@ -319,6 +319,13 @@ STANDARD_PERMISSIONS: list[tuple[str, str, str, str]] = [
         'delete',
         'Delete service accounts',
     ),
+    (
+        'service_account:manage',
+        'service_account',
+        'manage',
+        'Create, change and delete the service accounts of the '
+        'organization, with their keys and credentials',
+    ),
     # Operations log management
     (
         'operations_log:create',

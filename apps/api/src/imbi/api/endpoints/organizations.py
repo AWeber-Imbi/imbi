@@ -103,7 +103,10 @@ from .secret_broker import (
 from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
-from .service_accounts import org_service_accounts_router
+from .service_accounts import (
+    org_service_account_manager,
+    org_service_accounts_router,
+)
 from .swarm_harness import swarm_harness_router
 from .swarm_sources import swarm_sources_router
 from .swarms import swarms_router
@@ -147,14 +150,14 @@ org_router.include_router(
 # and credential routers have ``/service-accounts/{slug}`` in their
 # own prefix.
 org_router.include_router(org_service_accounts_router)
-org_router.include_router(
-    sa_api_keys_router,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
-)
-org_router.include_router(
-    client_credentials_router,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
-)
+for _router in (sa_api_keys_router, client_credentials_router):
+    org_router.include_router(
+        _router,
+        dependencies=[
+            *org_auth.SERVICE_ACCOUNT_MEMBER,
+            fastapi.Depends(org_service_account_manager),
+        ],
+    )
 org_router.include_router(
     ai_providers_router,
     prefix='/ai-providers',

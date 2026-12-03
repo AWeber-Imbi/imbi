@@ -20,14 +20,9 @@ from imbi.common import graph, settings
 from imbi.common.auth import permissions as common_permissions
 from imbi.common.graph import initializer
 
-SA_PERMISSIONS = frozenset(
-    {
-        'service_account:create',
-        'service_account:delete',
-        'service_account:read',
-        'service_account:update',
-    }
-)
+# ``service_account:create``, ``:update`` and ``:delete`` are platform
+# permissions; an organization role has ``service_account:manage``.
+SA_PERMISSIONS = frozenset({'service_account:manage', 'service_account:read'})
 
 
 class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
@@ -75,7 +70,7 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
         )
 
         self.permissions = set(SA_PERMISSIONS)
-        user = models.User(
+        self.user = user = models.User(
             email=self.email,
             display_name='Org Admin',
             is_active=True,
@@ -252,11 +247,26 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
             [],
         )
 
+    async def test_role_must_not_grant_more_than_the_caller(self) -> None:
+        await self._run(
+            'MATCH (r:Role {{slug: {role}}})'
+            ' MERGE (p:Permission {{name: "project:delete"}})'
+            ' MERGE (r)-[:GRANTS]->(p) RETURN 1 AS ok',
+            role=self.role,
+        )
+        created = await self._create()
+        self.assertEqual(created.status_code, 403, created.text)
+        self.assertIn('project:delete', created.text)
+        self.permissions |= {'project:delete'}
+        self.assertEqual((await self._create()).status_code, 201)
+
     async def test_slug_is_unique(self) -> None:
         self.assertEqual((await self._create()).status_code, 201)
         self.assertEqual((await self._create()).status_code, 409)
         # The slug identifies the principal in tokens, so another
-        # organization cannot use it either.
+        # organization cannot use it either. The global routes are for
+        # a platform operator.
+        self.user.is_admin = True
         taken = await self.client.post(
             '/service-accounts',
             json={
@@ -270,6 +280,7 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
 
     async def test_second_organization_removes_the_owner(self) -> None:
         self.assertEqual((await self._create()).status_code, 201)
+        self.user.is_admin = True
         added = await self.client.post(
             f'/service-accounts/{self.slug}/organizations',
             json={'organization_slug': self.other, 'role_slug': self.role},

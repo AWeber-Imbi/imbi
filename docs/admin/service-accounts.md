@@ -39,15 +39,19 @@ organization. The slug identifies the account in its tokens.
 | `service_account:read` | View service accounts | `admin`, `developer` |
 | `service_account:update` | Update service accounts | none |
 | `service_account:delete` | Delete service accounts | none |
+| `service_account:manage` | Create, change and delete the service accounts of the organization, with their keys and credentials | `admin` |
 
 <!-- END GENERATED -->
 
-`service_account:update` also covers the role, the API keys, and the
-client credentials of a service account. The routes under
-`/organizations/{org_slug}/service-accounts` use your role in that
-organization only, and act only on the service accounts that the
-organization owns. A service account of a different organization gives
-`404`.
+The routes under `/organizations/{org_slug}/service-accounts` use your
+role in that organization only, and act only on the service accounts
+that the organization owns. A service account of a different
+organization gives `404`. `service_account:read` lets you view them.
+`service_account:manage` lets you create, change, and delete them, and
+manage their role, API keys, and client credentials. You can give a
+service account only a role whose permissions you have in the
+organization (`403`). `service_account:create`, `:update`, and
+`:delete` are platform permissions for the global routes.
 
 The global `/service-accounts/*` routes are for platform operators. They
 use the union of your roles in all your organizations. See

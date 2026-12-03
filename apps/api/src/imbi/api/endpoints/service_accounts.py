@@ -13,6 +13,7 @@ from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers
 from imbi.common import graph
 from imbi.common import patch as json_patch
+from imbi.common.auth import permissions as common_permissions
 
 LOGGER = logging.getLogger(__name__)
 
@@ -514,13 +515,19 @@ async def remove_from_organization(
         )
 
 
-async def _require_org_role(db: graph.Graph, role_slug: str) -> None:
+async def _require_org_role(
+    db: graph.Graph, role_slug: str, auth: permissions.AuthContext
+) -> None:
     """Refuse a role that an organization cannot give.
 
     A role with ``platform = true`` can grant platform permissions, and
-    only setup gives the roles of the internal services.
+    only setup gives the roles of the internal services. A caller can
+    give only a role whose permissions they hold in the organization,
+    so that a service account cannot get more access than its creator.
 
     Raises:
+        403: The role grants a permission that the caller does not
+            hold.
         404: No such role.
         422: The role is a platform role or an internal service role.
 
@@ -540,6 +547,23 @@ async def _require_org_role(db: graph.Graph, role_slug: str) -> None:
             status_code=422,
             detail=f'An organization cannot assign the role {role_slug!r}',
         )
+    if auth.is_admin:
+        return
+    missing = sorted(
+        name
+        for name in await common_permissions.load_role_permissions(
+            db, role_slug
+        )
+        if not common_permissions.holds(name, auth.permissions)
+    )
+    if missing:
+        raise fastapi.HTTPException(
+            status_code=403,
+            detail=(
+                f'The role {role_slug!r} grants permissions that you do not'
+                f' hold: {", ".join(missing)}'
+            ),
+        )
 
 
 @org_service_accounts_router.post(
@@ -554,7 +578,7 @@ async def create_org_service_account(
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
-            permissions.require_permission('service_account:create')
+            permissions.require_permission('service_account:manage')
         ),
     ],
 ) -> models.ServiceAccountResponse:
@@ -566,7 +590,7 @@ async def create_org_service_account(
         422: The role is a platform role or an internal service role.
 
     """
-    await _require_org_role(db, sa_create.role_slug)
+    await _require_org_role(db, sa_create.role_slug, auth)
     return await _create_service_account(
         db,
         models.ServiceAccountCreate(
@@ -631,7 +655,7 @@ async def patch_org_service_account(
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
-            permissions.require_permission('service_account:update')
+            permissions.require_permission('service_account:manage')
         ),
     ],
 ) -> models.ServiceAccountResponse:
@@ -653,7 +677,7 @@ async def update_org_service_account_role(
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
-            permissions.require_permission('service_account:update')
+            permissions.require_permission('service_account:manage')
         ),
     ],
 ) -> None:
@@ -668,7 +692,7 @@ async def update_org_service_account_role(
 
     """
     role_slug = _helpers.extract_role_slug(operations)
-    await _require_org_role(db, role_slug)
+    await _require_org_role(db, role_slug, auth)
     await _helpers.update_membership_role(
         db,
         principal_label='ServiceAccount',
@@ -691,10 +715,30 @@ async def delete_org_service_account(
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
-            permissions.require_permission('service_account:delete')
+            permissions.require_permission('service_account:manage')
         ),
     ],
 ) -> None:
     """Delete a service account that the organization owns, and its
     credentials."""
     await delete_service_account(slug, db, runners, auth)
+
+
+async def org_service_account_manager(
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> None:
+    """Let ``service_account:manage`` use the key and credential routes.
+
+    ``org_router`` mounts the routers of the global
+    ``/service-accounts/{slug}/api-keys`` and ``client-credentials``
+    routes, which check ``service_account:update``. That is a platform
+    permission. In an organization, ``service_account:manage`` gives
+    the same access to the accounts that the organization owns. Use
+    this only on those mounts, after :func:`member_org_id` narrowed the
+    permissions to the organization.
+
+    """
+    if common_permissions.holds('service_account:manage', auth.permissions):
+        auth.permissions = auth.permissions | {'service_account:update'}
