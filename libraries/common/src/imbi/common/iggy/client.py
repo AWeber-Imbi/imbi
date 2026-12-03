@@ -262,9 +262,9 @@ class Iggy:
     async def ensure_topic(self, stream: str, topic: str) -> None:
         """Create the stream and topic when they do not exist yet.
 
-        The topic gets the `message_expiry` setting. A topic that exists
-        with a different expiry is updated to it, so a topic created
-        before the setting, or with an older value, gets it at startup.
+        A new topic gets the `message_expiry` setting. An existing topic
+        keeps its expiry: `apply_message_expiry` changes that, so only
+        `imbi-api setup-iggy` writes it, not every service at startup.
 
         Cached per process, so the round trips happen once. Two workers
         racing on the same pair both succeed: the loser of the race is
@@ -274,13 +274,11 @@ class Iggy:
         client = await self._require_client()
         if (stream, topic) in self._provisioned:
             return
-        expiry = self._settings.message_expiry
         with _translate_errors(f'provisioning {stream}/{topic}', self, client):
             if await client.get_stream(stream) is None:
                 LOGGER.debug('Creating Iggy stream %s', stream)
                 await _tolerate_exists(client.create_stream(stream))
-            details = await client.get_topic(stream, topic)
-            if details is None:
+            if await client.get_topic(stream, topic) is None:
                 LOGGER.debug('Creating Iggy topic %s/%s', stream, topic)
                 await _tolerate_exists(
                     client.create_topic(
@@ -288,24 +286,11 @@ class Iggy:
                         topic,
                         TopicOptions(
                             partitions_count=PARTITIONS_COUNT,
-                            message_expiry=IggyExpiry.ExpireDuration(expiry),
+                            message_expiry=IggyExpiry.ExpireDuration(
+                                self._settings.message_expiry
+                            ),
                         ),
                     )
-                )
-            elif not (
-                isinstance(details.message_expiry, IggyExpiry.ExpireDuration)
-                and details.message_expiry.duration == expiry
-            ):
-                LOGGER.info(
-                    'Setting the message expiry of Iggy topic %s/%s to %s',
-                    stream,
-                    topic,
-                    expiry,
-                )
-                await client.update_topic(
-                    stream,
-                    topic,
-                    message_expiry=IggyExpiry.ExpireDuration(expiry),
                 )
         # Only when this client is still the cached one. A concurrent
         # failure may have discarded it while the round trips above were
@@ -313,6 +298,41 @@ class Iggy:
         # replacement skip topics that the Iggy restart took with it.
         if self._iggy is client:
             self._provisioned.add((stream, topic))
+
+    async def apply_message_expiry(self) -> list[tuple[str, str]]:
+        """Set the `message_expiry` setting on every topic in `TOPICS`.
+
+        `initialize` creates the missing topics first. Returns the topics
+        whose expiry changed; a topic that has the setting already is not
+        written.
+        """
+        # Imported here because `imbi.common.iggy` imports this module.
+        from imbi.common import iggy
+
+        client = await self._require_client()
+        expiry = self._settings.message_expiry
+        updated: list[tuple[str, str]] = []
+        for stream, topics in iggy.TOPICS.items():
+            for topic in topics:
+                with _translate_errors(
+                    f'setting the expiry of {stream}/{topic}', self, client
+                ):
+                    details = await client.get_topic(stream, topic)
+                    current = details.message_expiry if details else None
+                    # `ExpireDuration` has no `__eq__`, so compare the
+                    # durations.
+                    if (
+                        isinstance(current, IggyExpiry.ExpireDuration)
+                        and current.duration == expiry
+                    ):
+                        continue
+                    await client.update_topic(
+                        stream,
+                        topic,
+                        message_expiry=IggyExpiry.ExpireDuration(expiry),
+                    )
+                updated.append((stream, topic))
+        return updated
 
     async def ping(self) -> None:
         """Round-trip a ping to the server to prove the connection works."""

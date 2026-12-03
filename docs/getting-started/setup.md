@@ -113,6 +113,7 @@ or touching the admin user:
 
 ```bash
 imbi-api setup-clickhouse        # apply the ClickHouse schema only
+imbi-api setup-iggy              # set the message expiry on the Iggy topics only
 imbi-api setup-postgres          # apply the PostgreSQL graph schema only
 imbi-api setup-permissions       # seed permissions and default roles only
 imbi-api setup-service-accounts  # seed the internal service accounts only
@@ -128,7 +129,9 @@ run it before `setup-service-accounts`, which grants each
 account a role by name. `setup-service-accounts` takes `--organization <slug>`
 when more than one organization exists. `setup-prompts` creates each default
 prompt as version 1 with a `stable` label only when the prompt does not exist.
-It never changes an existing prompt.
+It never changes an existing prompt. `setup-iggy` sets
+`IGGY_MESSAGE_EXPIRY` on each Iggy topic that has a different expiry. The
+services set it only on the topics that they create.
 
 `setup-postgres` does the same work that imbi-api does at startup, so you
 seldom need it. imbi-api also applies its relational schemas (`tickets`,
