@@ -21,12 +21,28 @@ and inserts them into ClickHouse.
   imbi-api makes the sink configuration from that list.
 - Each Imbi service creates the streams and topics that are missing when it
   starts.
-- Each topic deletes a message after `IGGY_MESSAGE_EXPIRY` (default 7
+- Each topic has a message expiry, `IGGY_MESSAGE_EXPIRY` (default 7
   days). A service sets this expiry on a topic that it creates. To change
   the expiry of the existing topics, run `imbi-api setup-iggy`. Iggy
   cannot delete one message, so the expiry is what removes the events of
-  a deleted organization. A message that the sink does not read in this
-  time is lost, so do not let a sink stay stopped for longer.
+  a deleted organization. A message that the sink does not read before
+  its expiry can be lost, so do not let a sink stay stopped for longer.
+
+Iggy applies the expiry to whole segments, not to single messages:
+
+- Iggy deletes a sealed segment when the newest message in it is older
+  than the expiry. A message can thus stay on disk after its expiry.
+- Iggy never deletes the active segment. A segment is sealed only when
+  new messages fill it to the segment size (default 1 GiB). The Iggy
+  0.10 server has no age-based rollover. Thus, the events in a topic that
+  gets few or no new messages can stay on disk for much longer than the
+  expiry.
+- A stored consumer offset can delay the deletion of a segment.
+- The segment cleaner must be on (`[data_maintenance.messages]
+  cleaner_enabled = true`, the default).
+
+The expiry is thus the shortest time that Iggy keeps an event, not the
+time at which Iggy deletes it.
 
 ### Run the Iggy server
 

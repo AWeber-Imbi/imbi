@@ -131,7 +131,10 @@ when more than one organization exists. `setup-prompts` creates each default
 prompt as version 1 with a `stable` label only when the prompt does not exist.
 It never changes an existing prompt. `setup-iggy` sets
 `IGGY_MESSAGE_EXPIRY` on each Iggy topic that has a different expiry. The
-services set it only on the topics that they create.
+services set it only on the topics that they create. Before you run
+`setup-iggy`, or `setup` with a shorter expiry, make sure that the
+ClickHouse sink consumers have no lag. Iggy can delete a message that the
+sink did not read before its expiry.
 
 `setup-postgres` does the same work that imbi-api does at startup, so you
 seldom need it. imbi-api also applies its relational schemas (`tickets`,

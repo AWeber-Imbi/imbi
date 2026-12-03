@@ -77,13 +77,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
-1. The Iggy topics now delete a message 7 days after it was published
-   (`IGGY_MESSAGE_EXPIRY`). Before, a topic kept its messages for the
-   server default. The services set the expiry only on the topics that
-   they create. After you deploy, make sure that the ClickHouse sink
+1. The Iggy topics now have a message expiry. The default is 7 days. Set
+   `IGGY_MESSAGE_EXPIRY` to change it. Before, a topic kept its messages
+   for the server default. The services set the expiry only on the topics
+   that they create. After you deploy, make sure that the ClickHouse sink
    consumers have no lag, then run `imbi-api setup-iggy` to set the
    expiry on the existing topics. Iggy then deletes the older messages,
-   so a message that the sink did not read in 7 days is lost.
+   so a message that the sink did not read before its expiry can be lost.
+   Iggy deletes whole segments, so a message can stay longer than the
+   expiry (see [Apache Iggy](operations.md#apache-iggy)).
 
 ## 2.73.0
 
