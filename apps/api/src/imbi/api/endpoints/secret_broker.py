@@ -408,7 +408,8 @@ class SecretGrantEvaluate(pydantic.BaseModel):
     purpose: Purpose
     delivery_mode: DeliveryMode
     ttl_seconds: Ttl = 300
-    delivery_target: DeliveryTarget | None = None
+    #: A host name of ``allowed_hosts`` for ``http_header`` delivery.
+    delivery_target: DeliveryTarget | HostName | None = None
 
     @pydantic.model_validator(mode='after')
     def _check_subject(self) -> typing.Self:
@@ -1347,6 +1348,12 @@ def _grant_gone(scoped: bool) -> fastapi.HTTPException:
     return fastapi.HTTPException(status_code=404, detail='Grant not found')
 
 
+def _no_subject() -> fastapi.HTTPException:
+    return _invalid(
+        'A grant names at least one agent or workflow', 'no_subject'
+    )
+
+
 def _not_grantable(err: store.NotGrantable) -> fastapi.HTTPException:
     return autonomous.forbidden('grant_binding_forbidden', str(err))
 
@@ -1491,9 +1498,7 @@ async def update_grant(
         return current
     merged: store.Row = current | changes
     if not (merged['agent_ids'] or merged['workflow_ids']):
-        raise _invalid(
-            'A grant names at least one agent or workflow', 'no_subject'
-        )
+        raise _no_subject()
     scoped = await _scoped_grant_writer(
         db,
         flows,
@@ -1520,6 +1525,8 @@ async def update_grant(
         raise _invalid(str(err)) from None
     except store.NotGrantable as err:
         raise _not_grantable(err) from None
+    except store.NoSubject:
+        raise _no_subject() from None
     if row is None:
         raise _grant_gone(scoped)
     return row

@@ -385,6 +385,27 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
             ('secret_lease_revocation_failed', 'failed'),
         )
 
+    async def test_update_cannot_leave_a_grant_with_no_subject(
+        self,
+    ) -> None:
+        # Two writers that each checked a snapshot naming an agent and a
+        # workflow: one clears the agents, then the other the workflows.
+        grant = await self.add_workflow_grant(
+            [self.http_binding['id']], agent_ids=[self.agent]
+        )
+        await self.store.update(
+            'grants', self.org, grant['id'], {'agent_ids': []}
+        )
+        with self.assertRaises(store.NoSubject):
+            await self.store.update(
+                'grants', self.org, grant['id'], {'workflow_ids': []}
+            )
+        kept = await self.store.get('grants', self.org, grant['id'])
+        assert kept is not None
+        self.assertEqual(
+            (kept['agent_ids'], kept['workflow_ids']), ([], [self.workflow])
+        )
+
     async def test_task_resolution_cannot_use_http_header(self) -> None:
         with self.assertRaises(providers.BrokerError) as ctx:
             await self.broker.create_resolution(

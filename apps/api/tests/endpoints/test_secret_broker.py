@@ -1421,6 +1421,17 @@ class SecretEndpointTestCase(
             '/secret-grants/evaluate', request | {'agent_id': self.agent}
         )
         self.assertEqual(response.status_code, 422, response.text)
+        long_host = f'{"a" * 63}.{"b" * 63}.com'
+        response = await self._post(
+            '/secret-grants/evaluate', request | {'delivery_target': long_host}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['allowed'], False)
+        response = await self._post(
+            '/secret-grants/evaluate',
+            request | {'delivery_mode': 'file', 'delivery_target': long_host},
+        )
+        self.assertEqual(response.json()['error'], 'delivery_mode_not_allowed')
 
     async def test_scoped_caller_grants_to_own_workflows(self) -> None:
         mine, theirs, body = await self._workflow_grants()

@@ -47,6 +47,10 @@ class UnknownBindings(ValueError):
     """A grant names a binding that is not in the organization."""
 
 
+class NoSubject(ValueError):
+    """The change leaves a grant with no agent and no workflow."""
+
+
 class NotGrantable(ValueError):
     """A grant names a binding without ``grantable``, for a caller that
     may grant only such bindings (#871)."""
@@ -307,6 +311,9 @@ class SecretStore:
         (workflows); otherwise this returns ``None``.
 
         Raises:
+            NoSubject: The grant would name no agent and no workflow,
+                such as after a concurrent change that cleared the
+                other list.
             psycopg.errors.UniqueViolation: A name is in use.
             UnknownBindings: A grant names a binding not in the org.
             ProviderKeyBinding: A grant names a provider key binding.
@@ -379,6 +386,12 @@ class SecretStore:
                 ],
             )
             row = await cur.fetchone()
+            if (
+                table == 'grants'
+                and row is not None
+                and not (row['agent_ids'] or row['workflow_ids'])
+            ):
+                raise NoSubject
             await _audit(conn, event, row)
             return row
 
