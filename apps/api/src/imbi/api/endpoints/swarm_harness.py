@@ -519,7 +519,17 @@ async def upload_swarm_workspace(
 @swarm_harness_router.get(
     '/{short_id}/swarm/workspace',
     response_class=responses.StreamingResponse,
-    responses={200: {'content': {workspaces.CONTENT_TYPE: {}}}},
+    # The OpenAPI document declares application/octet-stream because
+    # openapi-python-client (imbi-cli) does not support application/gzip.
+    responses={
+        200: {
+            'content': {
+                'application/octet-stream': {
+                    'schema': {'type': 'string', 'format': 'binary'}
+                }
+            }
+        }
+    },
 )
 async def download_swarm_workspace(
     found: SwarmTicketRow, storage_client: storage.InjectStorageClient
