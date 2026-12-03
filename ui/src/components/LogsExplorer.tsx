@@ -266,10 +266,13 @@ export function LogsExplorer({
     const p = searchParams.getAll('env')
     const wanted = p.length > 0 ? p : config.envs
     if (!envsAtMount) return wanted
+    // Use the defaults of the linked source, else of the first source.
+    const linked = searchParams.get('source')
+    const startSource = sources.find((s) => s.id === linked) ?? sources[0]
     return startingEnvs(
       wanted,
       projectEnvSlugs,
-      sources[0]?.defaultEnvironments ?? [],
+      startSource?.defaultEnvironments ?? [],
       defaultEnvSlugs,
     )
   })

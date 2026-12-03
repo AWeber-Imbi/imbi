@@ -185,6 +185,44 @@ describe('LogsExplorer', () => {
     expect(fetchLogs.mock.calls[0][0].source).toBe('src-1')
   })
 
+  describe('environments at mount', () => {
+    const ENVS = [
+      { name: 'Staging', slug: 'staging', sort_order: 1 },
+      { name: 'Production', slug: 'production', sort_order: 2 },
+      { name: 'Testing', slug: 'testing', sort_order: 0 },
+    ] as React.ComponentProps<typeof LogsExplorer>['environments']
+    const ENV_SOURCES = [
+      { defaultEnvironments: ['staging'], id: 'src-1', label: 'Source' },
+      { defaultEnvironments: ['testing'], id: 'src-2', label: 'Other' },
+    ]
+
+    async function firstEnvironment(url: string) {
+      window.history.replaceState(null, '', url)
+      const fetchLogs = vi.fn().mockResolvedValue(page([entry('boom')]))
+      renderExplorer(fetchLogs, {
+        environments: ENVS,
+        envsAtMount: true,
+        sources: ENV_SOURCES,
+      })
+      await waitFor(() => expect(fetchLogs).toHaveBeenCalled())
+      return fetchLogs.mock.calls[0][0].environment
+    }
+
+    it('uses the defaults of the linked source', async () => {
+      expect(await firstEnvironment('/?source=src-2')).toEqual(['testing'])
+    })
+
+    it('uses the defaults of the first source for a missing link', async () => {
+      expect(await firstEnvironment('/?source=gone')).toEqual(['staging'])
+    })
+
+    it('keeps a linked environment ahead of the source defaults', async () => {
+      expect(await firstEnvironment('/?source=src-2&env=production')).toEqual([
+        'production',
+      ])
+    })
+  })
+
   it('does not send the cursor of one source to another', async () => {
     const fetchLogs = vi.fn(async (params: { cursor?: string }) =>
       params.cursor
