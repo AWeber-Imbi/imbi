@@ -8545,6 +8545,7 @@ export interface paths {
          *         422: ``invalid_definition``: the definition is not valid now
          *             (for example a marketplace is no longer allowed), or a plugin
          *             cannot be pinned.
+         *         502: ``source_unreadable``: git cannot be read.
          */
         post: operations["activate_swarm_api_organizations__org_slug__swarms__slug__activate_post"];
         delete?: never;
@@ -42667,8 +42668,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slug: string;
                 org_slug: string;
+                slug: string;
             };
             cookie?: never;
         };
