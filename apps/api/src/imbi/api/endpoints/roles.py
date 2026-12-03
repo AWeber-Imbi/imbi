@@ -13,7 +13,6 @@ from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.relationships import relationship_link
 from imbi.common import graph
 from imbi.common import patch as json_patch
-from imbi.common.auth import permissions as common_permissions
 from imbi.common.graph import cypher as graph_cypher
 
 LOGGER = logging.getLogger(__name__)
@@ -21,7 +20,21 @@ LOGGER = logging.getLogger(__name__)
 roles_router = fastapi.APIRouter(prefix='/roles', tags=['Roles'])
 
 
-async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
+async def _read_role(
+    execute: graph.CypherExecute, slug: str
+) -> models.Role | None:
+    """Read the role *slug* with *execute*, for example in the
+    transaction of :meth:`graph.Graph.locked`."""
+    stmt = graph_cypher.match(models.Role, {'slug': slug})
+    records = await execute(stmt.cypher, stmt.params)
+    if not records:
+        return None
+    return models.Role.model_validate(graph.parse_agtype(records[0]['n']))
+
+
+async def _check_platform_edges(
+    execute: graph.CypherExecute, role: models.Role
+) -> None:
     """A role without ``platform`` cannot grant a platform permission or
     inherit from a platform role (422). ``load_principal_permissions``
     ignores such grants anyway; this keeps the stored data honest."""
@@ -35,8 +48,8 @@ async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
                 f' permission; role {role.slug!r} is not a platform role',
             )
     if role.parent_role is not None:
-        parents = await db.match(models.Role, {'slug': role.parent_role.slug})
-        if parents and parents[0].platform:
+        parent = await _read_role(execute, role.parent_role.slug)
+        if parent and parent.platform:
             raise fastapi.HTTPException(
                 status_code=422,
                 detail=f'Role {role.slug!r} is not a platform role and'
@@ -45,41 +58,39 @@ async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
             )
 
 
-#: Collects the platform grants (``perms``) and the platform parent roles
-#: (``parents``) of the role ``r``.
-_PLATFORM_EDGES: typing.LiteralString = (
-    ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
-    ' WHERE '
-    + common_permissions.PLATFORM_PERMISSION_CYPHER
-    + ' WITH r, collect(DISTINCT p.name) AS perms'
-    ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
-    ' WHERE parent.platform = true'
-    ' WITH r, perms, collect(DISTINCT parent.slug) AS parents'
-)
-
-
-async def _check_demotion(db: graph.Graph, slug: str) -> None:
+async def _check_demotion(execute: graph.CypherExecute, slug: str) -> None:
     """A role cannot lose ``platform`` while it still has stored platform
     grants or a platform parent role (422). Otherwise the edges stay and
     take effect again when the role becomes a platform role again."""
-    records = await db.execute(
+    query: typing.LiteralString = (
         'MATCH (r:Role {{slug: {slug}}})'
-        + _PLATFORM_EDGES
-        + ' RETURN perms, parents',
-        {'slug': slug, **common_permissions.platform_permission_params()},
-        columns=['perms', 'parents'],
+        ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
+        ' WITH r, collect(DISTINCT p.name) AS perms'
+        ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
+        ' WHERE parent.platform = true'
+        ' RETURN perms, collect(DISTINCT parent.slug) AS parents'
     )
+    records = await execute(query, {'slug': slug}, ['perms', 'parents'])
     if not records:
         return
     perms: list[str] = graph.parse_agtype(records[0].get('perms')) or []
     parents: list[str] = graph.parse_agtype(records[0].get('parents')) or []
-    blocking = sorted(perms) + [f'parent role {p}' for p in parents]
+    blocking = sorted(
+        p for p in perms if permissions.is_platform_permission(p)
+    ) + [f'parent role {p}' for p in parents]
     if blocking:
         raise fastapi.HTTPException(
             status_code=422,
             detail=f'Role {slug!r} still has platform grants or a platform'
             f' parent role; remove them first: {", ".join(blocking)}',
         )
+
+
+def _role_lock(slug: str) -> str:
+    """The lock key of the role *slug*. The writes that check the
+    ``platform`` state of a role hold it, so that they run one at a
+    time per role."""
+    return f'role:{slug}'
 
 
 def _build_relationships(
@@ -129,15 +140,22 @@ async def create_role(
     """
     if role.platform:
         await permissions.require_platform_operator(auth)
-    await _check_platform_edges(db, role)
     now = datetime.datetime.now(datetime.UTC)
     role.created_at = now
     role.updated_at = now
-    with conflict_on_unique_violation(
-        f'Role with slug {role.slug!r} already exists',
-    ):
-        created = await db.create(role)
-    result = created.model_dump()
+
+    async def work(execute: graph.CypherExecute) -> None:
+        await _check_platform_edges(execute, role)
+        with conflict_on_unique_violation(
+            f'Role with slug {role.slug!r} already exists',
+        ):
+            for stmt in graph_cypher.create(role):
+                await execute(stmt.cypher, stmt.params)
+
+    # The parent role cannot become a platform role during the check.
+    await db.locked(_role_lock((role.parent_role or role).slug), work)
+    await db.embed_node(role)
+    result = role.model_dump()
     result['relationships'] = _build_relationships(request, role.slug)
     return result
 
@@ -377,40 +395,15 @@ async def list_role_service_accounts(
     return [models.ServiceAccountResponse(**sa) for sa in raw_sa if sa]
 
 
-@roles_router.patch('/{slug}')
-async def patch_role(
+async def _patch_role(
+    execute: graph.CypherExecute,
     slug: str,
     operations: list[json_patch.PatchOperation],
-    request: fastapi.Request,
-    db: graph.Pool,
-    auth: typing.Annotated[
-        permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('role:update')),
-    ],
-) -> dict[str, typing.Any]:
-    """Partially update a role using JSON Patch (RFC 6902).
-
-    Parameters:
-        slug: Role slug from URL.
-        operations: JSON Patch operations.
-
-    Returns:
-        The updated role with relationships.
-
-    Raises:
-        400: Invalid patch, read-only path, or validation error.
-        403: ``platform`` changes and the caller is not a platform
-            operator.
-        404: Role not found.
-        409: The patch changes ``slug`` to the slug of another role,
-            or the role changed after the checks read it.
-        422: Patch test failed, the patch changes the ``slug`` of a
-            platform role, or the role loses ``platform`` while it
-            still has platform grants or a platform parent role.
-
-    """
-    results = await db.match(models.Role, {'slug': slug})
-    existing = results[0] if results else None
+    auth: permissions.AuthContext,
+) -> models.Role:
+    """Read, check and write the role in the transaction of
+    :func:`patch_role`. Return the written role."""
+    existing = await _read_role(execute, slug)
     if existing is None:
         raise fastapi.HTTPException(
             status_code=404,
@@ -448,28 +441,11 @@ async def patch_role(
         )
     if role.platform != existing.platform:
         await permissions.require_platform_operator(auth)
-    demoting = existing.platform and not role.platform
-    await _check_platform_edges(db, role)
+    if existing.platform and not role.platform:
+        await _check_demotion(execute, slug)
+    await _check_platform_edges(execute, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
-    # The guard and the merge run in one transaction. The guard matches
-    # the role only in the state that the checks above read, and on a
-    # demotion only without platform edges. Otherwise the update rolls
-    # back (422, 404 or 409, see below).
-    guard: typing.LiteralString = (
-        'MATCH (r:Role {{slug: {slug}}})'
-        ' WHERE coalesce(r.platform, false) = {platform}'
-    )
-    params: dict[str, typing.Any] = {
-        'slug': slug,
-        'new_slug': role.slug,
-        'platform': existing.platform,
-    }
-    if demoting:
-        guard += (
-            _PLATFORM_EDGES + ' WHERE size(perms) = 0 AND size(parents) = 0'
-        )
-        params |= common_permissions.platform_permission_params()
     if role.slug != slug:
         # Rename the node at the URL slug first, so the merge below
         # writes the node that the checks above examined. The unique
@@ -478,36 +454,70 @@ async def patch_role(
         # slug, so the same write moves them to the new slug. Otherwise
         # the members lose the role, and a new role with the old slug
         # gets their memberships.
-        guard += (
+        rename_query: typing.LiteralString = (
+            'MATCH (r:Role {{slug: {slug}}})'
             ' SET r.slug = {new_slug}'
             ' WITH r'
             ' OPTIONAL MATCH ()-[m:MEMBER_OF]->()'
             ' WHERE m.role = {slug}'
             ' SET m.role = {new_slug}'
+            ' RETURN DISTINCT r.slug AS slug'
         )
-    guard += ' RETURN DISTINCT r.slug'
-    try:
         with conflict_on_unique_violation(
             f'Role with slug {role.slug!r} already exists',
         ):
-            await db._execute_batch(  # pyright: ignore[reportPrivateUsage]
-                [
-                    graph_cypher.Statement(guard, params, expect_rows=True),
-                    *graph_cypher.merge(role, ['slug']),
-                ]
+            renamed = await execute(
+                rename_query,
+                {'slug': slug, 'new_slug': role.slug},
+                ['slug'],
             )
-    except graph.StatementMatchedNothing:
-        if not await db.match(models.Role, {'slug': slug}):
+        if not renamed:
             raise fastapi.HTTPException(
                 status_code=404,
                 detail=f'Role with slug {slug!r} not found',
-            ) from None
-        if demoting:
-            await _check_demotion(db, slug)
-        raise fastapi.HTTPException(
-            status_code=409,
-            detail=f'Role {slug!r} changed during the update; try again',
-        ) from None
+            )
+    for stmt in graph_cypher.merge(role, ['slug']):
+        await execute(stmt.cypher, stmt.params)
+    return role
+
+
+@roles_router.patch('/{slug}')
+async def patch_role(
+    slug: str,
+    operations: list[json_patch.PatchOperation],
+    request: fastapi.Request,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_permission('role:update')),
+    ],
+) -> dict[str, typing.Any]:
+    """Partially update a role using JSON Patch (RFC 6902).
+
+    Parameters:
+        slug: Role slug from URL.
+        operations: JSON Patch operations.
+
+    Returns:
+        The updated role with relationships.
+
+    Raises:
+        400: Invalid patch, read-only path, or validation error.
+        403: ``platform`` changes and the caller is not a platform
+            operator.
+        404: Role not found.
+        409: The patch changes ``slug`` to the slug of another role.
+        422: Patch test failed, the patch changes the ``slug`` of a
+            platform role, or the role loses ``platform`` while it
+            still has platform grants or a platform parent role.
+
+    """
+    # The lock is on the slug in the URL, also for a rename: the
+    # concurrent requests address the role by that slug.
+    role = await db.locked(
+        _role_lock(slug),
+        lambda execute: _patch_role(execute, slug, operations, auth),
+    )
     await db.embed_node(role)
 
     count_query: typing.LiteralString = (
@@ -613,48 +623,43 @@ async def grant_permission(
             is not a platform role.
 
     """
-    # Check if role exists
-    results = await db.match(models.Role, {'slug': slug})
-    role = results[0] if results else None
-    if role is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Role with slug {slug!r} not found',
+
+    async def work(execute: graph.CypherExecute) -> None:
+        role = await _read_role(execute, slug)
+        if role is None:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Role with slug {slug!r} not found',
+            )
+        stmt = graph_cypher.match(models.Permission, {'name': permission_name})
+        if not await execute(stmt.cypher, stmt.params):
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Permission {permission_name!r} not found',
+            )
+        if not role.platform and permissions.is_platform_permission(
+            permission_name
+        ):
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=f'Permission {permission_name!r} is a platform'
+                f' permission; role {slug!r} is not a platform role',
+            )
+        if permissions.is_platform_permission(permission_name):
+            await permissions.require_platform_operator(auth)
+
+        query: typing.LiteralString = (
+            'MATCH (role:Role {{slug: {slug}}})'
+            ' MATCH (perm:Permission {{name: {permission_name}}})'
+            ' MERGE (role)-[g:GRANTS]->(perm)'
+            ' RETURN g'
+        )
+        await execute(
+            query, {'slug': slug, 'permission_name': permission_name}
         )
 
-    # Check if permission exists
-    perm_results = await db.match(
-        models.Permission,
-        {'name': permission_name},
-    )
-    perm = perm_results[0] if perm_results else None
-    if perm is None:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Permission {permission_name!r} not found',
-        )
-    if not role.platform and permissions.is_platform_permission(
-        permission_name
-    ):
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail=f'Permission {permission_name!r} is a platform'
-            f' permission; role {slug!r} is not a platform role',
-        )
-    if permissions.is_platform_permission(permission_name):
-        await permissions.require_platform_operator(auth)
-
-    # Create GRANTS relationship
-    query: typing.LiteralString = (
-        'MATCH (role:Role {{slug: {slug}}})'
-        ' MATCH (perm:Permission {{name: {permission_name}}})'
-        ' MERGE (role)-[g:GRANTS]->(perm)'
-        ' RETURN g'
-    )
-    await db.execute(
-        query,
-        {'slug': slug, 'permission_name': permission_name},
-    )
+    # A demotion of the role cannot run between the check and the grant.
+    await db.locked(_role_lock(slug), work)
 
     LOGGER.info(
         'Granted permission %s to role %s',

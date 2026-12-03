@@ -286,22 +286,6 @@ def is_platform_permission(name: str) -> bool:
     )
 
 
-#: The Cypher form of :func:`is_platform_permission` for the permission
-#: ``p``. Pass :func:`platform_permission_params` with it.
-PLATFORM_PERMISSION_CYPHER: typing.LiteralString = (
-    '(p.name IN {platform_permissions}'
-    ' OR p.name STARTS WITH {platform_prefix})'
-)
-
-
-def platform_permission_params() -> dict[str, typing.Any]:
-    """The parameters of :data:`PLATFORM_PERMISSION_CYPHER`."""
-    return {
-        'platform_permissions': sorted(PLATFORM_PERMISSIONS),
-        'platform_prefix': PLATFORM_PERMISSION_PREFIX,
-    }
-
-
 async def load_all_permission_names(db: graph.Graph) -> set[str]:
     """Return the set of seeded ``Permission.name`` values.
 

@@ -1554,10 +1554,13 @@ async def revoke_platform_grants(db: graph.Graph) -> int:
     records = await db.execute(
         'MATCH (r:Role)-[g:GRANTS]->(p:Permission) '
         'WHERE (r.platform IS NULL OR r.platform <> true) '
-        'AND ' + common_permissions.PLATFORM_PERMISSION_CYPHER + ' '
+        'AND (p.name IN {names} OR p.name STARTS WITH {prefix}) '
         'DELETE g '
         'RETURN count(g) AS revoked',
-        common_permissions.platform_permission_params(),
+        {
+            'names': sorted(common_permissions.PLATFORM_PERMISSIONS),
+            'prefix': common_permissions.PLATFORM_PERMISSION_PREFIX,
+        },
         columns=['revoked'],
     )
     revoked = (
