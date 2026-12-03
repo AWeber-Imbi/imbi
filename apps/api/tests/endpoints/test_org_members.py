@@ -19,6 +19,8 @@ from imbi.common import graph
 from imbi.common.auth import permissions as common_permissions
 
 _MANAGE = 'organization:members:manage'
+#: support.SharedAppAsyncTestCase replaces the resolver in each test.
+_REAL_ORG_PERMISSIONS = org_auth.org_permissions
 
 
 class OrgMembersTestCase(support.SharedAppAsyncTestCase):
@@ -416,11 +418,40 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(emails, {self.caller, self.other, self.boss})
 
     async def test_organization_update_uses_role_in_org(self) -> None:
-        response = await self.client.patch(
-            f'/organizations/{self.a}',
-            json=[{'op': 'replace', 'path': '/name', 'value': 'x'}],
+        # The caller gets organization:update from its role in org B
+        # only. The real resolver must not let it update org A.
+        upd = f'{self.role}-upd'
+        await self.graph.execute(
+            """
+            MERGE (p:Permission {{name: 'organization:update'}})
+            WITH p
+            MATCH (c:User {{email: {caller}}}), (b:Organization {{slug: {b}}})
+            CREATE (r:Role {{slug: {upd}, name: {upd}}})-[:GRANTS]->(p)
+            CREATE (c)-[:MEMBER_OF {{role: {upd}}}]->(b)
+            RETURN 1 AS ok
+            """,
+            {'caller': self.caller, 'b': self.b, 'upd': upd},
+            ['ok'],
         )
-        self.assertEqual(response.status_code, 403)
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (r:Role {{slug: {upd}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'upd': upd},
+            ['ok'],
+        )
+        self.granted.add('organization:update')
+        patch = [{'op': 'replace', 'path': '/name', 'value': 'x'}]
+        with mock.patch.object(
+            org_auth, 'org_permissions', _REAL_ORG_PERMISSIONS
+        ):
+            response = await self.client.patch(
+                f'/organizations/{self.a}', json=patch
+            )
+            self.assertEqual(response.status_code, 403)
+            response = await self.client.patch(
+                f'/organizations/{self.b}', json=patch
+            )
+            self.assertEqual(response.status_code, 200, response.text)
 
     async def test_platform_operator_reads_any_organization(self) -> None:
         self.is_admin = True
