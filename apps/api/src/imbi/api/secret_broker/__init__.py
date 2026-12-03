@@ -20,9 +20,9 @@ from collections import abc
 
 import fastapi
 
+from imbi.api import tickets
 from imbi.api.harness import sweeper
 from imbi.api.secret_broker import audit, broker, providers, store
-from imbi.api.tickets import create_pool
 from imbi.api.tickets import store as task_store
 from imbi.common import lifespan, relational
 
@@ -72,9 +72,8 @@ async def store_lifespan() -> abc.AsyncGenerator[store.SecretStore]:
     """Initialize the schema, hold the store open, and sweep."""
     global _broker, _store
     await initialize()
-    pool = create_pool()
+    pool = tickets.pool()
     try:
-        await pool.open()
         _broker = broker.Broker(pool)
         fencer = _broker.release_runner_resolutions
         change_hook = _broker.ticket_changed
@@ -95,7 +94,6 @@ async def store_lifespan() -> abc.AsyncGenerator[store.SecretStore]:
     finally:
         _broker = None
         _store = None
-        await pool.close()
 
 
 def get_store() -> store.SecretStore:

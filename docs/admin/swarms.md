@@ -41,6 +41,15 @@ Limits: 1 MiB for each file, 10 MiB for each version. A file path must
 be relative and normal: no `.` or `..` part, no `//`, no backslash, and
 not `workflow.toml` (in any case).
 
+The `task_prompt`, `planning_prompt`, and `validation_prompt` of a
+`claude` action are file paths, not prompt text. Each one is the path of
+a file of the version, for example `prompts/task.md` (a `.j2` file is a
+Jinja2 template). Put the prompt text in that file. A save, an
+activation, and a source sync refuse a prompt that is not the path of a
+file of the version, with the error at the action
+(`actions.<n>.task_prompt: ...`). In the editor, select the file in
+the action; add the file in the Files section first.
+
 ## Sources
 
 A source is a git repository that holds swarm directories. Each child
@@ -188,6 +197,26 @@ with the plugins of the agent and the organization.
 | Retry failed | `POST .../runs/{id}/retry-failed` | Adds an attempt for each `failed` or `interrupted` project run |
 | Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
 | Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
+
+## Find why a run failed
+
+The run page shows the details of the tickets, so you do not have to
+read `imbi.ticket_events` in ClickHouse:
+
+- When the run has a reason (for example `planner_failed_external`),
+  the page shows the last warning notice of the planner ticket below
+  the reason. If the ticket has no notice, it shows the outcome reason
+  of the ticket. Example: `The selection failed: Client error '405 ...'`.
+- Each project run row shows its ticket ID as a link, and the last
+  warning notice of the ticket below its state. If the ticket has no
+  notice, the row shows the outcome and the outcome reason of the
+  ticket. Example: `FileNotFoundError: ... workflow/Analyze this
+  project`.
+
+To see all the turns and notices, open the ticket from its link. The
+API reads the notices of all the project runs of a run in one
+ClickHouse query. If ClickHouse does not answer, the page shows no
+notices and the API writes a warning to its log.
 
 ## Resume and followup re-run
 

@@ -17,7 +17,7 @@ import orjson
 from psycopg.types import json as pg_json
 
 from apps.api.tests.endpoints import test_agent_tasks
-from imbi.api import model_calls, models, scoring
+from imbi.api import model_calls, models, scoring, tickets
 from imbi.api.auth import permissions
 from imbi.api.endpoints import ticket_harness
 from imbi.api.graph_sql import props_template
@@ -1420,7 +1420,7 @@ class UsageTests(HarnessTestCase):
     ) -> None:
         """Add a prompt run of the model to ``ai_runtime``, now or in
         the last second of the previous month (UTC)."""
-        pool = model_calls.create_pool()
+        pool = tickets.create_pool()
         await pool.open()
         try:
             async with pool.connection() as conn:
@@ -1441,7 +1441,7 @@ class UsageTests(HarnessTestCase):
         self.addAsyncCleanup(self._delete_model_calls)
 
     async def _delete_model_calls(self) -> None:
-        pool = model_calls.create_pool()
+        pool = tickets.create_pool()
         await pool.open()
         try:
             async with pool.connection() as conn:

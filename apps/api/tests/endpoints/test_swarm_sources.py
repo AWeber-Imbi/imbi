@@ -267,6 +267,36 @@ class SyncTests(SourceTestCase):
         response = await self.client.delete(f'{self.base}/python-upgrade')
         self.assertEqual(response.status_code, 409, response.text)
 
+    async def test_a_prompt_must_be_a_file_of_the_directory(self) -> None:
+        claude = '[[actions]]\nname = "c"\ntype = "claude"\ntask_prompt = '
+        self.repo.commit(
+            {
+                'swarms/good/workflow.toml': (
+                    DEFINITION + claude + '"prompts/a.md"\n'
+                ),
+                'swarms/good/prompts/a.md': 'Do it.',
+                'swarms/bad/workflow.toml': (
+                    DEFINITION + claude + '"Analyze this project"\n'
+                ),
+                'swarms/self/workflow.toml': (
+                    DEFINITION + claude + '"workflow.toml"\n'
+                ),
+            }
+        )
+        source = await self.add()
+        found = {d['slug']: d['errors'] for d in source['directories']}
+        self.assertEqual(found['good'], [])
+        for slug in ('bad', 'self'):
+            self.assertEqual(len(found[slug]), 1)
+            self.assertTrue(
+                found[slug][0].startswith(
+                    'workflow.toml: actions.0.task_prompt:'
+                )
+            )
+        # The activation checks the prompt against the git tree too.
+        response = await self.activate('good', 1)
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_a_new_tree_makes_a_new_draft(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})
         await self.add()

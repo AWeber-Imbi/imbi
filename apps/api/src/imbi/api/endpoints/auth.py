@@ -28,6 +28,7 @@ from imbi.api.auth import (
 from imbi.api.auth import models as auth_models
 from imbi.api.auth import password as password_auth
 from imbi.api.auth.totp import fetch_totp_secret, verify_totp_code
+from imbi.api.domain import models as domain_models
 from imbi.api.endpoints import _request_urls, users
 from imbi.api.identity import flows as identity_flows
 from imbi.api.identity import repository as identity_repository
@@ -1037,6 +1038,88 @@ async def register_oauth_client(
         scope=client.scope,
         client_id_issued_at=int(client.created_at.timestamp()),
     )
+
+
+class PasswordResetConfirm(pydantic.BaseModel):
+    token: str = pydantic.Field(min_length=1)
+    password: str
+
+    @pydantic.field_validator('password')
+    @classmethod
+    def _policy(cls, value: str) -> str:
+        return domain_models.validate_password_policy(value)
+
+
+_FIND_RESET_TOKEN: typing.LiteralString = """
+MATCH (t:PasswordResetToken {{token: {token}}})
+WHERE NOT coalesce(t.used, false)
+RETURN t.expires_at AS expires_at
+"""
+
+#: Mark the token used and set the password, in one statement: both
+#: change or neither does, and two requests with one token cannot both
+#: use it.
+_CLAIM_AND_SET_PASSWORD: typing.LiteralString = """
+MATCH (t:PasswordResetToken {{token: {token}}})
+WHERE NOT coalesce(t.used, false)
+MATCH (u:User {{email: t.email}})
+WHERE coalesce(u.is_active, true)
+  AND NOT coalesce(u.is_service_account, false)
+SET t.used = true, t.used_at = {now}, u.password_hash = {password_hash}
+RETURN u.email AS email
+"""
+
+
+@auth_router.post('/password-reset/confirm', status_code=204)
+@rate_limit.limiter.limit('10/minute')  # type: ignore[untyped-decorator]
+async def confirm_password_reset(
+    request: fastapi.Request,
+    db: graph.Pool,
+    body: PasswordResetConfirm,
+) -> None:
+    """Set a password with the token of a password reset email.
+
+    A token works once and expires (24 hours by default). The new
+    password must agree with the password policy.
+
+    Raises:
+        400: The token is unknown, used, or expired, or its user cannot
+            have a password. All cases give the same response.
+        422: The password does not agree with the password policy.
+
+    """
+    invalid = fastapi.HTTPException(
+        status_code=400, detail='The reset link is not valid or has expired'
+    )
+    token = password_auth.reset_token_hash(body.token)
+    records = await db.execute(
+        _FIND_RESET_TOKEN, {'token': token}, ['expires_at']
+    )
+    if not records:
+        raise invalid
+    expires_at = datetime.datetime.fromisoformat(
+        str(graph.parse_agtype(records[0]['expires_at']))
+    )
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=datetime.UTC)
+    password_hash = await asyncio.to_thread(
+        password_auth.hash_password, body.password
+    )
+    # Read the time after the hash, immediately before the claim, so a
+    # token that expires during the lookup or the hash is refused.
+    now = datetime.datetime.now(datetime.UTC)
+    if expires_at <= now:
+        raise invalid
+    if not await db.execute(
+        _CLAIM_AND_SET_PASSWORD,
+        {
+            'token': token,
+            'now': now.isoformat(),
+            'password_hash': password_hash,
+        },
+        ['email'],
+    ):
+        raise invalid
 
 
 @auth_router.post('/login', response_model=auth_models.TokenResponse)

@@ -65,7 +65,7 @@ class SelectionTestCase(unittest.TestCase):
             ),
             'no_change': (
                 {'state': 'succeeded', 'outcome': 'no_change'},
-                ('done_nothing_to_act_on', None),
+                ('done_nothing_to_act_on', 'no_change'),
                 'succeeded',
             ),
             'skipped': (
@@ -87,6 +87,8 @@ class SelectionTestCase(unittest.TestCase):
         for name, (result, done, state) in cases.items():
             got, output = swarm.outcome(result)
             self.assertEqual(got, done, name)
+            # imbi-api needs a reason for every outcome but done_acted.
+            self.assertTrue(got[0] == 'done_acted' or got[1], name)
             self.assertEqual(output['result'], state, name)
         _, output = swarm.outcome(
             {

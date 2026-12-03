@@ -51,13 +51,13 @@ class Scheduler(common_settings.InternalApi):
     sa_client_secret: pydantic.SecretStr | None = pydantic.Field(
         default=None, description='Service account client credential secret'
     )
-    # Deliberately unrelated to ``POSTGRES_MAX_POOL_SIZE`` (default 10, of
-    # which the engine's two LISTEN connections hold one each for the life of
-    # the process). A firing takes a connection only for short round trips --
+    # Deliberately unrelated to ``POSTGRES_MAX_POOL_SIZE`` (default 10; the
+    # engine's two LISTEN connections are direct connections outside the
+    # pool). A firing takes a connection only for short round trips --
     # claiming the lease, the pre-flight cancel check, releasing it -- and
     # holds none across the HTTP call itself, because neither the executor nor
-    # the identity resolver touches Postgres. So 20 concurrent runs against 8
-    # free connections queues briefly on checkout rather than deadlocking, and
+    # the identity resolver touches Postgres. So 20 concurrent runs against 10
+    # connections queues briefly on checkout rather than deadlocking, and
     # capping this at the pool size would throttle throughput for no reason.
     max_concurrent_runs: int = pydantic.Field(
         default=20, gt=0, description='Per-process ceiling on active runs'

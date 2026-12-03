@@ -94,6 +94,13 @@ const SCHEMA = {
         type: { type: 'string' },
       },
     },
+    WorkflowClaudeAction: {
+      properties: {
+        name: { type: 'string' },
+        task_prompt: { type: 'string' },
+        type: { type: 'string' },
+      },
+    },
     WorkflowShellAction: {
       properties: {
         command: { title: 'Command', type: 'string' },
@@ -108,6 +115,7 @@ const SCHEMA = {
         discriminator: {
           mapping: {
             callable: '#/$defs/WorkflowCallableAction',
+            claude: '#/$defs/WorkflowClaudeAction',
             shell: '#/$defs/WorkflowShellAction',
           },
         },
@@ -184,6 +192,43 @@ describe('SwarmEditor', () => {
     ).toBeInTheDocument()
     // The type fields come from the model of the discriminator.
     expect(screen.getByLabelText(/command/i)).toHaveValue('make')
+  })
+
+  it('picks a claude prompt from the files', async () => {
+    vi.mocked(endpoints.getSwarmVersion).mockResolvedValue({
+      ...VERSION,
+      definition: {
+        ...VERSION.definition,
+        actions: [
+          { name: 'ask', task_prompt: 'Analyze this project', type: 'claude' },
+        ],
+      },
+    })
+    vi.mocked(endpoints.saveSwarm).mockResolvedValue(SWARM)
+    renderAt('/agents/swarms/bump/edit')
+    fireEvent.click(await screen.findByRole('button', { name: /Actions/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /ask/ }))
+    const select = screen.getByLabelText(/Task prompt/)
+    // A value that names no file still shows.
+    expect(select).toHaveValue('Analyze this project')
+    expect(
+      screen.getAllByText('The path of a file of the swarm (Files)'),
+    ).toHaveLength(3)
+    fireEvent.change(select, { target: { value: 'prompts/a.md' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }))
+    await waitFor(() =>
+      expect(endpoints.saveSwarm).toHaveBeenCalledWith(
+        'acme',
+        'bump',
+        expect.objectContaining({
+          definition: expect.objectContaining({
+            actions: [
+              { name: 'ask', task_prompt: 'prompts/a.md', type: 'claude' },
+            ],
+          }),
+        }),
+      ),
+    )
   })
 
   it('blocks activation that pushes without the permission', async () => {

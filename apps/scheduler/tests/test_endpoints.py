@@ -940,7 +940,7 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         # `cancelled` rather than sitting out its timeout.
         self.executor.delay = 30
         task = await self.tasks.create(helpers.build_task())
-        async with self.engine.listening(self.pool):
+        async with self.engine.listening():
             firing = asyncio.create_task(self.engine.run_now(task))
             await self._wait_for_lease(task.id)
             run_id = await self._lease_run_id(task.id)
@@ -1031,7 +1031,7 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         # leave the task unable to fire again.
         self.executor.delay = 30
         task = await self.tasks.create(helpers.build_task())
-        async with self.engine.listening(self.pool):
+        async with self.engine.listening():
             firing = asyncio.create_task(self.engine.run_now(task))
             await self._wait_for_lease(task.id)
             await self.engine.cancel(str(await self._lease_run_id(task.id)))

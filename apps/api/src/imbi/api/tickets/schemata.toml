@@ -560,6 +560,10 @@ slack_channel_id = "TEXT"
 # does not queue the ticket again: a new attempt could repeat the write.
 # NULL: no write reported.
 external_write_at = "TIMESTAMP WITH TIME ZONE"
+# How many times a runner was lost while the ticket was `running`, in
+# the current agent period. At `RUNNER_LOST_LIMIT` the ticket closes as
+# `failed_external` (`runner_lost`) and does not go back to the queue.
+runner_lost_count = "INTEGER NOT NULL DEFAULT 0"
 
 [tables.primary_key]
 columns = ["id"]

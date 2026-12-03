@@ -618,7 +618,7 @@ class WiringTests(EngineTestCase):
 
 class ListenTests(EngineTestCase):
     async def test_a_task_mutation_wakes_the_engine(self) -> None:
-        async with self.engine.listening(self.pool):
+        async with self.engine.listening():
             await asyncio.sleep(0.1)
             await self.tasks.create(helpers.build_task())
             for _ in range(50):
@@ -638,21 +638,22 @@ class ListenerReconnectTests(EngineTestCase):
         attempts = 0
         connected = asyncio.Event()
 
-        class FlakyPool:
-            def connection(self) -> object:
-                nonlocal attempts
-                attempts += 1
-                if attempts < 3:
-                    raise RuntimeError('postgres is down')
-                connected.set()
-                raise asyncio.CancelledError
+        async def flaky_connect(*_args: object, **_kwargs: object) -> object:
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                raise RuntimeError('postgres is down')
+            connected.set()
+            raise asyncio.CancelledError
 
-        with unittest.mock.patch.object(
-            engine, 'LISTEN_RETRY_MIN_DELAY', 0.01
+        with (
+            unittest.mock.patch.object(engine, 'LISTEN_RETRY_MIN_DELAY', 0.01),
+            unittest.mock.patch.object(
+                engine.psycopg.AsyncConnection, 'connect', flaky_connect
+            ),
         ):
             task = asyncio.create_task(
                 self.engine._subscribe(
-                    FlakyPool(),  # type: ignore[arg-type]
                     'ch',
                     lambda _payload: None,
                     'listener lost',
@@ -666,16 +667,17 @@ class ListenerReconnectTests(EngineTestCase):
     async def test_shutdown_is_not_delayed_by_the_backoff(self) -> None:
         # `CancelledError` must propagate rather than be caught and slept on,
         # or a stop would wait out the retry delay.
-        class DeadPool:
-            def connection(self) -> object:
-                raise RuntimeError('postgres is down')
+        async def dead_connect(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError('postgres is down')
 
-        with unittest.mock.patch.object(
-            engine, 'LISTEN_RETRY_MIN_DELAY', 30.0
+        with (
+            unittest.mock.patch.object(engine, 'LISTEN_RETRY_MIN_DELAY', 30.0),
+            unittest.mock.patch.object(
+                engine.psycopg.AsyncConnection, 'connect', dead_connect
+            ),
         ):
             task = asyncio.create_task(
                 self.engine._subscribe(
-                    DeadPool(),  # type: ignore[arg-type]
                     'ch',
                     lambda _payload: None,
                     'listener lost',

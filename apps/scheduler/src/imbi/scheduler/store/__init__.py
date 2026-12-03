@@ -42,8 +42,8 @@ def pool() -> Pool:
     """Return the pool `store_lifespan` opened.
 
     A lifespan hook receives no arguments and cannot read another hook's
-    state, so the engine hook — which needs the pool itself for ``LISTEN``,
-    not just the repository — reads it from here. Same shape as the API's
+    state, so the engine hook reads the pool for its task repository from
+    here. Same shape as the API's
     `_graph`. Hooks are entered in the order `Lifespan` was given them, so
     `store_lifespan` must precede any hook that calls this.
     """

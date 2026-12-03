@@ -1352,6 +1352,8 @@ export interface IncidentView {
   url: string
 }
 
+export type InviteResult = Schemas['InviteResult']
+
 // Admin local-auth (password login) toggle.
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 
@@ -1436,6 +1438,8 @@ export type MCPServerTestConfig = Omit<MCPServerCreate, 'name' | 'slug'> & {
 export type MCPServerTestResult = Schemas['MCPServerTestResult']
 
 export type MCPServerUpdate = Schemas['MCPServerUpdate']
+
+export type MemberInvite = Schemas['MemberInvite']
 
 export type MfaSetup = Schemas['MFASetupResponse']
 
@@ -1752,6 +1756,7 @@ export interface ReleaseLink {
 export interface Role {
   description?: null | string
   name: string
+  platform?: boolean
   slug: string
   updated_at?: null | string
 }
@@ -1819,7 +1824,8 @@ export type SemverBump = 'major' | 'minor' | 'patch'
 // Service Account types
 export type ServiceAccount = Schemas['ServiceAccountResponse']
 
-export type ServiceAccountCreate = Schemas['ServiceAccountCreate']
+// A service account is made in the selected organization, which owns it.
+export type ServiceAccountCreate = Schemas['OrgServiceAccountCreate']
 
 // Part of the dashboard system-health types; see DashboardStatus.
 export type ServiceStatus = Schemas['ServiceStatus']

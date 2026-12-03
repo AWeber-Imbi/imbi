@@ -206,6 +206,7 @@ it.
 | `organization:read` | View organizations | yes | yes | yes | yes | yes |  |  |  |  |
 | `organization:update` | Update organizations | yes | yes |  |  |  |  |  |  |  |
 | `organization:delete` | Delete organizations |  |  |  |  |  |  |  |  |  |
+| `organization:members:manage` | Add, invite, and remove organization members and change their roles | yes |  |  |  |  |  |  |  |  |
 | `team:create` | Create teams | yes |  |  |  |  |  |  |  |  |
 | `team:read` | View teams | yes | yes | yes | yes | yes |  |  |  |  |
 | `team:update` | Update teams | yes | yes |  |  |  |  |  |  |  |
@@ -263,6 +264,7 @@ it.
 | `service_account:read` | View service accounts | yes | yes |  |  |  |  |  |  |  |
 | `service_account:update` | Update service accounts |  |  |  |  |  |  |  |  |  |
 | `service_account:delete` | Delete service accounts |  |  |  |  |  |  |  |  |  |
+| `service_account:manage` | Create, change and delete the service accounts of the organization, with their keys and credentials | yes |  |  |  |  |  |  |  |  |
 | `operations_log:create` | Create operations log entries | yes | yes |  |  |  |  |  |  |  |
 | `operations_log:read` | View operations log entries | yes | yes | yes | yes | yes |  |  |  |  |
 | `operations_log:update` | Update operations log entries | yes | yes |  |  |  |  |  |  |  |
