@@ -45,28 +45,35 @@ async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
             )
 
 
+#: Collects the platform grants (``perms``) and the platform parent roles
+#: (``parents``) of the role ``r``.
+_PLATFORM_EDGES: typing.LiteralString = (
+    ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
+    ' WHERE '
+    + common_permissions.PLATFORM_PERMISSION_CYPHER
+    + ' WITH r, collect(DISTINCT p.name) AS perms'
+    ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
+    ' WHERE parent.platform = true'
+    ' WITH r, perms, collect(DISTINCT parent.slug) AS parents'
+)
+
+
 async def _check_demotion(db: graph.Graph, slug: str) -> None:
     """A role cannot lose ``platform`` while it still has stored platform
     grants or a platform parent role (422). Otherwise the edges stay and
     take effect again when the role becomes a platform role again."""
-    query: typing.LiteralString = (
-        'MATCH (r:Role {{slug: {slug}}})'
-        ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
-        ' WITH r, collect(DISTINCT p.name) AS perms'
-        ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
-        ' WHERE parent.platform = true'
-        ' RETURN perms, collect(DISTINCT parent.slug) AS parents'
-    )
     records = await db.execute(
-        query, {'slug': slug}, columns=['perms', 'parents']
+        'MATCH (r:Role {{slug: {slug}}})'
+        + _PLATFORM_EDGES
+        + ' RETURN perms, parents',
+        {'slug': slug, **common_permissions.platform_permission_params()},
+        columns=['perms', 'parents'],
     )
     if not records:
         return
     perms: list[str] = graph.parse_agtype(records[0].get('perms')) or []
     parents: list[str] = graph.parse_agtype(records[0].get('parents')) or []
-    blocking = sorted(
-        p for p in perms if permissions.is_platform_permission(p)
-    ) + [f'parent role {p}' for p in parents]
+    blocking = sorted(perms) + [f'parent role {p}' for p in parents]
     if blocking:
         raise fastapi.HTTPException(
             status_code=422,
@@ -441,29 +448,28 @@ async def patch_role(
         )
     if role.platform != existing.platform:
         await permissions.require_platform_operator(auth)
-    if existing.platform and not role.platform:
-        await _check_demotion(db, slug)
+    demoting = existing.platform and not role.platform
     await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
     # The guard and the merge run in one transaction. The guard matches
-    # the role only in the state that the checks above read, so a change
-    # to the role after the checks rolls back the update (409).
+    # the role only in the state that the checks above read, and on a
+    # demotion only without platform edges. Otherwise the update rolls
+    # back (422, 404 or 409, see below).
     guard: typing.LiteralString = (
         'MATCH (r:Role {{slug: {slug}}})'
         ' WHERE coalesce(r.platform, false) = {platform}'
     )
-    if existing.platform and not role.platform:
+    params: dict[str, typing.Any] = {
+        'slug': slug,
+        'new_slug': role.slug,
+        'platform': existing.platform,
+    }
+    if demoting:
         guard += (
-            ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
-            ' WHERE p.name IN {platform_permissions}'
-            ' OR p.name STARTS WITH {platform_prefix}'
-            ' WITH r, count(p) AS grants'
-            ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
-            ' WHERE parent.platform = true'
-            ' WITH r, grants, count(parent) AS parents'
-            ' WHERE grants = 0 AND parents = 0'
+            _PLATFORM_EDGES + ' WHERE size(perms) = 0 AND size(parents) = 0'
         )
+        params |= common_permissions.platform_permission_params()
     if role.slug != slug:
         # Rename the node at the URL slug first, so the merge below
         # writes the node that the checks above examined. The unique
@@ -480,15 +486,6 @@ async def patch_role(
             ' SET m.role = {new_slug}'
         )
     guard += ' RETURN DISTINCT r.slug'
-    params = {
-        'slug': slug,
-        'new_slug': role.slug,
-        'platform': existing.platform,
-        'platform_permissions': sorted(
-            common_permissions.PLATFORM_PERMISSIONS
-        ),
-        'platform_prefix': common_permissions.PLATFORM_PERMISSION_PREFIX,
-    }
     try:
         with conflict_on_unique_violation(
             f'Role with slug {role.slug!r} already exists',
@@ -505,6 +502,8 @@ async def patch_role(
                 status_code=404,
                 detail=f'Role with slug {slug!r} not found',
             ) from None
+        if demoting:
+            await _check_demotion(db, slug)
         raise fastapi.HTTPException(
             status_code=409,
             detail=f'Role {slug!r} changed during the update; try again',

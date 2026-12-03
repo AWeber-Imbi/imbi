@@ -490,7 +490,6 @@ def _document_string_detail_422(
     """
     validation = {'$ref': '#/components/schemas/HTTPValidationError'}
     string_detail = {'$ref': '#/components/schemas/HTTPError'}
-    found = False
     for path_ops in openapi_schema.get('paths', {}).values():
         for operation in path_ops.values():
             media = (
@@ -501,14 +500,17 @@ def _document_string_detail_422(
             )
             if media and media.get('schema') == validation:
                 media['schema'] = {'anyOf': [validation, string_detail]}
-                found = True
-    if found:
-        schemas['HTTPError'] = {
-            'title': 'HTTPError',
-            'type': 'object',
-            'properties': {'detail': {'title': 'Detail', 'type': 'string'}},
-            'required': ['detail'],
-        }
+                schemas.setdefault(
+                    'HTTPError',
+                    {
+                        'title': 'HTTPError',
+                        'type': 'object',
+                        'properties': {
+                            'detail': {'title': 'Detail', 'type': 'string'}
+                        },
+                        'required': ['detail'],
+                    },
+                )
 
 
 def _mark_ai_excluded_operations(

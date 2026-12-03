@@ -354,19 +354,23 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_demote_role_with_platform_edges(self) -> None:
+        # The guarded write matches nothing; the demotion check then
+        # tells a remaining platform edge (422) from another change (409).
         self.auth.user.is_admin = True  # type: ignore[union-attr]
         self.mock_db.match.return_value = [
             models.Role(slug='r', name='R', platform=True)
         ]
+        self.mock_db._execute_batch.side_effect = (
+            graph.StatementMatchedNothing('guard')
+        )
         cases = (
             ({'perms': '["user:update"]', 'parents': '[]'}, 422),
             ({'perms': '[]', 'parents': '["imbi-scheduler"]'}, 422),
-            ({'perms': '["project:read"]', 'parents': '[]'}, 200),
+            ({'perms': '[]', 'parents': '[]'}, 409),
         )
         for record, status in cases:
             with self.subTest(record=record):
-                counts = {'user_count': '0', 'permission_count': '1'}
-                self.mock_db.execute.side_effect = [[record], [counts]]
+                self.mock_db.execute.side_effect = [[record]]
                 response = self.client.patch(
                     '/roles/r',
                     json=[
@@ -443,21 +447,22 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             {'a': self.role, 'b': self.other, 'c': self.new},
         )
 
-    async def _rename(self, new_slug: str) -> dict[str, object]:
+    async def _patch(
+        self, slug: str, path: str, value: object
+    ) -> dict[str, object]:
         from imbi.api.endpoints import roles
         from imbi.common import patch as json_patch
 
         return await roles.patch_role(
-            self.role,
-            [
-                json_patch.PatchOperation(
-                    op='replace', path='/slug', value=new_slug
-                )
-            ],
+            slug,
+            [json_patch.PatchOperation(op='replace', path=path, value=value)],
             self.request,
             self.db,  # type: ignore[arg-type]
             self.auth,
         )
+
+    async def _rename(self, new_slug: str) -> dict[str, object]:
+        return await self._patch(self.role, '/slug', new_slug)
 
     async def test_rename_onto_existing_role_conflicts(self) -> None:
         import fastapi
@@ -486,21 +491,8 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_rename_platform_role_is_refused(self) -> None:
         import fastapi
 
-        from imbi.api.endpoints import roles
-        from imbi.common import patch as json_patch
-
         with self.assertRaises(fastapi.HTTPException) as ctx:
-            await roles.patch_role(
-                self.other,
-                [
-                    json_patch.PatchOperation(
-                        op='replace', path='/slug', value=self.new
-                    )
-                ],
-                self.request,
-                self.db,  # type: ignore[arg-type]
-                self.auth,
-            )
+            await self._patch(self.other, '/slug', self.new)
         self.assertEqual(ctx.exception.status_code, 422)
         self.assertEqual(
             len(await self.db.match(models.Role, {'slug': self.other})), 1
@@ -567,11 +559,14 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         change: str,
     ) -> int:
         """PATCH *slug*; run the Cypher *change* after the checks, as a
-        concurrent request would. Return the status code."""
+        concurrent request would. Return the status code.
+
+        ``_check_platform_edges`` is the last read before the guarded
+        write, so the change goes there.
+        """
         import fastapi
 
         from imbi.api.endpoints import roles
-        from imbi.common import patch as json_patch
 
         async def concurrent(*_args: object) -> None:
             await self.db.execute(change, {'slug': slug}, ['ok'])
@@ -582,17 +577,7 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         )
         with admin, hook:
             try:
-                await roles.patch_role(
-                    slug,
-                    [
-                        json_patch.PatchOperation(
-                            op='replace', path=path, value=value
-                        )
-                    ],
-                    self.request,
-                    self.db,  # type: ignore[arg-type]
-                    self.auth,
-                )
+                await self._patch(slug, path, value)
             except fastapi.HTTPException as e:
                 return e.status_code
         return 200
@@ -609,6 +594,15 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         role = (await self.db.match(models.Role, {'slug': self.role}))[0]
         self.assertIsNone(role.description)
 
+    async def test_delete_after_check_is_not_found(self) -> None:
+        status = await self._patch_after(
+            self.role,
+            '/description',
+            'changed',
+            'MATCH (r:Role {{slug: {slug}}}) DETACH DELETE r RETURN 1 AS ok',
+        )
+        self.assertEqual(status, 404)
+
     async def test_demote(self) -> None:
         status = await self._patch_after(
             self.other, '/platform', False, 'RETURN 1 AS ok'
@@ -617,9 +611,7 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         role = (await self.db.match(models.Role, {'slug': self.other}))[0]
         self.assertFalse(role.platform)
 
-    async def test_platform_grant_after_demotion_check_conflicts(
-        self,
-    ) -> None:
+    async def test_demote_with_platform_grant_is_refused(self) -> None:
         perm = f'admin:maintenance:ren-{uuid.uuid4().hex[:10]}'
         self.addAsyncCleanup(
             self.db.execute,
@@ -634,6 +626,6 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             f" CREATE (r)-[:GRANTS]->(:Permission {{{{name: '{perm}'}}}})"
             ' RETURN 1 AS ok',
         )
-        self.assertEqual(status, 409)
+        self.assertEqual(status, 422)
         role = (await self.db.match(models.Role, {'slug': self.other}))[0]
         self.assertTrue(role.platform)
