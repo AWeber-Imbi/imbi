@@ -294,7 +294,9 @@ columns = ["key"]
 # before it calls the plugin, so a repeat of the key gets the stored
 # result and makes no second call. `status` is `running`, `done`,
 # `failed`, or `outcome_unknown`. `error` is the error code of a failed
-# call. The `plugin-step-calls-prune` maintenance operation deletes rows
+# call. An HTTP request step records its calls here too, by the key
+# `<run_id>:<node_key>:<attempt>`, with `step_type` `http` and an empty
+# `integration_slug`. The `plugin-step-calls-prune` maintenance operation deletes rows
 # older than 90 days.
 [[tables]]
 name = "plugin_step_calls"

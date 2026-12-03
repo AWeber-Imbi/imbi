@@ -6,7 +6,7 @@ import {
   paramFields,
   paramSummary,
 } from '../schemaFields'
-import { CONDITION, RUN_WORKFLOW, SCRIPT } from './fixtures'
+import { CONDITION, HTTP, RUN_WORKFLOW, SCRIPT } from './fixtures'
 
 describe('paramFields for the script step', () => {
   it('edits code as plain text and inputs as name and value rows', () => {
@@ -30,7 +30,7 @@ describe('paramFields for the script step', () => {
       },
       type: 'object',
     })
-    expect(field?.kind).toBe('inputs')
+    expect(field).toMatchObject({ anyNames: false, kind: 'inputs' })
   })
 
   it('treats a param as code only when the step type names it raw', () => {
@@ -64,6 +64,34 @@ describe('paramFields for the script step', () => {
         { label: 'Boolean', value: 'boolean' },
       ],
     })
+  })
+})
+
+describe('paramFields for the HTTP request step', () => {
+  it('edits secrets as rows and auth as a choice of them', () => {
+    expect(
+      paramFields(HTTP.params_schema, HTTP.raw_params, 'http').map((f) => [
+        f.name,
+        f.kind,
+      ]),
+    ).toEqual([
+      ['auth', 'secretAuth'],
+      ['body', 'json'],
+      ['headers', 'inputs'],
+      ['method', 'select'],
+      ['output_fields', 'outputFields'],
+      ['project_id', 'source'],
+      ['query', 'inputs'],
+      ['secrets', 'secrets'],
+      ['url', 'text'],
+    ])
+  })
+
+  it('takes any names for the headers and query', () => {
+    const maps = paramFields(HTTP.params_schema, HTTP.raw_params, 'http')
+      .filter((f) => f.kind === 'inputs')
+      .map((f) => f.kind === 'inputs' && f.anyNames)
+    expect(maps).toEqual([true, true])
   })
 })
 
@@ -433,6 +461,16 @@ describe('paramSummary', () => {
         'condition',
       ),
     ).toBe('2 conditions')
+  })
+
+  it('shows the method and URL of an HTTP request', () => {
+    expect(
+      paramSummary(
+        { headers: { Accept: 'text/plain' }, url: 'https://example.com' },
+        'http',
+      ),
+    ).toBe('GET https://example.com')
+    expect(paramSummary({ method: 'POST' }, 'http')).toBe('POST')
   })
 
   it('counts the cases of a case condition step', () => {

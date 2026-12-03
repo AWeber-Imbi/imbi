@@ -209,6 +209,73 @@ export const RUN_WORKFLOW: StepType = stepType({
   type: 'run_workflow',
 })
 
+/** The shape `model_json_schema()` gives for the HTTP request params. */
+export const HTTP: StepType = stepType({
+  category: 'action',
+  label: 'HTTP request',
+  params_schema: {
+    $defs: {
+      JsonValue: {},
+      OutputField: {
+        properties: { name: { type: 'string' }, type: { type: 'string' } },
+        required: ['name', 'type'],
+        type: 'object',
+      },
+      Secret: {
+        properties: {
+          header: { default: 'Authorization', type: 'string' },
+          prefix: { default: 'Bearer ', type: 'string' },
+          purpose: { type: 'string' },
+          reference: { type: 'string' },
+        },
+        required: ['reference', 'purpose'],
+        type: 'object',
+      },
+    },
+    properties: {
+      auth: { anyOf: [{ type: 'string' }, { type: 'null' }], default: null },
+      body: { $ref: '#/$defs/JsonValue', default: null },
+      headers: {
+        default: {},
+        patternProperties: { '^[A-Za-z-]{1,128}$': { type: 'string' } },
+        type: 'object',
+      },
+      method: {
+        default: 'GET',
+        enum: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        type: 'string',
+      },
+      output_fields: {
+        default: [],
+        items: { $ref: '#/$defs/OutputField' },
+        type: 'array',
+      },
+      project_id: {
+        anyOf: [{ type: 'string' }, { type: 'null' }],
+        default: null,
+      },
+      query: {
+        additionalProperties: { type: 'string' },
+        default: {},
+        type: 'object',
+      },
+      secrets: {
+        default: {},
+        patternProperties: {
+          '^[a-z][a-z0-9_]*$': { $ref: '#/$defs/Secret' },
+        },
+        type: 'object',
+      },
+      url: { type: 'string' },
+    },
+    required: ['url'],
+    type: 'object',
+  },
+  ports: ['Succeeded', 'Failed'],
+  raw_params: ['secrets', 'auth'],
+  type: 'http',
+})
+
 export const TYPES = Object.fromEntries(STEP_TYPES.map((t) => [t.type, t]))
 
 export function node(overrides: Partial<WorkflowNode> = {}): WorkflowNode {
@@ -286,6 +353,7 @@ export function workflow(overrides: Partial<Workflow> = {}): Workflow {
     created_at: '2026-10-12T00:00:00Z',
     created_by: 'gavin@example.com',
     description: 'Ships and checks a deploy.',
+    id: '00000000-0000-4000-8000-000000000001',
     latest_version: 2,
     name: 'Deploy guard',
     owner_team_name: 'Platform',

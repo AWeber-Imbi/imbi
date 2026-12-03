@@ -188,23 +188,32 @@ def result(params: script.Params, value: typing.Any, printed: str) -> Result:
         result=found, branch=branch, stdout=kept or None
     ).model_dump()
     _check_size(output)
-    schema = typing.cast(
-        'dict[str, typing.Any]', agent.output_schema(params.output_fields)
-    )
-    error = jsonschema.exceptions.best_match(
-        _VALIDATOR(
-            schema, format_checker=_VALIDATOR.FORMAT_CHECKER
-        ).iter_errors(found)
-    )
+    error = schema_error(params.output_fields, found)
     if error is not None:
-        where = '.'.join(str(p) for p in error.absolute_path) or 'result'
-        raise _invalid(f'{where}: {error.message}')
+        raise _invalid(error)
     # After the check: the schema does not permit the None that this
     # sets for an optional field that the script left out.
     output['result'] = agent.complete_result(params.output_fields, found)
     # Again: the fields that this adds can make the output larger.
     _check_size(output)
     return Result(output=output, port=port)
+
+
+def schema_error(
+    fields: list[agent.OutputField], value: dict[str, typing.Any]
+) -> str | None:
+    """Return where and why ``value`` does not match the schema of
+    ``fields`` (:func:`agent.output_schema`), else ``None``."""
+    schema = typing.cast('dict[str, typing.Any]', agent.output_schema(fields))
+    error = jsonschema.exceptions.best_match(
+        _VALIDATOR(
+            schema, format_checker=_VALIDATOR.FORMAT_CHECKER
+        ).iter_errors(value)
+    )
+    if error is None:
+        return None
+    where = '.'.join(str(p) for p in error.absolute_path) or 'result'
+    return f'{where}: {error.message}'
 
 
 def _check_size(output: dict[str, typing.Any]) -> None:

@@ -4,7 +4,8 @@
 ``POST .../workflow-steps/{name}/run``. :meth:`PluginCallStore.start`
 inserts a ``running`` row before the plugin is called, so a repeat of
 the idempotency key finds that row and makes no second call. The same
-model as :mod:`imbi.api.model_calls`.
+model as :mod:`imbi.api.model_calls`. The calls of an HTTP request step
+use it too, with ``step_type`` ``http`` and no integration.
 """
 
 import typing

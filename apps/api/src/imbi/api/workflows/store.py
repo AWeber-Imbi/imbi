@@ -150,6 +150,18 @@ class WorkflowStore:
                 (organization_id, slug, email),
             )
 
+    async def owner_teams(
+        self, organization_id: str, workflow_ids: abc.Iterable[str]
+    ) -> dict[str, str]:
+        """Return ``{id: owner team id}`` for the workflows of the
+        organization with these ids. Another id is not in the result."""
+        found = await self._all(
+            'SELECT id::text AS id, owner_team_id FROM workflows.workflows'
+            ' WHERE organization_id = %s AND id::text = ANY(%s)',
+            (organization_id, sorted(set(workflow_ids))),
+        )
+        return {row['id']: row['owner_team_id'] for row in found}
+
     async def get(self, organization_id: str, slug: str) -> Row | None:
         return await self._one(
             _SELECT + ' AND w.slug = %s', (organization_id, slug)
@@ -332,13 +344,21 @@ class WorkflowStore:
         version: int,
         email: str,
         triggers: list[Trigger],
-    ) -> None:
+        *,
+        workflow_id: str | None = None,
+        owner_team_id: str | None = None,
+    ) -> bool:
         """Make ``version`` active and write the desired trigger bindings.
 
         Postgres only (ADR 0021, Triggers): one binding per trigger of
         the version, enabled, and the bindings of triggers that the
         version does not have marked ``removed``. The reconciler in
         imbi-workflows then writes the scheduler and the gateway.
+
+        With ``workflow_id``, only the workflow with that id is
+        activated, not one created again under the slug. With
+        ``owner_team_id``, the workflow is activated only while that
+        team still owns it. Returns whether it was activated.
         """
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
@@ -346,12 +366,24 @@ class WorkflowStore:
                 "UPDATE workflows.workflows SET status = 'active',"
                 ' active_version = %s, activated_by = %s,'
                 ' activated_at = NOW(), updated_at = NOW()'
-                ' WHERE organization_id = %s AND slug = %s RETURNING id',
-                (version, email, organization_id, slug),
+                ' WHERE organization_id = %s AND slug = %s'
+                ' AND (%s::text IS NULL OR id::text = %s)'
+                ' AND (%s::text IS NULL OR owner_team_id = %s)'
+                ' RETURNING id',
+                (
+                    version,
+                    email,
+                    organization_id,
+                    slug,
+                    workflow_id,
+                    workflow_id,
+                    owner_team_id,
+                    owner_team_id,
+                ),
             )
             row = await cur.fetchone()
             if row is None:
-                return
+                return False
             for trigger in triggers:
                 await conn.execute(
                     'INSERT INTO workflows.trigger_bindings (id,'
@@ -378,6 +410,7 @@ class WorkflowStore:
                 (row[0], [f'{t.node_id}:{t.type}' for t in triggers]),
             )
             await conn.execute(f'NOTIFY {runtime.BINDINGS_CHANNEL}')
+        return True
 
     async def pause(self, organization_id: str, slug: str) -> None:
         async with self._pool.connection() as conn, conn.transaction():

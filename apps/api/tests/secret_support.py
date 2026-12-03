@@ -53,6 +53,54 @@ def use_plugin_providers(case: unittest.TestCase) -> None:
         case.addCleanup(patcher.stop)
 
 
+async def delete_secrets(pool: broker.Pool, org: str) -> None:
+    """Delete the Secret Broker rows of ``org``."""
+    async with pool.connection() as conn:
+        for table in (
+            'resolutions',
+            'grants',
+            'bindings',
+            'providers',
+            'identity_sources',
+        ):
+            await conn.execute(
+                f'DELETE FROM secrets.{table} WHERE organization_id = %s',
+                (org,),
+            )
+
+
+async def add_http_binding(
+    secrets: store.SecretStore, org: str, reference: str, *, grantable: bool
+) -> store.Row:
+    """An ``http_header`` binding of ``reference``, with a provider."""
+    provider = await secrets.create(
+        'providers',
+        org,
+        {
+            'name': f'fake-{uuid.uuid4().hex[:8]}',
+            'type': 'fake',
+            'config': {},
+            'capabilities': [],
+            'created_by': 'test',
+        },
+    )
+    return await secrets.create(
+        'bindings',
+        org,
+        {
+            'reference': reference,
+            'provider_id': provider['id'],
+            'credential_class': 'static',
+            'locator': {'key': 'plain'},
+            'allowed_delivery_modes': ['http_header'],
+            'allowed_hosts': ['api.github.com'],
+            'grantable': grantable,
+            'max_ttl_seconds': 900,
+            'created_by': 'test',
+        },
+    )
+
+
 class SecretCase(unittest.IsolatedAsyncioTestCase):
     """A pool, a broker, a fake provider, and audit capture."""
 
@@ -133,23 +181,13 @@ class SecretCase(unittest.IsolatedAsyncioTestCase):
         self.task_id = await self.add_task()
 
     async def _cleanup(self) -> None:
+        await delete_secrets(self.pool, self.org)
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM secrets.audit_outbox'
                 " WHERE event->>'organization_id' = %s",
                 (self.org,),
             )
-            for table in (
-                'resolutions',
-                'grants',
-                'bindings',
-                'providers',
-                'identity_sources',
-            ):
-                await conn.execute(
-                    f'DELETE FROM secrets.{table} WHERE organization_id = %s',
-                    (self.org,),
-                )
             for table in ('ticket_projects', 'tickets'):
                 await conn.execute(
                     f'DELETE FROM tickets.{table} WHERE organization_id = %s',

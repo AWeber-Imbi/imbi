@@ -246,8 +246,11 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
     request keeps its ``Host`` header.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self, private: abc.Callable[[], bool] = allow_private
+    ) -> None:
         self._backend = httpcore.AnyIOBackend()
+        self._private = private
 
     async def connect_tcp(
         self,
@@ -258,7 +261,7 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         socket_options: abc.Iterable[typing.Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
         targets = [host]
-        if not allow_private():
+        if not self._private():
             # A refused address is UnsafeEndpoint: never a retry.
             try:
                 targets = await checked_addresses(host, timeout)
@@ -296,7 +299,11 @@ class _PinnedTransport(httpx.AsyncHTTPTransport):
     """An httpx transport with :class:`_PinnedBackend`. httpx takes no
     network backend, so the pool is made again with one (httpx 0.28)."""
 
-    def __init__(self, verify: ssl.SSLContext | bool = True) -> None:
+    def __init__(
+        self,
+        verify: ssl.SSLContext | bool = True,
+        private: abc.Callable[[], bool] = allow_private,
+    ) -> None:
         super().__init__()
         limits = httpx.Limits()
         self._pool = httpcore.AsyncConnectionPool(
@@ -304,8 +311,16 @@ class _PinnedTransport(httpx.AsyncHTTPTransport):
             max_connections=limits.max_connections,
             max_keepalive_connections=limits.max_keepalive_connections,
             keepalive_expiry=limits.keepalive_expiry,
-            network_backend=_PinnedBackend(),
+            network_backend=_PinnedBackend(private),
         )
+
+
+def pinned_transport(*, allow_private: bool) -> httpx.AsyncBaseTransport:
+    """A transport that resolves each host one time and connects only to
+    a checked public address (:class:`_PinnedBackend`), or to any
+    address with ``allow_private``. Use it with no proxy
+    (``trust_env=False``), which would resolve the host itself."""
+    return _PinnedTransport(private=lambda: allow_private)
 
 
 #: Vendor hosts: a driver default, or a Bedrock or Vertex host built

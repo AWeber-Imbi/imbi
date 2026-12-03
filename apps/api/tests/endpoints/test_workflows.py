@@ -13,8 +13,8 @@ from unittest import mock
 import httpx
 import orjson
 
-from apps.api.tests import support
-from imbi.api import models, swarms, workflows
+from apps.api.tests import secret_support, support
+from imbi.api import models, secret_broker, swarms, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import prompts
 from imbi.api.endpoints import workflows as workflows_endpoints
@@ -187,6 +187,10 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         overrides[permissions.get_current_user] = current_user
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[workflows._inject_store] = lambda: self.store
+        # Activation and delete read the Secret Grants of the workflow.
+        await secret_broker.initialize()
+        self.secret_store = secret_broker.store.SecretStore(self.pool)
+        overrides[secret_broker._inject_store] = lambda: self.secret_store
         # Activation reads the swarm store for a run_swarm step.
         overrides[swarms._inject_store] = lambda: swarms.SwarmStore(self.pool)
         overrides[workflows.run_store] = lambda: workflows.RunStore(self.pool)
@@ -217,6 +221,7 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
             },
             ['ok'],
         )
+        await secret_support.delete_secrets(self.pool, self.org)
         async with self.pool.connection() as conn:
             await conn.execute(
                 'DELETE FROM workflows.workflows WHERE organization_id = %s',
@@ -622,6 +627,33 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(response.status_code, 404)
         response = await self.client.delete(f'{self.base}/deploy-guard')
         self.assertEqual(response.status_code, 404)
+
+    async def test_delete_removes_the_workflow_from_grants(self) -> None:
+        body = (await self._create()).json()
+        binding = await secret_support.add_http_binding(
+            self.secret_store, self.org, 'secret://prod/github', grantable=True
+        )
+        grant = await self.secret_store.create(
+            'grants',
+            self.org,
+            {
+                'agent_ids': ['agent-x'],
+                'workflow_ids': [body['id']],
+                'project_ids': [],
+                'binding_ids': [binding['id']],
+                'purposes': ['github_read'],
+                'delivery_modes': ['http_header'],
+                'max_ttl_seconds': 900,
+                'created_by': 'test',
+            },
+        )
+        response = await self.client.delete(f'{self.base}/deploy-guard')
+        self.assertEqual(response.status_code, 204)
+        kept = await self.secret_store.get('grants', self.org, grant['id'])
+        assert kept is not None
+        self.assertEqual(
+            (kept['agent_ids'], kept['workflow_ids']), (['agent-x'], [])
+        )
 
     async def test_permission_required(self) -> None:
         self.permissions.discard('workflow:create')
@@ -1915,3 +1947,164 @@ class RunWorkflowActivationTestCase(WorkflowTestCase):
         self.user.is_admin = True
         response = await self._activate_parent(workflow=target)
         self.assertEqual(response.status_code, 200, response.text)
+
+
+class HttpSecretActivationTestCase(WorkflowTestCase):
+    """The activator of an HTTP request step with secrets must be able
+    to grant them to the workflow."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.permissions.add('secret_grant:write')
+
+    async def _binding(self, *, grantable: bool, org: str = '') -> None:
+        org = org or self.org
+        await secret_support.add_http_binding(
+            self.secret_store, org, 'secret://prod/github', grantable=grantable
+        )
+        if org != self.org:
+            self.addAsyncCleanup(secret_support.delete_secrets, self.pool, org)
+
+    async def _activate(self, *, team_member: bool = True) -> httpx.Response:
+        graph_ = {
+            'nodes': [
+                _node('start', 'manual'),
+                _node(
+                    'fetch',
+                    'http',
+                    {
+                        'url': 'https://api.example.com/',
+                        'secrets': {
+                            'github': {
+                                'reference': 'secret://prod/github#token',
+                                'purpose': 'github_read',
+                            }
+                        },
+                        'auth': 'github',
+                    },
+                ),
+            ],
+            'edges': [{'source': 'start', 'port': 0, 'target': 'fetch'}],
+        }
+        response = await self._create(name='Fetch', graph=graph_)
+        self.assertEqual(response.status_code, 201, response.text)
+        if not team_member:
+            await self.graph.execute(
+                """
+                MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)
+                DELETE m
+                RETURN 1 AS ok
+                """,
+                {'email': self.email},
+                ['ok'],
+            )
+        return await self.client.post(f'{self.base}/fetch/activate')
+
+    def _assert_forbidden(self, response: httpx.Response) -> None:
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'secret_grant_forbidden'
+        )
+
+    async def test_binding_that_is_not_grantable(self) -> None:
+        await self._binding(grantable=False)
+        self._assert_forbidden(await self._activate())
+
+    async def test_missing_binding(self) -> None:
+        self._assert_forbidden(await self._activate())
+
+    async def test_binding_of_another_org_does_not_count(self) -> None:
+        await self._binding(grantable=True, org=self.foreign['org'])
+        self._assert_forbidden(await self._activate())
+
+    async def test_grantable_binding_and_owner_team_member(self) -> None:
+        await self._binding(grantable=True)
+        response = await self._activate()
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_grantable_binding_needs_owner_team(self) -> None:
+        await self._binding(grantable=True)
+        self._assert_forbidden(await self._activate(team_member=False))
+
+    async def test_binding_writer(self) -> None:
+        await self._binding(grantable=False)
+        self.permissions.add('secret_binding:write')
+        response = await self._activate(team_member=False)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_needs_secret_grant_write(self) -> None:
+        await self._binding(grantable=True)
+        self.permissions.discard('secret_grant:write')
+        self._assert_forbidden(await self._activate())
+        self.permissions.add('secret_binding:write')
+        self._assert_forbidden(
+            await self.client.post(f'{self.base}/fetch/activate')
+        )
+
+    async def test_wildcard_is_not_a_permission(self) -> None:
+        await self._binding(grantable=False)
+        self.permissions -= {'secret_grant:write'}
+        self.permissions |= {'*', 'secret_grant:*', 'secret_binding:*'}
+        self._assert_forbidden(await self._activate())
+
+    async def test_admin(self) -> None:
+        self.permissions.clear()
+        self.user.is_admin = True
+        response = await self._activate(team_member=False)
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_owner_change_during_the_check_is_a_conflict(self) -> None:
+        await self._binding(grantable=True)
+
+        async def owner_changes(*_: typing.Any) -> bool:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflows.workflows SET owner_team_id = 'other'"
+                    " WHERE organization_id = %s AND slug = 'fetch'",
+                    (self.org,),
+                )
+            return True
+
+        with mock.patch.object(
+            workflows_endpoints.secrets_api,
+            'may_grant_to_workflow',
+            owner_changes,
+        ):
+            response = await self._activate()
+        self.assertEqual(response.status_code, 409, response.text)
+        workflow = await self.store.get(self.org, 'fetch')
+        assert workflow is not None
+        self.assertEqual(workflow['status'], 'draft')
+
+    async def test_recreated_during_the_check_is_a_conflict(self) -> None:
+        await self._binding(grantable=True)
+
+        async def recreated(*_: typing.Any) -> bool:
+            checked = await self.store.get(self.org, 'fetch')
+            assert checked is not None
+            await self.store.delete(self.org, 'fetch')
+            await self.store.create(
+                self.org,
+                'fetch',
+                workflows.Definition(
+                    name=checked['name'],
+                    description=checked['description'],
+                    owner_team_id=checked['owner_team_id'],
+                    graph=checked['graph'],
+                    settings=checked['settings'],
+                    validation=checked['validation'],
+                    author=self.email,
+                ),
+            )
+            return True
+
+        with mock.patch.object(
+            workflows_endpoints.secrets_api,
+            'may_grant_to_workflow',
+            recreated,
+        ):
+            response = await self._activate()
+        self.assertEqual(response.status_code, 409, response.text)
+        workflow = await self.store.get(self.org, 'fetch')
+        assert workflow is not None
+        self.assertEqual(workflow['status'], 'draft')

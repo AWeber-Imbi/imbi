@@ -1,9 +1,9 @@
 # Secrets
 
-The **Secrets** section controls which secrets agents can use. Imbi does not
-store secret values. The values stay in AWS Secrets Manager. Imbi reads a
-value only when an agent or its runner needs it, and only when a grant
-allows the request.
+The **Secrets** section controls which secrets agents and workflows can use.
+Imbi does not store secret values. The values stay in AWS Secrets Manager.
+Imbi reads a value only when an agent, its runner, or a workflow step needs
+it, and only when a grant allows the request.
 
 Open the section at **Agents > Settings > Secrets**. Each organization has
 its own providers, bindings, and grants. You must be a member of the
@@ -14,8 +14,8 @@ Setup has four steps:
 1. [Prepare AWS](#prepare-aws): a role that Imbi can assume, and the secrets.
 2. [Add a provider](#add-a-provider): the AWS account and role.
 3. [Add a binding](#add-a-binding): a name in Imbi for one AWS secret.
-4. [Add a grant](#add-a-grant): which agents can use which bindings, and for
-   what.
+4. [Add a grant](#add-a-grant): which agents or workflows can use which
+   bindings, and for what.
 
 ## How the parts connect
 
@@ -24,7 +24,7 @@ Setup has four steps:
 | Secret | The value, in AWS Secrets Manager | `imbi/grafana` = `{"token": "glsa_..."}` |
 | Provider | The AWS account and role that Imbi uses to read secrets | `aws-prod`, role `arn:aws:iam::123456789012:role/imbi-secrets` |
 | Binding | A **reference** that you choose, mapped to one AWS secret | `secret://grafana/api` → `{"secret_id": "imbi/grafana"}` |
-| Grant | Which agents can use which bindings, for which purposes | Agent `ops-helper` may use `secret://grafana/api` for `grafana` |
+| Grant | Which agents or workflows can use which bindings, for which purposes | Agent `ops-helper` may use `secret://grafana/api` for `grafana` |
 
 The reference is a name that you make up. It is not an AWS name. Agents
 and the model settings use the reference, so you can move a secret to a
@@ -157,16 +157,20 @@ A binding gives one AWS secret a reference in Imbi.
    listed members. The agent sees the field names, not the values.
 7. Select the **Allowed delivery modes**. Select `environment` for a secret
    that agents use in commands, and `file_descriptor` for a secret that the
-   runner uses (see [Purposes](#purposes)).
+   runner uses (see [Purposes](#purposes)). Select `http_header` for a
+   secret that a workflow's HTTP request step sends.
 8. Optional: in **Allowed delivery targets**, list the environment variable
    names that may receive the value, for example `GRAFANA_TOKEN`. The list
    also limits the JSON members that go into their own variables. It does
    not apply to `file_descriptor` delivery, so one binding can serve both
    a command and the runner.
-9. Optional: select **Grantable by agent owners**. A user without
+9. For `http_header`: in **Allowed hosts**, list the hosts that may
+   receive the secret, in lower case, for example `api.github.com`. With
+   no host listed, the secret goes to no host.
+10. Optional: select **Grantable by agent owners**. A user without
    `secret_binding:write` can then grant this binding to an agent of a
    team that the user is in. Leave it clear for production credentials.
-10. Click **Create binding**.
+11. Click **Create binding**.
 
 Click **Validate** on the binding row to check that the role can see the
 AWS secret.
@@ -203,8 +207,8 @@ the purpose `assistant_mcp` for each read.
 
 ## Add a grant
 
-A grant lets agents use bindings. Exactly one enabled grant must allow a
-request, or Imbi denies it.
+A grant lets agents or workflows use bindings. Exactly one enabled grant
+must allow a request, or Imbi denies it.
 
 There are two ways to add one:
 
@@ -213,34 +217,37 @@ There are two ways to add one:
   has its own `environment` grant for that secret, Imbi adds the purpose
   to it. If not, Imbi makes a new `environment` grant for that agent. The
   same tab has buttons for the GitHub purposes.
-- **For many agents, or for runner purposes:** open the **Grants** tab and
-  click **New grant**.
+- **For many agents, for runner purposes, or for workflows:** open the
+  **Grants** tab and click **New grant**.
 
 The grant form has these fields:
 
 | Field | What to enter |
 |---|---|
 | Agents | The agents that may use the bindings |
+| Workflows | The workflows whose HTTP request steps may use the bindings, from the organization. A grant names at least one agent or workflow |
 | Bindings | The bindings this grant covers |
 | Purposes | The purposes this grant allows. See [Purposes](#purposes) |
 | Delivery modes | How the value may be delivered. See [Delivery modes](#delivery-modes) |
 | Maximum TTL (seconds) | How long one read stays valid. Default 900, maximum 3600 |
 | Projects | On the **Projects** tab: all projects, or only the selected projects |
 
-### Grants by agent owners
+### Grants by owners
 
 A user with `secret_grant:write` and no `secret_binding:write`, for
 example the `developer` role, can:
 
 - Create a grant only when they are a member of the owner team of each
-  agent in it, and each binding in it is **Grantable**. Otherwise the API
-  returns `403` with `grant_agent_forbidden` or
-  `grant_binding_forbidden`.
+  agent and each workflow in it, and each binding in it is **Grantable**.
+  Otherwise the API returns `403` with `grant_agent_forbidden`,
+  `grant_workflow_forbidden`, or `grant_binding_forbidden`.
 - Change or delete a grant only when they are a member of the owner team
-  of each agent in it, before and after the change.
+  of each agent and each workflow in it, before and after the change.
 - Remove one of their agents from any grant, with
-  `DELETE /organizations/{org}/secret-grants/{grant_id}/agents/{agent_id}`.
-  A grant left with no agent is deleted.
+  `DELETE /organizations/{org}/secret-grants/{grant_id}/agents/{agent_id}`,
+  or one of their workflows, with
+  `DELETE /organizations/{org}/secret-grants/{grant_id}/workflows/{workflow_id}`.
+  A grant left with no agent or workflow is deleted.
 
 A user with `secret_binding:write` can set **Grantable**, so these limits
 do not apply to that user.
@@ -250,6 +257,33 @@ A grant with a runner purpose (`model_inference`, `workspace_checkout`,
 `file_descriptor` and no other. Imbi refuses any other grant with a
 runner purpose, because the broker never gives such a secret in another
 mode.
+
+### Grants for workflows
+
+A grant that names a workflow lets the workflow's
+[HTTP request steps](workflows.md#http-request) send a secret in a
+header. Such a grant needs the delivery mode `http_header`, and each of
+its bindings must allow `http_header` and list the host of the request
+in **Allowed hosts**. Only a workflow can use `http_header`: an agent's
+request in that mode is refused.
+
+- **Projects:** when the grant lists projects, the step's `project_id`
+  must be one of them. A step with no project matches only a grant for
+  all projects.
+- **Purposes:** the grant must list the purpose that the step declares.
+  A runner purpose and a swarm purpose are refused.
+- **Bindings:** a binding of a provider key (for example a GitHub App
+  key) is refused.
+- **Fields:** a header gets one string. For a secret that is a JSON
+  object, the step's reference must name one field, for example
+  `secret://github/app#token`, or the broker refuses it with
+  `secret_field_not_allowed`.
+- **TTL:** the secret lives for the least of the request's time limit,
+  the binding's maximum TTL, and the grant's. The request ends when the
+  secret does.
+
+When a workflow is deleted, Imbi removes it from each grant, and deletes
+each grant that names no agent or workflow after that.
 
 ### Delivery modes
 
@@ -435,9 +469,10 @@ An AI Provider can also use the identity source of an organization; see
 Audit also shows a denied request, which has no resolution.
 
 A denied request names the reason, for example `no_grant`. Check
-that the grant includes the agent, the binding, the purpose, and the
-delivery mode, and that the project is in the grant's project list or the
-list is empty.
+that the grant includes the agent or workflow, the binding, the purpose,
+and the delivery mode, and that the project is in the grant's project list
+or the list is empty. The event of a workflow's request has the workflow,
+the run, and the node key of the step.
 
 See [ADR 0022](../api/adr/0022-agent-harness-and-secrets-broker.md) for the
 design.

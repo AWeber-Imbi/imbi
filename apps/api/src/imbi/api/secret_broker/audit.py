@@ -79,6 +79,10 @@ class Event(pydantic.BaseModel):
     resolution_id: str = ''
     purpose: str = ''
     delivery_mode: str = ''
+    #: The workflow, run, and node key of an HTTP request step.
+    workflow_id: str = ''
+    workflow_run_id: str = ''
+    node_key: str = ''
 
 
 type Conn = psycopg.AsyncConnection[typing.Any]

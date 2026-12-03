@@ -21,6 +21,11 @@ export type FieldSource = (typeof FIELD_SOURCES)[number]
 
 export type ParamField =
   | (FieldBase & {
+      /** Any names, such as HTTP header names; else Python names. */
+      anyNames: boolean
+      kind: 'inputs'
+    })
+  | (FieldBase & {
       dependsOn: string[]
       kind: 'choices'
       multiple: boolean
@@ -41,12 +46,13 @@ export type ParamField =
       kind:
         | 'boolean'
         | 'code'
-        | 'inputs'
         | 'json'
         | 'list'
         | 'number'
         | 'outputFields'
         | 'recipients'
+        | 'secretAuth'
+        | 'secrets'
         | 'text'
     })
   | (FieldBase & {
@@ -157,6 +163,12 @@ export function paramFields(
     }
     if (SOURCES[name]) return { ...base, kind: 'source', source: SOURCES[name] }
     if (name === 'output_fields') return { ...base, kind: 'outputFields' }
+    if (stepType === 'http' && name === 'secrets') {
+      return { ...base, kind: 'secrets' }
+    }
+    if (stepType === 'http' && name === 'auth') {
+      return { ...base, kind: 'secretAuth' }
+    }
     if (rawParams.includes(name) && prop.type === 'string') {
       return { ...base, kind: 'code' }
     }
@@ -165,10 +177,10 @@ export function paramFields(
     // a list of declarations.
     if (
       prop.type === 'object' &&
-      prop.additionalProperties !== undefined &&
+      (prop.additionalProperties !== undefined || prop.patternProperties) &&
       !prop.properties
     ) {
-      return { ...base, kind: 'inputs' }
+      return { ...base, anyNames: stepType === 'http', kind: 'inputs' }
     }
     if (name === 'inputs' && prop.items) {
       const item = resolve(schema, prop.items)
@@ -219,6 +231,11 @@ export function paramSummary(
   if (stepType === 'condition') {
     const name = conditionMode(params) === 'case' ? 'cases' : 'conditions'
     return paramSummary({ [name]: listOf(params[name]) })
+  }
+  if (stepType === 'http') {
+    const method = typeof params.method === 'string' ? params.method : 'GET'
+    const url = typeof params.url === 'string' ? params.url : ''
+    return `${method} ${url}`.trim()
   }
   const parts: string[] = []
   for (const [name, value] of Object.entries(params)) {

@@ -29,7 +29,12 @@ from imbi.common.prompts import rendering
 from imbi.common.workflows import graph as wf
 from imbi.common.workflows import registry, runtime, walk
 from imbi.common.workflows.registry import agent as agent_step
-from imbi.common.workflows.registry import for_each, run_swarm, run_workflow
+from imbi.common.workflows.registry import (
+    for_each,
+    http,
+    run_swarm,
+    run_workflow,
+)
 from imbi.common.workflows.registry import slack as slack_step
 from imbi.workflows import executors, settings, store
 
@@ -50,6 +55,12 @@ _ACTIVATOR_QUERY: typing.LiteralString = """
 MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization {{id: {org}}})
 WHERE u.is_active = true
 RETURN u.is_admin AS is_admin, m.role AS role
+"""
+
+#: The activator, when a member of the owner team of the workflow.
+_TEAM_MEMBER_QUERY: typing.LiteralString = """
+MATCH (u:User {{email: {email}}})-[:MEMBER_OF]->(t:Team {{id: {team}}})
+RETURN t.id AS id
 """
 
 
@@ -190,7 +201,9 @@ class Engine:
                 await self._notify_owner_team(run, version['slug'])
             return None
         if run['status'] == 'queued':
-            if not await self._activator_allowed(run, wf_graph):
+            if not await self._activator_allowed(
+                run, wf_graph, version['owner_team_id']
+            ):
                 return None
             await self._start(run, wf_graph)
             return _now()
@@ -314,16 +327,18 @@ class Engine:
             await self._close_in(conn, run, others, 'failed', code)
 
     async def _activator_allowed(
-        self, run: store.Row, wf_graph: wf.Graph
+        self, run: store.Row, wf_graph: wf.Graph, owner_team_id: str
     ) -> bool:
         """Check the activator again. Fail the run and pause if not.
 
         The person who activated the version must still be an active
         member of the run's organization and hold, through that
         membership, every permission that its steps need (ADR 0021).
-        An admin passes only as a member too.
+        An admin passes only as a member too. For the secrets of its
+        HTTP request steps, the activator must still be able to grant
+        them to the workflow (:meth:`_may_grant`).
         """
-        if await self._activator_holds(run, wf_graph):
+        if await self._activator_holds(run, wf_graph, owner_team_id):
             return True
         async with self.store.write(run['id']) as conn:
             await conn.execute(
@@ -338,7 +353,7 @@ class Engine:
         return False
 
     async def _activator_holds(
-        self, run: store.Row, wf_graph: wf.Graph
+        self, run: store.Row, wf_graph: wf.Graph, owner_team_id: str
     ) -> bool:
         found = await self.steps.db.execute(
             _ACTIVATOR_QUERY,
@@ -353,12 +368,48 @@ class Engine:
         for node in wf_graph.nodes:
             step = registry.require(node.type)
             required |= step.required_permissions(node.params)
-        if not required:
+        references = http.secret_references(wf_graph.nodes)
+        if not (required or references):
             return True
         held = await auth_permissions.load_role_permissions(
             self.steps.db, str(graph.parse_agtype(found[0]['role']))
         )
-        return all(auth_permissions.holds(name, held) for name in required)
+        if not all(auth_permissions.holds(name, held) for name in required):
+            return False
+        return await self._may_grant(run, owner_team_id, references, held)
+
+    async def _may_grant(
+        self,
+        run: store.Row,
+        owner_team_id: str,
+        references: set[str],
+        held: set[str],
+    ) -> bool:
+        """The activator may still give the workflow the secrets of its
+        HTTP request steps (:func:`http.may_grant`). An admin returned
+        before this."""
+
+        async def grantable(wanted: set[str]) -> set[str]:
+            return await self.store.grantable_bindings(
+                run['organization_id'], wanted
+            )
+
+        async def owner_team_member() -> bool:
+            return bool(
+                await self.steps.db.execute(
+                    _TEAM_MEMBER_QUERY,
+                    {'email': run['activated_by'], 'team': owner_team_id},
+                    ['id'],
+                )
+            )
+
+        return await http.may_grant(
+            references,
+            is_admin=False,
+            held=held,
+            grantable=grantable,
+            owner_team_member=owner_team_member,
+        )
 
     async def _start(self, run: store.Row, wf_graph: wf.Graph) -> None:
         """Write a step row per node and mark the run ``running``.
@@ -1180,14 +1231,15 @@ async def _render(
     """
     scope, variables = _scope(steps, roots, nodes)
     sources: dict[str, str] = {}
+    paths: dict[str, list[str]] = {}
 
-    def collect(value: typing.Any, path: str) -> typing.Any:
+    def collect(value: typing.Any, parts: list[str]) -> typing.Any:
         if isinstance(value, dict):
             mapping = typing.cast('dict[str, typing.Any]', value)
-            return {k: collect(v, f'{path}.{k}') for k, v in mapping.items()}
+            return {k: collect(v, [*parts, k]) for k, v in mapping.items()}
         if isinstance(value, list):
             items = typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
-            return [collect(v, f'{path}.{i}') for i, v in enumerate(items)]
+            return [collect(v, [*parts, str(i)]) for i, v in enumerate(items)]
         if not isinstance(value, str) or (
             '{{' not in value and '{%' not in value
         ):
@@ -1195,12 +1247,14 @@ async def _render(
         whole = wf.WHOLE_REFERENCE.match(value)
         if whole:
             return _lookup(whole.group(1), scope)
-        sources[path] = value
+        key = str(len(sources))
+        sources[key] = value
+        paths[key] = parts
         return value
 
     resolved = typing.cast(
         'dict[str, typing.Any]',
-        collect({k: v for k, v in params.items() if k not in raw}, ''),
+        collect({k: v for k, v in params.items() if k not in raw}, []),
     )
     resolved.update((k, v) for k, v in params.items() if k in raw)
     if not sources:
@@ -1219,8 +1273,8 @@ async def _render(
         rendered = await render_pool.get_pool().render_sources(
             schema, variables, {}, sources
         )
-    for path, text in rendered.items():
-        _assign(resolved, path.split('.')[1:], text)
+    for key, text in rendered.items():
+        _assign(resolved, paths[key], text)
     return resolved
 
 

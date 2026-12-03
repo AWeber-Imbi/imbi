@@ -23,7 +23,15 @@ import orjson
 import psycopg
 from psycopg import rows
 
-from imbi.api import harness, model_calls, models, tickets, workflows
+from apps.api.tests import secret_support
+from imbi.api import (
+    harness,
+    model_calls,
+    models,
+    secret_broker,
+    tickets,
+    workflows,
+)
 from imbi.api.auth import permissions
 from imbi.api.endpoints import workflow_runs
 from imbi.api.workflows import sweeper
@@ -134,6 +142,10 @@ class FakeApi:
         self.plugin_step: (
             abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
         ) = None
+        #: Takes the HTTP request step calls when set.
+        self.http_step: (
+            abc.Callable[[httpx.Request], abc.Awaitable[httpx.Response]] | None
+        ) = None
 
     def _once(
         self, request: httpx.Request, act: typing.Callable[[], dict]
@@ -190,6 +202,8 @@ class FakeApi:
             return self.llm_call
         if '/workflow-steps/' in path:
             return self.plugin_step
+        if path.endswith('/http'):
+            return self.http_step
         if path.endswith(('/get-ticket', '/update-ticket')):
             return self.ticket_step
         if path.endswith('/create-ticket'):
@@ -5184,6 +5198,523 @@ class PluginStepTestCase(EngineTestCase):
         self.assertLess(row[0], datetime.timedelta(seconds=11))
 
 
+class HttpStepTestCase(EngineTestCase):
+    """HTTP request steps, with a fake imbi-api ``POST .../http``."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        #: The requests to the route.
+        self.calls: list[httpx.Request] = []
+        #: The answers, in order; the last one repeats.
+        self.answers: list[httpx.Response] = []
+
+        async def send(request: httpx.Request) -> httpx.Response:
+            self.calls.append(request)
+            return self.answers[min(len(self.calls), len(self.answers)) - 1]
+
+        self.api.http_step = send
+
+    @staticmethod
+    def _response(status: int = 200, **output: typing.Any) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                'status': status,
+                'headers': {'content-type': 'application/json'},
+                'json': None,
+                'text': None,
+            }
+            | output,
+        )
+
+    @staticmethod
+    def _error(status: int, code: str, *, retry: bool) -> httpx.Response:
+        return httpx.Response(
+            status, json={'detail': {'error': code, 'retry': retry}}
+        )
+
+    async def _fetch(
+        self, retries: int | None = None, **params: typing.Any
+    ) -> uuid.UUID:
+        workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                {
+                    **_node(
+                        'fetch',
+                        'http',
+                        {
+                            'url': 'https://api.example.com/pulls/'
+                            '{{ trigger.number }}',
+                            'headers': {'Accept': 'application/json'},
+                            'secrets': {
+                                'github': {
+                                    'reference': 'secret://prod/github',
+                                    'purpose': 'github_read',
+                                }
+                            },
+                            'auth': 'github',
+                        }
+                        | params,
+                    ),
+                    'retries': retries,
+                },
+                _node('passed', 'wait', {'duration': '1s'}),
+                _node('failed', 'wait', {'duration': '1s'}),
+            ],
+            [
+                _edge('start', 'fetch'),
+                _edge('fetch', 'passed', 0),
+                _edge('fetch', 'failed', 1),
+            ],
+        )
+        return await self._start(workflow_id, {'number': 7})
+
+    async def test_success_takes_succeeded(self) -> None:
+        self.answers = [self._response(json={'body': 'verbatim'})]
+        run_id = await self._fetch()
+        run = await self._drive(run_id)
+        self.assertEqual(run['status'], 'succeeded', run)
+        step = run['steps']['fetch']
+        self.assertEqual(step['port'], 0)
+        self.assertEqual(step['output']['json'], {'body': 'verbatim'})
+        self.assertIsNone(step['output']['result'])
+        self.assertEqual(run['steps']['failed']['status'], 'skipped')
+        request = self.calls[0]
+        self.assertEqual(
+            request.url.path,
+            f'/organizations/{self.org}/workflows/{self.slug}/runs/{run_id}'
+            '/steps/fetch/http',
+        )
+        self.assertEqual(
+            request.headers['Idempotency-Key'], f'{run_id}:fetch:1'
+        )
+        body = json.loads(request.content)
+        self.assertLessEqual(body.pop('time_limit_seconds'), 54)
+        self.assertEqual(
+            body,
+            {
+                'attempt': 1,
+                'method': 'GET',
+                'url': 'https://api.example.com/pulls/7',
+                'headers': {'Accept': 'application/json'},
+                'query': {},
+                'body': None,
+                'project_id': None,
+            },
+        )
+
+    async def test_other_status_takes_failed(self) -> None:
+        self.answers = [self._response(404, json={'message': 'Not Found'})]
+        run = await self._drive(await self._fetch())
+        step = run['steps']['fetch']
+        self.assertEqual((step['status'], step['port']), ('failed', 1))
+        self.assertEqual(step['output']['status'], 404)
+        self.assertEqual(run['steps']['failed']['status'], 'succeeded')
+        self.assertEqual(run['steps']['passed']['status'], 'skipped')
+
+    async def test_budget_counts_the_time_to_get_the_org_slug(self) -> None:
+        # Limit 1s, budget 0.9s, lookup 0.5s: imbi-api gets less than
+        # 0.4s and the wait ends before the engine cancels the call.
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        org_slug = executors.Executors.org_slug
+
+        async def slow(self_: executors.Executors, org_id: str) -> str:
+            await asyncio.sleep(0.5)
+            return await org_slug(self_, org_id)
+
+        with mock.patch.object(executors.Executors, 'org_slug', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        body = json.loads(self.calls[0].content)
+        self.assertLess(body['time_limit_seconds'], 0.4)
+        self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
+
+    async def test_budget_counts_the_time_to_get_the_token(self) -> None:
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        bearer = executors.Api.bearer
+        waits: list[bool] = []
+
+        async def slow(self_: executors.Api) -> str:
+            if not waits:
+                waits.append(True)
+                await asyncio.sleep(0.5)
+            return await bearer(self_)
+
+        with mock.patch.object(executors.Api, 'bearer', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        body = json.loads(self.calls[0].content)
+        self.assertLess(body['time_limit_seconds'], 0.4)
+        self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
+
+    async def test_refused_token_retries_on_the_longer_backoff(self) -> None:
+        # The token request is refused, as while imbi-api restarts: the
+        # step waits UNREACHABLE_BACKOFF, not RETRY_BACKOFF.
+        self.answers = [self._response()]
+        api = self.engine.steps.api
+        step_path = executors.Executors._step_path
+        lapsed: list[bool] = []
+
+        async def lapse(self_: executors.Executors, *args: typing.Any) -> str:
+            path = await step_path(self_, *args)
+            if not lapsed:
+                lapsed.append(True)
+                api._token = None
+                self.api.refused = 1
+            return path
+
+        with (
+            mock.patch.object(executors.Executors, '_step_path', lapse),
+            mock.patch.object(engine, 'RETRY_BACKOFF', 3600),
+            mock.patch.object(engine, 'UNREACHABLE_BACKOFF', 0),
+        ):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(run['steps']['fetch']['attempt'], 2)
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_wait_ends_by_the_limit_when_every_token_is_slow(
+        self,
+    ) -> None:
+        self.config.lease_seconds = 31
+        loop = asyncio.get_running_loop()
+        started: list[float] = []
+        sent: list[float] = []
+        send = self.api.http_step
+        assert send is not None
+
+        async def timed(request: httpx.Request) -> httpx.Response:
+            sent.append(loop.time())
+            return await send(request)
+
+        self.api.http_step = timed
+        self.answers = [self._response()]
+        bearer = executors.Api.bearer
+        http_step = executors.Executors._http
+
+        async def slow(self_: executors.Api) -> str:
+            await asyncio.sleep(0.3 if started else 0)
+            return await bearer(self_)
+
+        async def start(
+            self_: executors.Executors, call: executors.Call
+        ) -> executors.Outcome:
+            started.append(loop.time())
+            return await http_step(self_, call)
+
+        with (
+            mock.patch.object(executors.Api, 'bearer', slow),
+            mock.patch.object(executors.Executors, '_http', start),
+        ):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        read = self.calls[0].extensions['timeout']['read']
+        self.assertLessEqual(sent[0] + read, started[0] + 1.05)
+
+    async def test_slow_org_slug_lookup_sends_nothing(self) -> None:
+        # A lookup slower than the budget resumes the step with the
+        # same attempt instead of sending with no time left.
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        org_slug = executors.Executors.org_slug
+        lookups: list[str] = []
+
+        async def slow(self_: executors.Executors, org_id: str) -> str:
+            lookups.append(org_id)
+            if len(lookups) == 1:
+                await asyncio.sleep(5)
+            return await org_slug(self_, org_id)
+
+        with mock.patch.object(executors.Executors, 'org_slug', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(run['steps']['fetch']['attempt'], 1)
+
+    async def test_output_fields(self) -> None:
+        fields = [
+            {'name': 'body', 'type': 'string', 'required': True},
+            {
+                'name': 'user',
+                'type': 'object',
+                'fields': [{'name': 'login', 'type': 'string'}],
+            },
+        ]
+        self.answers = [
+            self._response(
+                json={'body': 'text', 'id': 1, 'user': {'login': 'a', 'id': 2}}
+            )
+        ]
+        run = await self._drive(await self._fetch(output_fields=fields))
+        self.assertEqual(
+            run['steps']['fetch']['output']['result'],
+            {'body': 'text', 'user': {'login': 'a'}},
+        )
+        self.answers = [self._response(json={'id': 1})]
+        run = await self._drive(await self._fetch(output_fields=fields))
+        self.assertEqual(run['steps']['fetch']['error'], 'http_result_invalid')
+
+    async def test_get_retries_a_transport_error(self) -> None:
+        self.answers = [
+            self._error(502, 'http_transport_error', retry=True),
+            self._response(json={}),
+        ]
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(
+            [
+                r.headers['Idempotency-Key'].rsplit(':', 1)[1]
+                for r in self.calls
+            ],
+            ['1', '2'],
+        )
+
+    def _keys(self) -> list[str]:
+        return [
+            r.headers['Idempotency-Key'].rsplit(':', 1)[1] for r in self.calls
+        ]
+
+    async def _run_with(
+        self, *answers: httpx.Response, **params: typing.Any
+    ) -> dict[str, typing.Any]:
+        self.calls.clear()
+        self.answers = list(answers)
+        with mock.patch.object(engine, 'RETRY_BACKOFF', 0):
+            return await self._drive(await self._fetch(**params))
+
+    async def test_maybe_sent_is_retried_only_for_safe_methods(self) -> None:
+        for method in ('POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'):
+            for status, code in (
+                (504, 'http_timeout'),
+                (502, 'http_transport_error'),
+            ):
+                with self.subTest(method=method, code=code):
+                    run = await self._run_with(
+                        self._error(status, code, retry=True),
+                        self._response(json={}),
+                        method=method,
+                    )
+                    step = run['steps']['fetch']
+                    if method == 'HEAD':
+                        self.assertEqual(step['port'], 0, run)
+                        self.assertEqual(self._keys(), ['1', '2'])
+                    else:
+                        self.assertEqual(step['error'], code, run)
+                        self.assertEqual(len(self.calls), 1)
+
+    async def test_retries_let_a_post_retry(self) -> None:
+        run = await self._run_with(
+            self._error(502, 'http_transport_error', retry=True),
+            self._response(json={}),
+            retries=1,
+            method='POST',
+            body={'a': 1},
+        )
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(self._keys(), ['1', '2'])
+
+    async def test_get_retries_a_timeout(self) -> None:
+        run = await self._run_with(
+            self._error(504, 'http_timeout', retry=True),
+            self._response(json={}),
+        )
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(self._keys(), ['1', '2'])
+
+    async def test_refusal_is_not_retried(self) -> None:
+        run = await self._run_with(
+            self._error(422, 'no_grant', retry=False),
+            self._response(json={}),
+        )
+        step = run['steps']['fetch']
+        self.assertEqual((step['error'], step['port']), ('no_grant', 1))
+        self.assertEqual(run['steps']['passed']['status'], 'skipped')
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_unknown_outcome_is_not_retried(self) -> None:
+        run = await self._run_with(
+            self._error(409, 'outcome_unknown', retry=False),
+            self._response(json={}),
+        )
+        self.assertEqual(run['steps']['fetch']['error'], 'outcome_unknown')
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_lost_response_sends_the_key_again(self) -> None:
+        run = await self._run_with(
+            httpx.Response(502, text='<html>Bad gateway</html>'),
+            self._response(json={}),
+            method='POST',
+        )
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(self._keys(), ['1', '1'])
+        self.assertEqual(
+            [json.loads(r.content)['attempt'] for r in self.calls], [1, 2]
+        )
+
+    async def test_call_in_progress_resumes(self) -> None:
+        self.answers = [
+            self._error(409, 'call_in_progress', retry=True),
+            self._response(json={}),
+        ]
+        with mock.patch.object(executors, 'HTTP_CALL_POLL_SECONDS', 0):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['steps']['fetch']['port'], 0, run)
+        self.assertEqual(
+            [r.headers['Idempotency-Key'] for r in self.calls],
+            [self.calls[0].headers['Idempotency-Key']] * 2,
+        )
+
+
+class HttpActivatorTestCase(EngineTestCase):
+    """The activator of an HTTP request step with secrets must be able
+    to grant them, by the rule of activation (:func:`http.may_grant`)."""
+
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.role = f'role-{uuid.uuid4().hex[:10]}'
+        await self.graph.execute(
+            """
+            MATCH (u:User {{email: {email}}})-[m:MEMBER_OF]->(:Organization)
+            SET u.is_admin = false, m.role = {role}
+            CREATE (:Role {{slug: {role}}})
+            RETURN 1 AS ok
+            """,
+            {'email': self.email, 'role': self.role},
+            ['ok'],
+        )
+        self.addAsyncCleanup(self._delete_role)
+        await secret_broker.initialize()
+        self.secrets = secret_broker.store.SecretStore(self.pool)
+        self.addAsyncCleanup(
+            secret_support.delete_secrets, self.pool, self.org
+        )
+        self.workflow_id = await self._workflow(
+            [
+                _node('start', 'manual'),
+                _node(
+                    'fetch',
+                    'http',
+                    {
+                        'url': 'https://api.example.com/',
+                        'secrets': {
+                            'github': {
+                                'reference': 'secret://prod/github#token',
+                                'purpose': 'github_read',
+                            }
+                        },
+                        'auth': 'github',
+                    },
+                ),
+            ],
+            [_edge('start', 'fetch')],
+        )
+
+    async def _delete_role(self) -> None:
+        await self.graph.execute(
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': self.role},
+            ['ok'],
+        )
+
+    async def _hold(self, *names: str) -> None:
+        for name in names:
+            await self.graph.execute(
+                """
+                MATCH (r:Role {{slug: {role}}})
+                MERGE (p:Permission {{name: {name}}})
+                CREATE (r)-[:GRANTS]->(p)
+                RETURN 1 AS ok
+                """,
+                {'role': self.role, 'name': name},
+                ['ok'],
+            )
+
+    async def _binding(self, *, grantable: bool, org: str = '') -> None:
+        org = org or self.org
+        await secret_support.add_http_binding(
+            self.secrets, org, 'secret://prod/github', grantable=grantable
+        )
+        if org != self.org:
+            self.addAsyncCleanup(secret_support.delete_secrets, self.pool, org)
+
+    async def _leave_team(self) -> None:
+        await self.graph.execute(
+            """
+            MATCH (:User {{email: {email}}})-[m:MEMBER_OF]->(:Team)
+            DELETE m
+            RETURN 1 AS ok
+            """,
+            {'email': self.email},
+            ['ok'],
+        )
+
+    async def _started(self) -> dict[str, typing.Any]:
+        return await self._drive(
+            await self._start(self.workflow_id),
+            until=lambda r: r['status'] == 'failed' or bool(r['steps']),
+        )
+
+    async def _assert_starts(self) -> None:
+        run = await self._started()
+        self.assertIsNone(run['error'], run)
+        self.assertIn('fetch', run['steps'])
+
+    async def _assert_refused(self) -> None:
+        run = await self._started()
+        self.assertEqual(run['error'], 'activator_lacks_permission')
+
+    async def test_binding_that_is_not_grantable(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=False)
+        await self._assert_refused()
+
+    async def test_grantable_binding_and_owner_team_member(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True)
+        await self._assert_starts()
+
+    async def test_binding_of_another_org_does_not_count(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True, org=f'other-{self.org}')
+        await self._assert_refused()
+
+    async def test_activator_left_the_owner_team(self) -> None:
+        await self._hold('secret_grant:write')
+        await self._binding(grantable=True)
+        await self._leave_team()
+        await self._assert_refused()
+
+    async def test_binding_writer(self) -> None:
+        await self._hold('secret_grant:write', 'secret_binding:write')
+        await self._binding(grantable=False)
+        await self._leave_team()
+        await self._assert_starts()
+
+    async def test_needs_secret_grant_write(self) -> None:
+        await self._hold('secret_binding:write')
+        await self._binding(grantable=True)
+        await self._assert_refused()
+
+    async def test_wildcard_is_not_a_permission(self) -> None:
+        await self._hold('*', 'secret_grant:*', 'secret_binding:*')
+        await self._binding(grantable=False)
+        await self._assert_refused()
+
+    async def test_admin(self) -> None:
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.is_admin = true'
+            ' RETURN 1 AS ok',
+            {'email': self.email},
+            ['ok'],
+        )
+        await self._leave_team()
+        await self._assert_starts()
+
+
 class AppTestCase(unittest.IsolatedAsyncioTestCase):
     def test_sentry_is_initialised_first(self) -> None:
         with mock.patch.object(app.lifespan, 'Lifespan') as composed:
@@ -5427,6 +5958,31 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                 'skipped_text': '[]',
                 'nested': [{'x': 'success'}],
                 'plain': 'no references',
+            },
+        )
+
+    async def test_dotted_keys(self) -> None:
+        with mock.patch.dict(
+            'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
+        ):
+            rendered = await engine._render(
+                {
+                    'query': {
+                        'filter.status': 's={{ trigger.status }}',
+                        'filter': {'status': 'n={{ trigger.count }}'},
+                    },
+                },
+                {},
+                {'trigger': {'status': 'open', 'count': 3}},
+                {},
+            )
+        self.assertEqual(
+            rendered,
+            {
+                'query': {
+                    'filter.status': 's=open',
+                    'filter': {'status': 'n=3'},
+                },
             },
         )
 

@@ -13,7 +13,7 @@ from unittest import mock
 import httpx
 
 from apps.api.tests import secret_support, support
-from imbi.api import models, secret_broker
+from imbi.api import models, secret_broker, workflows
 from imbi.api.auth import permissions
 from imbi.api.secret_broker import audit, identity, providers, store
 from imbi.common import clickhouse, graph, relational
@@ -79,6 +79,9 @@ class SecretEndpointTestCase(
         overrides[graph._inject_graph] = lambda: self.graph
         overrides[secret_broker._inject_store] = lambda: self.store
         overrides[secret_broker.get_broker] = lambda: self.broker
+        await workflows.initialize()
+        self.workflows = workflows.WorkflowStore(self.pool)
+        overrides[workflows._inject_store] = lambda: self.workflows
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=self.test_app),
             base_url='http://test',
@@ -1281,6 +1284,243 @@ class SecretEndpointTestCase(
         self.assertEqual(response.status_code, 404, response.text)
         response = await self.client.delete(f'{grants}/{own}/agents/{mine}')
         self.assertEqual(response.status_code, 404, response.text)
+
+    async def _workflow(self, slug: str, team: str) -> str:
+        await self.workflows.create(
+            self.org,
+            slug,
+            workflows.Definition(
+                name=slug,
+                description='',
+                owner_team_id=team,
+                graph={'nodes': [], 'edges': []},
+                settings={},
+                validation={'issues': []},
+                author=self.email,
+            ),
+        )
+        row = await self.workflows.get(self.org, slug)
+        assert row is not None
+        self.addAsyncCleanup(self._delete_workflows)
+        return str(row['id'])
+
+    async def _delete_workflows(self) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'DELETE FROM workflows.workflows WHERE organization_id = %s',
+                (self.org,),
+            )
+
+    async def _workflow_grants(
+        self, *, grantable: bool = True
+    ) -> tuple[str, str, dict[str, typing.Any]]:
+        """Two workflows, one of a team of the caller, and the body of a
+        grant of an ``http_header`` binding."""
+        team, other = f'team-{self.org}', f'other-{self.org}'
+        await self.graph.execute(
+            """
+            MATCH (u:User {{id: {email}}})
+            CREATE (t:Team {{id: {team}}}), (x:Team {{id: {other}}})
+            CREATE (u)-[:MEMBER_OF]->(t)
+            RETURN 1 AS ok
+            """,
+            {'email': self.email, 'team': team, 'other': other},
+            ['ok'],
+        )
+        self.node_ids += [team, other]
+        binding = await self.add_binding(
+            reference='secret://production/github/http',
+            allowed_delivery_modes=['http_header'],
+            allowed_hosts=['api.github.com'],
+            grantable=grantable,
+        )
+        return (
+            await self._workflow('mine', team),
+            await self._workflow('theirs', other),
+            {
+                'binding_ids': [str(binding['id'])],
+                'purposes': ['github_read'],
+                'delivery_modes': ['http_header'],
+            },
+        )
+
+    async def _grant(self, body: dict[str, typing.Any]) -> str:
+        response = await self._post('/secret-grants/', body)
+        self.assertEqual(response.status_code, 201, response.text)
+        return str(response.json()['id'])
+
+    async def test_binding_allowed_hosts(self) -> None:
+        body: dict[str, typing.Any] = {
+            'reference': 'secret://production/github/hosts',
+            'provider_id': str(self.provider['id']),
+            'credential_class': 'static',
+            'locator': {'key': 'plain'},
+            'allowed_delivery_modes': ['http_header'],
+        }
+        response = await self._post('/secret-bindings/', body)
+        self.assertEqual(response.status_code, 201, response.text)
+        binding = response.json()
+        self.assertEqual(binding['allowed_hosts'], [])
+        url = self.base + f'/secret-bindings/{binding["id"]}'
+        response = await self.client.patch(
+            url, json={'allowed_hosts': ['api.github.com']}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['allowed_hosts'], ['api.github.com'])
+        for host in ('API.github.com', 'a_b.com', 'https://x.com', ''):
+            with self.subTest(host=host):
+                response = await self.client.patch(
+                    url, json={'allowed_hosts': [host]}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_workflow_grant_names_a_subject(self) -> None:
+        mine, _, body = await self._workflow_grants()
+        response = await self._post('/secret-grants/', body)
+        self.assertEqual(response.status_code, 422, response.text)
+        response = await self._post(
+            '/secret-grants/', body | {'workflow_ids': [mine]}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        grant = response.json()
+        self.assertEqual(
+            (grant['agent_ids'], grant['workflow_ids']), ([], [mine])
+        )
+        response = await self.client.patch(
+            f'{self.base}/secret-grants/{grant["id"]}',
+            json={'workflow_ids': []},
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+
+    async def test_workflow_must_be_in_the_org(self) -> None:
+        _, _, body = await self._workflow_grants()
+        for workflow_ids in (['not-a-uuid'], [str(uuid.uuid4())]):
+            with self.subTest(workflow_ids=workflow_ids):
+                response = await self._post(
+                    '/secret-grants/', body | {'workflow_ids': workflow_ids}
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'unknown_workflow'
+        )
+
+    async def test_evaluate_a_workflow_request(self) -> None:
+        mine, _, body = await self._workflow_grants()
+        grant = await self._grant(body | {'workflow_ids': [mine]})
+        request = {
+            'workflow_id': mine,
+            'reference': 'secret://production/github/http',
+            'purpose': 'github_read',
+            'delivery_mode': 'http_header',
+            'delivery_target': 'api.github.com',
+            'ttl_seconds': 60,
+        }
+        response = await self._post('/secret-grants/evaluate', request)
+        self.assertEqual(response.json()['grant_id'], grant)
+        response = await self._post(
+            '/secret-grants/evaluate', request | {'agent_id': self.agent}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        long_host = f'{"a" * 63}.{"b" * 63}.com'
+        response = await self._post(
+            '/secret-grants/evaluate', request | {'delivery_target': long_host}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['allowed'], False)
+        response = await self._post(
+            '/secret-grants/evaluate',
+            request | {'delivery_mode': 'file', 'delivery_target': long_host},
+        )
+        self.assertEqual(response.json()['error'], 'delivery_mode_not_allowed')
+
+    async def test_scoped_caller_grants_to_own_workflows(self) -> None:
+        mine, theirs, body = await self._workflow_grants()
+        self.permissions.discard('secret_binding:write')
+        for workflow_ids in ([theirs], [mine, theirs]):
+            with self.subTest(workflow_ids=workflow_ids):
+                response = await self._post(
+                    '/secret-grants/', body | {'workflow_ids': workflow_ids}
+                )
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertEqual(
+                    response.json()['detail']['error'],
+                    'grant_workflow_forbidden',
+                )
+        own = await self._grant(body | {'workflow_ids': [mine]})
+        response = await self.client.patch(
+            f'{self.base}/secret-grants/{own}',
+            json={'workflow_ids': [mine, theirs]},
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.client.delete(f'{self.base}/secret-grants/{own}')
+        self.assertEqual(response.status_code, 204, response.text)
+
+    async def test_scoped_caller_cannot_change_a_shared_grant(self) -> None:
+        mine, theirs, body = await self._workflow_grants()
+        shared = await self._grant(body | {'workflow_ids': [mine, theirs]})
+        url = f'{self.base}/secret-grants/{shared}'
+        self.permissions.discard('secret_binding:write')
+        response = await self.client.patch(url, json={'workflow_ids': [mine]})
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.client.delete(url)
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.client.delete(f'{url}/workflows/{theirs}')
+        self.assertEqual(response.status_code, 403, response.text)
+        response = await self.client.delete(f'{url}/workflows/{mine}')
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.get(url)
+        self.assertEqual(response.json()['workflow_ids'], [theirs])
+
+    async def test_scoped_write_refuses_a_changed_grant(self) -> None:
+        mine, theirs, body = await self._workflow_grants()
+        grant = await self._grant(body | {'workflow_ids': [mine]})
+        self.permissions.discard('secret_binding:write')
+        read = store.SecretStore.get
+
+        async def read_then_share(
+            secrets: store.SecretStore, *args: typing.Any
+        ) -> store.Row | None:
+            row = await read(secrets, *args)
+            await secrets.update(
+                'grants',
+                self.org,
+                uuid.UUID(grant),
+                {'workflow_ids': [mine, theirs]},
+            )
+            return row
+
+        with mock.patch.object(store.SecretStore, 'get', read_then_share):
+            response = await self.client.patch(
+                f'{self.base}/secret-grants/{grant}',
+                json={'purposes': ['github_write']},
+            )
+        self.assertEqual(response.status_code, 409, response.text)
+        row = await self.store.get('grants', self.org, uuid.UUID(grant))
+        assert row is not None
+        self.assertEqual(row['purposes'], ['github_read'])
+
+    async def test_workflow_grant_needs_a_grantable_binding(self) -> None:
+        mine, _, body = await self._workflow_grants(grantable=False)
+        self.permissions.discard('secret_binding:write')
+        response = await self._post(
+            '/secret-grants/', body | {'workflow_ids': [mine]}
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'grant_binding_forbidden'
+        )
+
+    async def test_remove_grant_workflow(self) -> None:
+        mine, theirs, body = await self._workflow_grants()
+        grant = await self._grant(body | {'workflow_ids': [mine, theirs]})
+        url = f'{self.base}/secret-grants/{grant}'
+        response = await self.client.delete(f'{url}/workflows/{theirs}')
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self.client.delete(f'{url}/workflows/{theirs}')
+        self.assertEqual(response.status_code, 404, response.text)
+        response = await self.client.delete(f'{url}/workflows/{mine}')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual((await self.client.get(url)).status_code, 404)
 
     async def test_retired_purpose_grant_is_refused(self) -> None:
         response = await self._post(

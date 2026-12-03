@@ -88,6 +88,7 @@ function grant(changes: Partial<SecretGrant>): SecretGrant {
     max_ttl_seconds: 900,
     project_ids: [],
     purposes: [],
+    workflow_ids: [],
     ...changes,
   } as SecretGrant
 }
@@ -165,6 +166,7 @@ describe('AccessTab', () => {
         max_ttl_seconds: 900,
         project_ids: [],
         purposes: ['github_write'],
+        workflow_ids: [],
       }),
     )
   })

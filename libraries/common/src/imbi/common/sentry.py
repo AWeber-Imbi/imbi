@@ -16,8 +16,13 @@ LOGGER = logging.getLogger(__name__)
 PRIVATE_PATH = re.compile(
     r'(?:^|/)harness/(?:secret-resolutions|executor)(?:/|$)'
 )
-#: Modules whose local variables hold handles, nonces, and lease ids.
-PRIVATE_MODULE_PREFIX = 'imbi.api.secret_broker'
+#: Modules whose local variables hold handles, nonces, lease ids, or
+#: secret values: the broker, and the HTTP request step that sends one.
+PRIVATE_MODULE_PREFIXES = (
+    'imbi.api.secret_broker',
+    'imbi.api.workflows.http_calls',
+    'imbi.api.endpoints.workflow_runs',
+)
 
 
 def _is_tool_client_error(hint: Any) -> bool:
@@ -48,7 +53,7 @@ def _scrub(event: Any, hint: Any) -> Any:
     private route (:data:`PRIVATE_PATH`), drop the request body, the
     query string, and the local variables of every frame. For every
     event, drop the local variables of frames in
-    :data:`PRIVATE_MODULE_PREFIX`.
+    :data:`PRIVATE_MODULE_PREFIXES`.
     """
     if _is_tool_client_error(hint):
         return None
@@ -62,7 +67,7 @@ def _scrub(event: Any, hint: Any) -> Any:
         for value in (container or {}).get('values') or []:
             for frame in (value.get('stacktrace') or {}).get('frames') or []:
                 module = frame.get('module') or ''
-                if private or module.startswith(PRIVATE_MODULE_PREFIX):
+                if private or module.startswith(PRIVATE_MODULE_PREFIXES):
                     frame.pop('vars', None)
     return event
 

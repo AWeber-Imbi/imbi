@@ -475,7 +475,7 @@ A `secret://<scope>/<path>[#<field>]` name for one secret.
 The record that ties a secret reference to one secret at a secret provider. It limits which fields, delivery targets and secret delivery modes requests may use.
 
 **Secret Grant**:
-Permission for specific agents and projects to resolve specific secret bindings for stated purposes.
+Permission for specific agents or workflows, and projects, to resolve specific secret bindings for stated purposes.
 
 **Secret Purpose**:
 A short name for what a requested secret is for, such as `github_write`. A secret grant lists the purposes it allows.

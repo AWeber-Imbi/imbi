@@ -23,6 +23,7 @@ import functools
 import logging
 import re
 import typing
+import uuid
 from collections import abc
 
 import fastapi
@@ -30,10 +31,11 @@ import psycopg
 import pydantic
 import slugify
 
-from imbi.api import swarms, teams, workflows
+from imbi.api import secret_broker, swarms, teams, workflows
 from imbi.api import tags as org_tags
 from imbi.api.auth import autonomous, organizations, permissions
 from imbi.api.endpoints import prompts
+from imbi.api.endpoints import secret_broker as secrets_api
 from imbi.api.endpoints._helpers import conflict_on_unique_violation
 from imbi.api.llm import prompted
 from imbi.api.llm.dependencies import InjectAnthropicClient
@@ -60,6 +62,7 @@ from imbi.common.workflows.registry import (
     ticket_state_changed,
     update_ticket,
 )
+from imbi.common.workflows.registry import http as http_step
 from imbi.common.workflows.registry import llm_call as llm_call_step
 from imbi.common.workflows.registry import run_swarm as run_swarm_step
 from imbi.common.workflows.registry import run_workflow as run_workflow_step
@@ -98,6 +101,8 @@ class WorkflowVersion(pydantic.BaseModel):
 
 
 class WorkflowSummary(pydantic.BaseModel):
+    #: The ID that a Secret Grant names.
+    id: uuid.UUID
     slug: str
     name: str
     description: str
@@ -1350,6 +1355,7 @@ async def delete_workflow(
     slug: str,
     db: graph.Pool,
     store: workflows.Store,
+    secrets: secret_broker.Store,
     auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
@@ -1361,7 +1367,8 @@ async def delete_workflow(
 ) -> None:
     """Delete a workflow that has no open runs.
 
-    The CMS prompts of its LLM Call nodes are archived.
+    The CMS prompts of its LLM Call nodes are archived, and the workflow
+    is removed from the Secret Grants that name it.
     ``workflow:delete`` deletes any workflow. With only
     ``workflow:write``, the caller must be a member of the owner team.
 
@@ -1414,10 +1421,15 @@ async def delete_workflow(
         raise fastapi.HTTPException(
             status_code=409, detail=f'Workflow {slug!r} has open runs'
         )
-    if result == 'missing':
+    if result == 'missing' or current is None:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Workflow {slug!r} not found'
         )
+    # After the delete: if this fails, a grant keeps an id that no
+    # workflow has, which matches nothing.
+    await secrets.remove_workflow(
+        org_id, str(current['id']), auth.principal_name
+    )
 
 
 @workflows_router.get('/{slug}/versions', response_model=list[WorkflowVersion])
@@ -1475,6 +1487,7 @@ async def activate_workflow(
     db: graph.Pool,
     store: workflows.Store,
     swarm_store: swarms.Store,
+    secrets: secret_broker.Store,
     auth: WriteAuth,
     data: WorkflowActivate | None = None,
 ) -> dict[str, typing.Any]:
@@ -1486,7 +1499,11 @@ async def activate_workflow(
     Raises:
         403: ``missing_permissions``: the caller does not hold every
             permission that the steps of the version need.
+            ``secret_grant_forbidden``: an HTTP request step declares a
+            secret that the caller cannot grant to the workflow.
         404: No such workflow or version.
+        409: ``conflict``: the owner team of the workflow changed, or
+            the workflow was deleted, during the activation.
         422: ``validation_failed``: the version has issues other than
             advisory warnings, a ``run_workflow`` step has a target
             that the caller cannot start, or a ``run_swarm`` step has a
@@ -1541,7 +1558,22 @@ async def activate_workflow(
                 'permissions': sorted(missing),
             },
         )
-    await store.activate(
+    if not await secrets_api.may_grant_to_workflow(
+        db,
+        secrets,
+        auth,
+        org_id,
+        workflow['owner_team_id'],
+        http_step.secret_references(wf_graph.nodes),
+    ):
+        raise autonomous.forbidden(
+            'secret_grant_forbidden',
+            'An HTTP request step uses a secret that you cannot grant to '
+            'this workflow: it needs secret_grant:write, and '
+            'secret_binding:write or a grantable binding and membership '
+            'in the owner team',
+        )
+    if not await store.activate(
         org_id,
         slug,
         number,
@@ -1551,7 +1583,17 @@ async def activate_workflow(
             for node in wf_graph.nodes
             if node.type in BOUND_TRIGGERS
         ],
-    )
+        workflow_id=str(workflow['id']),
+        owner_team_id=workflow['owner_team_id'],
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'conflict',
+                'message': f'Workflow {slug!r} changed during the activation;'
+                ' read it again and retry',
+            },
+        )
     return await _get(store, db, org_id, slug)
 
 

@@ -30,6 +30,7 @@ const key = {
   allowed_delivery_modes: ['file_descriptor'],
   allowed_delivery_targets: [],
   allowed_fields: [],
+  allowed_hosts: [],
   credential_class: 'static',
   description: '',
   enabled: true,
@@ -414,6 +415,26 @@ describe('BindingsTab', () => {
         allowed_delivery_modes: ['file_descriptor'],
         allowed_delivery_targets: [],
       }),
+    )
+  })
+
+  it('sends the hosts only with HTTP header delivery', async () => {
+    render(<BindingsTab orgSlug="acme" />)
+    const edits = await screen.findAllByRole('button', { name: 'Edit' })
+    fireEvent.click(edits[0])
+    expect(screen.queryByLabelText(/Allowed hosts/)).toBeNull()
+    fireEvent.click(screen.getByLabelText('HTTP Header'))
+    expect(screen.queryByLabelText(/Allowed delivery targets/)).toBeNull()
+    const hosts = screen.getByLabelText(/Allowed hosts/)
+    fireEvent.change(hosts, { target: { value: 'api.github.com' } })
+    fireEvent.keyDown(hosts, { key: 'Enter' })
+    await save()
+    await waitFor(() =>
+      expect(updateSecretBinding).toHaveBeenCalledWith(
+        'acme',
+        'key-1',
+        expect.objectContaining({ allowed_hosts: ['api.github.com'] }),
+      ),
     )
   })
 
