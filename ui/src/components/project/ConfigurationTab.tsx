@@ -44,7 +44,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Sk } from '@/components/ui/skeleton'
 import { useTheme } from '@/contexts/ThemeContext'
-import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
+import { apiErrorDetail, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { parseServerTs } from '@/lib/formatDate'
 import { containsCredentials, maskSecret } from '@/lib/maskSecret'
@@ -895,23 +895,11 @@ function commonPrefix(keys: string[]): string {
 function ConfigLoadError({ error }: { error: unknown }) {
   // FastAPI's identity_required 401 has detail = {error, plugin_id, start_url}
   const detail =
-    error instanceof ApiError
-      ? (
-          error.data as
-            | undefined
-            | {
-                detail?: string | { plugin_id?: string; start_url?: string }
-              }
-        )?.detail
+    error instanceof ApiError && error.status === 401
+      ? apiErrorDetail<{ plugin_id?: string }>(error, 'identity_required')
       : undefined
-  const isIdentityRequired =
-    error instanceof ApiError &&
-    error.status === 401 &&
-    apiErrorCode(error) === 'identity_required'
-  const pluginId =
-    isIdentityRequired && typeof detail === 'object'
-      ? detail.plugin_id
-      : undefined
+  const isIdentityRequired = detail !== undefined
+  const pluginId = detail?.plugin_id
 
   if (isIdentityRequired) {
     return (

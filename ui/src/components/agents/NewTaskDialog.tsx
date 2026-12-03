@@ -21,7 +21,6 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-import { ApiError } from '@/api/client'
 import {
   createTicket,
   type DynamicFieldSchema,
@@ -80,7 +79,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { useHasPermission } from '@/hooks/useHasPermission'
 import { useTeams } from '@/hooks/useOrgResources'
-import { apiErrorCode } from '@/lib/apiError'
+import { apiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { cn } from '@/lib/utils'
 import type { Agent, TicketListItem, TicketType } from '@/types'
@@ -707,21 +706,11 @@ function customFieldIssues(error: Error | null): {
   errors: Record<string, string>
   missing: Record<string, DynamicFieldSchema>
 } {
-  const detail =
-    error instanceof ApiError
-      ? (
-          error.data as
-            | undefined
-            | {
-                detail?: {
-                  invalid?: { field: string; message: string }[]
-                  missing?: (ProjectSchemaSectionProperty & { field: string })[]
-                }
-              }
-        )?.detail
-      : undefined
-  if (!detail || apiErrorCode(error) !== 'custom_fields_invalid')
-    return { errors: {}, missing: {} }
+  const detail = apiErrorDetail<{
+    invalid?: { field: string; message: string }[]
+    missing?: (ProjectSchemaSectionProperty & { field: string })[]
+  }>(error, 'custom_fields_invalid')
+  if (!detail) return { errors: {}, missing: {} }
   const errors: Record<string, string> = {}
   const missing: Record<string, DynamicFieldSchema> = {}
   for (const { field, ...prop } of detail.missing ?? []) {

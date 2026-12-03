@@ -2,13 +2,14 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { ApiError, apiUrl, shouldLogout } from '@/api/client'
+import { ApiError, apiUrl, isApiOutage } from '@/api/client'
 import {
   getCurrentUser,
   loginWithPassword,
   logoutAuth,
   refreshToken as refreshTokenApi,
 } from '@/api/endpoints'
+import { redirectAfterRefreshFailure } from '@/hooks/authBootstrap'
 import { session } from '@/lib/storage'
 import { useAuthStore } from '@/stores/authStore'
 import type { LoginRequest, UseAuthReturn, UserResponse } from '@/types'
@@ -108,14 +109,11 @@ export function useAuth(): UseAuthReturn {
     mutationFn: () => refreshTokenApi(),
     onError: (error) => {
       // imbi-api is down: keep the session and show the API-unavailable screen.
-      if (!shouldLogout(error)) return
-      clearTokens()
-      if (location.pathname !== '/login') {
-        // Save current path before redirecting to login
-        const currentPath = location.pathname + location.search
-        session.setItem('imbi_redirect_after_login', currentPath)
-        navigate('/login', { replace: true })
-      }
+      // Any other failure already cleared the tokens in requestRefresh.
+      if (isApiOutage(error)) return
+      redirectAfterRefreshFailure(location.pathname, location.search, () =>
+        navigate('/login', { replace: true }),
+      )
     },
     onSuccess: async (data) => {
       setTokens(data.access_token)

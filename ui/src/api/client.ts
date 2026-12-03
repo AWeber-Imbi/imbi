@@ -82,11 +82,12 @@ export class ApiUnavailableError extends Error {
 }
 
 /**
- * Whether a failed token refresh ends the session. Every refresh caller
- * uses this rule: an outage keeps the session, any other failure logs out.
+ * Whether a failed token refresh failed only because imbi-api is down. Every
+ * refresh caller uses this rule: an outage keeps the session, any other
+ * failure logs out.
  */
-export function shouldLogout(error: unknown): boolean {
-  return !(error instanceof ApiUnavailableError)
+export function isApiOutage(error: unknown): boolean {
+  return error instanceof ApiUnavailableError
 }
 
 let refreshPromise: null | Promise<string> = null
@@ -155,7 +156,7 @@ async function requestRefresh(): Promise<string> {
     return access_token
   } catch (error) {
     console.error('[API] Token refresh failed:', error)
-    if (shouldLogout(error)) {
+    if (!isApiOutage(error)) {
       useAuthStore.getState().clearTokens()
     }
     throw error
@@ -373,7 +374,7 @@ export async function withAuthRetry(
     const newToken = await refreshAccessToken()
     return await send(newToken)
   } catch (refreshError) {
-    if (!shouldLogout(refreshError)) throw refreshError
+    if (isApiOutage(refreshError)) throw refreshError
     console.error(
       '[API] Token refresh failed, redirecting to login',
       refreshError,
@@ -435,7 +436,7 @@ async function resolveAuthToken(url: string): Promise<null | string> {
     try {
       return await refreshAccessToken()
     } catch (error) {
-      if (!shouldLogout(error)) throw error
+      if (isApiOutage(error)) throw error
       // Proactive refresh failed; tokens already cleared by
       // refreshAccessToken. Redirect to login and surface the failure
       // rather than sending an unauthenticated request and triggering a
