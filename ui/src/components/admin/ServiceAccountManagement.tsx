@@ -128,8 +128,9 @@ export function ServiceAccountManagement() {
   }
 
   // A 404 (another org's account, or a stale deep link) would otherwise
-  // leave the form on its loading skeleton.
-  if (viewMode === 'edit' && selectedAccountError) {
+  // leave the form on its loading skeleton. A failed refetch keeps the
+  // loaded account, so the form stays mounted and keeps unsaved edits.
+  if (viewMode === 'edit' && selectedAccountError && !selectedAccount) {
     return (
       <div className="space-y-4">
         <ErrorBanner
