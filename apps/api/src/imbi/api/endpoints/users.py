@@ -342,7 +342,7 @@ async def create_user(
 #: The users who are members of one of the organizations ``slugs``.
 _SHARED_ORG_USERS_QUERY: typing.LiteralString = """
 MATCH (u:User)-[:MEMBER_OF]->(o:Organization)
-WHERE o.slug IN {slugs}
+WHERE o.id IN {org_ids}
   AND ({is_active} IS NULL OR u.is_active = {is_active})
   AND ({is_admin} IS NULL OR u.is_admin = {is_admin})
 RETURN DISTINCT u
@@ -389,8 +389,8 @@ async def list_users(
         records = await db.execute(
             _SHARED_ORG_USERS_QUERY,
             {
-                'slugs': list(
-                    await permissions.member_organizations(db, auth)
+                'org_ids': list(
+                    (await permissions.member_organizations(db, auth)).values()
                 ),
                 'is_active': is_active,
                 'is_admin': is_admin,

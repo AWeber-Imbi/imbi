@@ -63,9 +63,9 @@ class DashboardOrgReadsTestCase(support.LiveClickhouseTestCase):
         db = mock.AsyncMock(spec=graph.Graph)
         db.execute.return_value = [{'id': f'"{own}"'}, {'id': f'"{other}"'}]
         with mock.patch.object(
-            dashboard,
-            'caller_org_ids',
-            mock.AsyncMock(return_value=[own_org]),
+            dashboard.permissions,
+            'member_organizations',
+            mock.AsyncMock(return_value={'own': own_org}),
         ):
             metrics = await dashboard.get_dashboard_metrics(
                 db, mock.Mock(), zoneinfo.ZoneInfo('UTC')

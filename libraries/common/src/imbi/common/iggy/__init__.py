@@ -10,6 +10,7 @@ __all__ = [
     'PublishError',
     'TopicStatus',
     'aclose',
+    'apply_message_expiry',
     'ensure_topic',
     'initialize',
     'ping',
@@ -76,6 +77,11 @@ async def initialize() -> bool:
 async def aclose() -> None:
     """Discard the Iggy client."""
     await client.Iggy.get_instance().aclose()
+
+
+async def apply_message_expiry() -> list[tuple[str, str]]:
+    """Set the `message_expiry` setting on every topic in `TOPICS`."""
+    return await client.Iggy.get_instance().apply_message_expiry()
 
 
 async def ensure_topic(stream: str, topic: str) -> None:

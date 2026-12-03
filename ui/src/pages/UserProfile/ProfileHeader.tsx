@@ -61,7 +61,7 @@ export function ProfileHeader({ identities, user }: ProfileHeaderProps) {
             <div>
               <dt className="text-tertiary inline">Last active </dt>
               <dd className="inline">
-                <RelativeTime value={user.last_login} />
+                <RelativeTime focusable value={user.last_login} />
               </dd>
             </div>
           )}

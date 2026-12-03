@@ -630,28 +630,17 @@ class PermissionTests(support.SharedAppTestCase):
 
 
 class CallerOrgIdsTests(unittest.IsolatedAsyncioTestCase):
-    """``caller_org_ids`` maps the caller's org slugs to ids."""
+    """``caller_org_ids`` returns the ids of the caller's memberships."""
 
-    async def test_no_orgs_reads_nothing(self) -> None:
+    async def test_ids_come_from_the_membership_query(self) -> None:
+        # One query reads the slug and the id of each membership. A
+        # second lookup by slug could get the id of another org that
+        # took a renamed slug (#1126).
         db = mock.AsyncMock(spec=graph.Graph)
-        with mock.patch.object(
-            _helpers, 'caller_org_slugs', mock.AsyncMock(return_value=set())
-        ):
-            self.assertEqual(
-                [], await _helpers.caller_org_ids(db, _make_auth())
-            )
-        db.execute.assert_not_awaited()
-
-    async def test_returns_sorted_ids_of_the_slugs(self) -> None:
-        db = mock.AsyncMock(spec=graph.Graph)
-        db.execute.return_value = [{'id': '"org-b"'}, {'id': '"org-a"'}]
-        with mock.patch.object(
-            _helpers,
-            'caller_org_slugs',
-            mock.AsyncMock(return_value={'b', 'a'}),
-        ):
-            ids = await _helpers.caller_org_ids(db, _make_auth())
+        db.execute.return_value = [
+            {'slug': '"b"', 'id': '"org-b"'},
+            {'slug': '"a"', 'id': '"org-a"'},
+        ]
+        ids = await _helpers.caller_org_ids(db, _make_auth())
         self.assertCountEqual(['org-a', 'org-b'], ids)
-        self.assertCountEqual(
-            ['a', 'b'], db.execute.call_args.args[1]['slugs']
-        )
+        db.execute.assert_awaited_once()

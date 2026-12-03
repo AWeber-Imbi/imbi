@@ -1,4 +1,4 @@
-"""``caller_org_slugs`` for a scheduler request."""
+"""``caller_org_ids`` for a scheduler request."""
 
 import unittest
 from unittest import mock
@@ -8,7 +8,7 @@ from imbi.common import models
 from imbi.common.auth import permissions
 
 
-class CallerOrgSlugsTestCase(unittest.IsolatedAsyncioTestCase):
+class CallerOrgIdsTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_scheduler_request_keeps_only_shared_orgs(self) -> None:
         # The scheduler is in a, b, and c; the accountable user in a only.
         db = mock.AsyncMock()
@@ -27,7 +27,7 @@ class CallerOrgSlugsTestCase(unittest.IsolatedAsyncioTestCase):
             auth_method='client_credentials',
             on_behalf_of=('User', 'email', 'dev@example.com'),
         )
-        self.assertEqual({'a'}, await _helpers.caller_org_slugs(db, auth))
+        self.assertEqual(['ia'], await _helpers.caller_org_ids(db, auth))
         self.assertEqual(
             {'value': 'dev@example.com'},
             db.execute.await_args_list[1].args[1],

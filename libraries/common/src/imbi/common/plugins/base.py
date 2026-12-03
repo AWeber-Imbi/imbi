@@ -1797,7 +1797,7 @@ class DeploymentCapability(CapabilityHandler):
         NOT ``none``.  The host passes its own environment slugs through
         unmapped, so a slug the provider has never heard of is
         indistinguishable from one with no deployments -- and ``none``
-        authorizes the host to clear its current-release pointer.  Only
+        tells the host that nothing serves the environment.  Only
         positive evidence earns it: deployments read, none of them
         serving.
 

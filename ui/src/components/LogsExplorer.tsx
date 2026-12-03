@@ -266,10 +266,13 @@ export function LogsExplorer({
     const p = searchParams.getAll('env')
     const wanted = p.length > 0 ? p : config.envs
     if (!envsAtMount) return wanted
+    // Use the defaults of the linked source, else of the first source.
+    const linked = searchParams.get('source')
+    const startSource = sources.find((s) => s.id === linked) ?? sources[0]
     return startingEnvs(
       wanted,
       projectEnvSlugs,
-      sources[0]?.defaultEnvironments ?? [],
+      startSource?.defaultEnvironments ?? [],
       defaultEnvSlugs,
     )
   })
@@ -336,7 +339,9 @@ export function LogsExplorer({
   const [selectedBucket, setSelectedBucket] = useState<null | number>(null)
   const [cursor, setCursor] = useState<null | string>(null)
   const [accEntries, setAccEntries] = useState<LogEntryResponse[]>([])
-  const [source, setSource] = useState<string | undefined>()
+  const [source, setSource] = useState(
+    () => searchParams.get('source') ?? undefined,
+  )
 
   // Virtual scroll
   const listRef = useRef<HTMLDivElement>(null)
@@ -358,7 +363,10 @@ export function LogsExplorer({
   const [listScrollTop, setListScrollTop] = useState(0)
   const [heightVersion, setHeightVersion] = useState(0)
 
-  const activeSource = source ?? sources[0]?.id
+  // A linked source that is no longer available falls back to the first.
+  const activeSource = sources.some((s) => s.id === source)
+    ? source
+    : sources[0]?.id
   const activeLogSource = sources.find((s) => s.id === activeSource)
 
   // Apply plugin-level default_environments once, only when there is no
@@ -394,8 +402,10 @@ export function LogsExplorer({
     const urlQuery = showQuery ? nativeQuery : query.trim()
     if (urlQuery) next.set('q', urlQuery)
     fieldFilters.forEach((f) => next.append('filter', f))
+    if (activeSource) next.set('source', activeSource)
     setSearchParams(next, { replace: true })
   }, [
+    activeSource,
     range,
     envs,
     levels,
@@ -432,6 +442,30 @@ export function LogsExplorer({
     return filters.length ? filters : undefined
   }, [fieldFilters, config.baseQuery])
 
+  // Start from the first page in the same render that changes the
+  // search, so that no request sends the cursor of the previous search.
+  const searchKey = useMemo(
+    () =>
+      JSON.stringify([
+        activeSource,
+        nativeQuery,
+        datetimes,
+        apiFilters,
+        envs,
+        refreshCount,
+      ]),
+    [activeSource, nativeQuery, datetimes, apiFilters, envs, refreshCount],
+  )
+  const [pagedSearch, setPagedSearch] = useState(searchKey)
+  if (pagedSearch !== searchKey) {
+    setPagedSearch(searchKey)
+    setAccEntries([])
+    setCursor(null)
+    setSelectedBucket(null)
+    setHeightVersion(0)
+    setListScrollTop(0)
+  }
+
   const {
     data: logResult,
     error: logError,
@@ -459,9 +493,8 @@ export function LogsExplorer({
       'logs',
       activeSource,
       nativeQuery,
-      range,
-      customStartIso,
-      customEndIso,
+      datetimes.start,
+      datetimes.end,
       apiFilters,
       envs,
       refreshCount,
@@ -476,33 +509,14 @@ export function LogsExplorer({
     staleTime: 0,
   })
 
-  // Reset the pages, the scroll, and the height cache whenever the
-  // query changes.
+  // Reset the height cache and the DOM scroll whenever the search changes.
   useEffect(() => {
-    setAccEntries([])
-    setCursor(null)
-    setSelectedBucket(null)
     rowHeightCache.current.clear()
-    setHeightVersion(0)
-    setListScrollTop(0)
     if (listRef.current) listRef.current.scrollTop = 0
-  }, [
-    activeSource,
-    range,
-    customStartIso,
-    customEndIso,
-    apiFilters,
-    envs,
-    nativeQuery,
-    refreshCount,
-  ])
+  }, [searchKey])
 
   // Start again from the first page. The new query key fetches.
-  const handleRefresh = useCallback(() => {
-    setAccEntries([])
-    setCursor(null)
-    setRefreshCount((n) => n + 1)
-  }, [])
+  const handleRefresh = useCallback(() => setRefreshCount((n) => n + 1), [])
 
   const handleSearch = useCallback(() => {
     setAccEntries([])
@@ -526,8 +540,6 @@ export function LogsExplorer({
     setFieldFilters((prev) =>
       prev.includes(filter) ? prev : [...prev, filter],
     )
-    setAccEntries([])
-    setCursor(null)
   }, [])
 
   const allEntries = useMemo(
@@ -578,7 +590,11 @@ export function LogsExplorer({
   // Dedicated histogram query — single API call returning pre-aggregated
   // bucket counts. Independent of the table pagination state so scrolling
   // never causes the histogram to flicker or reset.
-  const { data: histData } = useQuery({
+  const {
+    data: histData,
+    error: histError,
+    refetch: refetchHistogram,
+  } = useQuery({
     enabled:
       config.showHistogram &&
       !!activeSource &&
@@ -1000,14 +1016,31 @@ export function LogsExplorer({
           doesn't yet implement it, so we hide the strip rather than
           showing an empty chart. */}
       {config.showHistogram && activeLogSource?.supportsHistogram && (
-        <Swap ready={histData !== undefined} skeleton={<HistogramSkeleton />}>
-          <Histogram
-            buckets={buckets}
-            levels={levels}
-            onBucketSelect={setSelectedBucket}
-            selectedBucket={selectedBucket}
-            total={logResult?.total ?? buckets.reduce((s, b) => s + b.count, 0)}
-          />
+        <Swap
+          className="space-y-2"
+          ready={histData !== undefined || !!histError}
+          skeleton={<HistogramSkeleton />}
+        >
+          {/* A failed refetch keeps the cached data, so show the notice
+              above the old chart. */}
+          {histError && (
+            <RetryNotice
+              className="bg-tertiary rounded-md border p-3"
+              message="The histogram did not load."
+              onRetry={() => void refetchHistogram()}
+            />
+          )}
+          {histData !== undefined && (
+            <Histogram
+              buckets={buckets}
+              levels={levels}
+              onBucketSelect={setSelectedBucket}
+              selectedBucket={selectedBucket}
+              total={
+                logResult?.total ?? buckets.reduce((s, b) => s + b.count, 0)
+              }
+            />
+          )}
         </Swap>
       )}
 
@@ -1042,24 +1075,24 @@ export function LogsExplorer({
           ) : isFetching && displayEntries.length === 0 ? (
             <LogTableSkeleton showService={showService} />
           ) : logError && displayEntries.length === 0 ? (
-            <div className="py-10 text-center">
-              <div className="text-danger mb-1 text-sm font-medium">
-                Failed to load logs
-              </div>
-              <div className="text-tertiary mb-4 font-mono text-xs">
-                {showQuery
-                  ? extractApiErrorDetail(logError)
-                  : logError instanceof Error
-                    ? logError.message
-                    : 'An unexpected error occurred'}
-              </div>
-              <button
-                className="text-secondary hover:border-primary hover:text-primary rounded border px-3 py-1.5 text-xs"
-                onClick={() => void refetch()}
-              >
-                Try again
-              </button>
-            </div>
+            <RetryNotice
+              className="flex-col py-10 text-center"
+              message={
+                <>
+                  <div className="text-danger mb-1 text-sm font-medium">
+                    Failed to load logs
+                  </div>
+                  <div className="text-tertiary font-mono text-xs">
+                    {showQuery
+                      ? extractApiErrorDetail(logError)
+                      : logError instanceof Error
+                        ? logError.message
+                        : 'An unexpected error occurred'}
+                  </div>
+                </>
+              }
+              onRetry={() => void refetch()}
+            />
           ) : displayEntries.length === 0 && !logResult?.next_cursor ? (
             <div className="py-10 text-center">
               <div className="text-secondary mb-1 text-sm font-medium">
@@ -1092,6 +1125,13 @@ export function LogsExplorer({
                 )
               })}
               <div style={{ height: botPad }} />
+              {logError && cursor && !isFetching && (
+                <RetryNotice
+                  className="py-3"
+                  message="The next page did not load."
+                  onRetry={() => void refetch()}
+                />
+              )}
               {logResult?.next_cursor && (
                 <div ref={loadTriggerRef}>
                   {isFetching && (
@@ -1330,8 +1370,12 @@ function Histogram({
           const hasLevelData = (
             ['ERROR', 'WARN', 'INFO', 'DEBUG'] as const
           ).some((lv) => levels[lv] && b[lv] > 0)
+          const label = `${new Date(b.t).toUTCString().slice(5, 22)} · ${b.count.toLocaleString()} events`
           return (
-            <div
+            <button
+              aria-label={label}
+              aria-pressed={selectedBucket === i}
+              className="focus-visible:ring-action outline-none focus-visible:ring-1"
               key={i}
               onClick={() => onBucketSelect(selectedBucket === i ? null : i)}
               style={{
@@ -1344,7 +1388,8 @@ function Histogram({
                   selectedBucket !== null && selectedBucket !== i ? 0.4 : 1,
                 transition: 'opacity 150ms',
               }}
-              title={`${new Date(b.t).toUTCString().slice(5, 22)} · ${b.count.toLocaleString()} events`}
+              title={label}
+              type="button"
             >
               {sum === 0 ? (
                 <div
@@ -1372,7 +1417,7 @@ function Histogram({
                   )
                 })
               )}
-            </div>
+            </button>
           )
         })}
       </div>
@@ -1549,10 +1594,21 @@ function LogRow({
         className="grid items-start gap-2.5 px-3 py-2"
         style={{ gridTemplateColumns: gridColumns(showService) }}
       >
-        <ChevronRight
-          className={`text-tertiary mt-0.5 transition-transform duration-100 ${expanded ? 'text-primary rotate-90' : ''}`}
-          size={12}
-        />
+        <button
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Hide details' : 'Show details'}
+          className="focus-visible:ring-action mt-0.5 rounded-sm outline-none focus-visible:ring-1"
+          onClick={(e) => {
+            e.stopPropagation()
+            onToggle()
+          }}
+          type="button"
+        >
+          <ChevronRight
+            className={`text-tertiary transition-transform duration-100 ${expanded ? 'text-primary rotate-90' : ''}`}
+            size={12}
+          />
+        </button>
         <div className="text-secondary font-mono text-xs tabular-nums">
           {t.date} {t.hms}
           <span className="text-tertiary">.{t.ms}</span>
@@ -1809,6 +1865,28 @@ function rangeToDatetimes(
   const end = new Date()
   const start = new Date(end.getTime() - range.ms)
   return { end: end.toISOString(), start: start.toISOString() }
+}
+
+/** An error message with a Try again button. */
+function RetryNotice({
+  className,
+  message,
+  onRetry,
+}: {
+  className?: string
+  message: ReactNode
+  onRetry: () => void
+}) {
+  return (
+    <div
+      className={`flex items-center justify-center gap-3 text-xs ${className ?? ''}`}
+    >
+      <div className="text-danger">{message}</div>
+      <Button onClick={onRetry} size="sm" variant="outline">
+        Try again
+      </Button>
+    </div>
+  )
 }
 
 function SevBadge({ level }: { level: null | string }) {

@@ -20,10 +20,7 @@ import pydantic
 from imbi.api import settings, version
 from imbi.api.auth import permissions
 from imbi.api.endpoints import _local_time
-from imbi.api.endpoints._helpers import (
-    DEPLOYED_TO_ENVIRONMENT,
-    caller_org_ids,
-)
+from imbi.api.endpoints._helpers import DEPLOYED_TO_ENVIRONMENT
 from imbi.common import clickhouse, graph, iggy, valkey
 
 LOGGER = logging.getLogger(__name__)
@@ -420,10 +417,11 @@ async def get_dashboard_metrics(
         (start_date + datetime.timedelta(days=offset)).isoformat()
         for offset in range(_METRICS_WINDOW_DAYS)
     ]
+    orgs = await permissions.member_organizations(db, auth)
     params: dict[str, typing.Any] = {
         'since': since,
         'tz': zone.key,
-        'org_ids': await caller_org_ids(db, auth),
+        'org_ids': list(orgs.values()),
     }
     # One scan of the (FINAL, merge-on-read) deploy rows yields both the
     # per-day series and the per-environment rollup.
@@ -488,13 +486,11 @@ async def get_dashboard_metrics(
             project_ids=await _active_project_ids(db, params['org_ids']),
         ),
     )
-    # The rows are of the caller's organizations only, so the id of an
-    # ``org`` that the caller is not a member of matches no row.
-    env_org_ids = set(
-        await caller_org_ids(db, auth, slugs=[org])
-        if org
-        else params['org_ids']
-    )
+    # An ``org`` that the caller is not a member of has no id here, so
+    # it matches no row.
+    env_org_ids: set[str] = set(orgs.values())
+    if org:
+        env_org_ids = {orgs[org]} if org in orgs else set()
     deploys_by_day: dict[str, int] = {}
     by_env: dict[str, int] = {}
     for row in deploys:

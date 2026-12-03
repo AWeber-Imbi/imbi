@@ -10,7 +10,7 @@ from imbi.api.auth import internal_services, seed
 from imbi.api.auth import password as password_auth
 from imbi.api.graph_sql import set_clause
 from imbi.api.prompts import seed as prompt_seed
-from imbi.common import clickhouse, graph, server
+from imbi.common import clickhouse, graph, iggy, server
 
 main = typer.Typer(no_args_is_help=True)
 main.command('serve')(server.bind_entrypoint('imbi.api.app:create_app'))
@@ -56,6 +56,38 @@ async def _apply_clickhouse_schema() -> None:
     except Exception as e:
         typer.echo(f'✗ Failed to set up ClickHouse schema: {e}', err=True)
         raise typer.Exit(code=1) from e
+
+
+@main.command('setup-iggy')
+def setup_iggy() -> None:
+    """Set the message expiry on the existing Iggy topics.
+
+    Connecting creates the missing streams and topics, with the expiry.
+    Then each topic whose expiry is not ``IGGY_MESSAGE_EXPIRY`` gets it.
+    Only this command changes the expiry of an existing topic, so the
+    services do not write it each time they start. Idempotent.
+    """
+    asyncio.run(_setup_iggy_async())
+
+
+async def _setup_iggy_async() -> None:
+    """Async body of ``setup-iggy``."""
+    try:
+        if not await iggy.initialize():
+            typer.echo(
+                '✗ Failed to connect to Iggy: connection attempts exhausted',
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        updated = await iggy.apply_message_expiry()
+    except iggy.PublishError as e:
+        typer.echo(f'✗ Failed to set up Iggy: {e}', err=True)
+        raise typer.Exit(code=1) from e
+    finally:
+        await iggy.aclose()
+    for stream, topic in updated:
+        typer.echo(f'  ✓ Set the message expiry of {stream}/{topic}')
+    typer.echo(f'  ✓ Iggy topics set up ({len(updated)} changed)')
 
 
 @main.command('setup-postgres')
@@ -287,6 +319,7 @@ def setup() -> None:
     3. Seeding the service accounts imbi-scheduler and imbi-gateway
        authenticate to imbi-api as
     4. Applying the ClickHouse schema
+    5. Creating the Iggy topics and setting their message expiry
 
     Run this command once when setting up a new Imbi instance.
     """
@@ -433,6 +466,10 @@ async def _setup_async() -> None:
         # Step 5: Set up ClickHouse schema
         typer.echo('\nStep 5: Setting up ClickHouse schema...')
         await _apply_clickhouse_schema()
+
+        # Step 6: Set the message expiry on the Iggy topics
+        typer.echo('\nStep 6: Setting up Iggy topics...')
+        await _setup_iggy_async()
 
         # Success message
         typer.echo('\n✓ Setup complete!')

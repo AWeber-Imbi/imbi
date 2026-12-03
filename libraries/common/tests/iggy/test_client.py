@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import typing
 import unittest
 from unittest import mock
@@ -138,9 +139,14 @@ class IggyClientTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.mock_client = mock.AsyncMock()
         # `get_stream`/`get_topic` return details or None; default to
-        # "already provisioned" so a test opts in to the create path.
+        # "already provisioned", with the configured expiry, so a test
+        # opts in to the create and update paths.
         self.mock_client.get_stream.return_value = mock.Mock()
-        self.mock_client.get_topic.return_value = mock.Mock()
+        self.mock_client.get_topic.return_value = mock.Mock(
+            message_expiry=client.IggyExpiry.ExpireDuration(
+                settings.Iggy().message_expiry
+            )
+        )
 
         # The SDK class is a compiled PyO3 type, so the whole name is
         # replaced rather than one of its attributes.
@@ -288,17 +294,60 @@ class IggyClientTestCase(unittest.IsolatedAsyncioTestCase):
         await iggy.ensure_topic('events', 'gateway')
         self.mock_client.create_stream.assert_awaited_once_with('events')
         topic_options.assert_called_once_with(
-            partitions_count=client.PARTITIONS_COUNT
+            partitions_count=client.PARTITIONS_COUNT,
+            message_expiry=mock.ANY,
         )
+        expiry = topic_options.call_args.kwargs['message_expiry']
+        self.assertEqual(datetime.timedelta(days=7), expiry.duration)
         self.mock_client.create_topic.assert_awaited_once_with(
             'events', 'gateway', topic_options.return_value
         )
 
     async def test_ensure_topic_skips_what_exists(self) -> None:
         iggy = client.Iggy.get_instance()
+        self.mock_client.get_topic.return_value = mock.Mock(
+            message_expiry=client.IggyExpiry.NeverExpire()
+        )
         await iggy.ensure_topic('events', 'gateway')
         self.mock_client.create_stream.assert_not_awaited()
         self.mock_client.create_topic.assert_not_awaited()
+        # Only `setup-iggy` changes the expiry of an existing topic.
+        self.mock_client.update_topic.assert_not_awaited()
+
+    async def test_apply_message_expiry_updates_a_different_expiry(
+        self,
+    ) -> None:
+        self.enterContext(
+            mock.patch.dict(
+                common_iggy.TOPICS, {'events': ('gateway',)}, clear=True
+            )
+        )
+        for current in (
+            client.IggyExpiry.ServerDefault(),
+            client.IggyExpiry.ExpireDuration(datetime.timedelta(days=1)),
+        ):
+            with self.subTest(current=current):
+                client.Iggy._instance = None
+                self.mock_client.update_topic.reset_mock()
+                self.mock_client.get_topic.return_value = mock.Mock(
+                    message_expiry=current
+                )
+                updated = (
+                    await client.Iggy.get_instance().apply_message_expiry()
+                )
+                self.assertEqual([('events', 'gateway')], updated)
+                kwargs = self.mock_client.update_topic.call_args.kwargs
+                self.assertEqual(
+                    datetime.timedelta(days=7),
+                    kwargs['message_expiry'].duration,
+                )
+
+    async def test_apply_message_expiry_skips_a_matching_expiry(
+        self,
+    ) -> None:
+        updated = await client.Iggy.get_instance().apply_message_expiry()
+        self.assertEqual([], updated)
+        self.mock_client.update_topic.assert_not_awaited()
 
     async def test_ensure_topic_is_cached(self) -> None:
         # `_require_client` initializes on first use, which provisions

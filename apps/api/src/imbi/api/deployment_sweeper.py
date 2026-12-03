@@ -132,24 +132,22 @@ async def _record(
     """Persist a swept outcome.
 
     An attached deployment goes through ``append_deployment_event`` so a
-    success still advances the environment's current-release pointer; an
-    unattached one has no release for that pointer to name, so it is
-    written straight to the node.
+    success is recorded like any other; an unattached one has no release
+    to attach to, so it is written straight to the node.
 
     *timestamp* is when the rollout actually ended, not when the sweep
-    noticed.  It matters: the current-release pointer only moves
-    forward, so closing a week-old success at sweep time would let it
-    supersede a release that shipped after it.  See
+    noticed.  It is the time of the status change; the upsert keeps the
+    node's ``created_at``.  The current-release readers order by
+    ``created_at`` and use this timestamp only when ``created_at`` is
+    absent, so for such a node a close-out at sweep time would let a
+    week-old success supersede a release that shipped after it.  See
     :func:`_close_out_at` for the bound that keeps a remote from
     reporting an end time the sweep could not have observed.
 
-    Only a ``success`` moves an environment's current-release pointer
-    (``_set_current_release``, reached through
-    ``append_deployment_event``), so a swept ``failed`` cannot promote
-    itself to "what is deployed" that way.  It used to arrive there by
-    the back door: the readers that *derive* the current release ranked
-    by timestamp alone, so any close-out written after a newer rollout
-    won regardless of status.  Those readers now exclude ``failed`` and
+    A swept ``failed`` cannot promote itself to "what is deployed".  It
+    used to: the readers that *derive* the current release ranked by
+    timestamp alone, so any close-out written after a newer rollout won
+    regardless of status.  Those readers now exclude ``failed`` and
     ``rolled_back`` -- see
     :func:`imbi.common.deployments.latest_released_deployments_by_project`.
     """
