@@ -5877,6 +5877,31 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+    async def test_dotted_keys(self) -> None:
+        with mock.patch.dict(
+            'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
+        ):
+            rendered = await engine._render(
+                {
+                    'query': {
+                        'filter.status': 's={{ trigger.status }}',
+                        'filter': {'status': 'n={{ trigger.count }}'},
+                    },
+                },
+                {},
+                {'trigger': {'status': 'open', 'count': 3}},
+                {},
+            )
+        self.assertEqual(
+            rendered,
+            {
+                'query': {
+                    'filter.status': 's=open',
+                    'filter': {'status': 'n=3'},
+                },
+            },
+        )
+
 
 class RunSwarmStepTestCase(EngineTestCase):
     """The run swarm step, with a fake of imbi-api's swarm run route.

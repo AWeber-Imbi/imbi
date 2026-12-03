@@ -1223,14 +1223,15 @@ async def _render(
     """
     scope, variables = _scope(steps, roots, nodes)
     sources: dict[str, str] = {}
+    paths: dict[str, list[str]] = {}
 
-    def collect(value: typing.Any, path: str) -> typing.Any:
+    def collect(value: typing.Any, parts: list[str]) -> typing.Any:
         if isinstance(value, dict):
             mapping = typing.cast('dict[str, typing.Any]', value)
-            return {k: collect(v, f'{path}.{k}') for k, v in mapping.items()}
+            return {k: collect(v, [*parts, k]) for k, v in mapping.items()}
         if isinstance(value, list):
             items = typing.cast('list[typing.Any]', value)  # type: ignore[redundant-cast]
-            return [collect(v, f'{path}.{i}') for i, v in enumerate(items)]
+            return [collect(v, [*parts, str(i)]) for i, v in enumerate(items)]
         if not isinstance(value, str) or (
             '{{' not in value and '{%' not in value
         ):
@@ -1238,12 +1239,14 @@ async def _render(
         whole = wf.WHOLE_REFERENCE.match(value)
         if whole:
             return _lookup(whole.group(1), scope)
-        sources[path] = value
+        key = str(len(sources))
+        sources[key] = value
+        paths[key] = parts
         return value
 
     resolved = typing.cast(
         'dict[str, typing.Any]',
-        collect({k: v for k, v in params.items() if k not in raw}, ''),
+        collect({k: v for k, v in params.items() if k not in raw}, []),
     )
     resolved.update((k, v) for k, v in params.items() if k in raw)
     if not sources:
@@ -1262,8 +1265,8 @@ async def _render(
         rendered = await render_pool.get_pool().render_sources(
             schema, variables, {}, sources
         )
-    for path, text in rendered.items():
-        _assign(resolved, path.split('.')[1:], text)
+    for key, text in rendered.items():
+        _assign(resolved, paths[key], text)
     return resolved
 
 
