@@ -119,6 +119,23 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    so a message that the sink did not read before its expiry can be lost.
    Iggy deletes whole segments, so a message can stay longer than the
    expiry (see [Apache Iggy](operations.md#apache-iggy)).
+1. Graph indexes: at the first start after the upgrade, imbi-api builds
+   new indexes with `CREATE INDEX` (#1326): `project_id_idx`,
+   `release_id_idx`, and a GIN index `<label>_properties_gin` for
+   `Component`, `Project`, `Release` and `TokenMetadata`. Each build
+   blocks writes to its table until it completes. On a large `Release`
+   table this can take some seconds. To prevent this, build the indexes
+   with `CREATE INDEX CONCURRENTLY` before you deploy. imbi-api then
+   skips them. The schema name is the graph name (default `imbi`):
+
+    ```sql
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_id_idx ON imbi."Project" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_id_idx ON imbi."Release" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS component_properties_gin ON imbi."Component" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS project_properties_gin ON imbi."Project" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS release_properties_gin ON imbi."Release" USING gin (properties ag_catalog.gin_agtype_ops);
+    CREATE INDEX CONCURRENTLY IF NOT EXISTS tokenmetadata_properties_gin ON imbi."TokenMetadata" USING gin (properties ag_catalog.gin_agtype_ops);
+    ```
 
 ## 2.73.0
 
