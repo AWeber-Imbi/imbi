@@ -287,6 +287,9 @@ class SyncTests(SourceTestCase):
         self.assertTrue(
             found['bad'][0].startswith('workflow.toml: actions.0.task_prompt:')
         )
+        # The activation checks the prompt against the git tree too.
+        response = await self.activate('good', 1)
+        self.assertEqual(response.status_code, 200, response.text)
 
     async def test_a_new_tree_makes_a_new_draft(self) -> None:
         self.repo.commit({'swarms/bump/workflow.toml': DEFINITION})

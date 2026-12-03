@@ -504,28 +504,32 @@ async def _check_runnable(
     db: graph.Graph,
     runners: harness.HarnessStore,
     org_id: str,
+    org_slug: str,
     swarm: Row,
     version: Row,
     auth: permissions.AuthContext,
 ) -> list[models.AgentPlugin]:
     """The gates of a version that is about to run shell commands as
     the agent: an activation, or a dry run of a version that is not
-    active. Return the plugins of the definition, pinned.
+    active. Return the plugins of the definition, pinned. The files of
+    a sourced version are the paths of its git tree.
 
     Raises:
         403: ``owner_team_forbidden``, or the version pushes to the
             default branch and the caller lacks
             ``swarm:push_default_branch``.
         422: ``invalid_definition``, or a plugin cannot be pinned.
+        502: ``source_unreadable``: git cannot be read.
 
     """
     await require_owner(db, auth, swarm['owner_team_id'])
-    await _validated(
-        runners,
-        org_id,
-        version['definition'],
-        {f['path'] for f in version['files']},
-    )
+    try:
+        paths = await sources.paths(
+            await _readers(db, org_slug, version), version
+        )
+    except sources.SyncError as err:
+        raise source_unreadable(err) from err
+    await _validated(runners, org_id, version['definition'], paths)
     if validation.pushes_default_branch(version['definition']) and not (
         auth.is_admin
         or permissions.holds('swarm:push_default_branch', auth.permissions)
@@ -872,6 +876,7 @@ async def export_swarm_version(
 @swarms_router.post('/{slug}/activate', response_model=Swarm)
 async def activate_swarm(
     org_id: OrgId,
+    org_slug: str,
     slug: str,
     data: SwarmActivate,
     db: graph.Pool,
@@ -897,6 +902,7 @@ async def activate_swarm(
         422: ``invalid_definition``: the definition is not valid now
             (for example a marketplace is no longer allowed), or a plugin
             cannot be pinned.
+        502: ``source_unreadable``: git cannot be read.
 
     """
     swarm = await _swarm(store, org_id, slug)
@@ -913,7 +919,7 @@ async def activate_swarm(
             f'Version {data.version} changed since you read it; review it '
             'again',
         )
-    await _check_runnable(db, runners, org_id, swarm, row, auth)
+    await _check_runnable(db, runners, org_id, org_slug, swarm, row, auth)
     # The store compares ``updated_at`` again in its transaction.
     if not await store.activate(
         org_id,
@@ -1145,7 +1151,9 @@ async def start_swarm_run(
     plugins = (
         await pinned_plugins(runners, org_id, version['definition'])
         if active
-        else await _check_runnable(db, runners, org_id, swarm, version, auth)
+        else await _check_runnable(
+            db, runners, org_id, org_slug, swarm, version, auth
+        )
     )
     return await start_run(
         db,

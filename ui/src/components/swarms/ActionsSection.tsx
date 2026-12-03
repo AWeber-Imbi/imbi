@@ -298,6 +298,7 @@ function ActionDetail({
               required={field === 'task_prompt'}
             >
               <select
+                aria-required={field === 'task_prompt'}
                 className={SELECT}
                 id={`${id}-${field}`}
                 onChange={(e) => set({ [field]: e.target.value || null })}
@@ -306,7 +307,9 @@ function ActionDetail({
                 <option value="">None</option>
                 {/* Keep a value that names no file, so it shows. */}
                 {[...new Set([value, ...files])].filter(Boolean).map((p) => (
-                  <option key={p}>{p}</option>
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
                 ))}
               </select>
             </FormField>

@@ -567,6 +567,17 @@ async def files(
     return {p: t for p, t in zip(paths, texts, strict=True) if t is not None}
 
 
+async def paths(readers: marketplaces.Readers, version: Row) -> set[str]:
+    """Return the paths of the files of a version but ``workflow.toml``.
+    For a sourced version, read only the git tree, not the files.
+
+    Raises:
+        SyncError: The git tree cannot be read.
+
+    """
+    return set((await _files(readers, version)).keys) - {WORKFLOW_FILE}
+
+
 def capabilities(definition: Row) -> list[str]:
     """What a definition lets a run do that a reviewer must see: the
     Python callables and shell commands that it runs, the repository
