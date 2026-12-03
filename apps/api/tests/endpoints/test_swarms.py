@@ -15,18 +15,21 @@ import unittest
 import uuid
 from unittest import mock
 
+import fastapi
 import httpx
 import orjson
 
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
+from imbi.api.endpoints import swarms as swarms_api
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import validation as swarm_validation
 from imbi.api.tickets import log as ticket_log
 from imbi.api.tickets import store as ticket_store
 from imbi.common import models
+from imbi.common.auth import permissions as common_permissions
 
 Row = dict[str, typing.Any]
 
@@ -635,6 +638,142 @@ class RunTests(SwarmTestCase):
         assert planner is not None
         self.assertEqual(planner['origin']['accountable'], self.email)
         self.assertEqual(planner['origin']['plugins'], [])
+
+    async def act_as_scheduler(self, on_behalf_of: str | None) -> None:
+        await self.act_as_internal_service(
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+            on_behalf_of,
+        )
+
+    async def test_scheduler_acts_for_the_accountable_principal(
+        self,
+    ) -> None:
+        """A scheduled task records its accountable principal, not the
+        scheduler; a task that only the scheduler is accountable for
+        cannot start or activate a swarm (#1210)."""
+        await self.create_swarm()
+        # The accountable principal must be a member with a role.
+        role = f'swarm-{self.org}'
+        await self.grant_role(
+            role, 'swarm:run', '(:User {{email: {email}}})', email=self.email
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': role},
+            ['ok'],
+        )
+        await self.act_as_scheduler(None)
+        response = await self.activate(1)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+        # The owner team check needs a user, so only a person activates.
+        await self.act_as_scheduler(self.email)
+        response = await self.activate(1)
+        self.assertEqual(
+            response.json()['detail']['error'], 'owner_team_forbidden'
+        )
+        self.act_as_user()
+        await self.activate(1)
+        await self.act_as_scheduler(self.email)
+
+        response = await self.start()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['started_by'], self.email)
+        self.assertEqual(response.json()['accountable'], self.email)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(planner['origin']['accountable'], self.email)
+
+        await self.act_as_scheduler(None)
+        response = await self.start()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+
+    async def test_internal_starter_is_refused_before_the_draft_gates(
+        self,
+    ) -> None:
+        """A dry run of a draft gets ``internal_accountable``, not the
+        owner team error of the draft gates."""
+        await self.create_swarm()
+        await self.act_as_scheduler(None)
+        response = await self.start(options={'dry_run': True}, version=1)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+
+    async def test_refuses_an_internal_accountable_with_any_scheduler_slug(
+        self,
+    ) -> None:
+        """The slug of the scheduler's account is configurable: a task
+        that only the scheduler is accountable for cannot start a swarm
+        when the scheduler uses another slug."""
+        await self.active_swarm()
+        # What narrow_to_accountable returns for an internal principal.
+        await self.act_as_internal_service(
+            f'scheduler-{self.org}',
+            self.permissions,
+            accountable=common_permissions.SCHEDULER_ACCOUNT,
+        )
+        response = await self.start()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+
+    async def test_scheduler_acts_for_an_admin_accountable(self) -> None:
+        """``narrow_to_accountable`` does not narrow an admin, but the
+        run still records the admin, not the scheduler."""
+        await self.active_swarm()
+        admin = f'admin-{self.org}@example.com'
+        await self.act_as_internal_service(
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+            accountable=admin,
+        )
+        response = await self.start()
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()['started_by'], admin)
+        planner = await self.store.get(self.org, 'T-2')
+        assert planner is not None
+        self.assertEqual(planner['origin']['accountable'], admin)
+
+    async def test_draft_start_refuses_content_saved_after_the_token(
+        self,
+    ) -> None:
+        """A dry run that names the ``updated_at`` of its save does not
+        run a draft that another save replaced (#1206)."""
+        await self.create_swarm()
+        save = {
+            'name': 'Bump',
+            'owner_team': self.team_id,
+            'agent': 'triage',
+            'definition': DEFINITION,
+        }
+        response = await self.client.put(
+            f'{self.base}/bump', json=save | {'files': {'prompts/a.md': 'a'}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        mine = response.json()['updated_at']
+        # Another user saves the draft before the start.
+        response = await self.client.put(
+            f'{self.base}/bump', json=save | {'files': {'prompts/a.md': 'b'}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        theirs = response.json()['updated_at']
+        dry = {'options': {'dry_run': True}, 'version': 1}
+        response = await self.start(**dry, updated_at=mine)
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'draft_changed')
+        # The token of the last save starts the run.
+        response = await self.start(**dry, updated_at=theirs)
+        self.assertEqual(response.status_code, 201, response.text)
 
     async def test_start_select_and_dispatch(self) -> None:
         await self.create_swarm()
@@ -2082,6 +2221,49 @@ class GraphTests(SwarmTestCase):
         self.assertEqual(slug, self.org)
         self.assertEqual(settings.max_concurrent_project_runs, 5)
         self.assertFalse(settings.ai_commits)
+
+
+class StartRunTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refuses_an_internal_starter(self) -> None:
+        """Every caller of ``start_run`` gets the refusal (#1210)."""
+        for name in common_permissions.INTERNAL_ACCOUNTABLE:
+            with self.assertRaises(fastapi.HTTPException) as caught:
+                await swarms_api.start_run(
+                    mock.Mock(),
+                    mock.Mock(),
+                    mock.Mock(),
+                    'org',
+                    {},
+                    {},
+                    mock.Mock(),
+                    [],
+                    started_by=name,
+                )
+            self.assertEqual(caught.exception.status_code, 403)
+            self.assertEqual(
+                caught.exception.detail['error'], 'internal_accountable'
+            )
+
+    async def test_refuses_an_internal_activator(self) -> None:
+        """An active version activated before the activation check can
+        have an internal ``activated_by``; it cannot start a run."""
+        for name in common_permissions.INTERNAL_ACCOUNTABLE:
+            with self.assertRaises(fastapi.HTTPException) as caught:
+                await swarms_api.start_run(
+                    mock.Mock(),
+                    mock.Mock(),
+                    mock.Mock(),
+                    'org',
+                    {'organization_id': 'org'},
+                    {'version': 1, 'state': 'active', 'activated_by': name},
+                    mock.Mock(),
+                    [],
+                    started_by='alice@example.com',
+                )
+            self.assertEqual(caught.exception.status_code, 403)
+            self.assertEqual(
+                caught.exception.detail['error'], 'internal_accountable'
+            )
 
 
 class ClaimPluginTests(unittest.TestCase):
