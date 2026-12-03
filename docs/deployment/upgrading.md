@@ -184,6 +184,19 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    email. See [Users, teams and
    organizations](../admin/users-teams-organizations.md).
 
+   Behavior change: `GET /organizations` and `GET /users` return only
+   the caller's organizations and the users who share one with the
+   caller, and `GET`/`PATCH /organizations/{slug}` and
+   `GET /organizations/{slug}/members` need membership (`403`).
+   Platform administrators still see all of them.
+
+4. PgBouncer: if you change `POSTGRES_URL` to a PgBouncer in
+   transaction mode, also set `POSTGRES_DIRECT_URL` to the PostgreSQL
+   server itself on imbi-api, imbi-scheduler and imbi-workflows.
+   `LISTEN`, the migration locks and the graph retry on a new backend
+   use it. Without PgBouncer, make no change: it defaults to
+   `POSTGRES_URL`.
+
 ## 2.72.0
 
 1. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
