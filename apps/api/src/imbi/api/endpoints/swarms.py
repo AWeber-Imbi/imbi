@@ -1296,18 +1296,23 @@ async def list_swarm_runs(
     )
 
 
+def _may_read_tickets(auth: permissions.AuthContext) -> bool:
+    """Return whether the caller can read ticket text (notices)."""
+    return auth.is_admin or permissions.holds('ticket:read', auth.permissions)
+
+
 @swarms_router.get('/{slug}/runs/{run_id}', response_model=SwarmRun)
 async def get_swarm_run(
     org_id: OrgId,
     slug: str,
     run_id: uuid.UUID,
     store: swarms.Store,
-    _: ReadAuth,
+    auth: ReadAuth,
 ) -> Row:
     run = (await _swarm_run(store, org_id, slug, run_id))[1]
     response = (await _run_responses(store, [run]))[0]
     planner = run['planner_ticket_id']
-    if run['reason'] and planner:
+    if run['reason'] and planner and _may_read_tickets(auth):
         notices = await tickets.log.last_notices(org_id, [str(planner)])
         response['planner_notice'] = notices.get(str(planner))
     return response
@@ -1336,12 +1341,15 @@ async def list_swarm_project_runs(
     slug: str,
     run_id: uuid.UUID,
     store: swarms.Store,
-    _: ReadAuth,
+    auth: ReadAuth,
 ) -> list[Row]:
     """Return each attempt of each selected project, with its ticket
-    and the newest warning notice of that ticket."""
+    and the newest warning notice of that ticket. The notice is ticket
+    text, so it is only filled for callers who can read tickets."""
     await _swarm_run(store, org_id, slug, run_id)
     rows = await store.project_runs(org_id, run_id)
+    if not _may_read_tickets(auth):
+        return rows
     notices = await tickets.log.last_notices(
         org_id, [str(r['ticket_id']) for r in rows if r['ticket_id']]
     )

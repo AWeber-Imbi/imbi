@@ -807,6 +807,28 @@ class RunTests(SwarmTestCase):
         self.assertEqual(row['planner_notice'], 'The selection failed: 405')
         self.assertIsNone(row['planner_outcome_reason'])
 
+    async def test_notices_need_ticket_read(self) -> None:
+        """A caller with swarm:read but not ticket:read gets no notices,
+        and the notices are not read."""
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'failed',"
+                " reason = 'planner_failed_external' WHERE id = %s",
+                (run['id'],),
+            )
+        self.permissions -= {'ticket:read'}
+        reader = mock.AsyncMock(return_value={'x': 'secret'})
+        with mock.patch.object(ticket_log, 'last_notices', reader):
+            row = await self.run_row(run['id'])
+            project_runs = await self.project_runs(run['id'])
+        reader.assert_not_awaited()
+        self.assertIsNone(row['planner_notice'])
+        self.assertEqual(len(project_runs), 2)
+        self.assertTrue(all(p['last_notice'] is None for p in project_runs))
+
     async def test_cost_limit_above_org_limit(self) -> None:
         await self.graph.execute(
             'MATCH (o:Organization {{id: {org}}}) SET o.swarm = {swarm}'
