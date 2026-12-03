@@ -3330,6 +3330,36 @@ async def find_deployments(
     return resolved, runs
 
 
+async def _assert_ref_unmoved(
+    handler: DeploymentCapability,
+    ctx: PluginContext,
+    credentials: dict[str, str],
+    ref: str,
+    sha: str | None,
+) -> None:
+    """Refuse with 409 when ``ref`` no longer names ``sha``.
+
+    ``None`` means no gate approved a sha, so there is nothing to check.
+    The dispatch sends a ref name, not the sha that the release-period
+    gate checked. A failed resolve raises, so this fails closed. The
+    window between this resolve and the dispatch stays open (#1321,
+    #1331).
+    """
+    if sha is None:
+        return
+    current = await call_with_timeout(
+        handler.resolve_committish(ctx, credentials, committish=ref)
+    )
+    if current.sha.lower() != sha.lower():
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail=(
+                f'{ref} moved from {sha} to {current.sha} after Imbi '
+                f'checked it, so Imbi did not deploy it.'
+            ),
+        )
+
+
 async def _handle_deploy(
     db: graph.Graph,
     org_slug: str,
@@ -3373,7 +3403,7 @@ async def _handle_deploy(
         committish=body.committish[:7].lower(),
     )
     # The dispatch ships ``ref_label`` when it is set, so it is gated too.
-    await release_periods.assert_not_in_release_period(
+    approved = await release_periods.assert_not_in_release_period(
         db,
         org_slug,
         project_id,
@@ -3426,6 +3456,9 @@ async def _handle_deploy(
         merged_inputs = None
 
     ref = body.ref_label or body.committish
+    await _assert_ref_unmoved(
+        handler, ctx, _resolve_credentials(ctx, credentials), ref, approved
+    )
 
     async def _trigger(c: PluginContext) -> DeploymentRun:
         return await call_with_timeout(
@@ -4427,7 +4460,7 @@ async def _handle_promote(
     # Before the tag cut: a refused promote creates no tag or release.
     # An existing ``tag`` is what ships, so it must name the commit; a
     # tag not cut yet is cut at ``from_committish``.
-    await release_periods.assert_not_in_release_period(
+    approved = await release_periods.assert_not_in_release_period(
         db,
         org_slug,
         project_id,
@@ -4544,6 +4577,13 @@ async def _handle_promote(
         }
     else:
         promote_inputs = None
+    await _assert_ref_unmoved(
+        handler,
+        ctx,
+        _resolve_credentials(ctx, credentials),
+        body.tag,
+        approved,
+    )
 
     async def _trigger(c: PluginContext) -> DeploymentRun:
         return await call_with_timeout(
@@ -5720,19 +5760,9 @@ async def complete_promote_build(
             key: value if isinstance(value, str) else json.dumps(value)
             for key, value in ctx.environment_config.items()
         }
-    if tagged is not None:
-        # The dispatch sends the tag name, not the sha that the gate
-        # checked. Refuse a tag that moved since then. A failed resolve
-        # raises, so this also fails closed. The window between this
-        # resolve and the dispatch stays open (#1321).
-        current = await call_with_timeout(
-            handler.resolve_committish(ctx, creds, committish=tag)
-        )
-        if current.sha != tagged.sha:
-            raise RuntimeError(
-                f'Tag {tag} moved from {tagged.sha} to {current.sha} '
-                f'after Imbi checked it, so Imbi did not deploy it.'
-            )
+    await _assert_ref_unmoved(
+        handler, ctx, creds, tag, tagged.sha if tagged is not None else None
+    )
     run = await call_with_timeout(
         handler.trigger_deployment(ctx, creds, ref_or_sha=tag, inputs=inputs)
     )

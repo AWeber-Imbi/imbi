@@ -62,7 +62,7 @@ class _AutonomousBase(support.SharedAppTestCase):
         # The release-period gate has its own graph tests.
         gate = mock.patch(
             'imbi.api.release_periods.assert_not_in_release_period',
-            new=mock.AsyncMock(),
+            new=mock.AsyncMock(return_value=None),
         )
         gate.start()
         self.addCleanup(gate.stop)

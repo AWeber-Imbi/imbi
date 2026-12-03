@@ -277,6 +277,11 @@ acts with no person cannot acknowledge a CI failure.
 During a release period, a deploy or a promote into a blocked environment
 needs an admin approval of the commit that it ships.
 
+Imbi deploys a tag by its name. So, after the approval check and just before
+it deploys, Imbi reads the tag again. If the tag now points at a different
+commit, Imbi refuses the deploy with a 409. If Imbi cannot read the tag, it
+also refuses.
+
 A promote that uses a release workflow is checked again just before Imbi
 deploys the tag. The workflow often tags a version-bump commit on top of the
 approved commit. The approval of the promoted commit also covers that tag
