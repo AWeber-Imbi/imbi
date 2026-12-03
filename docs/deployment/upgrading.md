@@ -75,30 +75,9 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
-## 2.72.0
+## 2.73.0
 
-1. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
-2. Organization log search: new `/organizations/{org_slug}/logs` routes
-   and the new `logs:read` permission. After you deploy imbi-api, run
-   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
-   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
-   that must serve the search. Until you do, the integration is not a
-   source of the search. See
-   [Organization log search](../plugins/index.md#organization-log-search).
-   Logz.io fills the **Service** column only after you set the new
-   `service_field` option on the integration.
-3. Rescoring one project has a new route,
-   `POST /organizations/{org_slug}/projects/{project_id}/score/rescore`,
-   that checks membership of the project's organization.
-   `POST /scoring/rescore` now needs `scoring_policy:rescore_all` for every
-   form, so an API client that has only `scoring_policy:rescore` and sends
-   a `project_id` to it gets `403`. Change it to the new route.
-4. A webhook with an integration now needs an `identifier_selector`. The
-   API refuses a create or update without one (`422`). imbi-gateway
-   fails each delivery to an older webhook that has none (`500`) and logs
-   an error. These deliveries also failed before this release. Set an
-   `identifier_selector` on each such webhook.
-5. Platform permissions: the `admin` role no longer gives the
+1. Platform permissions: the `admin` role no longer gives the
    [platform permissions](../admin/roles-and-permissions.md#platform-permissions),
    for example `user:update`, `role:update`, `organization:delete`,
    `auth_providers:write` and `admin:maintenance:*`. Only a platform
@@ -147,7 +126,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        removes the platform permissions from every role without
        `platform = true`.
 
-6. Service accounts now have an owner organization (`org_id`). Org
+2. Service accounts now have an owner organization (`org_id`). Org
    admins manage the service accounts of their organization, with
    their API keys and client credentials, under
    `/organizations/<slug>/service-accounts`. The UI page moved from
@@ -189,6 +168,45 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     - The UI no longer manages the memberships of a service account in
       other organizations. Use the `/service-accounts/*` API for an
       account with no owner.
+
+3. Organization members: members with the new organization permission
+   `organization:members:manage` manage the members of their
+   organization under `/organizations/{org_slug}/members` (invite,
+   change the role, remove). The UI has a new **Members** page in the
+   organization section of Admin. `imbi-api setup-permissions` gives
+   `organization:members:manage` to the `admin` role. The routes
+   `/users/{email}/organizations/*` are for platform administrators
+   only.
+
+   An invite of a new email creates the user with no password. Set
+   `IMBI_UI_URL` on imbi-api: Imbi builds the invite link to the new
+   `/reset-password` page from it, and without it Imbi sends no invite
+   email. See [Users, teams and
+   organizations](../admin/users-teams-organizations.md).
+
+## 2.72.0
+
+1. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
+2. Organization log search: new `/organizations/{org_slug}/logs` routes
+   and the new `logs:read` permission. After you deploy imbi-api, run
+   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
+   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
+   that must serve the search. Until you do, the integration is not a
+   source of the search. See
+   [Organization log search](../plugins/index.md#organization-log-search).
+   Logz.io fills the **Service** column only after you set the new
+   `service_field` option on the integration.
+3. Rescoring one project has a new route,
+   `POST /organizations/{org_slug}/projects/{project_id}/score/rescore`,
+   that checks membership of the project's organization.
+   `POST /scoring/rescore` now needs `scoring_policy:rescore_all` for every
+   form, so an API client that has only `scoring_policy:rescore` and sends
+   a `project_id` to it gets `403`. Change it to the new route.
+4. A webhook with an integration now needs an `identifier_selector`. The
+   API refuses a create or update without one (`422`). imbi-gateway
+   fails each delivery to an older webhook that has none (`500`) and logs
+   an error. These deliveries also failed before this release. Set an
+   `identifier_selector` on each such webhook.
 
 ## 2.71.0
 
