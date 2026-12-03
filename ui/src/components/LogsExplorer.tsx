@@ -11,7 +11,7 @@ import {
 
 import { useSearchParams } from 'react-router-dom'
 
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import {
   Calendar,
   ChevronRight,
@@ -322,9 +322,10 @@ export function LogsExplorer({
     linkRange?.start,
   )
   const [customEnd, setCustomEnd] = useState<Date | undefined>(linkRange?.end)
-  // Refresh increments this, so that a relative range ends at the
-  // time of the refresh.
-  const [refreshCount, setRefreshCount] = useState(0)
+  // Refresh sets this to the time of the refresh, so that a relative
+  // range ends at that time. A time, not a count, so that a refresh
+  // after a remount does not use the key of an earlier search.
+  const [refreshedAt, setRefreshedAt] = useState(0)
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '')
   // The native query that the API received last. It changes only on
   // Enter, so that each key press does not send a request.
@@ -337,8 +338,6 @@ export function LogsExplorer({
   const [datePickerOpen, setDatePickerOpen] = useState(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedBucket, setSelectedBucket] = useState<null | number>(null)
-  const [cursor, setCursor] = useState<null | string>(null)
-  const [accEntries, setAccEntries] = useState<LogEntryResponse[]>([])
   const [source, setSource] = useState(
     () => searchParams.get('source') ?? undefined,
   )
@@ -425,7 +424,7 @@ export function LogsExplorer({
   const datetimes = useMemo(
     () => rangeToDatetimes(range, customStart, customEnd),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [range, customStartIso, customEndIso, refreshCount],
+    [range, customStartIso, customEndIso, refreshedAt],
   )
 
   const apiFilters = useMemo(() => {
@@ -442,42 +441,46 @@ export function LogsExplorer({
     return filters.length ? filters : undefined
   }, [fieldFilters, config.baseQuery])
 
-  // Start from the first page in the same render that changes the
-  // search, so that no request sends the cursor of the previous search.
-  const searchKey = useMemo(
-    () =>
-      JSON.stringify([
-        activeSource,
-        nativeQuery,
-        datetimes,
-        apiFilters,
-        envs,
-        refreshCount,
-      ]),
-    [activeSource, nativeQuery, datetimes, apiFilters, envs, refreshCount],
-  )
-  const [pagedSearch, setPagedSearch] = useState(searchKey)
-  if (pagedSearch !== searchKey) {
-    setPagedSearch(searchKey)
-    setAccEntries([])
-    setCursor(null)
+  // Each search has its own pages, so a cursor never reaches another search.
+  const logsKey = [
+    ...queryKey,
+    'logs',
+    activeSource,
+    nativeQuery,
+    datetimes.start,
+    datetimes.end,
+    apiFilters,
+    envs,
+    refreshedAt,
+  ]
+  // Reset the view in the same render that changes the search.
+  const searchKey = JSON.stringify(logsKey)
+  const [shownSearch, setShownSearch] = useState(searchKey)
+  if (shownSearch !== searchKey) {
+    setShownSearch(searchKey)
     setSelectedBucket(null)
     setHeightVersion(0)
     setListScrollTop(0)
   }
 
   const {
-    data: logResult,
+    data: logPages,
     error: logError,
     failureCount,
+    fetchNextPage,
+    hasNextPage,
     isFetching,
+    isFetchNextPageError,
     refetch,
-  } = useQuery({
+  } = useInfiniteQuery({
     enabled: sources.length > 0 && !!activeSource,
-    queryFn: ({ signal }) =>
+    getNextPageParam: (last: LogResultResponse) =>
+      last.next_cursor ?? undefined,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
       fetchLogs(
         {
-          cursor: cursor ?? undefined,
+          cursor: pageParam,
           end_time: datetimes.end,
           environment: envs.length > 0 ? envs : undefined,
           filter: apiFilters,
@@ -488,18 +491,11 @@ export function LogsExplorer({
         },
         signal,
       ),
-    queryKey: [
-      ...queryKey,
-      'logs',
-      activeSource,
-      nativeQuery,
-      datetimes.start,
-      datetimes.end,
-      apiFilters,
-      envs,
-      refreshCount,
-      cursor,
-    ],
+    queryKey: logsKey,
+    // A refetch reads every loaded page again, one after another. Refresh
+    // starts a new search instead.
+    refetchOnMount: false,
+    refetchOnReconnect: false,
     // A 400 for a native query is a mistake in the query: a retry
     // gives the same 400.
     retry: (count, err) =>
@@ -516,22 +512,13 @@ export function LogsExplorer({
   }, [searchKey])
 
   // Start again from the first page. The new query key fetches.
-  const handleRefresh = useCallback(() => setRefreshCount((n) => n + 1), [])
+  const handleRefresh = useCallback(() => setRefreshedAt(Date.now()), [])
 
   const handleSearch = useCallback(() => {
-    setAccEntries([])
-    setCursor(null)
     // A new native query changes the query key, which fetches.
     if (showQuery && query.trim() !== nativeQuery) setNativeQuery(query.trim())
-    else void refetch()
-  }, [nativeQuery, query, refetch, showQuery])
-
-  const handleLoadMore = useCallback(() => {
-    if (logResult?.next_cursor) {
-      setAccEntries((prev) => [...prev, ...(logResult.entries ?? [])])
-      setCursor(logResult.next_cursor)
-    }
-  }, [logResult])
+    else handleRefresh()
+  }, [handleRefresh, nativeQuery, query, showQuery])
 
   const handleAddFilter = useCallback((field: string, value: string) => {
     const isExclude = field.startsWith('-')
@@ -543,12 +530,10 @@ export function LogsExplorer({
   }, [])
 
   const allEntries = useMemo(
-    () =>
-      accEntries.length > 0
-        ? [...accEntries, ...(logResult?.entries ?? [])]
-        : (logResult?.entries ?? []),
-    [accEntries, logResult],
+    () => logPages?.pages.flatMap((p) => p.entries) ?? [],
+    [logPages],
   )
+  const total = logPages?.pages[0]?.total
 
   const excludedSources = useMemo(
     () =>
@@ -726,19 +711,20 @@ export function LogsExplorer({
     }
   }, [])
 
-  // Auto-load next page when the scroll sentinel enters the viewport
+  // Auto-load next page when the scroll sentinel enters the viewport. A
+  // failed page waits for Try again.
   useEffect(() => {
     const el = loadTriggerRef.current
-    if (!el || !logResult?.next_cursor) return
+    if (!el || !hasNextPage || isFetchNextPageError) return
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && !isFetching) handleLoadMore()
+        if (entry.isIntersecting && !isFetching) void fetchNextPage()
       },
       { root: listRef.current, rootMargin: '200px' },
     )
     observer.observe(el)
     return () => observer.disconnect()
-  }, [logResult?.next_cursor, isFetching, handleLoadMore])
+  }, [fetchNextPage, hasNextPage, isFetching, isFetchNextPageError])
 
   return (
     <div className="space-y-3">
@@ -1036,9 +1022,7 @@ export function LogsExplorer({
               levels={levels}
               onBucketSelect={setSelectedBucket}
               selectedBucket={selectedBucket}
-              total={
-                logResult?.total ?? buckets.reduce((s, b) => s + b.count, 0)
-              }
+              total={total ?? buckets.reduce((s, b) => s + b.count, 0)}
             />
           )}
         </Swap>
@@ -1091,9 +1075,11 @@ export function LogsExplorer({
                   </div>
                 </>
               }
-              onRetry={() => void refetch()}
+              onRetry={() =>
+                void (isFetchNextPageError ? fetchNextPage() : refetch())
+              }
             />
-          ) : displayEntries.length === 0 && !logResult?.next_cursor ? (
+          ) : displayEntries.length === 0 && !hasNextPage ? (
             <div className="py-10 text-center">
               <div className="text-secondary mb-1 text-sm font-medium">
                 No matching log entries
@@ -1125,14 +1111,14 @@ export function LogsExplorer({
                 )
               })}
               <div style={{ height: botPad }} />
-              {logError && cursor && !isFetching && (
+              {isFetchNextPageError && !isFetching && (
                 <RetryNotice
                   className="py-3"
                   message="The next page did not load."
-                  onRetry={() => void refetch()}
+                  onRetry={() => void fetchNextPage()}
                 />
               )}
-              {logResult?.next_cursor && (
+              {hasNextPage && (
                 <div ref={loadTriggerRef}>
                   {isFetching && (
                     <LogTableSkeleton rows={3} showService={showService} />
@@ -1146,8 +1132,7 @@ export function LogsExplorer({
         <div className="bg-secondary text-tertiary flex items-center justify-between border-t px-3 py-2 font-mono text-[11px]">
           <span>
             {filteredEntries.length.toLocaleString()} entries
-            {logResult?.total != null &&
-              ` · ${logResult.total.toLocaleString()} total`}
+            {total != null && ` · ${total.toLocaleString()} total`}
           </span>
           {isFetching && <span className="text-tertiary">Loading…</span>}
         </div>

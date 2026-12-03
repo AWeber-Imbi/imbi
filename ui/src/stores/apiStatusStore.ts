@@ -28,11 +28,12 @@ export function markApiUp(): void {
   useApiStatusStore.setState({ down: null })
 }
 
-/** Record whether a response means the API is reachable. */
-export function trackApiResponse(response: Response): void {
+/** Record whether a response means the API is reachable; true when down. */
+export function trackApiResponse(response: Response): boolean {
   if (UNAVAILABLE_STATUSES.has(response.status)) {
     markApiDown(response)
-  } else {
-    lastOkAt = Date.now()
+    return true
   }
+  lastOkAt = Date.now()
+  return false
 }

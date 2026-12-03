@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiUnavailableError } from '@/api/client'
+
 import { bootstrapAuth, type BootstrapDeps } from '../authBootstrap'
 
 function makeDeps(overrides: Partial<BootstrapDeps> = {}): {
@@ -132,5 +134,15 @@ describe('bootstrapAuth', () => {
       token_type: 'bearer',
     })
     await expect(bootstrapAuth(b)).resolves.toBeUndefined()
+  })
+
+  it('keeps the session when imbi-api is down', async () => {
+    const { clearTokens, deps, onRedirect, refreshTokenApi } = makeDeps()
+    refreshTokenApi.mockRejectedValue(new ApiUnavailableError())
+
+    await bootstrapAuth(deps)
+
+    expect(clearTokens).not.toHaveBeenCalled()
+    expect(onRedirect).not.toHaveBeenCalled()
   })
 })

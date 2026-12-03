@@ -139,6 +139,72 @@ describe('refreshAccessToken', () => {
     await expect(client.refreshAccessToken()).resolves.toBe(fresh)
     expect(fetchMock).toHaveBeenCalledOnce()
   })
+  it.each([
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a 503', () => Promise.resolve(new Response(null, { status: 503 }))],
+  ])('keeps the session when imbi-api is down (%s)', async (_, answer) => {
+    const { client, useAuthStore } = await load()
+    const { useApiStatusStore } = await import('../../stores/apiStatusStore')
+    const stale = makeJwt(1)
+    useAuthStore.getState().setTokens(stale)
+    vi.stubGlobal('fetch', vi.fn(answer))
+    const href = window.location.href
+
+    await expect(client.apiClient.get('/projects')).rejects.toBeInstanceOf(
+      client.ApiUnavailableError,
+    )
+    expect(useAuthStore.getState().accessToken).toBe(stale)
+    expect(useApiStatusStore.getState().down).not.toBeNull()
+    expect(window.location.href).toBe(href)
+  })
+
+  it('does not redirect when the refresh after a 401 finds imbi-api down', async () => {
+    const { client, useAuthStore } = await load()
+    const token = makeJwt(Math.floor(Date.now() / 1000) + 3600)
+    useAuthStore.getState().setTokens(token)
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response(null, { status: 401 }))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    )
+    const href = window.location.href
+
+    await expect(client.apiClient.get('/projects')).rejects.toBeInstanceOf(
+      client.ApiUnavailableError,
+    )
+    expect(useAuthStore.getState().accessToken).toBe(token)
+    expect(window.location.href).toBe(href)
+  })
+
+  it('keeps the session when the refresh body fails on the network', async () => {
+    const { client, useAuthStore } = await load()
+    const stale = makeJwt(1)
+    useAuthStore.getState().setTokens(stale)
+    const response = new Response('{}', { status: 200 })
+    vi.spyOn(response, 'json').mockRejectedValue(new TypeError('network'))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+
+    await expect(client.refreshAccessToken()).rejects.toBeInstanceOf(
+      client.ApiUnavailableError,
+    )
+    expect(useAuthStore.getState().accessToken).toBe(stale)
+  })
+
+  it('clears the session when the refresh is refused', async () => {
+    const { client, useAuthStore } = await load()
+    useAuthStore.getState().setTokens(makeJwt(1))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(null, { status: 401 })),
+    )
+
+    await expect(client.refreshAccessToken()).rejects.toMatchObject({
+      status: 401,
+    })
+    expect(useAuthStore.getState().accessToken).toBeNull()
+  })
 })
 
 describe('exportSwarmVersion', () => {

@@ -6,6 +6,7 @@ import {
   markApiUp,
   useApiStatusStore,
 } from '@/stores/apiStatusStore'
+import { useAuthStore } from '@/stores/authStore'
 import { act, fireEvent, render, screen, waitFor } from '@/test/utils'
 
 import { ApiUnavailable } from '../ApiUnavailable'
@@ -92,5 +93,24 @@ describe('ApiUnavailable', () => {
       expect(screen.queryByText(/can't reach its API/)).toBeNull(),
     )
     expect(screen.getByText('Project page')).toBeInTheDocument()
+  })
+
+  it('gets an access token on recovery when bootstrap could not', async () => {
+    act(() => useAuthStore.getState().clearTokens())
+    const exp = Math.floor(Date.now() / 1000) + 3600
+    const fresh = `e30.${btoa(JSON.stringify({ exp, iat: 1, sub: 'u' }))}.sig`
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(
+        url.endsWith('/auth/token/refresh')
+          ? Response.json({ access_token: fresh })
+          : new Response('{}', { status: 200 }),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    act(() => markApiDown())
+    renderScreen()
+    fireEvent.click(screen.getByRole('button', { name: /Retry now/ }))
+    await waitFor(() => expect(useAuthStore.getState().accessToken).toBe(fresh))
+    act(() => useAuthStore.getState().clearTokens())
   })
 })

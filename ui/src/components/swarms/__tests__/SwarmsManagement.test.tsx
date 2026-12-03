@@ -1,7 +1,9 @@
 import { Route, Routes } from 'react-router-dom'
 
+import { toast } from 'sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@/api/client'
 import * as endpoints from '@/api/endpoints'
 import { fireEvent, render, screen, waitFor, within } from '@/test/utils'
 
@@ -25,6 +27,8 @@ vi.mock('@/api/endpoints', () => ({
   listSwarmVersions: vi.fn(),
   startSwarmRun: vi.fn(),
 }))
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 // fallow-ignore-next-line unresolved-import
 vi.mock('@/contexts/OrganizationContext', () => ({
@@ -212,6 +216,54 @@ describe('SwarmsManagement', () => {
       expect(window.location.pathname).toBe(
         '/agents/swarms/python-312/runs/run-1',
       ),
+    )
+  })
+
+  it('starts the draft revision it showed, and refuses a changed draft', async () => {
+    const draft = { ...SWARM, active_version: null, draft_version: 3 }
+    vi.mocked(endpoints.listSwarms).mockResolvedValue([draft])
+    vi.mocked(endpoints.getSwarmVersion).mockResolvedValue({
+      ...(await endpoints.getSwarmVersion('acme', 'python-312', 2)),
+      state: 'draft',
+      updated_at: '2026-12-02T00:00:00Z',
+      version: 3,
+    })
+    vi.mocked(endpoints.startSwarmRun).mockRejectedValue(
+      new ApiError(409, 'Conflict', {
+        detail: { error: 'draft_changed', message: 'changed' },
+      }),
+    )
+    renderAt('/agents/swarms')
+    const row = (await screen.findByText('Python 3.12 upgrade')).closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: 'Run' }))
+    await screen.findByText('Runs shell commands')
+    const loads = vi.mocked(endpoints.getSwarmVersion).mock.calls.length
+
+    fireEvent.click(screen.getByRole('radio', { name: 'All projects' }))
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Start for all projects' }),
+    )
+
+    await waitFor(() =>
+      expect(endpoints.startSwarmRun).toHaveBeenCalledWith(
+        'acme',
+        'python-312',
+        expect.objectContaining({
+          updated_at: '2026-12-02T00:00:00Z',
+          version: 3,
+        }),
+      ),
+    )
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        'The draft changed. Review it again.',
+      ),
+    )
+    // The dialog reads the draft again.
+    await waitFor(() =>
+      expect(
+        vi.mocked(endpoints.getSwarmVersion).mock.calls.length,
+      ).toBeGreaterThan(loads),
     )
   })
 
