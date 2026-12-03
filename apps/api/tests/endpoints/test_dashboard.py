@@ -351,9 +351,9 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             self.mock_db
         )
         org_ids = mock.patch.object(
-            dashboard,
-            'caller_org_ids',
-            new=mock.AsyncMock(return_value=['org-1']),
+            dashboard.permissions,
+            'member_organizations',
+            new=mock.AsyncMock(return_value={'acme': 'org-1'}),
         )
         org_ids.start()
         self.addCleanup(org_ids.stop)
@@ -464,10 +464,12 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
                 [],
             ]
         )
-        org_ids = mock.AsyncMock(side_effect=[['org-1', 'org-2'], ['org-1']])
+        orgs = mock.AsyncMock(return_value={'acme': 'org-1', 'beta': 'org-2'})
         with (
             mock.patch.object(dashboard.clickhouse, 'query', query),
-            mock.patch.object(dashboard, 'caller_org_ids', org_ids),
+            mock.patch.object(
+                dashboard.permissions, 'member_organizations', orgs
+            ),
         ):
             response = self.client.get(
                 '/admin/dashboard/metrics', params={'org': 'acme'}
@@ -479,7 +481,7 @@ class DashboardMetricsEndpointTestCase(support.SharedAppTestCase):
             [{'slug': 'production', 'count': 5}],
             body['deployments_by_environment'],
         )
-        self.assertEqual(['acme'], org_ids.call_args.kwargs['slugs'])
+        orgs.assert_awaited_once()
 
     def test_metrics_pr_series_skips_drafts_and_archived(self) -> None:
         query = mock.AsyncMock(return_value=[])

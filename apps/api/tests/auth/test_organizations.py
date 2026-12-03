@@ -673,6 +673,26 @@ class ProjectRoutesUseProjectMemberTestCase(unittest.TestCase):
                 missing.append(f'{sorted(route.methods)} {route.path}')
         self.assertEqual(missing, [])
 
+    def test_every_project_route_checks_the_project_org(self) -> None:
+        """No route under ``/organizations/{org_slug}/projects/
+        {project_id}`` serves a project of another organization
+        (#1132)."""
+        prefix = '/organizations/{org_slug}/projects/{project_id}'
+        missing = []
+        for route in support.shared_app().routes:
+            if not isinstance(route, fastapi.routing.APIRoute):
+                continue
+            if route.path != prefix and not route.path.startswith(
+                prefix + '/'
+            ):
+                continue
+            flat = dependencies_utils.get_flat_dependant(route.dependant)
+            if organizations.member_project_org_id not in {
+                d.call for d in flat.dependencies
+            }:
+                missing.append(f'{sorted(route.methods)} {route.path}')
+        self.assertEqual(missing, [])
+
     def test_only_heartbeat_routes_use_the_cached_check(self) -> None:
         """Issue #1112: a removed member keeps a cached result for the
         TTL, so only the heartbeat routes and read-only GETs use it."""

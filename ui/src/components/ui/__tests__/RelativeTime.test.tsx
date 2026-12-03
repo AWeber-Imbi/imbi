@@ -85,4 +85,25 @@ describe('RelativeTime', () => {
       expect(el.getAttribute('title')).toBeNull()
     })
   })
+
+  describe('keyboard and screen reader access', () => {
+    it.each([true, false])(
+      'reads the absolute time with tooltip=%s',
+      (tooltip) => {
+        const { container } = render(
+          <RelativeTime tooltip={tooltip} value={ISO} />,
+        )
+        expect(container).toHaveTextContent(`(${absTime(ISO)})`)
+        expect(document.querySelector('time')).not.toHaveAttribute('tabindex')
+      },
+    )
+
+    it('takes focus when focusable', () => {
+      render(<RelativeTime focusable value={ISO} />)
+      const el = document.querySelector('time')!
+      expect(el).toHaveAttribute('tabindex', '0')
+      el.focus()
+      expect(el).toHaveFocus()
+    })
+  })
 })
