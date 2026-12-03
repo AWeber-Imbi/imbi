@@ -29,6 +29,7 @@ import {
   StickyNote,
   Tags,
   Target,
+  UserCog,
   Users,
   UsersRound,
   Webhook,
@@ -51,6 +52,7 @@ import { IntegrationsManagement } from './admin/integrations/IntegrationsManagem
 import { LinkDefinitionManagement } from './admin/LinkDefinitionManagement'
 import { MaintenanceManagement } from './admin/MaintenanceManagement'
 import { McpServerManagement } from './admin/McpServerManagement'
+import { MemberManagement } from './admin/MemberManagement'
 import { OrganizationManagement } from './admin/OrganizationManagement'
 import { PluginsManagement } from './admin/PluginsManagement'
 import { ProjectTypeManagement } from './admin/ProjectTypeManagement'
@@ -174,6 +176,15 @@ const SECTIONS: SectionDef[] = [
     scope: 'org',
   },
   {
+    component: MemberManagement,
+    description: 'Invite members and manage their roles',
+    group: 'People',
+    icon: UserCog,
+    id: 'members',
+    label: 'Members',
+    scope: 'org',
+  },
+  {
     component: TeamManagement,
     description: 'Manage teams',
     group: 'People',
@@ -229,12 +240,12 @@ const SECTIONS: SectionDef[] = [
   },
   {
     component: ServiceAccountManagement,
-    description: 'Manage service accounts and API keys',
+    description: 'Service accounts of the organization and their credentials',
     group: 'Access',
     icon: Bot,
     id: 'service-accounts',
     label: 'Service Accounts',
-    scope: 'system',
+    scope: 'org',
   },
   {
     component: RoleManagement,

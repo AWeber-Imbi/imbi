@@ -2,122 +2,84 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import {
-  addServiceAccountToOrg,
   createClientCredential,
   createServiceAccountApiKey,
-  removeServiceAccountFromOrg,
   revokeClientCredential,
   revokeServiceAccountApiKey,
   rotateClientCredential,
   rotateServiceAccountApiKey,
   updateServiceAccount,
-  updateServiceAccountOrgRole,
+  updateServiceAccountRole,
 } from '@/api/endpoints'
 import { extractApiErrorDetail } from '@/lib/apiError'
 import { buildReplacePatch } from '@/lib/json-patch'
 import type { ClientCredentialCreate, ServiceAccount } from '@/types'
 
-export function useServiceAccountMutations(account: ServiceAccount) {
+export function useServiceAccountMutations(
+  orgSlug: string,
+  account: ServiceAccount,
+) {
   const queryClient = useQueryClient()
 
-  const addOrgMutation = useMutation({
-    mutationFn: (data: { organization_slug: string; role_slug: string }) =>
-      addServiceAccountToOrg(account.slug, data),
-    onError: (error: unknown) => {
-      toast.error(
-        `Failed to add to organization: ${extractApiErrorDetail(error)}`,
-      )
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
-      queryClient.invalidateQueries({
-        queryKey: ['serviceAccount', account.slug],
-      })
-    },
-  })
-
-  const updateOrgRoleMutation = useMutation({
-    mutationFn: ({
-      orgSlug,
-      roleSlug,
-    }: {
-      orgSlug: string
-      roleSlug: string
-    }) =>
-      updateServiceAccountOrgRole(
-        account.slug,
+  const updateRoleMutation = useMutation({
+    mutationFn: (roleSlug: string) =>
+      updateServiceAccountRole(
         orgSlug,
+        account.slug,
         buildReplacePatch({ role_slug: roleSlug }),
       ),
     onError: (error: unknown) => {
       toast.error(`Failed to update role: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccount', account.slug],
-      })
-    },
-  })
-
-  const removeOrgMutation = useMutation({
-    mutationFn: (orgSlug: string) =>
-      removeServiceAccountFromOrg(account.slug, orgSlug),
-    onError: (error: unknown) => {
-      toast.error(
-        `Failed to remove from organization: ${extractApiErrorDetail(error)}`,
-      )
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
-      queryClient.invalidateQueries({
-        queryKey: ['serviceAccount', account.slug],
+        queryKey: ['serviceAccount', orgSlug, account.slug],
       })
     },
   })
 
   const createApiKeyMutation = useMutation({
     mutationFn: (name: string) =>
-      createServiceAccountApiKey(account.slug, { name }),
+      createServiceAccountApiKey(orgSlug, account.slug, { name }),
     onError: (error: unknown) => {
       toast.error(`Failed to create API key: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccountApiKeys', account.slug],
+        queryKey: ['serviceAccountApiKeys', orgSlug, account.slug],
       })
     },
   })
 
   const revokeApiKeyMutation = useMutation({
     mutationFn: (keyId: string) =>
-      revokeServiceAccountApiKey(account.slug, keyId),
+      revokeServiceAccountApiKey(orgSlug, account.slug, keyId),
     onError: (error: unknown) => {
       toast.error(`Failed to revoke API key: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccountApiKeys', account.slug],
+        queryKey: ['serviceAccountApiKeys', orgSlug, account.slug],
       })
     },
   })
 
   const rotateApiKeyMutation = useMutation({
     mutationFn: (keyId: string) =>
-      rotateServiceAccountApiKey(account.slug, keyId),
+      rotateServiceAccountApiKey(orgSlug, account.slug, keyId),
     onError: (error: unknown) => {
       toast.error(`Failed to rotate API key: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccountApiKeys', account.slug],
+        queryKey: ['serviceAccountApiKeys', orgSlug, account.slug],
       })
     },
   })
 
   const createCredentialMutation = useMutation({
     mutationFn: (data: ClientCredentialCreate) =>
-      createClientCredential(account.slug, data),
+      createClientCredential(orgSlug, account.slug, data),
     onError: (error: unknown) => {
       toast.error(
         `Failed to create credential: ${extractApiErrorDetail(error)}`,
@@ -125,14 +87,14 @@ export function useServiceAccountMutations(account: ServiceAccount) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['clientCredentials', account.slug],
+        queryKey: ['clientCredentials', orgSlug, account.slug],
       })
     },
   })
 
   const revokeCredentialMutation = useMutation({
     mutationFn: (clientId: string) =>
-      revokeClientCredential(account.slug, clientId),
+      revokeClientCredential(orgSlug, account.slug, clientId),
     onError: (error: unknown) => {
       toast.error(
         `Failed to revoke credential: ${extractApiErrorDetail(error)}`,
@@ -140,14 +102,14 @@ export function useServiceAccountMutations(account: ServiceAccount) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['clientCredentials', account.slug],
+        queryKey: ['clientCredentials', orgSlug, account.slug],
       })
     },
   })
 
   const rotateCredentialMutation = useMutation({
     mutationFn: (clientId: string) =>
-      rotateClientCredential(account.slug, clientId),
+      rotateClientCredential(orgSlug, account.slug, clientId),
     onError: (error: unknown) => {
       toast.error(
         `Failed to rotate credential: ${extractApiErrorDetail(error)}`,
@@ -155,7 +117,7 @@ export function useServiceAccountMutations(account: ServiceAccount) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({
-        queryKey: ['clientCredentials', account.slug],
+        queryKey: ['clientCredentials', orgSlug, account.slug],
       })
     },
   })
@@ -163,6 +125,7 @@ export function useServiceAccountMutations(account: ServiceAccount) {
   const setAvatarMutation = useMutation({
     mutationFn: (avatarUrl: string) =>
       updateServiceAccount(
+        orgSlug,
         account.slug,
         buildReplacePatch({ avatar_url: avatarUrl }),
       ),
@@ -170,9 +133,9 @@ export function useServiceAccountMutations(account: ServiceAccount) {
       toast.error(`Failed to save avatar: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
+      queryClient.invalidateQueries({ queryKey: ['serviceAccounts', orgSlug] })
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccount', account.slug],
+        queryKey: ['serviceAccount', orgSlug, account.slug],
       })
     },
   })
@@ -180,6 +143,7 @@ export function useServiceAccountMutations(account: ServiceAccount) {
   const removeAvatarMutation = useMutation({
     mutationFn: () =>
       updateServiceAccount(
+        orgSlug,
         account.slug,
         buildReplacePatch({ avatar_url: null }),
       ),
@@ -187,24 +151,22 @@ export function useServiceAccountMutations(account: ServiceAccount) {
       toast.error(`Failed to remove avatar: ${extractApiErrorDetail(error)}`)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['serviceAccounts'] })
+      queryClient.invalidateQueries({ queryKey: ['serviceAccounts', orgSlug] })
       queryClient.invalidateQueries({
-        queryKey: ['serviceAccount', account.slug],
+        queryKey: ['serviceAccount', orgSlug, account.slug],
       })
     },
   })
 
   return {
-    addOrgMutation,
     createApiKeyMutation,
     createCredentialMutation,
     removeAvatarMutation,
-    removeOrgMutation,
     revokeApiKeyMutation,
     revokeCredentialMutation,
     rotateApiKeyMutation,
     rotateCredentialMutation,
     setAvatarMutation,
-    updateOrgRoleMutation,
+    updateRoleMutation,
   }
 }

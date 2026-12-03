@@ -75,7 +75,7 @@ async def initialize(
     postgres = settings.Postgres()
     async with (
         await psycopg.AsyncConnection.connect(
-            str(postgres.url), autocommit=True
+            postgres.session_url, autocommit=True
         ) as conn,
         conn.cursor() as cursor,
     ):

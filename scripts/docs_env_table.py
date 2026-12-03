@@ -274,6 +274,12 @@ DESCRIPTIONS: dict[str, str] = {
     'Required when `ENVIRONMENT` is not `development`; generated per '
     'process in development.',
     'POSTGRES_URL': 'PostgreSQL DSN',
+    'POSTGRES_DIRECT_URL': (
+        'PostgreSQL DSN of the server itself, when `POSTGRES_URL` names a'
+        ' PgBouncer in transaction mode. `LISTEN`, migration locks, and'
+        ' the graph retry on a new backend use it. Defaults to'
+        ' `POSTGRES_URL`.'
+    ),
     'POSTGRES_GRAPH_NAME': 'Apache AGE graph name',
     'POSTGRES_MIN_POOL_SIZE': 'Minimum connection pool size',
     'POSTGRES_MAX_POOL_SIZE': 'Maximum connection pool size',

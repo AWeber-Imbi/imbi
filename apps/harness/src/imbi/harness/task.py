@@ -77,6 +77,10 @@ ANTHROPIC_API = 'https://api.anthropic.com'
 #: The error code of an outcome that imbi-api refused for its
 #: structured output. The harness then ends the task without it.
 _OUTPUT_REFUSED = 'invalid_structured_output'
+#: The reason of the outcome that ends a task when imbi-api refused the
+#: outcome of the run for another cause. An open task goes back to the
+#: queue and runs again, each time with the same refusal (#1262).
+_OUTCOME_REFUSED = 'outcome_refused'
 #: Child tasks of a chain run at once in one process; this keeps two of
 #: them from cloning the same missing repository.
 # ponytail: one lock for all chains of the process; a per-chain lock on
@@ -1281,12 +1285,26 @@ class TaskRun:
                 try:
                     state = await self.api.set_outcome(kind, reason, output)
                 except api.Refused as err:
-                    if err.code != _OUTPUT_REFUSED:
+                    # A 5xx leaves the task open to run again; a 422
+                    # would be refused again on each run.
+                    if err.status != http.HTTPStatus.UNPROCESSABLE_ENTITY:
                         raise
+                    LOGGER.warning(
+                        'Outcome %s %s of %s refused: %s',
+                        kind,
+                        reason,
+                        self.api.short_id,
+                        err,
+                    )
                     # Close the task without the output: an open task
                     # goes back to the queue and runs again.
                     self.structured_output = None
-                    kind, reason = 'failed_external', _OUTPUT_REFUSED
+                    kind = 'failed_external'
+                    reason = (
+                        _OUTPUT_REFUSED
+                        if err.code == _OUTPUT_REFUSED
+                        else _OUTCOME_REFUSED
+                    )
                     state = await self.api.set_outcome(kind, reason)
             self.state = state
         except api.Refused as err:

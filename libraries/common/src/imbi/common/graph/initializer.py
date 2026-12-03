@@ -21,7 +21,7 @@ async def initialize() -> None:
     schemata = tomllib.loads(path.read_text())
 
     async with await psycopg.AsyncConnection.connect(
-        str(postgres.url),
+        postgres.session_url,
         autocommit=True,
     ) as conn:
         await conn.execute(
@@ -161,6 +161,9 @@ async def _backfill_org_id(
         )
         if await cursor.fetchone() is not None:
             continue
+        if idx['vlabel'] == 'ServiceAccount':
+            await backfill_service_account_org_id(cursor, graph_name)
+            continue
         await cursor.execute(
             sql.SQL(
                 'SELECT * FROM cypher({graph}, $$'
@@ -171,6 +174,38 @@ async def _backfill_org_id(
                 graph=sql.Literal(graph_name), label=sql.SQL(idx['vlabel'])
             ),
         )
+
+
+async def backfill_service_account_org_id(
+    cursor: psycopg.AsyncCursor[typing.Any],
+    graph_name: str,
+) -> None:
+    """Give ``org_id`` to the service accounts made before it existed.
+
+    A service account is a member (``MEMBER_OF``) of organizations, not
+    a node that ``BELONGS_TO`` one. An account that is a member of
+    exactly one organization gets the id of that organization. An
+    internal service account, or an account in more than one
+    organization, gets none: only a platform operator manages it.
+
+    """
+    # A top-level import is circular: the permissions module imports
+    # the graph package, which imports this module.
+    from imbi.common.auth import permissions
+
+    internal = sql.SQL(', ').join(
+        sql.Literal(slug) for slug in sorted(permissions.INTERNAL_ACCOUNTS)
+    )
+    await cursor.execute(
+        sql.SQL(
+            'SELECT * FROM cypher({graph}, $$'
+            ' MATCH (n:ServiceAccount)-[:MEMBER_OF]->(o:Organization)'
+            ' WHERE n.org_id IS NULL AND NOT n.slug IN [{internal}]'
+            ' WITH n, collect(o.id) AS orgs WHERE size(orgs) = 1'
+            ' SET n.org_id = orgs[0]'
+            ' $$) AS (n agtype)',
+        ).format(graph=sql.Literal(graph_name), internal=internal),
+    )
 
 
 async def _drop_retired_indexes(

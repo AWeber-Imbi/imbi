@@ -131,6 +131,7 @@ async function requestRefresh(): Promise<string> {
 
 const SKIP_AUTH_PATHS = [
   '/auth/login',
+  '/auth/password-reset/confirm',
   '/auth/providers',
   '/auth/token/refresh',
   '/status',

@@ -53,6 +53,7 @@ __all__ = [
     'OAuthClientRegistrationResponse',
     'OAuthIdentity',
     'OrgMembership',
+    'OrgServiceAccountCreate',
     'OrganizationEdge',
     'PasswordChangeRequest',
     'Permission',
@@ -513,8 +514,9 @@ class PasswordChangeRequest(pydantic.BaseModel):
         return validate_password_policy(value)
 
 
-class ServiceAccountCreate(pydantic.BaseModel):
-    """Request model for creating service accounts."""
+class OrgServiceAccountCreate(pydantic.BaseModel):
+    """Request model for creating a service account in the
+    organization of the path."""
 
     slug: str = pydantic.Field(
         pattern=r'^[a-z][a-z0-9-]*$',
@@ -525,8 +527,13 @@ class ServiceAccountCreate(pydantic.BaseModel):
     display_name: str = pydantic.Field(min_length=1, max_length=128)
     description: str | None = None
     is_active: bool = True
-    organization_slug: str
     role_slug: str
+
+
+class ServiceAccountCreate(OrgServiceAccountCreate):
+    """Request model for creating service accounts."""
+
+    organization_slug: str
 
 
 class ServiceAccountResponse(pydantic.BaseModel):

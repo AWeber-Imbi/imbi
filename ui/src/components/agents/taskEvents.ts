@@ -11,6 +11,7 @@ import {
   Workflow,
 } from 'lucide-react'
 
+import { isRecord } from '@/lib/json'
 import type { TicketEvent, TicketListItem, TicketStatus } from '@/types'
 
 // Pure helpers for the Tasks inbox and the task detail. The detail reads
@@ -144,6 +145,29 @@ const STATUS_LABELS: Record<TicketStatus, string> = {
   paused: 'Paused',
   queued: 'Queued',
   running: 'Running',
+}
+
+/**
+ * The version of the agent that wrote an event, or null when its actor
+ * did not hold the task then. A hand-off to a person clears the agent of
+ * the task, so the next change of assignee holds the version.
+ */
+export function agentVersions(
+  events: readonly TicketEvent[],
+  task: { agent_id?: null | string; agent_version?: null | number },
+): (e: TicketEvent) => null | number {
+  const changes = events.flatMap((e) => {
+    const from = assigneeBefore(e)
+    return from === undefined ? [] : [{ from, seq: e.seq }]
+  })
+  return (e) => {
+    const holder = changes.find((c) => c.seq > e.seq)?.from ?? task
+    return isRecord(holder) &&
+      holder.agent_id === e.actor_id &&
+      typeof holder.agent_version === 'number'
+      ? holder.agent_version
+      : null
+  }
 }
 
 /**
@@ -305,4 +329,12 @@ export function statusVariant(task: {
   if (task.outcome?.startsWith('done_')) return 'success'
   if (isFailed(task)) return 'danger'
   return 'neutral'
+}
+
+/** The assignee before a `handed_off`, or a `reopened` that changed it. */
+function assigneeBefore(e: TicketEvent): unknown {
+  if (e.type === 'handed_off') return e.payload.from
+  if (e.type === 'reopened' && isRecord(e.payload.assignee))
+    return e.payload.assignee.from
+  return undefined
 }
