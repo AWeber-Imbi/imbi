@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Check, CloudOff, Copy, RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
 
-import { apiUrl } from '@/api/client'
+import { apiUrl, refreshAccessToken } from '@/api/client'
 import logoDark from '@/assets/logo-dark.svg'
 import logoLight from '@/assets/logo-light.svg'
 import { Alert } from '@/components/ui/alert'
@@ -20,6 +20,7 @@ import {
   markApiUp,
   useApiStatusStore,
 } from '@/stores/apiStatusStore'
+import { useAuthStore } from '@/stores/authStore'
 
 // Seconds to wait before each automatic attempt; the last value repeats.
 const RETRY_SCHEDULE = [5, 10, 20, 30]
@@ -75,6 +76,12 @@ function ApiUnavailableScreen({
       })
       if (response.ok) {
         markApiUp()
+        // A bootstrap during the outage stored no access token, and the
+        // auth-gated queries stay disabled until one exists.
+        const { accessToken, isTokenExpired } = useAuthStore.getState()
+        if (!accessToken || isTokenExpired()) {
+          await refreshAccessToken().catch(() => undefined)
+        }
         void queryClient.invalidateQueries()
         return
       }

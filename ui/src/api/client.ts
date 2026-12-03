@@ -135,7 +135,13 @@ async function requestRefresh(): Promise<string> {
       throw new ApiError(response.status, response.statusText)
     }
 
-    const { access_token } = (await response.json()) as TokenResponse
+    // The body can fail on the network after the headers arrive. That is
+    // an outage too; only malformed JSON (SyntaxError) ends the session.
+    const { access_token } = (await response.json().catch((error: unknown) => {
+      if (error instanceof SyntaxError) throw error
+      markApiDown()
+      throw new ApiUnavailableError()
+    })) as TokenResponse
     useAuthStore.getState().setTokens(access_token)
 
     return access_token

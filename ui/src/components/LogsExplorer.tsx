@@ -1074,7 +1074,9 @@ export function LogsExplorer({
                   </div>
                 </>
               }
-              onRetry={() => void refetch()}
+              onRetry={() =>
+                void (isFetchNextPageError ? fetchNextPage() : refetch())
+              }
             />
           ) : displayEntries.length === 0 && !hasNextPage ? (
             <div className="py-10 text-center">

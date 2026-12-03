@@ -178,6 +178,20 @@ describe('refreshAccessToken', () => {
     expect(window.location.href).toBe(href)
   })
 
+  it('keeps the session when the refresh body fails on the network', async () => {
+    const { client, useAuthStore } = await load()
+    const stale = makeJwt(1)
+    useAuthStore.getState().setTokens(stale)
+    const response = new Response('{}', { status: 200 })
+    vi.spyOn(response, 'json').mockRejectedValue(new TypeError('network'))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+
+    await expect(client.refreshAccessToken()).rejects.toBeInstanceOf(
+      client.ApiUnavailableError,
+    )
+    expect(useAuthStore.getState().accessToken).toBe(stale)
+  })
+
   it('clears the session when the refresh is refused', async () => {
     const { client, useAuthStore } = await load()
     useAuthStore.getState().setTokens(makeJwt(1))
