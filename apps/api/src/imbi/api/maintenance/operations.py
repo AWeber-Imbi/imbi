@@ -1328,7 +1328,9 @@ _RELEASE_ACTION_ROWS = (
 _RELEASE_ACTION_COUNTS = (
     'SELECT project_id, count() AS c,'  # noqa: S608
     " countIf(JSONExtractString(description, 'action') = 'blocker-deleted')"
-    ' AS blockers FROM imbi.operations_log'
+    ' AS blockers, project_id IN (SELECT project_id FROM imbi.operations_log'
+    " WHERE is_deleted = 0 AND entry_type = 'Deployed'"
+    " AND environment_slug != '') AS deploys FROM imbi.operations_log"
     ' WHERE ' + _RELEASE_ACTION_ROWS + ' GROUP BY project_id'
 )
 # With ``drop = 1`` the cut and publish rows are soft-deleted too.
@@ -1355,7 +1357,10 @@ async def execute_opslog_released_backfill(
     a library and the blocker-delete rows of other projects become
     ``Released``. The cut and publish rows of other projects are steps
     of a deployment that its own ``Deployed`` row records, so they are
-    soft-deleted (#1300).
+    soft-deleted (#1300). The delivery is the current one; the history
+    of a project's delivery is not stored. So the rows of a project
+    with no ``Deployed`` row in an environment are all kept as
+    ``Released``: it can be a library whose delivery changed later.
 
     The rows are keyed by project ID, so each organization's rows are
     changed only by the delivery of its own projects. ``entry_type``
@@ -1375,7 +1380,9 @@ async def execute_opslog_released_backfill(
     for row in rows:
         project_id = str(row['project_id'])
         count, blockers = int(row['c']), int(row['blockers'])
-        if (await _project_delivery(db, project_id)).releases_only:
+        if not row['deploys'] or (
+            (await _project_delivery(db, project_id)).releases_only
+        ):
             libraries.append(project_id)
             released += count
         else:

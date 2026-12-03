@@ -126,7 +126,8 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    release-action entries of services (and of other projects that are
    not libraries): a blocker removal becomes a **Released** entry, and
    a cut or a publish is deleted, because the **Deployed** entry of the
-   deployment records it. Before, these entries stayed **Deployed** with
+   deployment records it. A project with no **Deployed** entry in an
+   environment keeps all its entries as **Released**. Before, these entries stayed **Deployed** with
    no environment, so the operations log, the deployment counts and the
    user activity showed them as deployments. Safe to re-run.
 

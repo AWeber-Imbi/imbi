@@ -1408,11 +1408,14 @@ class OpslogReleasedBackfillTests(unittest.IsolatedAsyncioTestCase):
         deliveries = {
             'lib': common_models.Delivery(deployable=False, releasable=True),
             'svc': common_models.Delivery(deployable=True, releasable=False),
+            'old': common_models.Delivery(deployable=True, releasable=False),
         }
         query = mock.AsyncMock(
             return_value=[
-                {'project_id': 'lib', 'c': 3, 'blockers': 1},
-                {'project_id': 'svc', 'c': 2, 'blockers': 1},
+                {'project_id': 'lib', 'c': 3, 'blockers': 1, 'deploys': 0},
+                {'project_id': 'svc', 'c': 2, 'blockers': 1, 'deploys': 1},
+                # Not a library now, but it never deployed: keep its rows.
+                {'project_id': 'old', 'c': 2, 'blockers': 0, 'deploys': 0},
             ]
         )
         command = mock.AsyncMock()
@@ -1433,7 +1436,7 @@ class OpslogReleasedBackfillTests(unittest.IsolatedAsyncioTestCase):
         # publish rows and keeps its blocker-delete row.
         self.assertEqual(
             [
-                {'ids': ['lib'], 'drop': 0},
+                {'ids': ['lib', 'old'], 'drop': 0},
                 {'ids': ['svc'], 'drop': 1},
             ],
             [call.args[1] for call in command.await_args_list],
@@ -1444,7 +1447,10 @@ class OpslogReleasedBackfillTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("IN ('release', 'publish', 'blocker-deleted')", sql)
         self.assertIn("entry_type = 'Deployed'", sql)
         message = _rows(ctx)[-1].message
-        self.assertIn('Changed 4 release-action', message)
+        self.assertIn(
+            "environment_slug != '') AS deploys", query.await_args.args[0]
+        )
+        self.assertIn('Changed 6 release-action', message)
         self.assertIn('deleted 1 cut and publish', message)
 
     async def test_nothing_to_move_runs_no_mutation(self) -> None:
