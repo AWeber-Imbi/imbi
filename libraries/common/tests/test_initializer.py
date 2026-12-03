@@ -121,6 +121,33 @@ class DropRetiredIndexesTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class CreateGinIndexesTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_each_label_gets_a_gin_index(self) -> None:
+        cur = cursor(index_exists=False, duplicates=[])
+        await initializer._create_gin_indexes(
+            cur, 'imbi', {'vlabel_gin_indexes': ['TokenMetadata']}
+        )
+        self.assertEqual(
+            executed(cur),
+            [
+                "Composed([SQL('CREATE INDEX IF NOT EXISTS '),"
+                " Identifier('tokenmetadata_properties_gin'), SQL(' ON '),"
+                " Identifier('imbi'), SQL('.'), Identifier('TokenMetadata'),"
+                " SQL(' USING gin (properties ag_catalog.gin_agtype_ops)')])"
+            ],
+        )
+
+    async def test_schemata_labels_exist(self) -> None:
+        schemata = initializer.tomllib.loads(
+            (
+                initializer.pathlib.Path(initializer.__file__).parent
+                / 'schemata.toml'
+            ).read_text()
+        )
+        labels = set(schemata['vlabels']['name'])
+        self.assertLessEqual(set(schemata['vlabel_gin_indexes']), labels)
+
+
 class InitializeLockTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_ddl_runs_under_an_advisory_lock(self) -> None:
         """Services that start together must not race on the DDL.
