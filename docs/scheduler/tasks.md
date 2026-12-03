@@ -178,8 +178,11 @@ themselves. The request has only the permissions that both the scheduler's
 service account and the accountable principal have, and on a route of one
 organization, the accountable principal must be a member of that
 organization too. So a task cannot use the scheduler to reach an
-organization, or do a thing, that the person who set it cannot. If the
-accountable principal is inactive or deleted, every request gets a `403`.
+organization, or do a thing, that the person who set it cannot.
+`imbi-api` reads `X-Imbi-Scheduled-Task-Accountable` only from the
+`imbi-scheduler` service account, and ignores it from every other
+caller. If the accountable principal is inactive or deleted, every
+request gets a `403`.
 Admins, and Imbi's own services (`imbi-scheduler` for system tasks,
 `imbi-workflows` for workflow schedule triggers), are not limited this way.
 
