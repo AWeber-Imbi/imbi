@@ -4503,7 +4503,8 @@ _TAGGED_SHA = '27f2f81abcdef'
 #: A version-bump commit's only change.
 _BUMP_FILE = CompareFile(
     path='pyproject.toml',
-    patch='@@ -3 +3 @@\n-version = "2.45.2"\n+version = "2.45.3"',
+    patch='@@ -1,3 +1,3 @@\n [project]\n name = "app"\n'
+    '-version = "2.45.2"\n+version = "2.45.3"',
 )
 
 
@@ -4821,6 +4822,83 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             )
         )
         await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_dependency_version_in_pyproject_is_refused(
+        self,
+    ) -> None:
+        """#1291: a ``version`` field of a dependency is not a bump."""
+        self._compare(
+            CompareFile(
+                path='pyproject.toml',
+                patch='@@ -10,2 +10,2 @@\n'
+                ' [tool.poetry.dependencies.requests]\n'
+                '-version = "2.31.0"\n+version = "2.32.0"',
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_dependency_version_in_uv_lock_is_refused(
+        self,
+    ) -> None:
+        self._compare(
+            CompareFile(
+                path='uv.lock',
+                patch='@@ -10,4 +10,4 @@\n [[package]]\n name = "requests"\n'
+                '-version = "2.31.0"\n+version = "2.32.0"\n'
+                ' source = { registry = "https://pypi.org/simple" }',
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_dependency_version_in_package_lock_is_refused(
+        self,
+    ) -> None:
+        self._compare(
+            CompareFile(
+                path='package-lock.json',
+                patch='@@ -10,2 +10,2 @@\n'
+                '     "node_modules/left-pad": {\n'
+                '-      "version": "1.3.0",\n+      "version": "1.3.1",',
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_bump_of_every_version_file_ships(self) -> None:
+        """The project's own version in each kind of version file."""
+        self._approve()
+        self._compare(
+            _BUMP_FILE,
+            CompareFile(
+                path='uv.lock',
+                patch='@@ -1,4 +1,4 @@\n [[package]]\n name = "app"\n'
+                '-version = "2.45.2"\n+version = "2.45.3"\n'
+                ' source = { editable = "." }',
+            ),
+            CompareFile(
+                path='ui/package.json',
+                patch='@@ -1,3 +1,3 @@\n {\n   "name": "app",\n'
+                '-  "version": "2.45.2",\n+  "version": "2.45.3",',
+            ),
+            CompareFile(
+                path='ui/package-lock.json',
+                patch='@@ -1,3 +1,3 @@\n {\n   "name": "app",\n'
+                '-  "version": "2.45.2",\n+  "version": "2.45.3",\n'
+                '@@ -8,3 +8,3 @@\n     "": {\n       "name": "app",\n'
+                '-      "version": "2.45.2",\n+      "version": "2.45.3",',
+            ),
+            CompareFile(path='VERSION', patch='@@ -1 +1 @@\n-2.45.2\n+2.45.3'),
+        )
+        await self._promote_to_production(_APPROVED_SHA)
+        self._assert_shipped_the_tag()
+
+    async def test_an_approved_tagged_bump_ships_without_the_parent(
+        self,
+    ) -> None:
+        """#1291: an approval of the tagged sha works for a clean bump."""
+        self._compare(_BUMP_FILE)
+        self._approve(_TAGGED_SHA)
+        await self._promote_to_production(_APPROVED_SHA)
+        self._assert_shipped_the_tag()
 
     async def test_a_failed_compare_is_refused(self) -> None:
         handler = project_deployments._handler.return_value

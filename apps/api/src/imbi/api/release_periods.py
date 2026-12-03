@@ -10,6 +10,7 @@ endpoint read the same periods and approvals (:func:`load`,
 
 import asyncio
 import collections.abc
+import contextlib
 import dataclasses
 import datetime
 import re
@@ -186,8 +187,9 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
 
 
 #: The files a version-bump commit may change, by file name. Each
-#: changed line must also set a version (:data:`_VERSION_LINE`), so a
-#: dependency or script change in ``pyproject.toml`` is not a bump.
+#: changed line must also set the project's own version
+#: (:func:`_sets_own_version`), so a dependency or script change in
+#: ``pyproject.toml`` or ``uv.lock`` is not a bump.
 VERSION_FILES = frozenset(
     {
         'package-lock.json',
@@ -199,15 +201,74 @@ VERSION_FILES = frozenset(
         'version.txt',
     }
 )
-#: ``version = "1.2.3"``, ``"version": "1.2.3",`` or a bare ``1.2.3``.
-_VERSION_LINE = re.compile(
-    r'\s*(?:"?version"?\s*[:=]\s*)?["\']?v?[0-9][0-9A-Za-z.+-]*["\']?,?\s*'
+#: The files that hold only a bare ``1.2.3``.
+_BARE_VERSION_FILES = frozenset({'VERSION', 'version.txt'})
+_BARE_VERSION = re.compile(r'\s*v?[0-9][0-9A-Za-z.+-]*\s*')
+#: ``version = "1.2.3"`` or ``"version": "1.2.3",``.
+_VERSION_FIELD = re.compile(
+    r'\s*"?version"?\s*[:=]\s*["\']?v?[0-9][0-9A-Za-z.+-]*["\']?,?\s*'
 )
+#: The TOML tables that hold the project's own version.
+_PROJECT_TABLES = frozenset({'[project]', '[tool.poetry]', '[metadata]'})
+#: A ``uv.lock`` package that is the project or a workspace member.
+_UV_OWN_SOURCE = re.compile(r'source\s*=\s*\{\s*(?:editable|virtual)\s*=')
+
+
+def _sets_own_version(
+    name: str, before: list[str], line: str, after: list[str]
+) -> bool:
+    """``True`` when ``line`` of the file ``name`` sets the project's own
+    version. ``before`` and ``after`` are the other lines of its hunk.
+
+    A version field in a dependency table or a lock entry of a
+    dependency is not the project's version (#1291). When the hunk does
+    not show which table holds the field, the check fails closed.
+    """
+    if name in _BARE_VERSION_FILES:
+        return bool(_BARE_VERSION.fullmatch(line))
+    if not _VERSION_FIELD.fullmatch(line):
+        return False
+    if name in ('pyproject.toml', 'setup.cfg'):
+        table = next(
+            (s.strip() for s in reversed(before) if s.startswith('[')), None
+        )
+        return table in _PROJECT_TABLES
+    if name == 'uv.lock':
+        source = next((s for s in after if s.startswith(('source', '[['))), '')
+        return bool(_UV_OWN_SOURCE.match(source))
+    if name == 'package-lock.json':
+        # The root object or ``packages[""]``, not ``node_modules/...``.
+        opener = next(
+            (s.strip() for s in reversed(before) if s.rstrip().endswith('{')),
+            None,
+        )
+        return opener in ('{', '"": {')
+    # package.json: dependencies map names to ranges, with no
+    # ``version`` field, so a ``version`` field is the project's.
+    return name == 'package.json'
+
+
+def _patch_sets_only_own_version(name: str, patch: str) -> bool:
+    """``True`` when every changed line of ``patch`` sets the version."""
+    hunks = re.split(r'^@@[^\n]*\n?', patch, flags=re.MULTILINE)[1:]
+    if not hunks:
+        return False
+    for hunk in hunks:
+        lines = hunk.splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith(('+', '-')) and not _sets_own_version(
+                name,
+                [s[1:] for s in lines[:i]],
+                line[1:],
+                [s[1:] for s in lines[i + 1 :]],
+            ):
+                return False
+    return True
 
 
 def is_version_bump(diff: plugin_base.CompareResult, head: str) -> bool:
     """``True`` when ``head`` is one commit on top of the compare base
-    and changes only version lines in :data:`VERSION_FILES`.
+    and changes only the project's version in :data:`VERSION_FILES`.
 
     ``diff`` is the SCM compare of the approved commit to ``head``. With
     ``behind == 0`` and ``ahead == 1``, any other parent of ``head`` is
@@ -224,11 +285,7 @@ def is_version_bump(diff: plugin_base.CompareResult, head: str) -> bool:
         f.status == 'modified'
         and f.path.rsplit('/', 1)[-1] in VERSION_FILES
         and f.patch is not None
-        and all(
-            _VERSION_LINE.fullmatch(line[1:])
-            for line in f.patch.splitlines()
-            if line.startswith(('+', '-'))
-        )
+        and _patch_sets_only_own_version(f.path.rsplit('/', 1)[-1], f.patch)
         for f in diff.files
     )
 
@@ -294,9 +351,9 @@ async def assert_promote_can_ship(
     which no approval can name before the build. That commit ships on
     the approval of ``approved`` only when ``compare(approved,
     tagged_sha)`` shows a version bump and nothing else
-    (:func:`is_version_bump`, #1134). Otherwise, also when ``compare``
-    returns ``None`` because it failed, ``tagged_sha`` and ``tag`` need
-    their own approval. A tag that resolves to no commit refuses.
+    (:func:`is_version_bump`, #1134). An approval of ``tagged_sha`` and
+    ``tag`` always lets it ship, also when ``compare`` returns ``None``
+    because it failed. A tag that resolves to no commit refuses.
     """
     org = await load(db, org_slug)
     if not org.active(environment):
@@ -314,12 +371,16 @@ async def assert_promote_can_ship(
             },
         )
     diff = await compare(approved, tagged_sha)
-    refs = (
-        [approved]
-        if diff is not None and is_version_bump(diff, tagged_sha)
-        else [tagged_sha, tag]
+    if diff is not None and is_version_bump(diff, tagged_sha):
+        # The parent approval is an additional route, not the only one.
+        with contextlib.suppress(fastapi.HTTPException):
+            await _assert_approved(
+                db, org, project_id, environment, [approved], None
+            )
+            return
+    await _assert_approved(
+        db, org, project_id, environment, [tagged_sha, tag], None
     )
-    await _assert_approved(db, org, project_id, environment, refs, None)
 
 
 async def _assert_approved(
