@@ -223,7 +223,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         load = common_permissions.load_role_permissions
         self.assertEqual(await load(self.db, prole), {'project:read'})
         scheduler = await load(self.db, self.scheduler)
-        self.assertEqual(len(_SCHEDULER_MAINTENANCE), 8)
+        self.assertEqual(len(_SCHEDULER_MAINTENANCE), 9)
         self.assertLessEqual(_SCHEDULER_MAINTENANCE, scheduler)
 
     async def test_setup_removes_platform_grants(self) -> None:
