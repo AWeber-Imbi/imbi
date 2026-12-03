@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  agentVersions,
   checksFrom,
   formatElapsed,
   groupTasks,
@@ -155,5 +156,59 @@ describe('checksFrom', () => {
       ['tests', 4],
       ['p95', 3],
     ])
+  })
+})
+
+describe('agentVersions', () => {
+  const ON_PERSON = { agent_id: null, agent_version: null }
+
+  it('reads the version of the task while its agent holds it', () => {
+    const versionOf = agentVersions([], task())
+    expect(versionOf(event(2, 'turn', { body: 'fixed' }))).toBe(3)
+    expect(
+      versionOf(event(3, 'turn', { body: 'x' }, { actor_id: 'agt-2' })),
+    ).toBeNull()
+  })
+
+  it('reads the version of a hand-off to a person', () => {
+    const handOff = event(5, 'handed_off', {
+      from: { agent_id: 'agt-1', agent_version: 28, kind: 'agent' },
+      to: { assignee: 'dev@example.com', kind: 'person' },
+    })
+    const versionOf = agentVersions([handOff], ON_PERSON)
+    expect(versionOf(event(4, 'turn', { body: 'fixed' }))).toBe(28)
+    expect(versionOf(event(6, 'turn', { body: 'late' }))).toBeNull()
+  })
+
+  it('reads each agent of a hand-off from agent to agent', () => {
+    const handOff = event(5, 'handed_off', {
+      from: { agent_id: 'agt-1', agent_version: 2, kind: 'agent' },
+      to: { agent_id: 'agt-2', agent_version: 9, kind: 'agent' },
+    })
+    const versionOf = agentVersions([handOff], {
+      agent_id: 'agt-2',
+      agent_version: 9,
+    })
+    expect(versionOf(event(4, 'turn', { body: 'a' }))).toBe(2)
+    expect(
+      versionOf(event(6, 'turn', { body: 'b' }, { actor_id: 'agt-2' })),
+    ).toBe(9)
+  })
+
+  it('reads the version a reopen changed from, and skips one that did not', () => {
+    const versionOf = agentVersions(
+      [
+        event(5, 'reopened', { reason: 'more' }),
+        event(8, 'reopened', {
+          assignee: {
+            from: { agent_id: 'agt-1', agent_version: 4, kind: 'agent' },
+            to: { assignee: 'dev@example.com', kind: 'person' },
+          },
+        }),
+      ],
+      ON_PERSON,
+    )
+    expect(versionOf(event(4, 'turn', { body: 'a' }))).toBe(4)
+    expect(versionOf(event(7, 'turn', { body: 'b' }))).toBe(4)
   })
 })
