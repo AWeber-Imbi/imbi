@@ -193,6 +193,13 @@ export function RunsTab({
         />
       </div>
 
+      {totals.error && (
+        <ErrorBanner
+          message="The totals and the failure causes count only the listed runs, so they can be low."
+          title="Failed to load run counts"
+        />
+      )}
+
       {causes.length > 0 && (segment === 'failed' || segment === 'all') && (
         <CauseTable causes={causes} onPick={setCause} selected={cause} />
       )}

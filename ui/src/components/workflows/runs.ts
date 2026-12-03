@@ -136,7 +136,10 @@ export function failureCauses(counts: OrgRunCount[]): FailureCause[] {
       workflows: [],
     }
     cause.count += group.count
-    if (group.last > cause.last) cause.last = group.last
+    if (group.last > cause.last) {
+      cause.last = group.last
+      cause.outcome = group.outcome ?? null
+    }
     if (!cause.workflows.includes(group.workflow_name)) {
       cause.workflows.push(group.workflow_name)
     }

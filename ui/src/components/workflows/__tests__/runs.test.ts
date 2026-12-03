@@ -59,6 +59,20 @@ describe('runs', () => {
     expect(failureReason({ ...run, status: 'succeeded' })).toBeNull()
   })
 
+  it('takes the outcome of the newest failure of a reason', () => {
+    const [cause] = failureCauses([
+      runCount('checkout_refused', {
+        last: '2026-10-12T01:00:00Z',
+        outcome: 'failed_external',
+      }),
+      runCount('checkout_refused', {
+        last: '2026-10-12T02:00:00Z',
+        outcome: 'failed_internal',
+      }),
+    ])
+    expect(cause.outcome).toBe('failed_internal')
+  })
+
   it('groups failed runs by reason, the most frequent first', () => {
     const runs = [
       runCount('model_key_unavailable', { last: '2026-10-12T03:00:00Z' }),
