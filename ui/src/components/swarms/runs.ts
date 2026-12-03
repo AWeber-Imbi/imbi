@@ -159,6 +159,18 @@ export function lastAttempts(rows: ProjectRun[]): ProjectRun[] {
   return [...last.values()]
 }
 
+/** The last notice of the ticket of a project run, or its outcome and
+ *  outcome reason when the ticket has no notice. */
+export function noticeText(
+  row: Pick<ProjectRun, 'last_notice' | 'outcome' | 'outcome_reason'>,
+): null | string {
+  if (row.last_notice) return row.last_notice
+  if (!row.outcome) return null
+  return row.outcome_reason
+    ? `${row.outcome}: ${row.outcome_reason}`
+    : row.outcome
+}
+
 export function reasonText(reason: null | string): null | string {
   return reason ? (REASONS[reason] ?? reason) : null
 }

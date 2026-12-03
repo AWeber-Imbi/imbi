@@ -189,6 +189,26 @@ with the plugins of the agent and the organization.
 | Resume a project run | `POST .../runs/{id}/project-runs/{pr}/resume` | Adds an attempt that starts at the failed action, in the kept workspace |
 | Re-run followup | `POST .../runs/{id}/project-runs/{pr}/rerun-followup` | Adds an attempt that runs the followup stage again on the pull request |
 
+## Find why a run failed
+
+The run page shows the details of the tickets, so you do not have to
+read `imbi.ticket_events` in ClickHouse:
+
+- When the run has a reason (for example `planner_failed_external`),
+  the page shows the last warning notice of the planner ticket below
+  the reason. If the ticket has no notice, it shows the outcome reason
+  of the ticket. Example: `The selection failed: Client error '405 ...'`.
+- Each project run row shows its ticket ID as a link, and the last
+  warning notice of the ticket below its state. If the ticket has no
+  notice, the row shows the outcome and the outcome reason of the
+  ticket. Example: `FileNotFoundError: ... workflow/Analyze this
+  project`.
+
+To see all the turns and notices, open the ticket from its link. The
+API reads the notices of all the project runs of a run in one
+ClickHouse query. If ClickHouse does not answer, the page shows no
+notices and the API writes a warning to its log.
+
 ## Resume and followup re-run
 
 With the run option `keep_workspace_on_failure`, a project run that

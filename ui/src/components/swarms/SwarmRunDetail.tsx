@@ -28,6 +28,7 @@ import {
   countOf,
   isRunOpen,
   lastAttempts,
+  noticeText,
   PROJECT_STATE,
   type ProjectRunResult,
   reasonText,
@@ -100,6 +101,7 @@ export function SwarmRunDetail({
   const failed = countOf(r.counts, ['failed', 'interrupted'])
   const inProgress = countOf(r.counts, ['active'])
   const reason = reasonText(r.reason)
+  const plannerDetail = reason && (r.planner_notice ?? r.planner_outcome_reason)
   const elapsed = durationMs(
     r.created_at,
     r.ended_at ?? new Date().toISOString(),
@@ -167,6 +169,11 @@ export function SwarmRunDetail({
             {dryRun && <Badge variant="outline">Dry run</Badge>}
           </div>
           {reason && <p className="text-warning text-sm">{reason}</p>}
+          {plannerDetail && (
+            <p className="text-secondary font-mono text-sm wrap-break-word">
+              {plannerDetail}
+            </p>
+          )}
           <div className="text-secondary flex flex-wrap gap-x-5 gap-y-1 text-sm">
             <span className="flex items-center gap-1.5">
               Started by <UserIdentity email={r.started_by} size="small" />
@@ -277,10 +284,9 @@ export function SwarmRunDetail({
           },
           {
             header: 'State',
+            interactive: (p) => !!p.short_id,
             key: 'state',
-            render: (p) => (
-              <StateBadge state={p.state} states={PROJECT_STATE} />
-            ),
+            render: (p) => <StateCell orgSlug={orgSlug} row={p} />,
           },
           {
             header: 'Result',
@@ -405,5 +411,33 @@ function SelectionSummary({
         ))}
       </ul>
     </details>
+  )
+}
+
+/** The state, the ticket link, and the last notice of the ticket. */
+function StateCell({ orgSlug, row }: { orgSlug: string; row: ProjectRun }) {
+  const notice = noticeText(row)
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2">
+        <StateBadge state={row.state} states={PROJECT_STATE} />
+        {row.short_id && (
+          <Link
+            className="text-action font-mono text-xs hover:underline"
+            to={ticketsPath(orgSlug, row.short_id)}
+          >
+            {row.short_id}
+          </Link>
+        )}
+      </div>
+      {notice && (
+        <span
+          className="text-secondary max-w-md truncate text-xs"
+          title={notice}
+        >
+          {notice}
+        </span>
+      )}
+    </div>
   )
 }

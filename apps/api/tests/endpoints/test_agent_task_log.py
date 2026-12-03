@@ -97,6 +97,43 @@ class PublishTests(ClickHouseTestCase):
         )
 
 
+class LastNoticeTests(ClickHouseTestCase):
+    async def test_last_notices_reads_the_newest_warning(self) -> None:
+        await self.make_agent()
+        task = (await self.create_task()).json()
+        actor = tickets.Actor('agent', 'triage', 'harness')
+        turns = [
+            tickets.NewEvent(
+                event_id=uuid.uuid4(),
+                type='turn',
+                payload={'kind': kind, 'body': body},
+                actor=actor,
+            )
+            for kind, body in (
+                ('warning', 'The first warning.'),
+                ('warning', 'The selection failed: 405'),
+                ('text', 'I stopped.'),
+            )
+        ]
+        await self.store.append_events(self.org, 'T-1', turns, None)
+        self.assertEqual(
+            await tickets.log.last_notices(self.org, [task['id'], 'other']),
+            {task['id']: 'The selection failed: 405'},
+        )
+        # The organization scopes the read.
+        self.assertEqual(
+            await tickets.log.last_notices('other-org', [task['id']]), {}
+        )
+        self.assertEqual(await tickets.log.last_notices(self.org, []), {})
+
+    async def test_last_notices_never_raises(self) -> None:
+        failing = mock.AsyncMock(side_effect=RuntimeError('down'))
+        with mock.patch.object(clickhouse, 'query', failing):
+            self.assertEqual(
+                await tickets.log.last_notices(self.org, ['x']), {}
+            )
+
+
 class SweepTests(ClickHouseTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()

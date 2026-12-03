@@ -8696,7 +8696,8 @@ export interface paths {
         };
         /**
          * List Swarm Project Runs
-         * @description Return each attempt of each selected project, with its ticket.
+         * @description Return each attempt of each selected project, with its ticket
+         *     and the newest warning notice of that ticket.
          */
         get: operations["list_swarm_project_runs_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs_get"];
         put?: never;
@@ -26359,6 +26360,8 @@ export interface components {
             outcome: string | null;
             /** Outcome Reason */
             outcome_reason: string | null;
+            /** Last Notice */
+            last_notice?: string | null;
             /** Cost Total */
             cost_total: string | null;
             /** Result */
@@ -26420,6 +26423,10 @@ export interface components {
             planner_ticket_id: string | null;
             /** Planner Ticket Short Id */
             planner_ticket_short_id: string | null;
+            /** Planner Outcome Reason */
+            planner_outcome_reason: string | null;
+            /** Planner Notice */
+            planner_notice?: string | null;
             /** Selection Done At */
             selection_done_at: string | null;
             /**
