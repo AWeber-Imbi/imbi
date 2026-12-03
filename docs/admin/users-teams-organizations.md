@@ -132,9 +132,11 @@ administrator:
 | `PATCH /organizations/{org_slug}/members/{email}` | Change the role. The body is one JSON Patch `replace` of `/role_slug`. |
 | `DELETE /organizations/{org_slug}/members/{email}` | Remove the membership. |
 
-The invite is the only way to add a member. Its response is the same
-for a new email and for an existing account, so it does not tell the
-caller which accounts exist. An invite for a new email creates the user
+The invite is the only way to add a member. Its response body is the
+same for a new email and for an existing account. But an invite adds an
+existing account to the organization immediately, so the caller can then
+see that account in the member list and read its profile. This
+disclosure is an accepted risk. An invite for a new email creates the user
 with no password and without platform administrator rights. When
 `IMBI_UI_URL` is set, Imbi also sends an email:
 

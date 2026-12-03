@@ -46,6 +46,7 @@ describe('MemberManagement', () => {
       { name: 'Admin', slug: 'admin' } as Role,
       { name: 'Developer', slug: 'developer' } as Role,
       { name: 'Imbi Scheduler', slug: 'imbi-scheduler' } as Role,
+      { name: 'Operator', platform: true, slug: 'operator' } as Role,
     ])
   })
 
@@ -66,7 +67,7 @@ describe('MemberManagement', () => {
     )
   })
 
-  it('hides the service account roles', async () => {
+  it('hides the service account and platform roles', async () => {
     render(<MemberManagement />)
     fireEvent.keyDown(
       await screen.findByRole('combobox', { name: 'Role for bo@example.com' }),
@@ -74,6 +75,7 @@ describe('MemberManagement', () => {
     )
     expect(await screen.findByRole('option', { name: 'Admin' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'Imbi Scheduler' })).toBeNull()
+    expect(screen.queryByRole('option', { name: 'Operator' })).toBeNull()
   })
 
   it('removes a member with the organization route', async () => {

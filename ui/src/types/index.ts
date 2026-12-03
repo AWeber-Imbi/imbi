@@ -1756,6 +1756,7 @@ export interface ReleaseLink {
 export interface Role {
   description?: null | string
   name: string
+  platform?: boolean
   slug: string
   updated_at?: null | string
 }

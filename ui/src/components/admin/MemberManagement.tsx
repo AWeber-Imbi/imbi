@@ -74,7 +74,9 @@ export function MemberManagement() {
     enabled: canManage,
     queryFn: ({ signal }) => getRoles(signal),
     queryKey: ['roles'],
-    select: (all: Role[]) => all.filter((r) => !SERVICE_ROLES.has(r.slug)),
+    // The API refuses platform and service account roles here.
+    select: (all: Role[]) =>
+      all.filter((r) => !r.platform && !SERVICE_ROLES.has(r.slug)),
   })
 
   const onSuccess = () => {

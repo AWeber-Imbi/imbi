@@ -1091,7 +1091,6 @@ async def confirm_password_reset(
     invalid = fastapi.HTTPException(
         status_code=400, detail='The reset link is not valid or has expired'
     )
-    now = datetime.datetime.now(datetime.UTC)
     token = password_auth.reset_token_hash(body.token)
     records = await db.execute(
         _FIND_RESET_TOKEN, {'token': token}, ['expires_at']
@@ -1103,11 +1102,14 @@ async def confirm_password_reset(
     )
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=datetime.UTC)
-    if expires_at <= now:
-        raise invalid
     password_hash = await asyncio.to_thread(
         password_auth.hash_password, body.password
     )
+    # Read the time after the hash, immediately before the claim, so a
+    # token that expires during the lookup or the hash is refused.
+    now = datetime.datetime.now(datetime.UTC)
+    if expires_at <= now:
+        raise invalid
     if not await db.execute(
         _CLAIM_AND_SET_PASSWORD,
         {
