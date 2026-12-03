@@ -41,13 +41,6 @@ def _release_row(**overrides: typing.Any) -> dict[str, typing.Any]:
     return data
 
 
-#: What a replayed success reads back from its unchanged node.
-_STORED_SUCCESS: dict[str, typing.Any] = {
-    'release_id': RELEASE_ID,
-    'at': '2026-05-13T14:00:00+00:00',
-}
-
-
 def _upsert_row(
     *, created: bool = True, unchanged: bool = False
 ) -> list[dict[str, typing.Any]]:
@@ -1229,7 +1222,7 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],  # _fetch_release
             edge_row,  # _fetch_deployment_edge
             _upsert_row(),
-            [{'current_release': RELEASE_ID}],  # current_release write
+            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1322,7 +1315,7 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],
             edge_row,
             _upsert_row(),
-            [{'current_release': RELEASE_ID}],  # current_release write
+            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with (
             mock.patch(
@@ -1400,7 +1393,7 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
             [{'release': _release_row()}],  # _fetch_release
             edge_row,  # _fetch_deployment_edge
             _upsert_row(created=False),
-            [{'current_release': RELEASE_ID}],  # current_release write
+            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with (
             mock.patch(
@@ -1547,22 +1540,19 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
         body = response.json()
         self.assertEqual(body['current_status'], 'success')
 
-    def _current_release_calls(self) -> list[typing.Any]:
-        # The current_release write is the only query that MERGEs the
-        # DEPLOYED_IN edge and sets current_release.
+    def _link_calls(self) -> list[typing.Any]:
         return [
             call
             for call in self.mock_db.execute.await_args_list
-            if 'DEPLOYED_IN' in call.args[0]
-            and 'current_release' in call.args[0]
+            if 'MERGE (p)-[:DEPLOYED_IN]->(e)' in call.args[0]
         ]
 
-    def test_record_deployment_success_sets_current_release(self) -> None:
+    def test_record_deployment_success_links_environment(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
             [{'env': self._env(), 'nodes': []}],
             _upsert_row(),
-            [{'current_release': RELEASE_ID}],  # current_release write
+            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1573,22 +1563,20 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
                 json={'status': 'success'},
             )
         self.assertEqual(response.status_code, 200)
-        calls = self._current_release_calls()
+        calls = self._link_calls()
         self.assertEqual(len(calls), 1)
-        params = calls[0].args[1]
-        self.assertEqual(params['release_id'], RELEASE_ID)
-        self.assertEqual(params['project_id'], PROJECT_ID)
-        self.assertEqual(params['env_slug'], 'production')
-        self.assertEqual(params['org_slug'], ORG)
-        # Timestamp is normalized to UTC so the stored-string comparison
-        # in the newer-only guard is chronologically correct.
-        self.assertTrue(params['ts'].endswith('+00:00'))
-        # The write is guarded so out-of-order replays cannot regress it.
-        self.assertIn('current_release_at', calls[0].args[0])
+        self.assertEqual(
+            calls[0].args[1],
+            {
+                'project_id': PROJECT_ID,
+                'env_slug': 'production',
+                'org_slug': ORG,
+            },
+        )
+        # The edge no longer carries the current release (issue #998).
+        self.assertNotIn('current_release', calls[0].args[0])
 
-    def test_record_deployment_non_success_skips_current_release(
-        self,
-    ) -> None:
+    def test_record_deployment_non_success_skips_link(self) -> None:
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
             [{'env': self._env(), 'nodes': []}],
@@ -1603,35 +1591,7 @@ class DeploymentEdgeTestCase(_ReleasesTestBase):
                 json={'status': 'in_progress'},
             )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(self._current_release_calls(), [])
-
-    def test_record_deployment_current_release_empty_logs_warning(
-        self,
-    ) -> None:
-        self.mock_db.execute.side_effect = [
-            [{'release': _release_row()}],  # _fetch_release
-            # _fetch_deployment_edge
-            [{'env': self._env(), 'nodes': []}],
-            _upsert_row(),
-            [],  # current_release write matched nothing
-        ]
-        with mock.patch(
-            'imbi.common.graph.parse_agtype',
-            side_effect=lambda x: x,
-        ):
-            with self.assertLogs(
-                'imbi.api.endpoints.releases', level='WARNING'
-            ) as logs:
-                response = self.client.post(
-                    self._url(f'/{RELEASE_ID}/environments/production'),
-                    json={'status': 'success'},
-                )
-        # The deployment write still succeeds; only the pointer is skipped.
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(self._current_release_calls()), 1)
-        self.assertTrue(
-            any('current_release update skipped' in m for m in logs.output)
-        )
+        self.assertEqual(self._link_calls(), [])
 
 
 class RecordDeploymentAnnounceTestCase(_ReleasesTestBase):
@@ -1641,7 +1601,7 @@ class RecordDeploymentAnnounceTestCase(_ReleasesTestBase):
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],  # _fetch_release
             [{'env': {'slug': 'production', 'name': 'P'}, 'nodes': []}],
-            [{'current_release': RELEASE_ID}],  # current_release write
+            [{'id': PROJECT_ID}],  # DEPLOYED_IN link
         ]
         upsert = mock.AsyncMock(
             return_value=deployment_nodes.UpsertResult('d1', 'created')
@@ -1689,7 +1649,6 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
         note: str | None = None,
         performed_by: str | None = None,
         upsert: list[dict[str, typing.Any]] | None = None,
-        replay: list[dict[str, typing.Any]] | None = None,
     ) -> typing.Any:
         """Drive one append against a scripted graph.
 
@@ -1698,15 +1657,11 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
         changed anything.  That decision moved into Cypher with the
         node model, so the outcome a caller sees is the row the
         database returns rather than something re-derived in Python.
-
-        ``replay`` is what a replayed success reads back from the node
-        before its pointer write: the owning release and the stored time.
         """
         import asyncio
 
         from imbi.api.endpoints.releases import append_deployment_event
 
-        replay_rows = [replay] if replay is not None else []
         self.mock_db.execute.side_effect = [
             [{'release': _release_row()}],
             [
@@ -1716,9 +1671,8 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
                 }
             ],
             upsert if upsert is not None else _upsert_row(),
-            *replay_rows,
-            # only consumed by the current_release write on success writes
-            [{'current_release': RELEASE_ID}],
+            # only consumed by the DEPLOYED_IN link on success writes
+            [{'id': PROJECT_ID}],
         ]
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -1754,83 +1708,25 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
             external_run_id='42',
             status='success',
             upsert=_upsert_row(created=False, unchanged=True),
-            replay=[_STORED_SUCCESS],
         )
         self.assertEqual(outcome, 'noop')
         self.assertEqual(len(edge.deployments), 1)
         # The upsert decides the replay changed nothing; for a success
-        # only the node-time read and the ratcheted pointer write follow.
-        self.assertEqual(self.mock_db.execute.await_count, 5)
+        # only the DEPLOYED_IN link follows.
+        self.assertEqual(self.mock_db.execute.await_count, 4)
 
-    def test_replayed_success_repoints_with_the_stored_time(self) -> None:
-        # A repeat after a failed pointer write must still move it.  The
-        # node is read back, so a deployment the upsert only just
-        # attached to this release (absent from the edge read) counts.
+    def test_replayed_success_links_the_environment(self) -> None:
+        # A repeat after a failed link must still create it.
         _edge, outcome = self._call(
             [],
             external_run_id='42',
             status='success',
             upsert=_upsert_row(created=False, unchanged=True),
-            replay=[_STORED_SUCCESS],
         )
         self.assertEqual(outcome, 'noop')
-        calls = self._current_release_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].args[1]['release_id'], RELEASE_ID)
-        # The stored time, not now: an old replay cannot move it forward.
-        self.assertEqual(calls[0].args[1]['ts'], '2026-05-13T14:00:00+00:00')
+        self.assertEqual(len(self._link_calls()), 1)
 
-    def test_replayed_success_names_the_owning_release(self) -> None:
-        # A tagged release took the deployment over from the requested
-        # one, so the pointer must name the tagged release.
-        self._call(
-            [],
-            external_run_id='42',
-            status='success',
-            upsert=_upsert_row(created=False, unchanged=True),
-            replay=[{**_STORED_SUCCESS, 'release_id': 'tagged-release'}],
-        )
-        calls = self._current_release_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].args[1]['release_id'], 'tagged-release')
-
-    def test_replay_skips_a_node_no_longer_in_success(self) -> None:
-        # A later write moved the node off success after the upsert, so
-        # its stored time no longer describes the success.
-        _edge, outcome = self._call(
-            [],
-            external_run_id='42',
-            status='success',
-            upsert=_upsert_row(created=False, unchanged=True),
-            replay=[],
-        )
-        self.assertEqual(outcome, 'noop')
-        self.assertEqual(self._current_release_calls(), [])
-        read = self.mock_db.execute.await_args_list[3].args[0]
-        self.assertIn("d.status = 'success'", read)
-
-    def test_replay_yields_to_a_later_reconcile(self) -> None:
-        # A reconcile that observed the environment at or after this
-        # success cleared or moved the pointer; the replay must not undo
-        # it, even when the reconcile lands after the replay's read.
-        self._call(
-            [],
-            external_run_id='42',
-            status='success',
-            upsert=_upsert_row(created=False, unchanged=True),
-            replay=[_STORED_SUCCESS],
-        )
-        calls = self._current_release_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertIn('d.current_state_observed_at < {ts}', calls[0].args[0])
-
-    def test_success_write_does_not_yield_to_reconcile(self) -> None:
-        self._call([], external_run_id='42', status='success')
-        calls = self._current_release_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertNotIn('current_state_observed_at', calls[0].args[0])
-
-    def test_replayed_non_success_skips_current_release(self) -> None:
+    def test_replayed_non_success_skips_link(self) -> None:
         existing = [
             {
                 'timestamp': '2026-05-13T14:00:00+00:00',
@@ -1847,7 +1743,7 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
             upsert=_upsert_row(created=False, unchanged=True),
         )
         self.assertEqual(outcome, 'noop')
-        self.assertEqual(self._current_release_calls(), [])
+        self.assertEqual(self._link_calls(), [])
 
     def test_same_run_id_status_change_updates_in_place(self) -> None:
         existing = [
@@ -1933,25 +1829,22 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
         self.assertEqual(outcome, 'updated')
         self.assertEqual(edge.deployments[0].performed_by, 'octocat')
 
-    def _current_release_calls(self) -> list[typing.Any]:
+    def _link_calls(self) -> list[typing.Any]:
         return [
             call
             for call in self.mock_db.execute.await_args_list
-            if 'DEPLOYED_IN' in call.args[0]
-            and 'current_release' in call.args[0]
+            if 'MERGE (p)-[:DEPLOYED_IN]->(e)' in call.args[0]
         ]
 
-    def test_success_append_records_current_release(self) -> None:
+    def test_success_append_links_the_environment(self) -> None:
         _edge, outcome = self._call([], external_run_id=None, status='success')
         self.assertEqual(outcome, 'appended')
-        calls = self._current_release_calls()
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].args[1]['release_id'], RELEASE_ID)
+        self.assertEqual(len(self._link_calls()), 1)
 
-    def test_non_success_append_skips_current_release(self) -> None:
+    def test_non_success_append_skips_link(self) -> None:
         _edge, outcome = self._call([], external_run_id=None, status='failed')
         self.assertEqual(outcome, 'appended')
-        self.assertEqual(self._current_release_calls(), [])
+        self.assertEqual(self._link_calls(), [])
 
     def test_performed_by_match_is_no_op(self) -> None:
         existing = [
@@ -1970,7 +1863,6 @@ class AppendDeploymentEventDedupeTestCase(_ReleasesTestBase):
             status='success',
             performed_by='octocat',
             upsert=_upsert_row(created=False, unchanged=True),
-            replay=[_STORED_SUCCESS],
         )
         self.assertEqual(outcome, 'noop')
         self.assertEqual(edge.deployments[0].performed_by, 'octocat')
@@ -2509,7 +2401,7 @@ class CurrentReleasesHydrationTestCase(_CurrentReleasesTestBase):
             [_PRODUCTION],
             [self._attempt('in_progress', 'https://gh/runs/42')],
             # The persistence path re-fetches the release and the
-            # environment, upserts the node, then moves the pointer.
+            # environment, upserts the node, then links the environment.
             [{'release': _release_row(tag='1.0.0', id='r1')}],
             [
                 {
@@ -2518,7 +2410,7 @@ class CurrentReleasesHydrationTestCase(_CurrentReleasesTestBase):
                 }
             ],
             _upsert_row(),
-            [{'current_release': 'r1'}],
+            [{'id': PROJECT_ID}],
         )
         self.assertEqual(response.status_code, 200)
         body = response.json()[0]
@@ -3272,115 +3164,3 @@ class GetReleaseDependenciesTestCase(_ReleasesTestBase):
         component = response.json()['components'][0]
         self.assertIsNone(component['scope'])
         self.assertEqual(component['groups'], [])
-
-
-class ReconcileCurrentReleaseTestCase(_ReleasesTestBase):
-    """The guarded pointer write reconciliation performs (phase 3).
-
-    ``reconcile_current_release`` writes what the provider says is
-    active, so its whole contract is the compare-and-set: what it
-    stores, and when it refuses.
-    """
-
-    observed_at = datetime.datetime(2026, 5, 13, 15, 0, tzinfo=datetime.UTC)
-
-    def _reconcile(self, **overrides: typing.Any) -> bool:
-        kwargs: dict[str, typing.Any] = {
-            'org_slug': ORG,
-            'project_id': PROJECT_ID,
-            'env_slug': 'production',
-            'release_id': RELEASE_ID,
-            'external_deployment_id': '12345',
-            'release_at': datetime.datetime(
-                2026, 5, 13, 14, 0, tzinfo=datetime.UTC
-            ),
-            'observed_at': self.observed_at,
-        }
-        kwargs.update(overrides)
-        return asyncio.run(
-            releases.reconcile_current_release(self.mock_db, **kwargs)
-        )
-
-    def _returns(self, observed_at: str | None) -> None:
-        self.mock_db.execute.return_value = (
-            [{'observed_at': json.dumps(observed_at)}]
-            if observed_at is not None
-            else []
-        )
-
-    def test_reconcile_sets_pointer_with_provenance(self) -> None:
-        self._returns(self.observed_at.isoformat())
-        self.assertTrue(self._reconcile())
-        query, params, _ = self.mock_db.execute.await_args.args
-        self.assertEqual(params['release_id'], RELEASE_ID)
-        self.assertEqual(params['external_deployment_id'], '12345')
-        self.assertEqual(params['observed_at'], self.observed_at.isoformat())
-        # ``current_release_at`` carries the provider's timestamp for the
-        # active deployment, which is what the fast path's own guard
-        # compares against -- never the time of this observation.
-        self.assertEqual(params['release_at'], '2026-05-13T14:00:00+00:00')
-        self.assertIn('d.current_state_source = CASE', query)
-        self.assertIn('d.current_deployment_external_id = CASE', query)
-
-    def test_reconcile_never_lowers_the_fast_path_ratchet(self) -> None:
-        # ``current_release_at`` is what stops ``_set_current_release``
-        # from installing an older release.  The provider timestamp
-        # written here is the deployment's *creation*, earlier than the
-        # success event the fast path stores, so writing it verbatim
-        # disarmed that guard.
-        self._returns(self.observed_at.isoformat())
-        self._reconcile()
-        query = self.mock_db.execute.await_args.args[0]
-        self.assertIn('d.current_release_at IS NULL', query)
-        self.assertIn('d.current_release_at < {release_at}', query)
-
-    def test_reconcile_clear_keeps_the_ratchet(self) -> None:
-        # Clearing the pointer must not clear the bar with it: a NULL
-        # here let any replayed success install whatever it named.
-        self._returns(self.observed_at.isoformat())
-        self._reconcile(
-            release_id=None, external_deployment_id=None, release_at=None
-        )
-        query = self.mock_db.execute.await_args.args[0]
-        self.assertIn('{release_at} IS NOT NULL', query)
-
-    def test_reconcile_clears_pointer(self) -> None:
-        self._returns(self.observed_at.isoformat())
-        self.assertTrue(
-            self._reconcile(
-                release_id=None,
-                external_deployment_id=None,
-                release_at=None,
-            )
-        )
-        _query, params, _ = self.mock_db.execute.await_args.args
-        self.assertIsNone(params['release_id'])
-        self.assertIsNone(params['release_at'])
-
-    def test_reconcile_guards_on_both_kinds_of_newer_state(self) -> None:
-        # A newer reconcile snapshot is one limb of the guard; the other
-        # is a pointer the success fast path advanced with a provider
-        # timestamp after this snapshot was taken -- the fast path
-        # records no provenance, so that timestamp is all there is to
-        # order it by.
-        self._returns(self.observed_at.isoformat())
-        self._reconcile()
-        query = self.mock_db.execute.await_args.args[0]
-        self.assertIn(
-            'd.current_state_observed_at < {observed_at}',
-            query,
-        )
-        self.assertIn('d.current_release_at <= {observed_at}', query)
-
-    def test_reconcile_rejected_when_edge_is_newer(self) -> None:
-        # A success webhook advanced the pointer while the provider was
-        # answering: the edge's observation is newer than this snapshot,
-        # the CASE guards leave every property alone, and the read-back
-        # says so.
-        self._returns('2026-05-13T15:00:01+00:00')
-        self.assertFalse(self._reconcile())
-
-    def test_reconcile_missing_edge_is_not_applied(self) -> None:
-        self._returns(None)
-        with self.assertLogs('imbi.api.endpoints.releases', level='WARNING'):
-            self.assertFalse(self._reconcile())

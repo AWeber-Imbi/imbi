@@ -32,7 +32,7 @@ flowchart LR
     D -- TARGETS --> E
     R -- HAS_DEPLOYMENT --> D
     R -- BLOCKED_BY --> B
-    P -- "DEPLOYED_IN<br/>current_release" --> E
+    P -- DEPLOYED_IN --> E
     P -.-> C & T & PR & CD & OL
     R -.-> RC
 ```
@@ -46,7 +46,8 @@ flowchart LR
 | `Environment` | One environment of an organization. `sort_order` puts the environments in pipeline order. `terminal` ends a pipeline, so the next environment starts a new one. `can_deploy` and `can_promote` turn the actions on for that environment. `allow_autonomous` lets a principal with no user (a service account that uses the credential of an integration) deploy or promote into it |
 | `Release` | A version of a project. It has a 7-character `committish` (short SHA) and an optional `tag`. A tag must match the tag formats of the project, else of its project types, else of the organization |
 | `Deployment` | One rollout of a release (or of a commit) into one environment. Its identity is the project and the remote run id, so every writer that learns about one rollout updates the same node. Its status is `pending`, `in_progress`, `success`, `failed`, or `rolled_back` |
-| `(Project)-[:DEPLOYED_IN]->(Environment)` | The current release of the project in that environment, in the `current_release` property, with the time and the source of that information |
+| `(Project)-[:DEPLOYED_IN]->(Environment)` | The project deploys in that environment. A successful deployment into an environment that the project is not linked to creates the edge |
+| `Project.deployment_state` | The ids of the current and the latest `Deployment` of each environment. See [Current release of an environment](#current-release-of-an-environment) |
 | `Blocker` | Something that must be fixed before a release ships. See [Blockers](#blockers) |
 
 A `Deployment` can exist before its `Release`. The gateway can record a
@@ -146,16 +147,22 @@ These parts of Imbi file blockers:
 
 ## Current release of an environment
 
-The `current_release` property on `DEPLOYED_IN` says which release runs in
-each environment. Two writers set it:
+The current release of an environment is the release of its newest
+`Deployment` with status `success`. The latest deployment is the newest
+attempt of any status. `imbi.common.deployments.current_and_latest_by_project`
+reads both from the `Deployment` nodes.
 
-- **A successful deployment event.** The pointer moves to the release of
-  the event, but only when the event is newer than the stored time. Thus a
-  replay of an old event cannot move it back.
-- **Deployment sync.** It asks the plugin which deployment is active in
-  each environment. When the plugin knows, the pointer moves to that
-  release, or clears when nothing is active. When the plugin does not know,
-  or fails, the pointer stays as it is.
+Every deployment write then stores the ids of those two nodes in
+`Project.deployment_state`, so the projects list and the reports read them
+by id instead of scanning every `Deployment` (issue #998). When that
+refresh fails, the stored state is removed and the readers use the full
+scan until a later refresh succeeds. The `deployment-state-check` and
+`deployment-state-backfill` maintenance operations report and repair a
+stale state.
+
+**Deployment sync** asks the plugin which deployment is active in each
+environment. When Imbi never recorded that deployment, the sync imports
+it, so it becomes the newest success.
 
 ## How records get in
 

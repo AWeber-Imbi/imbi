@@ -409,6 +409,9 @@ async def upsert_deployment(
     if not rows:
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))
+    if status == 'success':
+        # Also on a noop, so a repeat repairs a link that failed.
+        await _link_environment(db, org_slug, project_id, env_slug)
     # Also on a noop: ``unchanged`` does not compare the environment, so
     # a replay can still move the deployment to another one.
     await refresh_deployment_state(db, project_id)
@@ -916,6 +919,32 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
                 'Could not remove the stale deployment state of project %s',
                 project_id,
             )
+
+
+_LINK_ENVIRONMENT_QUERY: typing.Final[typing.LiteralString] = """
+MATCH (p:Project {{id: {project_id}}})
+MATCH (e:Environment {{slug: {env_slug}}})
+      -[:BELONGS_TO]->(:Organization {{slug: {org_slug}}})
+MERGE (p)-[:DEPLOYED_IN]->(e)
+RETURN p.id AS id
+"""
+
+
+async def _link_environment(
+    db: graph.Graph, org_slug: str, project_id: str, env_slug: str
+) -> None:
+    """Link the project to an environment that it deployed to.
+
+    A ``success`` can target an environment that the project is not
+    configured to deploy in.  ``MERGE`` reuses the
+    ``Project -[:DEPLOYED_IN]-> Environment`` edge when it exists and
+    creates it otherwise, so the environment shows on the project.
+    """
+    await db.execute(
+        _LINK_ENVIRONMENT_QUERY,
+        {'project_id': project_id, 'env_slug': env_slug, 'org_slug': org_slug},
+        ['id'],
+    )
 
 
 _STATE_QUERY: typing.Final[typing.LiteralString] = """

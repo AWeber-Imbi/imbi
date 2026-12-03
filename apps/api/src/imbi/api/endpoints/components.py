@@ -20,10 +20,11 @@ Paths address a component by its nanoid, never by purl: purls carry
 ``:``, ``/`` and ``@`` and cannot survive as a path segment. Search is
 the purl-to-id resolution step.
 
-Every report here is "currently deployed only" — it reads the
-``DEPLOYED_IN.current_release`` pointer rather than deriving the current
-release from deployment history. A release deployed without an SBoM PUT
-carries no component edges and is therefore invisible to these reports.
+Every report here is "currently deployed only" — it reads the current
+release of each environment from the project's stored deployment state
+rather than deriving it from deployment history. A release deployed
+without an SBoM PUT carries no component edges and is therefore
+invisible to these reports.
 """
 
 import asyncio
@@ -41,6 +42,7 @@ import pydantic
 from imbi.api import component_facts, cves
 from imbi.api.auth import organizations, permissions
 from imbi.common import clickhouse, graph, models
+from imbi.common import deployments as deployment_nodes
 
 LOGGER = logging.getLogger(__name__)
 
@@ -837,15 +839,18 @@ async def _deployment_pointers(
     traversal's cross-product carried, and the report folding depends
     on it.
 
+    The release of each project and environment is the current one in
+    the project's stored deployment state.
+
     Rows keep their agtype encoding: every consumer decodes with
-    ``_required``/``_text``, and the only value joined in from
-    ClickHouse is a nanoid, which decodes to itself.
+    ``_required``/``_text``, and the values joined in -- the release id
+    here and the ids from ClickHouse -- are nanoids, which decode to
+    themselves.
     """
     rows = await db.execute(
-        component_facts.ORG_DEPLOYED_RELEASES,
+        component_facts.ORG_DEPLOYED_ENVIRONMENTS,
         {'org_slug': org_slug},
         [
-            'release_id',
             'project_id',
             'project_name',
             'project_slug',
@@ -857,11 +862,25 @@ async def _deployment_pointers(
             'project_types',
         ],
     )
+    current: dict[tuple[str, str], str] = {}
+    for state in await deployment_nodes.current_and_latest_from_state(
+        db, sorted({_required(row, 'project_id') for row in rows})
+    ):
+        serving = state.current
+        release_id = (serving.release or {}).get('id') if serving else None
+        if release_id:
+            current[
+                (state.project_id, str(state.environment.get('slug') or ''))
+            ] = str(release_id)
     pointers: dict[str, list[dict[str, typing.Any]]] = {}
     for row in rows:
-        release_id = _text(row, 'release_id')
+        release_id = current.get(
+            (_required(row, 'project_id'), _required(row, 'environment_slug'))
+        )
         if release_id:
-            pointers.setdefault(release_id, []).append(row)
+            pointers.setdefault(release_id, []).append(
+                {**row, 'release_id': release_id}
+            )
     return pointers
 
 

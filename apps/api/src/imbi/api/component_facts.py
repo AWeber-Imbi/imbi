@@ -19,10 +19,12 @@ Two graph primitives feed these reads and they are not interchangeable:
   organization. Hundreds of ids, no fan-in. It scopes authorization,
   search, and the catalog totals, and it deliberately spans every
   release a project has ever had.
-- The **deployment pointer set** -- the releases that
-  ``(:Project)-[d:DEPLOYED_IN]->(:Environment)`` currently points at
-  via ``d.current_release``. Around a thousand ids. It scopes the
-  reports, which describe what is running now.
+- The **deployment pointer set** -- the current release of each
+  ``(:Project)-[:DEPLOYED_IN]->(:Environment)`` pair, read from the
+  project's stored deployment state
+  (``imbi.common.deployments.current_and_latest_from_state``). Around
+  a thousand ids. It scopes the reports, which describe what is
+  running now.
 
 Substituting one for the other silently changes what a screen means, so
 every function here takes the ids it needs rather than deriving them.
@@ -52,17 +54,16 @@ WHERE coalesce(p.archived, false) = false
 RETURN p.id AS project_id
 """
 
-#: The deployment pointer set, with the topology each report row needs.
-#: ``d.current_release`` is a property lookup, not an event replay, so
-#: this stays cheap however long a project's deployment history is.
-ORG_DEPLOYED_RELEASES: typing.LiteralString = """
-MATCH (p:Project)-[d:DEPLOYED_IN]->(e:Environment)
+#: The topology each report row needs: one row per project and
+#: environment it deploys in.  The release each pair currently runs
+#: comes from the stored deployment state, not from this query.
+ORG_DEPLOYED_ENVIRONMENTS: typing.LiteralString = """
+MATCH (p:Project)-[:DEPLOYED_IN]->(e:Environment)
 MATCH (p)-[:OWNED_BY]->(t:Team)-[:BELONGS_TO]->
       (:Organization {{slug: {org_slug}}})
 WHERE coalesce(p.archived, false) = false
 OPTIONAL MATCH (p)-[:TYPE]->(pt:ProjectType)
-RETURN d.current_release AS release_id,
-       p.id AS project_id,
+RETURN p.id AS project_id,
        p.name AS project_name,
        p.slug AS project_slug,
        t.name AS team_name,
