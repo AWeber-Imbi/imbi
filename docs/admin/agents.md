@@ -573,11 +573,15 @@ binding. When the marketplace is on another host, for example a GitHub
 Enterprise marketplace for an agent that works on `github.com`, give the
 marketplace its own binding:
 
-1. In **Plugin marketplaces**, select the GitHub App binding for the
-   marketplace host in the row of the marketplace. Imbi refuses a binding
-   for another host.
-2. Give each agent that uses the marketplace a grant on that binding with
-   the `marketplace_fetch` purpose and the `file_descriptor` delivery mode.
+1. Give each agent that uses the marketplace a grant on the GitHub App
+   binding for the marketplace host, with the `marketplace_fetch` purpose
+   and the `file_descriptor` delivery mode.
+2. In **Plugin marketplaces**, select that binding in the row of the
+   marketplace. Imbi refuses a binding for another host.
+
+Do the steps in this sequence. A task that starts after step 2 uses the
+binding at once, and without a grant it fails with
+`marketplace_fetch_failed`.
 
 Select **Agent's GitHub App** to use the agent's binding again. The change
 applies to the next task. It is not part of the agent version.
