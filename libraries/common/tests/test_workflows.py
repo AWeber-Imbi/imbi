@@ -443,9 +443,9 @@ class ValidationTestCase(unittest.TestCase):
         edges += [(f'd{i}', 1, 'join') for i in range(count)]
         edges.append((f'd{count - 1}', 0, 'join'))
         # Count Python calls (generator steps included), not wall time,
-        # so CI load and coverage do not change the result. The pairwise
-        # any-join check made 6M to 7M calls here; the indexed one makes
-        # about 190k.
+        # so CI load and coverage do not change the result. The old
+        # pairwise any-join check made millions of calls here; the
+        # indexed one makes a small fraction of the budget.
         calls = 0
 
         def profile(_frame: object, event: str, _arg: object) -> None:
