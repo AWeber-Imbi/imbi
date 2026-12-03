@@ -8349,7 +8349,9 @@ export interface paths {
          *
          *     The target's ``who`` is checked against the activator of the
          *     parent run, and against the person of the parent's origin
-         *     (``origin['user']``) when it has one. A string that a template
+         *     (``origin['user']``) when it has one. When ``who`` is ``anyone``,
+         *     Imbi does not check these principals, so ``principal_unavailable``
+         *     does not apply. A string that a template
          *     rendered for a ``number`` or ``boolean`` input is converted when it
          *     parses as one.
          *
@@ -8363,8 +8365,9 @@ export interface paths {
          *         409: The step is not a ``run_workflow`` step;
          *             ``step_not_running``, ``workflow_not_active``,
          *             ``lineage_limit_reached``; ``principal_unavailable``: the
-         *             activator or the person of the origin is not an Imbi user,
-         *             or is not active.
+         *             target's ``who`` is not ``anyone``, and the activator or
+         *             the person of the origin is not an Imbi user, or is not
+         *             active.
          *         422: ``no_manual_trigger``, ``invalid_inputs``.
          */
         post: operations["step_run_workflow_api_organizations__org_slug__workflows__slug__runs__run_id__steps__node_id__run_workflow_post"];

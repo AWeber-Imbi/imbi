@@ -1599,7 +1599,7 @@ when that port has a connection. The step does not retry these errors:
 | `workflow_not_active` | The target is a draft or is paused |
 | `no_manual_trigger` | The active version of the target has no manual trigger, or `trigger` names none |
 | `invalid_inputs` | An input is missing, is not declared, or has the wrong type |
-| `principal_unavailable` | The activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
+| `principal_unavailable` | The `who` of the target's manual trigger is not `anyone`, and the activator of this workflow, or the person of this run's origin, is not an Imbi user, or is not active |
 | `forbidden` | The activator of this workflow, or the person of this run's origin, does not pass the `who` of the target's manual trigger |
 | `lineage_limit_reached` | The depth or the lineage limit is reached |
 
@@ -1619,7 +1619,9 @@ person. A child run keeps that person, so the check applies at each depth.
 Only an active member of the owner team passes `owner_team`. If a check
 fails, the step fails with `forbidden`, and this workflow does not pause.
 When the activator or that person is not an Imbi user, or is not active,
-the step fails with `principal_unavailable` before the check. So a
+the step fails with `principal_unavailable` before the check. When the
+`who` of the target is `anyone`, Imbi does not do these checks, so
+`principal_unavailable` does not apply. So a
 person who can start this workflow cannot cause runs of a workflow that
 they could not start themselves. When a person started this
 run, that person also owns the agent tasks of the child run.
