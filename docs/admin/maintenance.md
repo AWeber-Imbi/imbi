@@ -92,8 +92,9 @@ The page has two tabs: **Operations** and **Activity**.
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
 **Prune Plugin Step Calls**, **Purge Deleted Organizations**, **Purge
-Deleted Projects and Documents**, **Close Out Stuck Deployments**, and
-**Classify Recent Commits for Drift** on a
+Deleted Projects and Documents**, **Close Out Stuck Deployments**,
+**Classify Recent Commits for Drift**, and **Backfill Deployment
+State** on a
 schedule, as system jobs
 (see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).
@@ -143,8 +144,9 @@ for that one operation. The `imbi-scheduler` role has only
 `admin:maintenance:plugin-step-calls-prune`,
 `admin:maintenance:org-purge`,
 `admin:maintenance:orphan-purge`,
-`admin:maintenance:deployment-sweep`, and
-`admin:maintenance:drift-classify`, for its system jobs. To run
+`admin:maintenance:deployment-sweep`,
+`admin:maintenance:drift-classify`, and
+`admin:maintenance:deployment-state-backfill`, for its system jobs. To run
 another operation on a schedule, an administrator makes a scheduled job
 that calls this endpoint: a scheduled job runs with the permissions of
 the person accountable for it, so the job works only when that person
