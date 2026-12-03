@@ -363,9 +363,9 @@ columns = ["organization_id", "state"]
 name = "project_runs_run_state_idx"
 columns = ["run_id", "state"]
 
-# One row per archive whose storage delete failed and that no manifest
-# names: an archive that an upload replaced, or an archive of a deleted
-# swarm. The purge deletes it again.
+# One row per archive that no manifest names: an archive that an upload
+# replaced, an archive of a deleted swarm, or an upload whose manifest
+# write failed. The purge deletes it and then the row.
 [[tables]]
 name = "orphaned_archives"
 
@@ -373,6 +373,8 @@ name = "orphaned_archives"
 key = "TEXT NOT NULL"
 organization_id = "TEXT NOT NULL"
 created_at = "TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()"
+# The last failed delete. The purge tries the rows with none first.
+last_attempt_at = "TIMESTAMP WITH TIME ZONE"
 
 [tables.primary_key]
 columns = ["key"]

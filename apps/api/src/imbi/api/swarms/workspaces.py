@@ -53,9 +53,8 @@ async def delete(client: StorageClient, keys: list[str]) -> list[str]:
         try:
             await client.delete(name)
         except Exception:  # noqa: BLE001
-            # A manifest keeps the key of a failed delete, so the next
-            # purge retries it. The caller records a key that has no
-            # manifest (SwarmStore.orphan_archives).
+            # A manifest or an orphan record keeps the key of a failed
+            # delete, so the next purge retries it.
             LOGGER.warning('Delete of %s failed', name, exc_info=True)
         else:
             deleted.append(name)
@@ -65,6 +64,8 @@ async def delete(client: StorageClient, keys: list[str]) -> list[str]:
 async def purge(store: swarm_store.SwarmStore, client: StorageClient) -> None:
     """Delete the expired and the orphaned archives, then their
     manifests and orphan records."""
-    rows = await store.expired_workspaces()
-    deleted = await delete(client, [row['key'] for row in rows])
+    keys = [row['key'] for row in await store.expired_workspaces()]
+    deleted = await delete(client, keys)
     await store.clear_workspaces(deleted)
+    if failed := [name for name in keys if name not in deleted]:
+        await store.retry_orphans_later(failed)

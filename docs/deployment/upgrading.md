@@ -77,11 +77,13 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
-1. Swarms: when the delete of a workspace archive that a repeat upload
-   replaced fails, or the delete of an archive of a deleted swarm fails,
-   imbi-api now records the archive in the new table
-   `swarms.orphaned_archives` and the hourly purge deletes it again.
-   imbi-api adds the table at startup. The bucket lifecycle rule on
+1. Swarms: imbi-api now records each workspace archive that no manifest
+   names (an archive that a repeat upload replaced, or an archive of a
+   deleted swarm) in the new table `swarms.orphaned_archives`, in the
+   same transaction that removes the manifest. The hourly purge deletes
+   these archives and tries a failed delete again. A replaced archive
+   now stays until the next purge (up to about one hour). imbi-api adds
+   the table at startup. The bucket lifecycle rule on
    `swarms/*/workspaces/` from 2.73.0 is no longer necessary. You can
    keep it (8 days or more) as a second safeguard. An object that a
    failed delete left before this release has no record: only the

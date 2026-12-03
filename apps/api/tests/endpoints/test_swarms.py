@@ -1084,9 +1084,11 @@ class WorkspaceTests(SwarmTestCase):
         ):
             await self.upload(first['short_id'])
         self.assertEqual(list(self.storage.objects), [old])
-        # A repeat upload replaces the archive.
+        # A repeat upload replaces the archive; the purge deletes the
+        # old one.
         response = await self.upload(first['short_id'])
         self.assertEqual(response.status_code, 204, response.text)
+        await workspaces.purge(self.swarms, self.storage)
         [new] = self.storage.objects
         self.assertNotEqual(new, old)
         manifest = (await self.project_runs(run_id))[0]['workspace']
@@ -1129,15 +1131,16 @@ class WorkspaceTests(SwarmTestCase):
             row = await cur.fetchone()
         assert row is not None
         stored = row[0]
+        # Each write records the key that it replaced; the purge
+        # deletes them.
+        await workspaces.purge(self.swarms, self.storage)
         self.assertEqual(list(self.storage.objects), [stored['key']])
-        # The store returns the key that a write replaced.
-        replaced = await self.swarms.set_workspace(first['id'], stored)
-        self.assertEqual(replaced, stored['key'])
-        # An upload that writes the same key deletes nothing.
+        # A write of the same key records nothing.
+        await self.swarms.set_workspace(first['id'], stored)
         with mock.patch.object(workspaces, 'key', return_value=stored['key']):
             response = await self.upload(first['short_id'])
         self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(list(self.storage.objects), [stored['key']])
+        self.assertEqual(await self.orphaned_archives(), [])
         manifest = (await self.project_runs(run_id))[0]['workspace']
 
         # An open attempt does not resume.
@@ -1337,12 +1340,39 @@ class WorkspaceTests(SwarmTestCase):
         self.assertEqual(response.status_code, 204, response.text)
         self.assertEqual(len(self.storage.objects), 2)
         self.assertEqual(await self.orphaned_archives(), [old])
+        # A failed delete keeps the record, and the next purge tries
+        # the records with no failed delete first.
+        with mock.patch.object(
+            self.storage, 'delete', side_effect=RuntimeError('storage')
+        ):
+            await workspaces.purge(self.swarms, self.storage)
+        self.assertIn(old, self.storage.objects)
+        await self.swarms.orphan_archives(self.org, ['other'])
+        [first_key] = await self.swarms.expired_workspaces(limit=1)
+        self.assertEqual(first_key['key'], 'other')
         await workspaces.purge(self.swarms, self.storage)
         self.assertNotIn(old, self.storage.objects)
         self.assertEqual(len(self.storage.objects), 1)
         self.assertEqual(await self.orphaned_archives(), [])
         # The current archive keeps its manifest.
         self.assertIsNotNone(await self.manifest(first['id']))
+
+    async def test_failed_upload_cleanup_is_recorded(self) -> None:
+        _, (first, _) = await self.failed_run()
+        with (
+            mock.patch.object(
+                self.swarms, 'set_workspace', side_effect=LookupError('later')
+            ),
+            mock.patch.object(
+                self.storage, 'delete', side_effect=RuntimeError('storage')
+            ),
+        ):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 409, response.text)
+        [key] = self.storage.objects
+        self.assertEqual(await self.orphaned_archives(), [key])
+        await workspaces.purge(self.swarms, self.storage)
+        self.assertEqual(self.storage.objects, {})
 
     async def orphaned_archives(self) -> list[str]:
         async with self.pool.connection() as conn:

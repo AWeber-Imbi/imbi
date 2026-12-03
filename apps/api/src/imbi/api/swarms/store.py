@@ -234,18 +234,16 @@ class SwarmStore:
         """Delete a swarm with no open run, its ended runs, and their
         workspace archives. ``delete_archives`` deletes the archives
         after the rows commit, so a rollback cannot bring back a
-        manifest of a deleted archive. An archive that does not delete
-        is recorded, so the purge deletes it again.
+        manifest of a deleted archive. The row delete records the keys
+        (``swarms.orphaned_archives``), so the purge deletes an archive
+        that does not delete here.
 
         ``missing``: the swarm is gone, or its owner team changed since
         the caller read ``checked``."""
         keys = await self._delete_rows(organization_id, checked)
         if isinstance(keys, str):
             return keys
-        deleted = await delete_archives(keys)
-        await self.orphan_archives(
-            organization_id, [key for key in keys if key not in deleted]
-        )
+        await self.clear_workspaces(await delete_archives(keys))
         return 'deleted'
 
     async def _delete_rows(
@@ -277,6 +275,7 @@ class SwarmStore:
                 (organization_id, swarm['id']),
             )
             keys: list[str] = [row[0] for row in await cur.fetchall()]
+            await _orphan(conn, organization_id, keys)
             await conn.execute(
                 'DELETE FROM swarms.runs WHERE organization_id = %s'
                 ' AND swarm_id = %s',
@@ -904,10 +903,10 @@ class SwarmStore:
 
     async def set_workspace(
         self, project_run_id: uuid.UUID, manifest: Row
-    ) -> str | None:
-        """Write the archive manifest of a project run. Return the
-        storage key of the manifest that this write replaced. The row
-        lock makes sure that two concurrent uploads each get a
+    ) -> None:
+        """Write the archive manifest of a project run, and record the
+        storage key of the manifest that it replaced for the purge. The
+        row lock makes sure that two concurrent uploads each record a
         different replaced key.
 
         Raises:
@@ -918,8 +917,8 @@ class SwarmStore:
         async with self._pool.connection() as conn, conn.transaction():
             found = await _one(
                 conn,
-                "SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
-                ' WHERE id = %s FOR UPDATE',
+                "SELECT organization_id, workspace ->> 'key' AS key"
+                ' FROM swarms.project_runs WHERE id = %s FOR UPDATE',
                 (project_run_id,),
             )
             # A statement of its own, after the lock: its snapshot then
@@ -938,20 +937,25 @@ class SwarmStore:
                 ' updated_at = NOW() WHERE id = %s',
                 (pg_json.Jsonb(manifest), project_run_id),
             )
-        return found['key'] if found else None
+            if found and found['key'] not in (None, manifest['key']):
+                await _orphan(conn, found['organization_id'], [found['key']])
 
     async def orphan_archives(
         self, organization_id: str, keys: list[str]
     ) -> None:
-        """Record archives that no manifest names and whose delete
-        failed, so that the purge deletes them again."""
-        if not keys:
-            return
+        """Record archives that no manifest names, so that the purge
+        deletes them."""
+        async with self._pool.connection() as conn:
+            await _orphan(conn, organization_id, keys)
+
+    async def retry_orphans_later(self, keys: list[str]) -> None:
+        """Mark orphaned archives whose delete failed, so that the next
+        purge tries the others first."""
         async with self._pool.connection() as conn:
             await conn.execute(
-                'INSERT INTO swarms.orphaned_archives (key, organization_id)'
-                ' SELECT unnest(%s::text[]), %s ON CONFLICT DO NOTHING',
-                (keys, organization_id),
+                'UPDATE swarms.orphaned_archives SET last_attempt_at = NOW()'
+                ' WHERE key = ANY(%s)',
+                (keys,),
             )
 
     async def expired_workspaces(self, limit: int = 100) -> list[Row]:
@@ -961,7 +965,8 @@ class SwarmStore:
             "(SELECT workspace ->> 'key' AS key FROM swarms.project_runs"
             " WHERE workspace IS NOT NULL AND (workspace ->> 'expires_at')"
             '::timestamptz < NOW() LIMIT %s) UNION ALL'
-            ' (SELECT key FROM swarms.orphaned_archives LIMIT %s)',
+            ' (SELECT key FROM swarms.orphaned_archives'
+            ' ORDER BY last_attempt_at NULLS FIRST LIMIT %s)',
             (limit, limit),
         )
 
@@ -969,7 +974,7 @@ class SwarmStore:
         """Clear the manifests and the orphan records of the archives
         ``keys``. A manifest that an upload replaced has another key,
         so it stays."""
-        async with self._pool.connection() as conn, conn.transaction():
+        async with self._pool.connection() as conn:
             await conn.execute(
                 'UPDATE swarms.project_runs SET workspace = NULL,'
                 " updated_at = NOW() WHERE workspace ->> 'key' = ANY(%s)",
@@ -1393,6 +1398,16 @@ async def _reopen(conn: Conn, run_id: uuid.UUID) -> None:
         " ('finished', 'running', 'selecting')",
         (run_id,),
     )
+
+
+async def _orphan(conn: Conn, organization_id: str, keys: list[str]) -> None:
+    """Record archives that no manifest names (``orphaned_archives``)."""
+    if keys:
+        await conn.execute(
+            'INSERT INTO swarms.orphaned_archives (key, organization_id)'
+            ' SELECT unnest(%s::text[]), %s ON CONFLICT DO NOTHING',
+            (keys, organization_id),
+        )
 
 
 async def _one(
