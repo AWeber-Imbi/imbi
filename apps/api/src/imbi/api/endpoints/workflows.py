@@ -1502,6 +1502,8 @@ async def activate_workflow(
             ``secret_grant_forbidden``: an HTTP request step declares a
             secret that the caller cannot grant to the workflow.
         404: No such workflow or version.
+        409: ``conflict``: the owner team of the workflow changed, or
+            the workflow was deleted, during the activation.
         422: ``validation_failed``: the version has issues other than
             advisory warnings, a ``run_workflow`` step has a target
             that the caller cannot start, or a ``run_swarm`` step has a
@@ -1571,7 +1573,7 @@ async def activate_workflow(
             'secret_binding:write or a grantable binding and membership '
             'in the owner team',
         )
-    await store.activate(
+    if not await store.activate(
         org_id,
         slug,
         number,
@@ -1581,7 +1583,16 @@ async def activate_workflow(
             for node in wf_graph.nodes
             if node.type in BOUND_TRIGGERS
         ],
-    )
+        owner_team_id=workflow['owner_team_id'],
+    ):
+        raise fastapi.HTTPException(
+            status_code=409,
+            detail={
+                'error': 'conflict',
+                'message': f'Workflow {slug!r} changed during the activation;'
+                ' read it again and retry',
+            },
+        )
     return await _get(store, db, org_id, slug)
 
 

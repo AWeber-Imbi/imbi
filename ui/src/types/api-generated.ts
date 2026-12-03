@@ -7363,6 +7363,8 @@ export interface paths {
          *             ``secret_grant_forbidden``: an HTTP request step declares a
          *             secret that the caller cannot grant to the workflow.
          *         404: No such workflow or version.
+         *         409: ``conflict``: the owner team of the workflow changed, or
+         *             the workflow was deleted, during the activation.
          *         422: ``validation_failed``: the version has issues other than
          *             advisory warnings, a ``run_workflow`` step has a target
          *             that the caller cannot start, or a ``run_swarm`` step has a
@@ -8066,8 +8068,9 @@ export interface paths {
          * @description Send the request of a running HTTP request step. Engine only.
          *
          *     The step's ``secrets`` and ``auth`` come from the run's pinned
-         *     version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``:
-         *     a repeat of the key gets the first response and sends nothing. An
+         *     version. The ``Idempotency-Key`` is ``<run_id>:<node_key>:<attempt>``,
+         *     with the current attempt or an earlier one: a repeat of the key gets
+         *     the first response and sends nothing. An
          *     error has ``detail={'error': <code>, 'retry': <bool>}`` (see
          *     :data:`HTTP_CALL_ERRORS`).
          *

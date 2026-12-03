@@ -2052,3 +2052,26 @@ class HttpSecretActivationTestCase(WorkflowTestCase):
         self.user.is_admin = True
         response = await self._activate(team_member=False)
         self.assertEqual(response.status_code, 200, response.text)
+
+    async def test_owner_change_during_the_check_is_a_conflict(self) -> None:
+        await self._binding(grantable=True)
+
+        async def owner_changes(*_: typing.Any) -> bool:
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE workflows.workflows SET owner_team_id = 'other'"
+                    " WHERE organization_id = %s AND slug = 'fetch'",
+                    (self.org,),
+                )
+            return True
+
+        with mock.patch.object(
+            workflows_endpoints.secrets_api,
+            'may_grant_to_workflow',
+            owner_changes,
+        ):
+            response = await self._activate()
+        self.assertEqual(response.status_code, 409, response.text)
+        workflow = await self.store.get(self.org, 'fetch')
+        assert workflow is not None
+        self.assertEqual(workflow['status'], 'draft')

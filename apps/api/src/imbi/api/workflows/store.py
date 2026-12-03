@@ -344,13 +344,18 @@ class WorkflowStore:
         version: int,
         email: str,
         triggers: list[Trigger],
-    ) -> None:
+        *,
+        owner_team_id: str | None = None,
+    ) -> bool:
         """Make ``version`` active and write the desired trigger bindings.
 
         Postgres only (ADR 0021, Triggers): one binding per trigger of
         the version, enabled, and the bindings of triggers that the
         version does not have marked ``removed``. The reconciler in
         imbi-workflows then writes the scheduler and the gateway.
+
+        With ``owner_team_id``, the workflow is activated only while
+        that team still owns it. Returns whether it was activated.
         """
         async with self._pool.connection() as conn, conn.transaction():
             await relational.lock_organization_shared(conn, organization_id)
@@ -358,12 +363,21 @@ class WorkflowStore:
                 "UPDATE workflows.workflows SET status = 'active',"
                 ' active_version = %s, activated_by = %s,'
                 ' activated_at = NOW(), updated_at = NOW()'
-                ' WHERE organization_id = %s AND slug = %s RETURNING id',
-                (version, email, organization_id, slug),
+                ' WHERE organization_id = %s AND slug = %s'
+                ' AND (%s::text IS NULL OR owner_team_id = %s)'
+                ' RETURNING id',
+                (
+                    version,
+                    email,
+                    organization_id,
+                    slug,
+                    owner_team_id,
+                    owner_team_id,
+                ),
             )
             row = await cur.fetchone()
             if row is None:
-                return
+                return False
             for trigger in triggers:
                 await conn.execute(
                     'INSERT INTO workflows.trigger_bindings (id,'
@@ -390,6 +404,7 @@ class WorkflowStore:
                 (row[0], [f'{t.node_id}:{t.type}' for t in triggers]),
             )
             await conn.execute(f'NOTIFY {runtime.BINDINGS_CHANNEL}')
+        return True
 
     async def pause(self, organization_id: str, slug: str) -> None:
         async with self._pool.connection() as conn, conn.transaction():
