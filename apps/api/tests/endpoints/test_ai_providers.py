@@ -1425,8 +1425,21 @@ class ServiceTokenRemovedTestCase(AIProviderTestBase):
     """``POST /ai-providers/token`` is removed (#1078)."""
 
     def test_the_route_is_gone(self) -> None:
-        response = self.client.post('/ai-providers/token', json={})
-        self.assertIn(response.status_code, (404, 405))
+        # A request is not sufficient: the old handler also returned 404
+        # for a caller without a service account. Examine the routes.
+        routes = [
+            route
+            for route in self.test_app.routes
+            if isinstance(route, fastapi.routing.APIRoute)
+        ]
+        # The sibling router of the legacy route is registered.
+        self.assertTrue(any('/ai-provider-drivers' in r.path for r in routes))
+        self.assertFalse(
+            any(
+                r.path.endswith('/ai-providers/token') and 'POST' in r.methods
+                for r in routes
+            )
+        )
 
 
 class OrgScopeTestCase(AIProviderTestBase):
