@@ -140,6 +140,15 @@ def _redact(value: bytes, secret: bytes | None) -> bytes:
     return value
 
 
+def _holds_secret(name: str, secret: bytes | None) -> bool:
+    """Whether header ``name`` holds a form of ``secret`` in any letter
+    case: httpx gives names in lower case."""
+    if not secret:
+        return False
+    lowered = name.encode().lower()
+    return any(form.lower() in lowered for form in _forms(secret))
+
+
 def _redact_json(value: typing.Any, secret: str) -> typing.Any:
     """Redact ``secret`` in every string key and value of a parsed JSON
     document, so an escape that the byte pass missed cannot reveal
@@ -175,7 +184,7 @@ def _output(
     """
     headers: dict[str, str] = {}
     for name, value in response.headers.multi_items():
-        if _redact(name.encode(), secret) != name.encode():
+        if _holds_secret(name, secret):
             continue
         clean = _redact(value.encode(), secret).decode(errors='replace')
         key = name.lower()

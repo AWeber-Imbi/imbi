@@ -278,6 +278,20 @@ class SendTestCase(unittest.IsolatedAsyncioTestCase):
             any(SECRET.decode() in name for name in output['headers'])
         )
 
+    async def test_header_named_with_the_secret_in_any_case_is_left_out(
+        self,
+    ) -> None:
+        for secret, name in (
+            (b'GHS_Secret-Value', 'x-ghs_secret-value'),
+            (b'ghs/secret', 'x-ghs%2fsecret'),
+        ):
+            with self.subTest(name=name):
+                self.response = httpx.Response(
+                    200, headers={name: '1', 'X-Id': '2'}
+                )
+                output = await self._send(secret=('Authorization', '', secret))
+                self.assertEqual(output['headers'], {'x-id': '2'})
+
     async def test_url_query_is_sent_unchanged_without_parameters(
         self,
     ) -> None:
