@@ -126,7 +126,10 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    blocks writes to its table until it completes. On a large `Release`
    table this can take some seconds. To prevent this, build the indexes
    with `CREATE INDEX CONCURRENTLY` before you deploy. imbi-api then
-   skips them. The schema name is the graph name (default `imbi`):
+   skips them. `CREATE INDEX CONCURRENTLY` cannot run in a transaction
+   block, so send each statement separately with autocommit on (not
+   all in one `psql -c`). The schema name is the graph name (default
+   `imbi`):
 
     ```sql
     CREATE INDEX CONCURRENTLY IF NOT EXISTS project_id_idx ON imbi."Project" (ag_catalog.agtype_access_operator(properties, '"id"'::ag_catalog.agtype));
@@ -136,6 +139,20 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     CREATE INDEX CONCURRENTLY IF NOT EXISTS release_properties_gin ON imbi."Release" USING gin (properties ag_catalog.gin_agtype_ops);
     CREATE INDEX CONCURRENTLY IF NOT EXISTS tokenmetadata_properties_gin ON imbi."TokenMetadata" USING gin (properties ag_catalog.gin_agtype_ops);
     ```
+
+    If a concurrent build fails, PostgreSQL keeps an invalid index with
+    that name. `IF NOT EXISTS` (here and in imbi-api) then skips it, and
+    queries do not use it. Find invalid indexes with this query:
+
+    ```sql
+    SELECT c.relname FROM pg_index i
+      JOIN pg_class c ON c.oid = i.indexrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'imbi' AND NOT i.indisvalid;
+    ```
+
+    For each index that it shows, run `DROP INDEX CONCURRENTLY imbi.<name>`,
+    then run its `CREATE INDEX CONCURRENTLY` statement again.
 
 ## 2.73.0
 
