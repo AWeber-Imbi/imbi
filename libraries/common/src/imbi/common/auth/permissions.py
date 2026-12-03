@@ -144,9 +144,10 @@ class AuthContext(pydantic.BaseModel):
         | None
     ) = None
     #: For a request from imbi-scheduler: the name of the principal
-    #: accountable for the scheduled task, also for an admin, whose
-    #: permissions :func:`narrow_to_accountable` does not limit (so it
-    #: sets no ``on_behalf_of``). ``None`` for every other request.
+    #: accountable for the scheduled task, also for an admin or an
+    #: internal principal, whose permissions
+    #: :func:`narrow_to_accountable` does not limit (so it sets no
+    #: ``on_behalf_of``). ``None`` for every other request.
     accountable: str | None = None
 
     def identity_for(self, plugin_slug: str) -> str | None:
@@ -947,14 +948,17 @@ async def narrow_to_accountable(
     Applies to any service account that sends the header, not only to
     the scheduler's: the slug of that account is configurable, and the
     limit can only remove permissions, so another account gains nothing
-    by sending it. Returns ``ctx`` unchanged for a user and for an
-    internal accountable principal. For an admin, returns a copy with
-    ``accountable`` only: the permissions stay. Otherwise returns a
-    narrowed copy, so a cached context is never changed.
+    by sending it. Returns ``ctx`` unchanged for a user. For an internal
+    accountable principal or an admin, returns a copy with
+    ``accountable`` only: the permissions stay, and the name stays
+    available to checks that refuse an internal principal, whatever the
+    slug of the scheduler's account is. Otherwise returns a narrowed
+    copy, so a cached context is never changed.
 
-    Returns ``ctx`` unchanged when it already acts for a principal: the
-    ``accountable`` claim of an agent API token is signed, and a request
-    header must not replace it or its membership check.
+    Returns ``ctx`` unchanged when it already has an accountable
+    principal: the ``accountable`` claim of an agent API token is
+    signed, and a request header must not replace it or its membership
+    check.
 
     Raises:
         fastapi.HTTPException: 403 when the accountable principal does
@@ -963,11 +967,12 @@ async def narrow_to_accountable(
     """
     if (
         ctx.service_account is None
-        or ctx.on_behalf_of is not None
+        or ctx.accountable is not None
         or not accountable
-        or accountable in INTERNAL_ACCOUNTABLE
     ):
         return ctx
+    if accountable in INTERNAL_ACCOUNTABLE:
+        return ctx.model_copy(update={'accountable': accountable})
     label: PrincipalLabel
     match_prop: PrincipalMatchProp
     principal: models.User | models.ServiceAccount | None

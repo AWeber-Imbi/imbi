@@ -695,6 +695,38 @@ class RunTests(SwarmTestCase):
             response.json()['detail']['error'], 'internal_accountable'
         )
 
+    async def test_internal_starter_is_refused_before_the_draft_gates(
+        self,
+    ) -> None:
+        """A dry run of a draft gets ``internal_accountable``, not the
+        owner team error of the draft gates."""
+        await self.create_swarm()
+        await self.act_as_scheduler(None)
+        response = await self.start(options={'dry_run': True}, version=1)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+
+    async def test_refuses_an_internal_accountable_with_any_scheduler_slug(
+        self,
+    ) -> None:
+        """The slug of the scheduler's account is configurable: a task
+        that only the scheduler is accountable for cannot start a swarm
+        when the scheduler uses another slug."""
+        await self.active_swarm()
+        # What narrow_to_accountable returns for an internal principal.
+        await self.act_as_internal_service(
+            f'scheduler-{self.org}',
+            self.permissions,
+            accountable=common_permissions.SCHEDULER_ACCOUNT,
+        )
+        response = await self.start()
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+
     async def test_scheduler_acts_for_an_admin_accountable(self) -> None:
         """``narrow_to_accountable`` does not narrow an admin, but the
         run still records the admin, not the scheduler."""

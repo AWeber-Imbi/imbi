@@ -1168,6 +1168,9 @@ async def start_swarm_run(
             the project type is not in the org.
 
     """
+    # Before the gates of a draft, so that they cannot hide this error.
+    # start_run keeps the check for its other callers.
+    _refuse_internal(auth.accountable_principal)
     swarm = await _swarm(store, org_id, slug)
     number = data.version or swarm['active_version']
     if number is None:
