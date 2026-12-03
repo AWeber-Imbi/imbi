@@ -2284,31 +2284,32 @@ class Broker:
     ) -> None:
         """Revoke the provider lease of a secret with no resolution
         row, with a new audit event made from ``event``. A revocation
-        that takes longer than :data:`REVOKE_TIMEOUT` failed. Never
-        raises."""
+        that takes longer than :data:`REVOKE_TIMEOUT` failed; an audit
+        write that takes longer is logged and dropped. Never raises."""
         if material.lease_id is None or not material.revocable:
             return
+        outcome: dict[str, str] = {'type': 'secret_lease_revoked'}
         try:
             async with asyncio.timeout(REVOKE_TIMEOUT):
                 await plugin.revoke(config, material.lease_id)
         except Exception as exc:  # noqa: BLE001 - recorded, not raised
             LOGGER.error('Lease revocation failed: %s', type(exc).__name__)
-            await self._record_event(
-                audit.Event.model_validate(
-                    event.model_dump(exclude={'event_id', 'at'})
-                    | {
-                        'type': 'secret_lease_revocation_failed',
-                        'result': 'failed',
-                    }
+            outcome = {
+                'type': 'secret_lease_revocation_failed',
+                'result': 'failed',
+            }
+        try:
+            async with asyncio.timeout(REVOKE_TIMEOUT):
+                await self._record_event(
+                    audit.Event.model_validate(
+                        event.model_dump(exclude={'event_id', 'at'}) | outcome
+                    )
                 )
+        except TimeoutError:
+            LOGGER.error(
+                'Secret audit event %s not saved: TimeoutError',
+                outcome['type'],
             )
-            return
-        await self._record_event(
-            audit.Event.model_validate(
-                event.model_dump(exclude={'event_id', 'at'})
-                | {'type': 'secret_lease_revoked'}
-            )
-        )
 
     async def get(self, resolution_id: uuid.UUID) -> Row | None:
         async with self._pool.connection() as conn:

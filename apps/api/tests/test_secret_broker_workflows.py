@@ -385,6 +385,31 @@ class WorkflowSecretTestCase(secret_support.SecretCase):
             ('secret_lease_revocation_failed', 'failed'),
         )
 
+    async def test_slow_revocation_audit_write_is_dropped(self) -> None:
+        await self.store.update(
+            'bindings',
+            self.org,
+            self.http_binding['id'],
+            {'credential_class': 'dynamic'},
+        )
+        record = self.broker._record_event
+
+        async def stalled(event: audit.Event) -> None:
+            if event.type == 'secret_lease_revoked':
+                await asyncio.sleep(5)
+            await record(event)
+
+        with (
+            mock.patch.object(broker, 'REVOKE_TIMEOUT', 0.01),
+            mock.patch.object(self.broker, '_record_event', stalled),
+        ):
+            async with asyncio.timeout(1):
+                self.assertEqual(await self.resolve(), MATERIAL.encode())
+        self.assertEqual(len(self.fake.revoked), 1)
+        self.assertNotEqual(
+            (await self.audit_events())[-1].type, 'secret_lease_revoked'
+        )
+
     async def test_update_cannot_leave_a_grant_with_no_subject(
         self,
     ) -> None:
