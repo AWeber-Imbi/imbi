@@ -566,11 +566,16 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         patch = asyncio.create_task(
             self._patch(self.role, '/description', 'changed')
         )
-        await asyncio.sleep(0.5)
-        self.assertFalse(patch.done())
-        release.set()
-        await holder
-        await patch
+        try:
+            await asyncio.sleep(0.5)
+            self.assertFalse(patch.done())
+        finally:
+            # Release the holder and finish both tasks also when the
+            # assertion fails.
+            release.set()
+            await asyncio.wait([holder, patch])
+        holder.result()
+        patch.result()
         role = (await self.db.match(models.Role, {'slug': self.role}))[0]
         self.assertEqual(role.description, 'changed')
 
