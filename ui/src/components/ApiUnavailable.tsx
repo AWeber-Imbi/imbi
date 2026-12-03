@@ -84,10 +84,14 @@ function ApiUnavailableScreen({
   // Modal: keep keyboard and pointer input out of the page underneath.
   useEffect(() => {
     const appRoot = document.getElementById('root')
+    const previousFocus = document.activeElement
     if (appRoot) appRoot.inert = true
     dialogRef.current?.focus()
     return () => {
       if (appRoot) appRoot.inert = false
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) {
+        previousFocus.focus()
+      }
     }
   }, [])
 

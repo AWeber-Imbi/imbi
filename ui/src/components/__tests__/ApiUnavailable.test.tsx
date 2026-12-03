@@ -26,16 +26,20 @@ describe('ApiUnavailable', () => {
     expect(screen.queryByText(/can't reach its API/)).toBeNull()
   })
 
-  it('makes the app inert and takes focus while shown', () => {
+  it('makes the app inert while shown and restores focus after', () => {
     const appRoot = document.createElement('div')
     appRoot.id = 'root'
+    const field = document.createElement('input')
+    appRoot.append(field)
     document.body.append(appRoot)
+    field.focus()
     act(() => markApiDown())
     renderScreen()
     expect(appRoot.inert).toBe(true)
     expect(screen.getByRole('alertdialog')).toHaveFocus()
     act(() => markApiUp())
     expect(appRoot.inert).toBe(false)
+    expect(field).toHaveFocus()
     appRoot.remove()
   })
 
