@@ -3,11 +3,18 @@ import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   listAIModels,
   listEnvironments,
+  listOrgLogSources,
   listProjectTypes,
   listTeams,
 } from '@/api/endpoints'
 import { queryKeys } from '@/lib/queryKeys'
-import type { AIModel, Environment, ProjectType, Team } from '@/types'
+import type {
+  AIModel,
+  Environment,
+  LogSourceResponse,
+  ProjectType,
+  Team,
+} from '@/types'
 
 // Org-scoped reference data changes slowly (admin edits). Pick one
 // staleTime so 8+ consumers don't refetch independently when one of
@@ -49,6 +56,22 @@ export function useEnvironments(
     enabled: !!orgSlug && enabled,
     queryFn: ({ signal }) => listEnvironments(orgSlug, signal),
     queryKey: queryKeys.environments(orgSlug),
+    staleTime: ORG_RESOURCE_STALE_TIME,
+  })
+}
+
+/**
+ * The logs Integrations of the organization that can search with no
+ * project. Gate it on `logs:read`: without it the API returns 403.
+ */
+export function useLogSources(
+  orgSlug: string,
+  { enabled = true }: ResourceHookOptions = {},
+): UseQueryResult<LogSourceResponse[], Error> {
+  return useQuery({
+    enabled: !!orgSlug && enabled,
+    queryFn: ({ signal }) => listOrgLogSources(orgSlug, signal),
+    queryKey: queryKeys.logSources(orgSlug),
     staleTime: ORG_RESOURCE_STALE_TIME,
   })
 }

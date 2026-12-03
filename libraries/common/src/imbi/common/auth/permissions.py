@@ -244,6 +244,47 @@ _ALLOWED_PRINCIPAL_SELECTORS: frozenset[
     }
 )
 
+#: Permissions that change the platform for all organizations. Only a
+#: platform operator (``User.is_admin``) or a role with
+#: ``platform = true`` (the roles of the internal services) has them.
+#: :func:`load_principal_permissions` ignores a grant of one from a
+#: role without ``platform``.
+PLATFORM_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        'user:create',
+        'user:update',
+        'user:delete',
+        'role:create',
+        'role:update',
+        'role:delete',
+        'organization:create',
+        'organization:delete',
+        'service_account:create',
+        'service_account:update',
+        'service_account:delete',
+        'auth_providers:read',
+        'auth_providers:write',
+        'admin:plugins:manage',
+        'admin:dashboard:read',
+        'admin:events:read',
+        'blueprint:write',
+        'blueprint:delete',
+        'scoring_policy:write',
+        'scoring_policy:delete',
+        'scoring_policy:rescore_all',
+    }
+)
+
+#: All permissions with this prefix are platform permissions too.
+PLATFORM_PERMISSION_PREFIX = 'admin:maintenance:'
+
+
+def is_platform_permission(name: str) -> bool:
+    """Whether ``name`` is a platform permission."""
+    return name in PLATFORM_PERMISSIONS or name.startswith(
+        PLATFORM_PERMISSION_PREFIX
+    )
+
 
 async def load_all_permission_names(db: graph.Graph) -> set[str]:
     """Return the set of seeded ``Permission.name`` values.
@@ -304,7 +345,15 @@ async def load_principal_permissions(
     Collects permissions from the principal's organization memberships,
     following role inheritance via ``INHERITS_FROM`` and ``GRANTS``
     relationships. With ``org_slug``, only the role in that
-    organization counts; without it, the roles in all of them.
+    organization counts; without it, the roles in all of them. A
+    platform permission (:func:`is_platform_permission`) counts only
+    when the role of the membership and the role that grants it both
+    have ``platform = true``.
+
+    This filter is the security guarantee for platform permissions.
+    ``setup-permissions`` (``revoke_platform_grants``) and the 422 of
+    the roles routes only keep the stored grants honest. Do not remove
+    this filter because of them.
 
     Parameters:
         db: Graph database connection.
@@ -328,29 +377,70 @@ async def load_principal_permissions(
         raise ValueError(
             f'Unsupported principal selector: ({label!r}, {match_prop!r})'
         )
-    # Apache AGE does not honor the zero-hop case in variable-length
-    # paths (``*0..``), so the start role itself would be excluded
-    # from the traversal. Collect ancestors with ``*1..`` then union
-    # the start role back in.
     query = (
         f'MATCH (p:{label} {{{{{match_prop}: {{value}}}}}})'
         '-[m:MEMBER_OF]->(o:Organization) '
         + ('WHERE o.slug = {org_slug} ' if org_slug is not None else '')
         + 'MATCH (r:Role {{slug: m.role}}) '
-        'OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role) '
-        'WITH r, collect(DISTINCT ancestor) AS ancestors '
-        'UNWIND ancestors + [r] AS role '
-        'WITH DISTINCT role '
-        'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
-        'RETURN collect(DISTINCT perm.name)'
+        + _ROLE_GRANTS
     )
     params = {'value': value}
     if org_slug is not None:
         params['org_slug'] = org_slug
-    records = await db.execute(query, params, columns=['permissions'])
+    return await _granted(db, query, params)
+
+
+async def load_role_permissions(db: graph.Graph, role: str) -> set[str]:
+    """Get the permission names that the role ``role`` grants, with the
+    roles that it inherits from. As :func:`load_principal_permissions`,
+    a platform permission counts only when ``role`` and the role that
+    grants it both have ``platform``."""
+    return await _granted(
+        db, 'MATCH (r:Role {{slug: {role}}}) ' + _ROLE_GRANTS, {'role': role}
+    )
+
+
+# The grants of the start roles ``r`` and their ancestors: all names,
+# and the names that a role with ``platform = true`` grants under a
+# start role with ``platform = true``. Both roles must have it: a role
+# that inherits from a platform role does not get its platform
+# permissions, and a platform role does not get a platform permission
+# from a non-platform ancestor. Apache AGE
+# does not honor the zero-hop case in variable-length paths (``*0..``),
+# so the start role itself would be excluded from the traversal. Collect
+# ancestors with ``*1..`` then union the start role back in.
+_ROLE_GRANTS = (
+    'OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role) '
+    'WITH r, collect(DISTINCT ancestor) AS ancestors '
+    'UNWIND ancestors + [r] AS role '
+    'WITH DISTINCT r, role '
+    'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
+    'RETURN collect(DISTINCT perm.name), '
+    'collect(DISTINCT CASE WHEN r.platform = true '
+    'AND role.platform = true THEN perm.name END)'
+)
+
+
+async def _granted(
+    db: graph.Graph, query: str, params: dict[str, str]
+) -> set[str]:
+    """Run a :data:`_ROLE_GRANTS` query and drop the platform
+    permissions that no platform role grants."""
+    records = await db.execute(
+        query, params, columns=['permissions', 'platform']
+    )
     if not records:
         return set()
-    raw: typing.Any = graph.parse_agtype(records[0].get('permissions'))
+    from_platform = _names(records[0].get('platform'))
+    return {
+        name
+        for name in _names(records[0].get('permissions'))
+        if name in from_platform or not is_platform_permission(name)
+    }
+
+
+def _names(value: typing.Any) -> set[str]:
+    raw: typing.Any = graph.parse_agtype(value)
     if isinstance(raw, list):
         return {
             item

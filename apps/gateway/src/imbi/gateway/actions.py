@@ -11,7 +11,7 @@ import jsonpointer
 import pydantic
 import pydantic_settings
 
-from imbi.common import json_pointer
+from imbi.common import api, json_pointer
 from imbi.common import settings as common_settings
 from imbi.gateway import helpers, metrics, version
 
@@ -78,33 +78,22 @@ class UpdateProjectConfig(pydantic.RootModel[list[UpdateProjectRule]]):
     )
 
 
-class ImbiClient(httpx.AsyncClient):
+class ImbiClient(api.Imbi):
+    """The common Imbi API client, plus the gateway's own calls.
+
+    ``patch_project``, ``create_release`` and ``record_deployment``
+    come from the common client. ``_post_deployment`` is replaced,
+    because the gateway repeats a deployment write that the API
+    refused with a 5xx.
+    """
+
     def __init__(self) -> None:
         settings = helpers.settings_from_environment(ActionSettings)
         super().__init__(
             base_url=settings.api_base_url,
-            headers={
-                'authorization': f'Bearer {settings.api_token}',
-                'user-agent': f'imbi-gateway/{version}',
-            },
+            token=settings.api_token,
+            user_agent=f'imbi-gateway/{version}',
         )
-
-    async def patch_project(
-        self,
-        org_slug: str,
-        project_id: str,
-        patch: abc.Iterable[abc.Mapping[str, object]],
-    ) -> httpx.Response:
-        url = f'/organizations/{org_slug}/projects/{project_id}'
-        LOGGER.debug('Patching project %s', url)
-        response = await self.patch(url, json=patch)
-        if response.is_error:
-            try:
-                detail = response.json()
-            except ValueError:
-                detail = response.content
-            LOGGER.warning('Failed to patch project %r: %r', url, detail)
-        return response
 
     async def find_user_by_identity(
         self, integration_slug: str, subject: str, *, org_id: str
@@ -140,42 +129,6 @@ class ImbiClient(httpx.AsyncClient):
         data = response.json()
         email = data.get('email')
         return str(email) if email else None
-
-    async def create_release(
-        self, org_slug: str, project_id: str, body: abc.Mapping[str, object]
-    ) -> httpx.Response:
-        url = f'/organizations/{org_slug}/projects/{project_id}/releases/'
-        LOGGER.debug('Creating release %s', url)
-        response = await self.post(url, json=body)
-        if response.is_error and (
-            response.status_code != http.HTTPStatus.CONFLICT
-        ):
-            LOGGER.warning(
-                'Failed to create release %r: %s', url, response.text
-            )
-        return response
-
-    async def record_deployment(
-        self,
-        org_slug: str,
-        project_id: str,
-        release_id: str,
-        env_slug: str,
-        body: abc.Mapping[str, object],
-    ) -> httpx.Response:
-        url = (
-            f'/organizations/{org_slug}/projects/{project_id}'
-            f'/releases/{release_id}/environments/{env_slug}'
-        )
-        LOGGER.debug('Recording deployment %s', url)
-        response = await self._post_deployment(url, body)
-        if response.is_error and (
-            response.status_code != http.HTTPStatus.NOT_FOUND
-        ):
-            LOGGER.warning(
-                'Failed to record deployment %r: %s', url, response.text
-            )
-        return response
 
     async def record_unattached_deployment(
         self,
@@ -615,9 +568,10 @@ class CreateTicketConfig(pydantic.BaseModel):
     tickets in the organization.
 
     ``delivery_id_selector`` points at the id of the delivery in the
-    event context. The default is GitHub's ``X-GitHub-Delivery``
-    header; a GitHub redelivery keeps the id, so it makes no second
-    task.
+    event context. The default is ``metadata.delivery_id``, which the
+    gateway reads from the request with the integration's plugin (for
+    GitHub, the ``X-GitHub-Delivery`` header). A redelivery keeps the
+    id, so it makes no second task.
     """
 
     agent_slug: str
@@ -628,7 +582,7 @@ class CreateTicketConfig(pydantic.BaseModel):
     custom_fields: dict[str, str] = {}
     delivery_id_selector: json_pointer.JsonPointer = pydantic.Field(
         default_factory=lambda: jsonpointer.JsonPointer(
-            '/metadata/headers/x-github-delivery'
+            '/metadata/delivery_id'
         )
     )
 
@@ -647,7 +601,7 @@ class StartWorkflowConfig(pydantic.BaseModel):
     binding: str
     delivery_id_selector: json_pointer.JsonPointer = pydantic.Field(
         default_factory=lambda: jsonpointer.JsonPointer(
-            '/metadata/headers/x-github-delivery'
+            '/metadata/delivery_id'
         )
     )
 

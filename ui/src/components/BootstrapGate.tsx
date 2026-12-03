@@ -11,7 +11,7 @@ interface BootstrapGateProps {
   fallback: React.ReactNode
 }
 
-const PUBLIC_PATHS = new Set(['/auth/callback', '/login'])
+const PUBLIC_PATHS = new Set(['/auth/callback', '/login', '/reset-password'])
 
 export function BootstrapGate({ children, fallback }: BootstrapGateProps) {
   const location = useLocation()

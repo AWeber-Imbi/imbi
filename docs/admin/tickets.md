@@ -507,7 +507,8 @@ Webhooks**:
     optional. It maps a custom field name to a CEL expression, for example
     `{"severity": "'sev2'", "repository": "payload.repository.name"}`.
     `delivery_id_selector` is optional. It is a JSON pointer to the delivery id. The default is
-    `/metadata/headers/x-github-delivery`.
+    `/metadata/delivery_id`, the id that the integration reads from the
+    request. See [Delivery ids](../gateway/index.md#delivery-ids).
 
 5. Save the webhook.
 

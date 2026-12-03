@@ -261,6 +261,27 @@ class CapabilityTestCase(unittest.TestCase):
                 hints={'supports_histogram': True},
             )
 
+    def test_supports_adhoc_hint_type(self) -> None:
+        for value in (True, 'adhoc_log_group_names'):
+            with self.subTest(value=value):
+                Capability(
+                    kind='logs',
+                    label='L',
+                    handler=StubLogs,
+                    hints={'supports_adhoc': value},
+                )
+        for value in (False, '', 1):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(pydantic.ValidationError),
+            ):
+                Capability(
+                    kind='logs',
+                    label='L',
+                    handler=StubLogs,
+                    hints={'supports_adhoc': value},
+                )
+
     def test_cacheable_allowed_everywhere(self) -> None:
         cap = Capability(
             kind='incidents',
@@ -493,6 +514,18 @@ class LogModelsTestCase(unittest.TestCase):
         )
         self.assertEqual(q.limit, 100)
         self.assertEqual(q.filters[0].op, 'eq')
+
+    def test_log_query_query_is_stripped_and_blank_is_none(self) -> None:
+        now = datetime.datetime.now(datetime.UTC)
+        for raw, expected in (
+            (None, None),
+            ('', None),
+            ('  ', None),
+            (' trace_id:abc ', 'trace_id:abc'),
+        ):
+            with self.subTest(raw=raw):
+                q = LogQuery(start_time=now, end_time=now, query=raw)
+                self.assertEqual(q.query, expected)
 
 
 class IdentityModelsTestCase(unittest.TestCase):

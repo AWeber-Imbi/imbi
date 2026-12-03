@@ -26,30 +26,6 @@ graph_query_router = fastapi.APIRouter(
 )
 
 
-async def require_admin(
-    auth: typing.Annotated[
-        permissions.AuthContext,
-        fastapi.Depends(permissions.get_current_user),
-    ],
-) -> permissions.AuthContext:
-    """Dependency: require an authenticated admin user."""
-    if not auth.is_admin:
-        LOGGER.warning(
-            'Graph query denied: principal=%s is not admin',
-            auth.principal_name,
-        )
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail='Admin privileges required',
-        )
-    return auth
-
-
-# Read by ``openapi.py`` to stamp ``x-imbi-permission``; the sentinel
-# value marks endpoints no non-admin principal can reach.
-require_admin.imbi_permission = 'admin'  # type: ignore[attr-defined]
-
-
 # ---------------------------------------------------------------
 # Request / response models
 # ---------------------------------------------------------------
@@ -393,7 +369,8 @@ async def run_graph_query(
     body: GraphQueryRequest,
     db: graph.Pool,
     auth: typing.Annotated[
-        permissions.AuthContext, fastapi.Depends(require_admin)
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> GraphQueryResponse:
     """Execute an ad-hoc Cypher query against the graph."""
@@ -551,7 +528,8 @@ async def _sample_property_keys(
 async def get_graph_schema(
     db: graph.Pool,
     auth: typing.Annotated[
-        permissions.AuthContext, fastapi.Depends(require_admin)
+        permissions.AuthContext,
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> GraphSchemaResponse:
     """Return labels, edge types, and sampled property keys."""

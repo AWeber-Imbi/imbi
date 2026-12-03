@@ -26,8 +26,13 @@ integrations_router = fastapi.APIRouter(tags=['Integrations'])
 
 def build_response(
     props: dict[str, typing.Any],
+    identity_slugs: dict[str, str] | None = None,
 ) -> models.IntegrationResponse:
-    """Build an ``IntegrationResponse`` from a hydrated Integration node."""
+    """Build an ``IntegrationResponse`` from a hydrated Integration node.
+
+    ``identity_slugs`` maps a stored ``identity_integration_id`` to the
+    slug that the response returns as ``identity_integration_slug``.
+    """
     integration = hydrate_integration(props)
     encrypted_credentials: dict[str, typing.Any] = (
         integration.get('encrypted_credentials') or {}
@@ -41,9 +46,13 @@ def build_response(
     raw_capabilities: dict[str, typing.Any] = (
         integration.get('capabilities') or {}
     )
+    slugs = identity_slugs or {}
     capabilities = {
         kind: models.CapabilityToggle(
-            **typing.cast('dict[str, typing.Any]', state)
+            **typing.cast('dict[str, typing.Any]', state),
+            identity_integration_slug=slugs.get(
+                _identity_id(typing.cast('object', state)) or ''
+            ),
         )
         for kind, state in raw_capabilities.items()
         if isinstance(state, dict)
@@ -69,6 +78,44 @@ def build_response(
         team=integration.get('team'),
         used_as_login=bool(integration.get('used_as_login')),
         credential_values=credential_values,
+    )
+
+
+def _identity_id(state: object) -> str | None:
+    """The stored identity Integration id of a capability state."""
+    if not isinstance(state, dict):
+        return None
+    value: object = typing.cast('dict[str, object]', state).get(
+        'identity_integration_id'
+    )
+    return str(value) if value else None
+
+
+async def _response(
+    db: graph.Graph,
+    org_slug: str,
+    props: dict[str, typing.Any],
+    slug_cache: dict[str, str | None] | None = None,
+) -> models.IntegrationResponse:
+    """``build_response`` that returns the slug of each identity
+    Integration, so that a client can send the capabilities back
+    unchanged.
+
+    ``slug_cache`` keeps the identity slugs between calls, so that a
+    list looks up each identity Integration one time only.
+    """
+    cache: dict[str, str | None] = {} if slug_cache is None else slug_cache
+    raw_capabilities: dict[str, typing.Any] = (
+        hydrate_integration(props).get('capabilities') or {}
+    )
+    for state in raw_capabilities.values():
+        identity_id = _identity_id(state)
+        if identity_id and identity_id not in cache:
+            cache[identity_id] = await _identity_slug_by_id(
+                db, org_slug, identity_id
+            )
+    return build_response(
+        props, {key: slug for key, slug in cache.items() if slug}
     )
 
 
@@ -150,8 +197,12 @@ async def list_integrations(
     records = await db.execute(
         _LIST_QUERY, {'org_slug': org_slug}, ['integration']
     )
+    slug_cache: dict[str, str | None] = {}
     return [
-        build_response(graph.parse_agtype(r['integration'])) for r in records
+        await _response(
+            db, org_slug, graph.parse_agtype(r['integration']), slug_cache
+        )
+        for r in records
     ]
 
 
@@ -183,6 +234,9 @@ async def create_integration(
             status_code=400,
             detail=f'Plugin {data.plugin!r} is not installed',
         ) from exc
+    identity_ids = await _identity_integration_ids(
+        db, org_slug, data.plugin, data.capabilities
+    )
 
     capabilities: dict[str, typing.Any] = {}
     for capability in entry.manifest.capabilities:
@@ -192,6 +246,10 @@ async def create_integration(
                 'enabled': toggle.enabled,
                 'options': toggle.options,
             }
+            if identity_ids.get(capability.kind):
+                capabilities[capability.kind]['identity_integration_id'] = (
+                    identity_ids[capability.kind]
+                )
         else:
             capabilities[capability.kind] = {
                 'enabled': capability.default_enabled,
@@ -275,7 +333,9 @@ async def create_integration(
             detail=f'Organization with slug {org_slug!r} not found',
         )
 
-    return build_response(graph.parse_agtype(records[0]['integration']))
+    return await _response(
+        db, org_slug, graph.parse_agtype(records[0]['integration'])
+    )
 
 
 @integrations_router.get('/{slug}')
@@ -305,18 +365,62 @@ async def get_integration(
             status_code=404,
             detail=f'Integration with slug {slug!r} not found',
         )
-    return build_response(graph.parse_agtype(records[0]['integration']))
+    return await _response(
+        db, org_slug, graph.parse_agtype(records[0]['integration'])
+    )
+
+
+async def _identity_integration_ids(
+    db: graph.Graph,
+    org_slug: str,
+    plugin_slug: str,
+    capabilities: dict[str, models.CapabilityToggle],
+) -> dict[str, str | None]:
+    """Return the identity Integration id of each capability that sends
+    ``identity_integration_slug``, by kind. ``None`` clears it.
+
+    Raises:
+        422: The capability does not set ``requires_identity``.
+        404: The slug is not an Integration of ``org_slug``.
+
+    """
+    out: dict[str, str | None] = {}
+    for kind, toggle in capabilities.items():
+        if 'identity_integration_slug' not in toggle.model_fields_set:
+            continue
+        slug = toggle.identity_integration_slug
+        if slug and not _requires_identity(plugin_slug, kind):
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=(
+                    'identity_integration_slug is accepted only for a '
+                    'capability that requires an identity'
+                ),
+            )
+        out[kind] = await _resolve_identity_integration_id(db, org_slug, slug)
+    return out
+
+
+def _requires_identity(plugin_slug: str, kind: str) -> bool:
+    try:
+        capability = get_plugin(plugin_slug).manifest.get_capability(kind)
+    except PluginNotFoundError:
+        return False
+    return bool(capability and capability.requires_identity)
 
 
 def merged_update_props(
     data: models.IntegrationUpdate,
     existing: dict[str, typing.Any],
+    identity_ids: dict[str, str | None] | None = None,
 ) -> dict[str, typing.Any]:
     """Build the SET-able props for an ``IntegrationUpdate``.
 
     Only fields present in ``model_fields_set`` are included.
     ``options`` and ``capabilities`` are merged into the existing values
-    rather than replacing them wholesale.
+    rather than replacing them wholesale. ``identity_ids`` (see
+    :func:`_identity_integration_ids`) replaces the stored
+    ``identity_integration_id`` of each capability in it.
     """
     sent = data.model_fields_set
     props: dict[str, typing.Any] = {}
@@ -355,6 +459,11 @@ def merged_update_props(
                     **toggle.options,
                 },
             }
+            identity_id = (identity_ids or {}).get(
+                kind, current.get('identity_integration_id')
+            )
+            if identity_id:
+                merged_caps[kind]['identity_integration_id'] = identity_id
         props['capabilities'] = merged_caps
     return props
 
@@ -396,9 +505,15 @@ async def update_integration(
     existing = hydrate_integration(
         graph.parse_agtype(records[0]['integration'])
     )
+    identity_ids = await _identity_integration_ids(
+        db,
+        org_slug,
+        str(existing.get('plugin') or ''),
+        data.capabilities or {},
+    )
 
     sent = data.model_fields_set
-    props = merged_update_props(data, existing)
+    props = merged_update_props(data, existing, identity_ids)
 
     if 'team_slug' in sent:
         if data.team_slug:
@@ -437,8 +552,8 @@ async def update_integration(
             params = {'slug': slug, 'org_slug': org_slug, **props}
     else:
         if not props:
-            return build_response(
-                graph.parse_agtype(records[0]['integration'])
+            return await _response(
+                db, org_slug, graph.parse_agtype(records[0]['integration'])
             )
         set_stmt = set_clause('i', props)
         query = (
@@ -462,7 +577,9 @@ async def update_integration(
             detail=f'Integration with slug {slug!r} not found',
         )
 
-    return build_response(graph.parse_agtype(updated[0]['integration']))
+    return await _response(
+        db, org_slug, graph.parse_agtype(updated[0]['integration'])
+    )
 
 
 @integrations_router.delete('/{slug}', status_code=204)
@@ -634,7 +751,9 @@ async def set_login_provider(
             status_code=404,
             detail=f'Integration with slug {slug!r} not found',
         )
-    return build_response(graph.parse_agtype(updated[0]['integration']))
+    return await _response(
+        db, org_slug, graph.parse_agtype(updated[0]['integration'])
+    )
 
 
 def require_login_capable(plugin_slug: str) -> None:

@@ -134,9 +134,69 @@ jobs:
           enable-cache: false
       # api-permissions parses 3.14 syntax; ubuntu-latest has 3.12.
       - run: "uv python install 3.14"
-      - uses: "githubnext/projections@v0"
+      - uses: "githubnext/projections@13b2a085abb4a81e3e1c756c7b50073f1950cb26" # v0.3.1; bump with version and the ref below
         with:
           trust: true
+          # A SHA ref installs the latest CLI unless version is set.
+          version: "v0.3.1"
+  projections-comment:
+    # Posts the Projections summary from the artifact, so the token that
+    # can write to the PR never runs PR code. comment.mjs is internal to
+    # the action (no comment-only mode yet). Same-repo PRs only.
+    name: "Projections comment"
+    needs: "projections"
+    # One run at a time per PR, so two runs cannot both create a comment.
+    concurrency:
+      group: projections-comment-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: "ubuntu-latest"
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      PROJECTIONS_MANIFEST: "projections-artifact/projections.artifact.json"
+    steps:
+      - uses: "actions/checkout@v7"
+        with:
+          repository: "githubnext/projections"
+          ref: "13b2a085abb4a81e3e1c756c7b50073f1950cb26" # v0.3.1, same as the projections job
+          path: "projections-action"
+          sparse-checkout: "packages/integrations/github-action/src"
+          persist-credentials: false
+      - uses: "actions/download-artifact@v8"
+        with:
+          name: "projections"
+          path: "projections-artifact"
+      - name: "Check that the artifact is for this pull request"
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          number="$(jq -r '.subject.number' "$PROJECTIONS_MANIFEST")"
+          if [ "$number" != "$PR_NUMBER" ]; then
+            echo "::error::Artifact names PR $number, not $PR_NUMBER"
+            exit 1
+          fi
+      # A queued older run can finish after a newer push. Do not let it
+      # replace the comment with a stale result.
+      - name: "Check that this run is for the current PR head"
+        id: "head"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          head="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)"
+          if [ "$head" = "$RUN_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped: run is for $RUN_SHA, PR head is $head"
+          fi
+      - if: steps.head.outputs.current == 'true'
+        run: "node projections-action/packages/integrations/github-action/src/comment.mjs"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT_NAME: "projections"
   image:
     # Exercises the same docker/build-push-action configuration as
     # release.yml (single arch, no push) so drift in the build context,

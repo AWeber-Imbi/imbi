@@ -1352,6 +1352,8 @@ export interface IncidentView {
   url: string
 }
 
+export type InviteResult = Schemas['InviteResult']
+
 // Admin local-auth (password login) toggle.
 export type LocalAuthConfig = Schemas['LocalAuthRead']
 
@@ -1359,6 +1361,7 @@ export interface LogEntryResponse {
   level: null | string
   message: string
   raw: Record<string, unknown>
+  service?: null | string
   timestamp: string
 }
 
@@ -1380,6 +1383,8 @@ export interface LogResultResponse {
   next_cursor: null | string
   total: null | number
 }
+
+export type LogSourceResponse = Schemas['LogSourceResponse']
 
 // `ignored_tools` and `extra_headers` are restored to required: the API
 // declares them with `default_factory`, which Pydantic does not emit as a
@@ -1433,6 +1438,8 @@ export type MCPServerTestConfig = Omit<MCPServerCreate, 'name' | 'slug'> & {
 export type MCPServerTestResult = Schemas['MCPServerTestResult']
 
 export type MCPServerUpdate = Schemas['MCPServerUpdate']
+
+export type MemberInvite = Schemas['MemberInvite']
 
 export type MfaSetup = Schemas['MFASetupResponse']
 
@@ -1749,6 +1756,7 @@ export interface ReleaseLink {
 export interface Role {
   description?: null | string
   name: string
+  platform?: boolean
   slug: string
   updated_at?: null | string
 }

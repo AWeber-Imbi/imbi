@@ -19,6 +19,60 @@ LOGGER = logging.getLogger(__name__)
 roles_router = fastapi.APIRouter(prefix='/roles', tags=['Roles'])
 
 
+async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
+    """A role without ``platform`` cannot grant a platform permission or
+    inherit from a platform role (422). ``load_principal_permissions``
+    ignores such grants anyway; this keeps the stored data honest."""
+    if role.platform:
+        return
+    for perm in role.permissions:
+        if permissions.is_platform_permission(perm.name):
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=f'Permission {perm.name!r} is a platform'
+                f' permission; role {role.slug!r} is not a platform role',
+            )
+    if role.parent_role is not None:
+        parents = await db.match(models.Role, {'slug': role.parent_role.slug})
+        if parents and parents[0].platform:
+            raise fastapi.HTTPException(
+                status_code=422,
+                detail=f'Role {role.slug!r} is not a platform role and'
+                f' cannot inherit from platform role'
+                f' {role.parent_role.slug!r}',
+            )
+
+
+async def _check_demotion(db: graph.Graph, slug: str) -> None:
+    """A role cannot lose ``platform`` while it still has stored platform
+    grants or a platform parent role (422). Otherwise the edges stay and
+    take effect again when the role becomes a platform role again."""
+    query: typing.LiteralString = (
+        'MATCH (r:Role {{slug: {slug}}})'
+        ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
+        ' WITH r, collect(DISTINCT p.name) AS perms'
+        ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
+        ' WHERE parent.platform = true'
+        ' RETURN perms, collect(DISTINCT parent.slug) AS parents'
+    )
+    records = await db.execute(
+        query, {'slug': slug}, columns=['perms', 'parents']
+    )
+    if not records:
+        return
+    perms: list[str] = graph.parse_agtype(records[0].get('perms')) or []
+    parents: list[str] = graph.parse_agtype(records[0].get('parents')) or []
+    blocking = sorted(
+        p for p in perms if permissions.is_platform_permission(p)
+    ) + [f'parent role {p}' for p in parents]
+    if blocking:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Role {slug!r} still has platform grants or a platform'
+            f' parent role; remove them first: {", ".join(blocking)}',
+        )
+
+
 def _build_relationships(
     request: fastapi.Request,
     slug: str,
@@ -57,9 +111,16 @@ async def create_role(
         The created role.
 
     Raises:
+        403: ``platform`` is set and the caller is not a platform
+            operator.
         409: If a role with the same slug already exists.
+        422: A platform permission or a platform parent role on a role
+            without ``platform``.
 
     """
+    if role.platform:
+        await permissions.require_platform_operator(auth)
+    await _check_platform_edges(db, role)
     now = datetime.datetime.now(datetime.UTC)
     role.created_at = now
     role.updated_at = now
@@ -214,7 +275,8 @@ async def list_role_users(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('role:read')),
+        # The principals of all organizations: platform operators only.
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> list[models.UserResponse]:
     """Retrieve all users assigned this role via org membership.
@@ -263,7 +325,8 @@ async def list_role_service_accounts(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(permissions.require_permission('role:read')),
+        # The principals of all organizations: platform operators only.
+        fastapi.Depends(permissions.require_platform_operator),
     ],
 ) -> list[models.ServiceAccountResponse]:
     """Retrieve service accounts assigned this role.
@@ -327,8 +390,13 @@ async def patch_role(
 
     Raises:
         400: Invalid patch, read-only path, or validation error.
+        403: ``platform`` changes and the caller is not a platform
+            operator.
         404: Role not found.
-        422: Patch test failed.
+        409: The patch changes ``slug`` to the slug of another role.
+        422: Patch test failed, the patch changes the ``slug`` of a
+            platform role, or the role loses ``platform`` while it
+            still has platform grants or a platform parent role.
 
     """
     results = await db.match(models.Role, {'slug': slug})
@@ -361,8 +429,50 @@ async def patch_role(
             detail=f'Validation error: {e.errors()}',
         ) from e
 
+    # The internal service accounts find their platform role by a slug
+    # that is fixed in code, so a platform role keeps its slug.
+    if role.slug != slug and (existing.platform or role.platform):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Role {slug!r} is a platform role; its slug is fixed',
+        )
+    if role.platform != existing.platform:
+        await permissions.require_platform_operator(auth)
+    if existing.platform and not role.platform:
+        await _check_demotion(db, slug)
+    await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
+    if role.slug != slug:
+        # Rename the node at the URL slug first, so the merge below
+        # writes the node that the checks above examined. The unique
+        # slug index refuses a rename onto an existing role (409).
+        # MEMBER_OF edges (users and service accounts) store the role
+        # slug, so the same write moves them to the new slug. Otherwise
+        # the members lose the role, and a new role with the old slug
+        # gets their memberships.
+        rename_query: typing.LiteralString = (
+            'MATCH (r:Role {{slug: {slug}}})'
+            ' SET r.slug = {new_slug}'
+            ' WITH r'
+            ' OPTIONAL MATCH ()-[m:MEMBER_OF]->()'
+            ' WHERE m.role = {slug}'
+            ' SET m.role = {new_slug}'
+            ' RETURN DISTINCT r.slug AS slug'
+        )
+        with conflict_on_unique_violation(
+            f'Role with slug {role.slug!r} already exists',
+        ):
+            renamed = await db.execute(
+                rename_query,
+                {'slug': slug, 'new_slug': role.slug},
+                columns=['slug'],
+            )
+        if not renamed:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Role with slug {slug!r} not found',
+            )
     await db.merge(role, match_on=['slug'])
 
     count_query: typing.LiteralString = (
@@ -461,7 +571,11 @@ async def grant_permission(
         permission_name: Permission name to grant.
 
     Raises:
+        403: The permission is a platform permission and the caller is
+            not a platform operator.
         404: If the role or the permission does not exist.
+        422: If the permission is a platform permission and the role
+            is not a platform role.
 
     """
     # Check if role exists
@@ -484,6 +598,16 @@ async def grant_permission(
             status_code=404,
             detail=f'Permission {permission_name!r} not found',
         )
+    if not role.platform and permissions.is_platform_permission(
+        permission_name
+    ):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Permission {permission_name!r} is a platform'
+            f' permission; role {slug!r} is not a platform role',
+        )
+    if permissions.is_platform_permission(permission_name):
+        await permissions.require_platform_operator(auth)
 
     # Create GRANTS relationship
     query: typing.LiteralString = (

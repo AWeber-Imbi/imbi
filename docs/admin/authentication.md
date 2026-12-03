@@ -31,7 +31,9 @@ process caches the value.
 | `auth_providers:read` | See the setting (`GET /admin/local-auth`) |
 | `auth_providers:write` | Change the setting (`PUT /admin/local-auth`) |
 
-Only the `admin` role has these permissions.
+These are platform permissions. Only a platform administrator
+(`is_admin`) has them. See
+[Platform permissions](roles-and-permissions.md#platform-permissions).
 
 ### Password rules
 
@@ -50,6 +52,26 @@ The special characters are `!@#$%^&*()_+-=[]{}|;:,.<>?`.
 
 Imbi does not check passwords that exist already. A new rule applies at
 the next password change.
+
+### Set a password from an email link
+
+An organization invite for a new user sends a password reset email when
+local login is enabled (see
+[Manage the members of an organization](users-teams-organizations.md#manage-the-members-of-an-organization)).
+The link opens `/reset-password?token=...` in the UI. This page needs no
+sign-in. The user types the new password two times, and the UI sends it
+to `POST /auth/password-reset/confirm` with `{"token", "password"}`.
+
+- A token works one time and expires after 24 hours. The graph keeps
+  only the SHA-256 hash of the token; only the email has the token.
+- An unknown, used, or expired token gets one `400` response. The
+  response does not tell which of these is true.
+- The password rules above apply. A password that breaks a rule gets
+  `422`, and the token stays usable.
+- A service account or an inactive user cannot set a password this way.
+
+Imbi builds the link from `IMBI_UI_URL`. Without it, Imbi sends no
+invite email.
 
 ## SSO login providers
 
@@ -245,6 +267,7 @@ Imbi limits these requests for each client IP address:
 | `GET /auth/oauth/{provider}` | 3 per minute | `IMBI_AUTH_RATE_LIMIT_OAUTH_INIT` |
 | `GET /auth/oauth/{provider}/callback` | 10 per minute | none |
 | `POST /auth/logout` | 30 per minute | none |
+| `POST /auth/password-reset/confirm` | 10 per minute | none |
 | `POST /mfa/verify` | 5 per minute | none |
 
 A setting value uses the slowapi format, for example `5/minute` or

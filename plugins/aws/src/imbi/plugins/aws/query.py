@@ -87,11 +87,14 @@ def build_query(
     ),
     level_field: str | None = None,
     levels: collections.abc.Sequence[str] = (),
+    user_filter: str | None = None,
 ) -> str:
     """Assemble a Logs Insights query string."""
     parts: list[str] = ['fields ' + ', '.join(fields)]
     if base_filter:
         parts.append(f'filter {base_filter.strip()}')
+    if user_filter:
+        parts.append(user_filter)
     parts.extend(filter_clause(f) for f in filters)
     if level_field and levels:
         parts.append(_levels_clause(level_field, levels))
@@ -124,6 +127,7 @@ def build_histogram_query(
     filters: collections.abc.Sequence[LogFilter],
     bin_seconds: int,
     level_field: str | None = None,
+    user_filter: str | None = None,
 ) -> str:
     """Assemble a Logs Insights histogram query.
 
@@ -134,6 +138,8 @@ def build_histogram_query(
     parts: list[str] = []
     if base_filter:
         parts.append(f'filter {base_filter.strip()}')
+    if user_filter:
+        parts.append(user_filter)
     parts.extend(filter_clause(f) for f in filters)
     bin_clause = f'bin({max(1, int(bin_seconds))}s) as ts'
     if level_field:

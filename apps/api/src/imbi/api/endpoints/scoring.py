@@ -115,6 +115,25 @@ async def get_score_history(
     )
 
 
+@project_scoring_router.post(
+    '/rescore',
+    dependencies=organizations.PROJECT_MEMBER,
+)
+async def rescore_project(
+    org_slug: str,
+    project_id: str,
+    valkey_client: OptionalValkeyClient,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('scoring_policy:rescore')
+        ),
+    ],
+) -> scoring_models.RescoreResponse:
+    """Enqueue a score recompute of one project."""
+    return await _enqueue(valkey_client, auth, [project_id])
+
+
 @project_scoring_router.get(
     '/trend',
     dependencies=organizations.PROJECT_MEMBER,
@@ -534,19 +553,14 @@ async def rescore(
     body: scoring_models.RescoreRequest | None = None,
 ) -> scoring_models.RescoreResponse:
     body = body or scoring_models.RescoreRequest()
-    # Single-project rescore only needs scoring_policy:rescore; any wider
-    # scope (policy, blueprint, project_type, or global) requires
-    # scoring_policy:rescore_all.
-    if body.project_id and not (
-        body.policy_slug or body.blueprint_slug or body.project_type_slug
+    # Every form needs scoring_policy:rescore_all. A member rescores one
+    # project with POST .../projects/{project_id}/score/rescore.
+    if not auth.is_admin and 'scoring_policy:rescore_all' not in (
+        auth.permissions
     ):
-        required = 'scoring_policy:rescore'
-    else:
-        required = 'scoring_policy:rescore_all'
-    if not auth.is_admin and required not in auth.permissions:
         raise fastapi.HTTPException(
             status_code=403,
-            detail=f'Permission denied: {required} required',
+            detail='Permission denied: scoring_policy:rescore_all required',
         )
     project_ids: list[str] = []
     if body.project_id:
@@ -595,6 +609,14 @@ async def rescore(
         project_ids = await score_queue.all_project_ids(
             db, body.project_type_slug
         )
+    return await _enqueue(valkey_client, auth, project_ids)
+
+
+async def _enqueue(
+    valkey_client: OptionalValkeyClient,
+    auth: permissions.AuthContext,
+    project_ids: list[str],
+) -> scoring_models.RescoreResponse:
     requested_by = auth.user.email if auth.user else auth.principal_name
     # M20: pipeline the per-id SET NX + XADD pairs into two round
     # trips instead of 2N parallel gathers.

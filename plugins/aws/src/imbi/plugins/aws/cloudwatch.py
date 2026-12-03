@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import asyncio
+import collections.abc
+import contextlib
 import dataclasses
 import datetime
 import hashlib
 import json
 import logging
+import re
 import typing
 
 from imbi.common.plugins.base import (
@@ -21,6 +24,7 @@ from imbi.common.plugins.base import (
 )
 from imbi.common.plugins.errors import (
     PluginCredentialsMissing,
+    PluginQueryInvalid,
     PluginTimeoutError,
     PluginUnavailableError,
 )
@@ -66,13 +70,34 @@ class _ResourceNotFound(ValueError):
     """
 
 
+class _MalformedQuery(ValueError):
+    """MalformedQueryException from CloudWatch Logs.
+
+    A ``ValueError``, as before, for a project search. A search with a
+    native query raises :class:`PluginQueryInvalid` instead (see
+    :func:`_native_query_errors`), because the user wrote the query.
+    """
+
+
+@contextlib.contextmanager
+def _native_query_errors(native: bool) -> collections.abc.Generator[None]:
+    """Raise :class:`PluginQueryInvalid` for a query that AWS rejects
+    when the user wrote it (``native``)."""
+    try:
+        yield
+    except _MalformedQuery as exc:
+        if not native:
+            raise
+        raise PluginQueryInvalid(str(exc)) from exc
+
+
 _LOGS_ERROR_MAP: dict[str, type[Exception]] = {
     'AccessDeniedException': PluginCredentialsMissing,
     'UnrecognizedClientException': PluginCredentialsMissing,
     'ExpiredTokenException': PluginCredentialsMissing,
     'InvalidSignatureException': PluginCredentialsMissing,
     'ResourceNotFoundException': _ResourceNotFound,
-    'MalformedQueryException': ValueError,
+    'MalformedQueryException': _MalformedQuery,
     'InvalidParameterException': ValueError,
     'LimitExceededException': PluginUnavailableError,
     'ThrottlingException': PluginUnavailableError,
@@ -189,6 +214,57 @@ def _quote_source_string(value: str) -> str:
     """Quote a string literal for a SOURCE clause (single quotes)."""
     escaped = value.replace('\\', '\\\\').replace("'", "\\'")
     return f"'{escaped}'"
+
+
+def _user_filter_clause(user_query: str | None) -> str | None:
+    """Translate the native ``LogQuery.query`` into a ``filter`` command.
+
+    Return ``None`` for no query. Raise :class:`PluginQueryInvalid` when
+    the query has a ``|`` outside a quoted string (a regex alternation
+    included), a ``#`` comment outside a quoted string or a regex, or an
+    unterminated quote or regex: each lets the user add other commands
+    (``stats``, ``fields``) to the query or remove the generated ones.
+    A ``/`` starts a regex only after ``like`` or ``=~``, so that a
+    division stays a division.
+    """
+    if not user_query:
+        return None
+    pipe_error = (
+        'The query must be one filter expression; a "|" is '
+        'permitted only in a quoted string'
+    )
+    quote: str | None = None
+    escaped = False
+    for index, char in enumerate(user_query):
+        if escaped:
+            escaped = False
+        elif quote is not None:
+            if char == '\\' and quote != '`':
+                escaped = True
+            elif char == quote:
+                quote = None
+            elif char == '|' and quote == '/':
+                raise PluginQueryInvalid(pipe_error)
+        elif char in '"\'`':
+            quote = char
+        elif char == '/' and _REGEX_OPERATOR.search(user_query[:index]):
+            quote = char
+        elif char == '|':
+            raise PluginQueryInvalid(pipe_error)
+        elif char == '#':
+            raise PluginQueryInvalid(
+                'The query must be one filter expression; a "#" is '
+                'permitted only in a quoted string or a regex'
+            )
+    if quote is not None:
+        raise PluginQueryInvalid(
+            f'The query has an unterminated {quote} quote'
+        )
+    return f'filter {user_query}'
+
+
+#: The operators after which a ``/`` starts a regex literal.
+_REGEX_OPERATOR = re.compile(r'(?:\blike|=~)\s*$', re.IGNORECASE)
 
 
 def _resolve_cache_key(
@@ -370,6 +446,8 @@ class CloudWatchLogs(LogsCapability):
         credentials: dict[str, str],
         query: LogQuery,
     ) -> LogResult:
+        # Check the user query before any AWS call.
+        user_filter = _user_filter_clause(query.query)
         creds = resolve_credentials(
             credentials, region=integration_region(ctx), ctx=ctx
         )
@@ -393,6 +471,11 @@ class CloudWatchLogs(LogsCapability):
         fields: list[str] = [timestamp_field, message_field, '@logStream']
         if level_field and level_field not in fields:
             fields.append(level_field)
+        # An ad-hoc search can read several log groups: get the group of
+        # each entry for the service column. A project search does not
+        # change.
+        if ctx.adhoc and '@log' not in fields:
+            fields.append('@log')
 
         capped_limit = max(1, min(query.limit, INSIGHTS_LIMIT_CEILING))
         base_query_string = build_query(
@@ -403,17 +486,19 @@ class CloudWatchLogs(LogsCapability):
             fields=fields,
             level_field=level_field,
             levels=query.levels,
+            user_filter=user_filter,
         )
 
-        start_resp = await self._start_with_cache_bust(
-            creds=creds,
-            ctx=ctx,
-            timeout=timeout,
-            selection=selection,
-            base_query_string=base_query_string,
-            query=query,
-            capped_limit=capped_limit,
-        )
+        with _native_query_errors(bool(query.query)):
+            start_resp = await self._start_with_cache_bust(
+                creds=creds,
+                ctx=ctx,
+                timeout=timeout,
+                selection=selection,
+                base_query_string=base_query_string,
+                query=query,
+                capped_limit=capped_limit,
+            )
         # _start_with_cache_bust may have replaced selection on retry.
         selection = start_resp.selection
         if start_resp.empty:
@@ -477,6 +562,8 @@ class CloudWatchLogs(LogsCapability):
         field, so Logs Insights drops null grouping keys), the totals
         query still populates the chart.
         """
+        # Check the user query before any AWS call.
+        user_filter = _user_filter_clause(query.query)
         creds = resolve_credentials(
             credentials, region=integration_region(ctx), ctx=ctx
         )
@@ -537,6 +624,7 @@ class CloudWatchLogs(LogsCapability):
             filters=query.filters,
             bin_seconds=bin_seconds,
             level_field=None,
+            user_filter=user_filter,
         )
         level_q = (
             build_histogram_query(
@@ -544,6 +632,7 @@ class CloudWatchLogs(LogsCapability):
                 filters=query.filters,
                 bin_seconds=bin_seconds,
                 level_field=level_field,
+                user_filter=user_filter,
             )
             if level_field
             else None
@@ -574,18 +663,19 @@ class CloudWatchLogs(LogsCapability):
                 )
                 raise
 
-        try:
-            totals_rows, level_rows = await _execute()
-        except _ResourceNotFound:
-            if not selection.cache_keys:
-                raise
-            await _cache_delete(_try_get_valkey(), selection.cache_keys)
-            selection = await self._build_selection(
-                ctx, creds, timeout=timeout
-            )
-            if selection.names is not None and not selection.names:
-                return []
-            totals_rows, level_rows = await _execute()
+        with _native_query_errors(bool(query.query)):
+            try:
+                totals_rows, level_rows = await _execute()
+            except _ResourceNotFound:
+                if not selection.cache_keys:
+                    raise
+                await _cache_delete(_try_get_valkey(), selection.cache_keys)
+                selection = await self._build_selection(
+                    ctx, creds, timeout=timeout
+                )
+                if selection.names is not None and not selection.names:
+                    return []
+                totals_rows, level_rows = await _execute()
         return _merge_histogram_rows(totals_rows, level_rows)
 
     async def _start_with_cache_bust(
@@ -663,10 +753,12 @@ class CloudWatchLogs(LogsCapability):
         *,
         timeout: float,
     ) -> _Selection:
-        raw = ctx.capability_options.get('log_group_names')
+        # An ad-hoc call (no project) never expands the project template.
+        option = 'adhoc_log_group_names' if ctx.adhoc else 'log_group_names'
+        raw = ctx.capability_options.get(option)
         if not isinstance(raw, str) or not raw.strip():
             raise ValueError(
-                'aws-cloudwatch-logs requires the "log_group_names" '
+                f'aws-cloudwatch-logs requires the "{option}" '
                 'option (comma-separated)'
             )
         entries = parse_entries(raw, ctx)
@@ -840,12 +932,15 @@ class CloudWatchLogs(LogsCapability):
             timestamp=timestamp,
             message=as_dict.get(message_field, ''),
             level=as_dict.get(level_field) if level_field else None,
+            service=as_dict.get('@log'),
             raw=dict(as_dict),
         )
 
     def _expanded_base_filter(self, ctx: PluginContext) -> str | None:
         raw = ctx.capability_options.get('base_filter')
-        if not raw:
+        # ``base_filter`` is a project template: an ad-hoc call (no
+        # project) does not use it.
+        if not raw or ctx.adhoc:
             return None
         return expand_template(str(raw), template_vars(ctx)) or None
 

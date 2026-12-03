@@ -11,11 +11,16 @@ project fact or kicking a workflow) without a later manifest change.
 
 from __future__ import annotations
 
+import typing
+
 from imbi.common.plugins.base import (
     ActionDescriptor,
     WebhookActionsCapability,
     WebhookSignature,
 )
+
+if typing.TYPE_CHECKING:
+    from collections import abc
 
 
 class PagerDutyWebhookActions(WebhookActionsCapability):
@@ -32,3 +37,13 @@ class PagerDutyWebhookActions(WebhookActionsCapability):
         return WebhookSignature(
             header='x-pagerduty-signature', prefix='v1=', secret='edge'
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        """Return the ``X-Webhook-Id`` header.
+
+        PagerDuty sends the same value on each attempt of one delivery.
+        """
+        return headers.get('x-webhook-id')

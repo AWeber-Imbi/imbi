@@ -34,8 +34,13 @@ from imbi.common.plugins.registry import get_plugin
 
 LOGGER = logging.getLogger(__name__)
 
+# The ``integration:*`` permissions also guard the Integrations of an
+# organization, so an organization role must not open these global
+# routes. Only a platform operator can use them.
 auth_providers_router = fastapi.APIRouter(
-    prefix='/login-providers', tags=['Auth Providers']
+    prefix='/login-providers',
+    tags=['Auth Providers'],
+    dependencies=[fastapi.Depends(permissions.require_platform_operator)],
 )
 
 # Org-less Integrations only: OPTIONAL MATCH the organization edge and keep

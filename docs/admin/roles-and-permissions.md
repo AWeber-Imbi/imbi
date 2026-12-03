@@ -16,7 +16,7 @@ are for the service accounts of Imbi services.
 
 | Role | Name | For | What it gives |
 |---|---|---|---|
-| `admin` | Administrator | People | Every permission |
+| `admin` | Administrator | People | Every permission, but not the [platform permissions](#platform-permissions) |
 | `developer` | Developer | People | Read most resources. Create and change projects, agents, agent tasks, workflows, prompts, scheduled tasks, documents, comments, and tags. Change organizations, teams, integrations, webhooks, and link definitions. Deploy and promote projects, sync commits and pull requests, and read the operations log. No `role:read` |
 | `default` | Default | People | Read most resources, and rescore projects (`scoring_policy:rescore`). Imbi gives this role to a new user on first sign-in |
 | `readonly` | Read Only | People | The `default` role without `scoring_policy:rescore` |
@@ -27,6 +27,47 @@ are for the service accounts of Imbi services.
 `default` and `readonly` do not include the read permissions for secrets,
 runner pools, service accounts, auth providers, MCP servers, and scoring
 policies. The [permission table](#permission-table) shows the full grants.
+
+## Platform permissions
+
+Some permissions change the platform for all organizations. Only a
+platform administrator (`is_admin`) or a role with `platform = true` has
+them. No role without `platform = true` can grant them, also not
+`admin`. These are the platform permissions:
+
+| Group | Permissions |
+|---|---|
+| Users | `user:create`, `user:update`, `user:delete` |
+| Roles | `role:create`, `role:update`, `role:delete` |
+| Organizations | `organization:create`, `organization:delete` |
+| Service accounts | `service_account:create`, `service_account:update`, `service_account:delete` |
+| Login | `auth_providers:read`, `auth_providers:write` |
+| Admin | `admin:plugins:manage`, `admin:dashboard:read`, `admin:events:read`, all `admin:maintenance:*` |
+| Catalog | `blueprint:write`, `blueprint:delete`, `scoring_policy:write`, `scoring_policy:delete`, `scoring_policy:rescore_all` |
+
+A role with `platform = true` can grant platform permissions. The seed
+sets it only on the roles of the Imbi service accounts, for example
+`imbi-scheduler`, which runs the maintenance operations. Only a platform
+administrator can set `platform` on a role.
+
+Imbi ignores a platform permission unless the role of the membership and
+the role that grants it both have `platform`. A role without `platform` that
+inherits from a platform role does not get its platform permissions. A platform role
+does not get a platform permission from a parent role without
+`platform`. The roles routes refuse (`422`) a platform permission or a
+platform parent role for a role without `platform`, and they refuse to
+remove `platform` from a role that still has them. Only a platform
+administrator can grant a platform permission.
+`imbi-api setup-permissions` removes the old grants.
+
+These global routes use permission names that also apply in an
+organization. Thus only a platform administrator can use them:
+
+- `/login-providers/*` (login providers).
+- `GET /roles/{slug}/users` and `GET /roles/{slug}/service-accounts`.
+  They show the principals of all organizations.
+
+## System roles
 
 The built-in roles are system roles. You cannot change their permissions
 or delete them. After an upgrade, run `imbi-api setup-permissions` to add
@@ -153,25 +194,26 @@ it.
 
 | Permission | Description | `admin` | `developer` | `default` | `readonly` | `imbi-scheduler` | `imbi-gateway` | `imbi-workflows` | `imbi-assistant` | `imbi-slackbot` |
 |---|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `user:create` | Create new users | yes |  |  |  |  |  |  |  |  |
+| `user:create` | Create new users |  |  |  |  |  |  |  |  |  |
 | `user:read` | View user information | yes | yes | yes | yes | yes | yes |  |  |  |
-| `user:update` | Update user information | yes |  |  |  |  |  |  |  |  |
-| `user:delete` | Delete users | yes |  |  |  |  |  |  |  |  |
-| `role:create` | Create new roles | yes |  |  |  |  |  |  |  |  |
+| `user:update` | Update user information |  |  |  |  |  |  |  |  |  |
+| `user:delete` | Delete users |  |  |  |  |  |  |  |  |  |
+| `role:create` | Create new roles |  |  |  |  |  |  |  |  |  |
 | `role:read` | View role information | yes | yes | yes | yes | yes |  |  |  |  |
-| `role:update` | Update role information | yes |  |  |  |  |  |  |  |  |
-| `role:delete` | Delete roles | yes |  |  |  |  |  |  |  |  |
-| `organization:create` | Create organizations | yes |  |  |  |  |  |  |  |  |
+| `role:update` | Update role information |  |  |  |  |  |  |  |  |  |
+| `role:delete` | Delete roles |  |  |  |  |  |  |  |  |  |
+| `organization:create` | Create organizations |  |  |  |  |  |  |  |  |  |
 | `organization:read` | View organizations | yes | yes | yes | yes | yes |  |  |  |  |
 | `organization:update` | Update organizations | yes | yes |  |  |  |  |  |  |  |
-| `organization:delete` | Delete organizations | yes |  |  |  |  |  |  |  |  |
+| `organization:delete` | Delete organizations |  |  |  |  |  |  |  |  |  |
+| `organization:members:manage` | Add, invite, and remove organization members and change their roles | yes |  |  |  |  |  |  |  |  |
 | `team:create` | Create teams | yes |  |  |  |  |  |  |  |  |
 | `team:read` | View teams | yes | yes | yes | yes | yes |  |  |  |  |
 | `team:update` | Update teams | yes | yes |  |  |  |  |  |  |  |
 | `team:delete` | Delete teams | yes |  |  |  |  |  |  |  |  |
 | `blueprint:read` | View blueprints | yes | yes | yes | yes | yes |  |  |  |  |
-| `blueprint:write` | Create/update blueprints | yes |  |  |  |  |  |  |  |  |
-| `blueprint:delete` | Delete blueprints | yes |  |  |  |  |  |  |  |  |
+| `blueprint:write` | Create/update blueprints |  |  |  |  |  |  |  |  |  |
+| `blueprint:delete` | Delete blueprints |  |  |  |  |  |  |  |  |  |
 | `project:create` | Create projects | yes | yes |  |  |  |  |  |  |  |
 | `project:read` | View projects | yes | yes | yes | yes | yes | yes | yes |  |  |
 | `project:write` | Update projects | yes | yes |  |  |  | yes |  |  |  |
@@ -218,10 +260,10 @@ it.
 | `upload:create` | Upload files | yes | yes |  |  |  |  |  |  |  |
 | `upload:read` | View and download uploads | yes | yes | yes | yes | yes |  |  |  |  |
 | `upload:delete` | Delete uploads | yes | yes |  |  |  |  |  |  |  |
-| `service_account:create` | Create service accounts | yes |  |  |  |  |  |  |  |  |
+| `service_account:create` | Create service accounts |  |  |  |  |  |  |  |  |  |
 | `service_account:read` | View service accounts | yes | yes |  |  |  |  |  |  |  |
-| `service_account:update` | Update service accounts | yes |  |  |  |  |  |  |  |  |
-| `service_account:delete` | Delete service accounts | yes |  |  |  |  |  |  |  |  |
+| `service_account:update` | Update service accounts |  |  |  |  |  |  |  |  |  |
+| `service_account:delete` | Delete service accounts |  |  |  |  |  |  |  |  |  |
 | `operations_log:create` | Create operations log entries | yes | yes |  |  |  |  |  |  |  |
 | `operations_log:read` | View operations log entries | yes | yes | yes | yes | yes |  |  |  |  |
 | `operations_log:update` | Update operations log entries | yes | yes |  |  |  |  |  |  |  |
@@ -245,13 +287,13 @@ it.
 | `comment:create` | Create document comments | yes | yes |  |  |  |  |  |  |  |
 | `comment:write` | Update document comments | yes | yes |  |  |  |  |  |  |  |
 | `comment:delete` | Delete document comments | yes | yes |  |  |  |  |  |  |  |
-| `auth_providers:read` | View login auth provider configuration | yes |  |  |  |  |  |  |  |  |
-| `auth_providers:write` | Create, update, and delete login auth provider configuration | yes |  |  |  |  |  |  |  |  |
+| `auth_providers:read` | View login auth provider configuration |  |  |  |  |  |  |  |  |  |
+| `auth_providers:write` | Create, update, and delete login auth provider configuration |  |  |  |  |  |  |  |  |  |
 | `scoring_policy:read` | View scoring policies | yes | yes |  |  |  |  |  |  |  |
-| `scoring_policy:write` | Create/update scoring policies | yes |  |  |  |  |  |  |  |  |
-| `scoring_policy:delete` | Delete scoring policies | yes |  |  |  |  |  |  |  |  |
+| `scoring_policy:write` | Create/update scoring policies |  |  |  |  |  |  |  |  |  |
+| `scoring_policy:delete` | Delete scoring policies |  |  |  |  |  |  |  |  |  |
 | `scoring_policy:rescore` | Trigger rescore for a single project | yes | yes | yes |  |  |  |  |  |  |
-| `scoring_policy:rescore_all` | Trigger bulk project rescore | yes |  |  |  |  |  |  |  |  |
+| `scoring_policy:rescore_all` | Trigger bulk project rescore |  |  |  |  |  |  |  |  |  |
 | `document_template:create` | Create document templates | yes |  |  |  |  |  |  |  |  |
 | `document_template:read` | View document templates | yes | yes | yes | yes | yes |  |  |  |  |
 | `document_template:write` | Update document templates | yes |  |  |  |  |  |  |  |  |
@@ -288,22 +330,23 @@ it.
 | `secret_resolution:manage` | Release secret resolutions and revoke provider leases | yes |  |  |  |  |  |  |  |  |
 | `secret_audit:read` | View secret audit events | yes |  |  |  |  |  |  |  |  |
 | `admin:plugins:read` | View installed plugins | yes | yes |  |  |  |  |  |  |  |
-| `admin:plugins:manage` | Install and uninstall plugins | yes |  |  |  |  |  |  |  |  |
-| `admin:maintenance:read` | View global maintenance operations | yes |  |  |  |  |  |  |  |  |
-| `admin:maintenance:manage` | Run and cancel global maintenance operations | yes |  |  |  |  |  |  |  |  |
-| `admin:maintenance:marketplace-sync` | Start the marketplace-sync maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:org-purge` | Start the org-purge maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation | yes |  |  |  | yes |  |  |  |  |
-| `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation | yes |  |  |  |  |  |  |  |  |
+| `admin:plugins:manage` | Install and uninstall plugins |  |  |  |  |  |  |  |  |  |
+| `admin:maintenance:read` | View global maintenance operations |  |  |  |  |  |  |  |  |  |
+| `admin:maintenance:manage` | Run and cancel global maintenance operations |  |  |  |  |  |  |  |  |  |
+| `admin:maintenance:marketplace-sync` | Start the marketplace-sync maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:cve-sync` | Start the cve-sync maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:ai-model-calls-prune` | Start the ai-model-calls-prune maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:plugin-step-calls-prune` | Start the plugin-step-calls-prune maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:org-purge` | Start the org-purge maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:orphan-purge` | Start the orphan-purge maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:deployment-sweep` | Start the deployment-sweep maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:drift-classify` | Start the drift-classify maintenance operation |  |  |  |  | yes |  |  |  |  |
+| `admin:maintenance:drift-classify-all` | Start the drift-classify-all maintenance operation |  |  |  |  |  |  |  |  |  |
 | `project:configuration:read` | Read project configuration via plugins | yes | yes |  |  |  |  |  |  |  |
 | `project:configuration:read_secrets` | Read secret configuration values via plugins | yes | yes |  |  |  |  |  |  |  |
 | `project:configuration:write` | Write project configuration via plugins | yes | yes |  |  |  |  |  |  |  |
 | `project:logs:read` | Read project logs via plugins | yes | yes |  |  |  |  | yes |  |  |
+| `logs:read` | Search the logs of an organization with no project (ad-hoc) | yes | yes |  |  |  |  |  |  |  |
 | `project:deployment:read` | Read project deployment state via plugins | yes | yes | yes | yes |  |  | yes |  |  |
 | `project:deployment:write` | Trigger deployments and promotions via plugins | yes | yes |  |  |  |  | yes |  |  |
 | `project:commits:read` | Read commit history synced via plugins | yes | yes | yes | yes |  |  |  |  |  |
@@ -314,8 +357,8 @@ it.
 | `me:identities:manage` | Connect, refresh, and disconnect own third-party identities | yes | yes | yes | yes |  |  |  |  |  |
 | `admin:identities:read` | List identity connections across users (audit / support) | yes |  |  |  |  |  |  |  |  |
 | `admin:identities:revoke` | Force-revoke another user's identity connection | yes |  |  |  |  |  |  |  |  |
-| `admin:events:read` | List events across every organization (audit / support) | yes |  |  |  |  |  |  |  |  |
-| `admin:dashboard:read` | View the admin system-health dashboard | yes |  |  |  |  |  |  |  |  |
+| `admin:events:read` | List events across every organization (audit / support) |  |  |  |  |  |  |  |  |  |
+| `admin:dashboard:read` | View the admin system-health dashboard |  |  |  |  |  |  |  |  |  |
 | `scheduled_task:read` | View scheduled tasks and their run history | yes | yes | yes | yes | yes |  | yes |  |  |
 | `scheduled_task:create` | Create scheduled tasks | yes | yes |  |  | yes |  | yes |  |  |
 | `scheduled_task:write` | Update, pause, and resume scheduled tasks | yes | yes |  |  | yes |  | yes |  |  |

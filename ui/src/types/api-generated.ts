@@ -482,6 +482,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/auth/password-reset/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Password Reset
+         * @description Set a password with the token of a password reset email.
+         *
+         *     A token works once and expires (24 hours by default). The new
+         *     password must agree with the password policy.
+         *
+         *     Raises:
+         *         400: The token is unknown, used, or expired, or its user cannot
+         *             have a password. All cases give the same response.
+         *         422: The password does not agree with the password policy.
+         */
+        post: operations["confirm_password_reset_api_auth_password_reset_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login": {
         parameters: {
             query?: never;
@@ -1434,8 +1462,13 @@ export interface paths {
          * Create Harness Child Ticket
          * @description Make a child ticket (origin ``ticket``) in the chain of a ticket.
          *
-         *     The child agent must be a subagent of the parent's pinned agent
-         *     version. ``agent_id``, when set, names it instead of ``agent_slug``.
+         *     The child agent must be in the subagent tree of the parent's pinned
+         *     agent version: a subagent, or a subagent of a subagent, and so on.
+         *     The root claim froze the tree, so a later change to an agent does
+         *     not change it for the running chain. A chain that started before
+         *     Imbi froze the tree reads it at each call, so for it a later change
+         *     to an agent in the tree does change it.
+         *     ``agent_id``, when set, names it instead of ``agent_slug``.
          *     With ``output_fields``, the child must return structured output, as
          *     the agent of a workflow agent step does.
          *
@@ -1448,11 +1481,12 @@ export interface paths {
          *         403: Another chain or another agent, ``delegation_depth`` (the
          *             parent is itself a child ticket: delegation depth is capped
          *             at 2), ``subagent_forbidden`` (the child agent is not in the
-         *             ``subagents`` of the parent's pinned agent version), or
+         *             subagent tree of the parent's pinned agent version), or
          *             ``owner_forbidden`` (the owner of the parent can no longer
          *             make agent tasks in the organization).
          *         404: No such task.
-         *         409: The parent is closed, the child agent is disabled, or the
+         *         409: The parent is closed, its chain does not run
+         *             (``chain_not_running``), the child agent is disabled, or the
          *             runner of the chain does not have a label that the child
          *             agent needs (``runner_label_missing``), or the pod of the
          *             chain does not have an egress destination that the child
@@ -2264,6 +2298,79 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/members/invite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Invite Member
+         * @description Invite a user to the organization, or change the role of a
+         *     member.
+         *
+         *     A new email gets a new user with no password and no admin rights.
+         *     When ``IMBI_UI_URL`` is set, Imbi sends an email: to a new user, a
+         *     link to set a password (``/reset-password``) when local login is
+         *     enabled, else a welcome email with the login link for SSO; to an
+         *     existing user, a notice that they are a member now, or the link to
+         *     set a password when the user has no password, no linked SSO
+         *     identity, and local login is enabled. The response is the same in
+         *     all cases.
+         *
+         *     Raises:
+         *         403: The role is a platform role or a service account role, or
+         *             the role or the member's current role has a permission that
+         *             the caller does not have, or the email is the caller's.
+         *         404: No such role.
+         */
+        post: operations["invite_member_api_organizations__org_slug__members_invite_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/members/{email}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Member
+         * @description Remove a user from the organization.
+         *
+         *     Raises:
+         *         403: The member's role has a permission that the caller does
+         *             not have, or the member is the caller.
+         *         404: The user is not a member.
+         */
+        delete: operations["remove_member_api_organizations__org_slug__members__email__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Member Role
+         * @description Change the role of a member with one JSON Patch ``replace`` of
+         *     ``/role_slug``.
+         *
+         *     Raises:
+         *         400: The patch is not valid.
+         *         403: The role is a platform role or a service account role, or
+         *             the new or the current role has a permission that the
+         *             caller does not have, or the member is the caller.
+         *         404: No such role, or the user is not a member.
+         */
+        patch: operations["update_member_role_api_organizations__org_slug__members__email__patch"];
         trace?: never;
     };
     "/api/organizations/{org_slug}/teams/": {
@@ -9606,6 +9713,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/logs/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Log Sources
+         * @description List the Integrations that can search the org logs.
+         */
+        get: operations["list_log_sources_api_organizations__org_slug__logs_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Org Logs
+         * @description Search the org logs with no project.
+         *
+         *     The params are the same as the project log search. ``q`` is a native
+         *     query of the plugin, which the plugin applies as an extra AND clause.
+         */
+        get: operations["search_org_logs_api_organizations__org_slug__logs__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/histogram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Log Histogram
+         * @description Return time-bucketed event counts of the org logs.
+         *
+         *     Returns an empty list when the plugin does not support histograms.
+         */
+        get: operations["get_org_log_histogram_api_organizations__org_slug__logs_histogram_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/logs/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Log Schema
+         * @description Get the log schema (available fields) of the org logs plugin.
+         */
+        get: operations["get_org_log_schema_api_organizations__org_slug__logs_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/logs/": {
         parameters: {
             query?: never;
@@ -9629,6 +9821,9 @@ export interface paths {
          *     that pushes severity filtering down into the plugin's underlying
          *     query so rare levels can still be located even when total volume
          *     is high.
+         *
+         *     ``q`` is a native query of the plugin. The plugin applies it as an
+         *     extra AND clause.
          */
         get: operations["search_logs_api_organizations__org_slug__projects__project_id__logs__get"];
         put?: never;
@@ -11049,6 +11244,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/rescore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rescore Project
+         * @description Enqueue a score recompute of one project.
+         */
+        post: operations["rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/projects/{project_id}/score/trend": {
         parameters: {
             query?: never;
@@ -11819,7 +12034,8 @@ export interface paths {
         };
         /**
          * List Organizations
-         * @description Retrieve all organizations ordered by name.
+         * @description Retrieve the caller's organizations ordered by name. A platform
+         *     operator (``is_admin``) gets all organizations.
          *
          *     Returns:
          *         List of organizations with relationships.
@@ -11866,6 +12082,8 @@ export interface paths {
          *         The organization with relationships.
          *
          *     Raises:
+         *         403: The caller is not a member, or has no
+         *             ``organization:read`` in it.
          *         404: Organization not found.
          */
         get: operations["get_organization_api_organizations__slug__get"];
@@ -11924,7 +12142,9 @@ export interface paths {
          *
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
-         *         403: The caller is not an install admin and the patch changes
+         *         403: The caller is not a member, or has no
+         *             ``organization:update`` in it. Or the caller is not an
+         *             install admin and the patch changes
          *             ``slack_team_id``, or the caller lacks
          *             ``release_period:write`` and the patch changes ``timezone``,
          *             or the caller lacks ``swarm_source:write`` and the patch
@@ -11954,6 +12174,8 @@ export interface paths {
          *         Members with id, email, display_name, role, and is_active.
          *
          *     Raises:
+         *         403: The caller is not a member, or has no
+         *             ``organization:read`` in it.
          *         404: Organization not found.
          */
         get: operations["list_organization_members_api_organizations__slug__members_get"];
@@ -12356,7 +12578,11 @@ export interface paths {
          *         The created role.
          *
          *     Raises:
+         *         403: ``platform`` is set and the caller is not a platform
+         *             operator.
          *         409: If a role with the same slug already exists.
+         *         422: A platform permission or a platform parent role on a role
+         *             without ``platform``.
          */
         post: operations["create_role_api_roles__post"];
         delete?: never;
@@ -12418,8 +12644,13 @@ export interface paths {
          *
          *     Raises:
          *         400: Invalid patch, read-only path, or validation error.
+         *         403: ``platform`` changes and the caller is not a platform
+         *             operator.
          *         404: Role not found.
-         *         422: Patch test failed.
+         *         409: The patch changes ``slug`` to the slug of another role.
+         *         422: Patch test failed, the patch changes the ``slug`` of a
+         *             platform role, or the role loses ``platform`` while it
+         *             still has platform grants or a platform parent role.
          */
         patch: operations["patch_role_api_roles__slug__patch"];
         trace?: never;
@@ -12502,7 +12733,11 @@ export interface paths {
          *         permission_name: Permission name to grant.
          *
          *     Raises:
+         *         403: The permission is a platform permission and the caller is
+         *             not a platform operator.
          *         404: If the role or the permission does not exist.
+         *         422: If the permission is a platform permission and the role
+         *             is not a platform role.
          */
         post: operations["role_permissions_api_roles__slug__permissions_post"];
         delete?: never;
@@ -12873,7 +13108,10 @@ export interface paths {
         };
         /**
          * List Users
-         * @description Retrieve all users with optional filtering.
+         * @description Retrieve users with optional filtering.
+         *
+         *     A platform operator (``is_admin``) gets all users. Any other caller
+         *     gets only the users who share an organization with them.
          *
          *     Parameters:
          *         is_active (bool | None): If provided, filter by active status.
@@ -16161,6 +16399,8 @@ export interface components {
             options?: {
                 [key: string]: unknown;
             };
+            /** Identity Integration Slug */
+            identity_integration_slug?: string | null;
         };
         /**
          * CatalogPlugin
@@ -19315,6 +19555,11 @@ export interface components {
                 [key: string]: number | string;
             } | null;
         };
+        /** InviteResult */
+        InviteResult: {
+            /** Email */
+            email: string;
+        };
         JsonValue: unknown;
         /**
          * LabelCount
@@ -19604,6 +19849,8 @@ export interface components {
             message: string;
             /** Level */
             level?: string | null;
+            /** Service */
+            service?: string | null;
             /**
              * Raw
              * @default {}
@@ -19648,6 +19895,27 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /**
+         * LogSourceResponse
+         * @description An org Integration that can search logs with no project.
+         */
+        LogSourceResponse: {
+            /** Slug */
+            slug: string;
+            /** Name */
+            name: string;
+            /** Plugin */
+            plugin: string;
+            /** Supports Histogram */
+            supports_histogram: boolean;
+            /**
+             * Default Environments
+             * @default []
+             */
+            default_environments: string[];
+            /** Query Help */
+            query_help?: string | null;
         };
         /**
          * LoginProviderUpdate
@@ -20300,6 +20568,18 @@ export interface components {
              * @default []
              */
             servers: string[];
+        };
+        /** MemberInvite */
+        MemberInvite: {
+            /**
+             * Email
+             * Format: email
+             */
+            email: string;
+            /** Display Name */
+            display_name: string;
+            /** Role Slug */
+            role_slug: string;
         };
         /**
          * MergedConfig
@@ -20964,6 +21244,13 @@ export interface components {
             current_password?: string | null;
             /** New Password */
             new_password: string;
+        };
+        /** PasswordResetConfirm */
+        PasswordResetConfirm: {
+            /** Token */
+            token: string;
+            /** Password */
+            password: string;
         };
         /**
          * PatchOperation
@@ -24030,6 +24317,11 @@ export interface components {
              */
             is_system: boolean;
             /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
+            /**
              * Permissions
              * @default []
              */
@@ -24068,6 +24360,11 @@ export interface components {
              * @default false
              */
             is_system: boolean;
+            /**
+             * Platform
+             * @default false
+             */
+            platform: boolean;
             /**
              * Permissions
              * @default []
@@ -26283,6 +26580,8 @@ export interface components {
             cost_limit: string | null;
             /** Planner Ticket Id */
             planner_ticket_id: string | null;
+            /** Planner Ticket Short Id */
+            planner_ticket_short_id: string | null;
             /** Selection Done At */
             selection_done_at: string | null;
             /**
@@ -27951,16 +28250,6 @@ export interface components {
          *     The slug, id, and notification_path are system-generated.
          */
         WebhookCreate: {
-            /** Name */
-            name: string;
-            /** Description */
-            description?: string | null;
-            /** Icon */
-            icon?: string | null;
-            /** Secret */
-            secret?: string | null;
-            /** Integration Slug */
-            integration_slug?: string | null;
             /**
              * Identifier Selector
              * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
@@ -27986,6 +28275,16 @@ export interface components {
              * @description Resolves the activity-feed event type for each webhook. Values starting with "/" are JSON pointers evaluated against the request body; otherwise the value is treated as an HTTP header name (case-insensitive). When the header is absent, the literal selector value is used as the label.
              */
             event_type_selector?: string | null;
+            /** Name */
+            name: string;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Secret */
+            secret?: string | null;
+            /** Integration Slug */
+            integration_slug?: string | null;
             /** Rules */
             rules?: components["schemas"]["WebhookRuleCreate"][];
         };
@@ -27994,6 +28293,31 @@ export interface components {
          * @description Response model for a webhook.
          */
         WebhookResponse: {
+            /**
+             * Identifier Selector
+             * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
+             */
+            identifier_selector?: string | null;
+            /**
+             * User Subject Selector
+             * @description JSON Pointer that locates the external identity subject (e.g. /deployment/creator/id) used to resolve the Imbi user.
+             */
+            user_subject_selector?: string | null;
+            /**
+             * User Type Selector
+             * @description JSON Pointer that locates the sender account type (e.g. /sender/type). When it resolves to 'Bot' the identity lookup is skipped, since bot senders are never Imbi users.
+             */
+            user_type_selector?: string | null;
+            /**
+             * Identity Integration Slug
+             * @description Optional override for the identity integration slug used to resolve the Imbi user; falls back to identity integrations attached to the integration when unset.
+             */
+            identity_integration_slug?: string | null;
+            /**
+             * Event Type Selector
+             * @description Resolves the activity-feed event type for each webhook. Values starting with "/" are JSON pointers evaluated against the request body; otherwise the value is treated as an HTTP header name (case-insensitive). When the header is absent, the literal selector value is used as the label.
+             */
+            event_type_selector?: string | null;
             /** Id */
             id: string;
             /** Name */
@@ -28010,16 +28334,6 @@ export interface components {
             integration?: {
                 [key: string]: unknown;
             } | null;
-            /** Identifier Selector */
-            identifier_selector?: string | null;
-            /** User Subject Selector */
-            user_subject_selector?: string | null;
-            /** User Type Selector */
-            user_type_selector?: string | null;
-            /** Identity Integration Slug */
-            identity_integration_slug?: string | null;
-            /** Event Type Selector */
-            event_type_selector?: string | null;
             /**
              * Rules
              * @default []
@@ -30105,6 +30419,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OAuthClientRegistrationResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_password_reset_api_auth_password_reset_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -32424,6 +32769,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PluginOpsLogTemplatesResponse"];
+                };
+            };
+        };
+    };
+    invite_member_api_organizations__org_slug__members_invite_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberInvite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_member_api_organizations__org_slug__members__email__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_member_role_api_organizations__org_slug__members__email__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                email: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -44423,6 +44867,153 @@ export interface operations {
             };
         };
     };
+    list_log_sources_api_organizations__org_slug__logs_sources_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogSourceResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_org_logs_api_organizations__org_slug__logs__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                filter?: string[];
+                level?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_log_histogram_api_organizations__org_slug__logs_histogram_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                bucket_count?: number;
+                filter?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogHistogramBucketResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_log_schema_api_organizations__org_slug__logs_schema_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     search_logs_api_organizations__org_slug__projects__project_id__logs__get: {
         parameters: {
             query?: {
@@ -44434,6 +45025,7 @@ export interface operations {
                 limit?: number;
                 filter?: string[];
                 level?: string[];
+                q?: string | null;
             };
             header?: never;
             path: {
@@ -44473,6 +45065,7 @@ export interface operations {
                 end_time?: string | null;
                 bucket_count?: number;
                 filter?: string[];
+                q?: string | null;
             };
             header?: never;
             path: {
@@ -46622,6 +47215,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScoreHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RescoreResponse"];
                 };
             };
             /** @description Validation Error */

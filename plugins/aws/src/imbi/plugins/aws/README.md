@@ -38,7 +38,8 @@ Credentials (the only credential declaration, IAM IC auto-managed):
 Capability options (read from `ctx.capability_options`):
 
 - `identity`: `start_url` (required), `default_account_id`.
-- `logs`: `log_group_names` (required), `base_filter`, `message_field`,
+- `logs`: `log_group_names` (required), `adhoc_log_group_names`
+  (required for a search with no project), `base_filter`, `message_field`,
   `timestamp_field`, `level_field`, `poll_interval_ms`, `timeout_seconds`.
 - `configuration`: `path_prefix` (required), `kms_key_id`,
   `timeout_seconds`.

@@ -381,6 +381,17 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
         )
         self.assertEqual(response.status_code, 422)
 
+    def test_create_service_without_identifier_selector(self) -> None:
+        # The gateway cannot match a delivery to a project without one.
+        response = self.client.post(
+            '/organizations/engineering/webhooks/',
+            json={'name': 'Test', 'integration_slug': 'github'},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertIn(
+            'integration_slug requires identifier_selector', response.text
+        )
+
     def test_create_with_identity_fields(self) -> None:
         """user_subject_selector and identity_integration_slug round-trip."""
         record = copy.deepcopy(self.webhook_record)
@@ -750,7 +761,7 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'secret': None,
             },
             'tps': {'slug': 'github', 'name': 'GitHub'},
-            'identifier_selector': None,
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
         updated_record = {
@@ -763,7 +774,7 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'secret': None,
             },
             'tps': {'slug': 'gitlab', 'name': 'GitLab'},
-            'identifier_selector': None,
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
 
@@ -810,7 +821,7 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'secret': None,
             },
             'tps': {'slug': 'github', 'name': 'GitHub'},
-            'identifier_selector': None,
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
         updated_record = {
@@ -823,7 +834,7 @@ class WebhookEndpointsTestCase(support.SharedAppTestCase):
                 'secret': None,
             },
             'tps': {'slug': 'gitlab', 'name': 'GitLab'},
-            'identifier_selector': None,
+            'identifier_selector': '/repository/id',
             'rules': [],
         }
 

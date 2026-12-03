@@ -58,6 +58,8 @@ from .operations_log import (
     operations_log_org_router,
     operations_log_project_router,
 )
+from .org_logs import org_logs_router
+from .org_members import org_members_router
 from .project_analysis import project_analysis_router
 from .project_commit_sync import project_commit_sync_router
 from .project_configuration import project_configuration_router
@@ -127,6 +129,7 @@ organizations_router = fastapi.APIRouter(
     prefix='/organizations', tags=['Organizations']
 )
 
+
 # Every route under /organizations/{org_slug} checks that the caller is a
 # member of the organization. Mount each org sub-router here, not on
 # organizations_router.
@@ -135,6 +138,7 @@ org_router = fastapi.APIRouter(
     dependencies=[fastapi.Depends(org_auth.member_org_id)],
 )
 
+org_router.include_router(org_members_router)
 org_router.include_router(
     teams_router,
     prefix='/teams',
@@ -359,6 +363,7 @@ org_router.include_router(
     prefix='/projects/{project_id}/configuration',
     dependencies=org_auth.PROJECT_MEMBER,
 )
+org_router.include_router(org_logs_router, prefix='/logs')
 org_router.include_router(
     project_logs_router,
     prefix='/projects/{project_id}/logs',
@@ -557,21 +562,28 @@ async def create_organization(
 async def list_organizations(
     request: fastapi.Request,
     db: graph.Pool,
-    _auth: typing.Annotated[
+    auth: typing.Annotated[
         permissions.AuthContext,
         fastapi.Depends(
             permissions.require_permission('organization:read'),
         ),
     ],
 ) -> list[dict[str, typing.Any]]:
-    """Retrieve all organizations ordered by name.
+    """Retrieve the caller's organizations ordered by name. A platform
+    operator (``is_admin``) gets all organizations.
 
     Returns:
         List of organizations with relationships.
 
     """
+    mine = (
+        []
+        if auth.is_admin
+        else list(await permissions.member_organizations(db, auth))
+    )
     query: typing.LiteralString = (
         'MATCH (o:Organization)'
+        ' WHERE {all} OR o.slug IN {slugs}'
         ' OPTIONAL MATCH (t:Team)-[:BELONGS_TO]->(o)'
         ' OPTIONAL MATCH (u:User)-[:MEMBER_OF]->(o)'
         ' WITH o, count(DISTINCT t) AS team_count,'
@@ -586,6 +598,7 @@ async def list_organizations(
     organizations: list[dict[str, typing.Any]] = []
     records = await db.execute(
         query,
+        {'all': auth.is_admin, 'slugs': mine},
         columns=['o', 'team_count', 'member_count', 'project_count'],
     )
     for record in records:
@@ -613,9 +626,7 @@ async def get_organization(
     db: graph.Pool,
     _auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:read'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:read')),
     ],
 ) -> dict[str, typing.Any]:
     """Retrieve an organization by slug.
@@ -627,6 +638,8 @@ async def get_organization(
         The organization with relationships.
 
     Raises:
+        403: The caller is not a member, or has no
+            ``organization:read`` in it.
         404: Organization not found.
 
     """
@@ -915,9 +928,7 @@ async def patch_organization(
     db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:update'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:update')),
     ],
 ) -> dict[str, typing.Any]:
     """Partially update an organization using JSON Patch (RFC 6902).
@@ -931,7 +942,9 @@ async def patch_organization(
 
     Raises:
         400: Invalid patch, read-only path, or validation error.
-        403: The caller is not an install admin and the patch changes
+        403: The caller is not a member, or has no
+            ``organization:update`` in it. Or the caller is not an
+            install admin and the patch changes
             ``slack_team_id``, or the caller lacks
             ``release_period:write`` and the patch changes ``timezone``,
             or the caller lacks ``swarm_source:write`` and the patch
@@ -1003,9 +1016,7 @@ async def list_organization_members(
     db: graph.Pool,
     _auth: typing.Annotated[
         permissions.AuthContext,
-        fastapi.Depends(
-            permissions.require_permission('organization:read'),
-        ),
+        fastapi.Depends(org_auth.org_access('organization:read')),
     ],
 ) -> list[OrganizationMember]:
     """List all members of an organization with their roles.
@@ -1017,6 +1028,8 @@ async def list_organization_members(
         Members with id, email, display_name, role, and is_active.
 
     Raises:
+        403: The caller is not a member, or has no
+            ``organization:read`` in it.
         404: Organization not found.
 
     """

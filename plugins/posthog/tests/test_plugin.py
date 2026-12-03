@@ -45,3 +45,15 @@ class WebhookActionsTestCase(unittest.TestCase):
             ),
             ('webhook-signature', 'v1,', 'webhook', 'standard-webhooks'),
         )
+
+    def test_delivery_id_from_header(self) -> None:
+        delivery_id = plugin.PostHogWebhookActions.delivery_id
+        self.assertEqual(
+            'msg_2KWPBgLlAfxdpx2AI54pPJ85f4W',
+            delivery_id(
+                {'webhook-id': 'msg_2KWPBgLlAfxdpx2AI54pPJ85f4W'}, b''
+            ),
+        )
+
+    def test_delivery_id_missing(self) -> None:
+        self.assertIsNone(plugin.PostHogWebhookActions.delivery_id({}, b'{}'))

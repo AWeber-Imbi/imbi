@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { render, screen } from '@/test/utils'
+import { rescoreProject } from '@/api/endpoints'
+import { fireEvent, render, screen, waitFor } from '@/test/utils'
 import type { Project } from '@/types'
 
 import { ProjectDoctorTab } from '../ProjectDoctorTab'
@@ -114,5 +115,35 @@ describe('ProjectDoctorTab sync gating', () => {
     ]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
+  })
+})
+
+describe('ProjectDoctorTab recompute score', () => {
+  beforeEach(() => {
+    auth.user = { is_admin: false, organizations: [], permissions: [] }
+  })
+
+  it('recomputes on the route of the project organization', async () => {
+    memberOfAcme(['scoring_policy:rescore'])
+    vi.mocked(rescoreProject).mockResolvedValue({ enqueued: 1 })
+    render(<ProjectDoctorTab project={PROJECT} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recompute Score' }))
+    await waitFor(() =>
+      expect(rescoreProject).toHaveBeenCalledWith('acme', 'p-1'),
+    )
+  })
+
+  it('hides recompute when only another org grants it', () => {
+    auth.user.permissions = ['scoring_policy:rescore']
+    auth.user.organizations = [
+      { organization_slug: 'acme', permissions: [] },
+      { organization_slug: 'other', permissions: ['scoring_policy:rescore'] },
+    ]
+    render(<ProjectDoctorTab project={PROJECT} />)
+
+    expect(
+      screen.queryByRole('button', { name: 'Recompute Score' }),
+    ).not.toBeInTheDocument()
   })
 })

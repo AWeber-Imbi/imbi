@@ -23,6 +23,9 @@ HMAC-SHA256 of the raw body, keyed by the shared secret, in the
 ``<timestamp>:<body>`` instead, which the gateway does not compute.
 """
 
+import hashlib
+from collections import abc
+
 from imbi.common import plugins
 from imbi.common.plugins.base import WebhookSignature
 from imbi.plugins.grafana import links
@@ -53,6 +56,15 @@ class GrafanaWebhookActions(plugins.WebhookActionsCapability):
             prefix=SIGNATURE_PREFIX,
             secret='webhook',
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        # Grafana sends no id, so the SHA-256 of the body is the id. A
+        # retry sends the same body. A notification with changed
+        # alerts (``status``, ``startsAt``, ``values``) gets a new id.
+        return hashlib.sha256(body).hexdigest()
 
 
 class GrafanaPlugin(plugins.Plugin):

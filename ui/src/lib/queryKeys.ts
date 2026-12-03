@@ -68,6 +68,7 @@ export const queryKeys = {
   integrations: (orgSlug: string) => ['integrations', orgSlug] as const,
   // Global (org-less) login providers managed on the Auth Providers screen.
   loginProviders: () => ['login-providers'] as const,
+  logSources: (orgSlug: string) => ['logSources', orgSlug] as const,
   mcpServers: (orgSlug?: string) => ['mcp-servers', orgSlug] as const,
   organizationMembers: (orgSlug: string) =>
     ['organizationMembers', orgSlug] as const,

@@ -112,7 +112,9 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
         output |= {'patch': patch, 'diff_stat': stat}
     match state:
         case 'succeeded' if kind == 'no_change':
-            return ('done_nothing_to_act_on', None), output
+            # imbi-api refuses an outcome other than done_acted with no
+            # reason: the ticket then stays open and runs again (#1262).
+            return ('done_nothing_to_act_on', 'no_change'), output
         case 'succeeded':
             return ('done_acted', None), output
         case 'skipped':
@@ -213,6 +215,40 @@ def selection_rows(selection: Body) -> list[Body]:
     return rows
 
 
+class BrokerTransport(httpx.AsyncBaseTransport):
+    """The transport of the broker: through the egress proxy unless
+    ``NO_PROXY`` names the host (imbi-api, loopback, CIDR destinations),
+    as :class:`outbound.Transport` does. The proxy takes only
+    ``CONNECT``, so a plain ``http://`` request through it gets ``405``.
+    """
+
+    def __init__(self, proxy_env: typing.Mapping[str, str]) -> None:
+        verify = outbound.ssl_context()
+        proxy = proxy_env.get('HTTPS_PROXY')
+        self.no_proxy = proxy_env.get('NO_PROXY', '')
+        self.direct = httpx.AsyncHTTPTransport(verify=verify)
+        self.proxied = (
+            httpx.AsyncHTTPTransport(verify=verify, proxy=proxy)
+            if proxy
+            else None
+        )
+
+    async def handle_async_request(
+        self, request: httpx.Request
+    ) -> httpx.Response:
+        transport = self.proxied
+        if transport is None or outbound.bypasses(
+            request.url.host, self.no_proxy
+        ):
+            transport = self.direct
+        return await transport.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.direct.aclose()
+        if self.proxied is not None:
+            await self.proxied.aclose()
+
+
 class SwarmRun(task.TaskRun):
     """Run the engine of one swarm ticket."""
 
@@ -298,9 +334,7 @@ class SwarmRun(task.TaskRun):
             repository_attributes=repository_attributes(definition),
         )
         async with httpx.AsyncClient(
-            timeout=120.0,
-            proxy=self.proxy_env.get('HTTPS_PROXY'),
-            verify=outbound.ssl_context(),
+            timeout=120.0, transport=BrokerTransport(self.proxy_env)
         ) as http:
             broker = swarm_broker.Broker(
                 scope,

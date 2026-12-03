@@ -171,7 +171,7 @@ class ImbiClientPatchProjectTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(422, json={'detail': 'invalid'}),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.patch_project('org', 'proj', [])
@@ -192,7 +192,7 @@ class ImbiClientPatchProjectTests(helpers.TestCase):
                     500, content=b'Internal Server Error'
                 ),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.patch_project('org', 'proj', [])
@@ -2037,7 +2037,7 @@ class ImbiClientCreateReleaseTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(500, content=b'boom'),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.create_release('o', 'p', {})
@@ -2097,7 +2097,7 @@ class ImbiClientRecordDeploymentTests(helpers.TestCase):
                 new_callable=unittest.mock.AsyncMock,
                 return_value=httpx.Response(500, content=b'boom'),
             ),
-            self.assertLogs('imbi.gateway.actions', level='WARNING') as cm,
+            self.assertLogs('imbi.common.api.client', level='WARNING') as cm,
         ):
             async with actions.ImbiClient() as client:
                 response = await client.record_deployment(
@@ -3188,7 +3188,7 @@ class CreateTicketTests(helpers.TestCase):
             {'check_run': {'name': name}},
             metadata={
                 'webhook_id': 'wh-1',
-                'headers': {'x-github-delivery': delivery_id},
+                'delivery_id': delivery_id,
             },
             signature_verified=True,
         )
@@ -3282,9 +3282,22 @@ class CreateTicketTests(helpers.TestCase):
 
     async def test_delivery_without_an_id_is_skipped(self) -> None:
         event = self._delivery()
-        event['metadata']['headers'] = {}
+        del event['metadata']['delivery_id']
         mock_create = await self._run(event)
         mock_create.assert_not_called()
+
+    async def test_rule_selector_overrides_the_default(self) -> None:
+        self.config = self.config.model_copy(
+            update={
+                'delivery_id_selector': jsonpointer.JsonPointer(
+                    '/metadata/headers/x-github-delivery'
+                )
+            }
+        )
+        event = self._delivery()
+        event['metadata']['headers'] = {'x-github-delivery': 'gh-1'}
+        mock_create = await self._run(event)
+        self.assertEqual('gh-1', mock_create.call_args.args[2])
 
     async def test_invalid_delivery_id_is_skipped(self) -> None:
         """The id goes into the key and the preamble, so it is checked."""
@@ -3300,7 +3313,7 @@ class CreateTicketTests(helpers.TestCase):
                     mock_create = await self._run(self._delivery(delivery_id))
                 mock_create.assert_not_called()
         event = self._delivery()
-        event['metadata']['headers']['x-github-delivery'] = 123
+        event['metadata']['delivery_id'] = 123
         with self.assertLogs('imbi.gateway.actions', 'WARNING'):
             mock_create = await self._run(event)
         mock_create.assert_not_called()
@@ -3382,7 +3395,7 @@ class StartWorkflowTests(helpers.TestCase):
             {'action': 'opened'},
             metadata={
                 'webhook_id': 'wh-1',
-                'headers': {'x-github-delivery': delivery_id},
+                'delivery_id': delivery_id,
             },
             signature_verified=True,
         )
@@ -3444,7 +3457,7 @@ class StartWorkflowTests(helpers.TestCase):
         unsigned = self._delivery()
         unsigned['signature_verified'] = False
         no_id = self._delivery()
-        no_id['metadata']['headers'] = {}
+        del no_id['metadata']['delivery_id']
         for event in (unsigned, no_id):
             with self.assertLogs('imbi.gateway.actions', 'WARNING'):
                 mock_start = await self._run(event)

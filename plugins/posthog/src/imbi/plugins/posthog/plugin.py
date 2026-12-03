@@ -19,6 +19,8 @@ signs each request per the `Standard Webhooks
 ``Webhook.secret``.
 """
 
+import typing
+
 from imbi.common import plugins
 from imbi.common.plugins.base import WebhookSignature
 
@@ -26,6 +28,9 @@ from imbi.common.plugins.base import WebhookSignature
 SIGNATURE_HEADER = 'webhook-signature'
 #: The prefix of each symmetric (HMAC-SHA256) Standard Webhooks token.
 SIGNATURE_PREFIX = 'v1,'
+
+if typing.TYPE_CHECKING:
+    from collections import abc
 
 
 class PostHogWebhookActions(plugins.WebhookActionsCapability):
@@ -47,6 +52,17 @@ class PostHogWebhookActions(plugins.WebhookActionsCapability):
             secret='webhook',
             scheme='standard-webhooks',
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        """Return the Standard Webhooks ``webhook-id`` header.
+
+        PostHog sends it only on a signed delivery, and keeps it the
+        same on each retry.
+        """
+        return headers.get('webhook-id')
 
 
 class PostHogPlugin(plugins.Plugin):

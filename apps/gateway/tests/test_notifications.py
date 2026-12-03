@@ -16,10 +16,11 @@ from cryptography import fernet
 
 import imbi.gateway.app
 from apps.gateway.tests import helpers
-from imbi.common import graph, iggy
+from imbi.common import graph, iggy, models
 from imbi.common.auth.encryption import TokenEncryption
 from imbi.common.graph import (
     _inject_graph,  # pyright: ignore[reportPrivateUsage]
+    cypher,
 )
 from imbi.common.plugins import base as plugin_base
 from imbi.common.plugins import registry as plugin_registry
@@ -117,6 +118,12 @@ class StubWebhookActions(plugin_base.WebhookActionsCapability):
             header='x-pagerduty-signature', prefix='v1=', secret='edge'
         )
 
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        return headers.get('x-stub-delivery')
+
 
 class StubSignedWebhookActions(plugin_base.WebhookActionsCapability):
     """A remote that signs with the Webhook.secret, as GitHub does."""
@@ -130,6 +137,12 @@ class StubSignedWebhookActions(plugin_base.WebhookActionsCapability):
         return plugin_base.WebhookSignature(
             header='x-hub-signature-256', prefix='sha256=', secret='webhook'
         )
+
+    @classmethod
+    def delivery_id(
+        cls, headers: abc.Mapping[str, str], body: bytes
+    ) -> str | None:
+        return headers.get('x-github-delivery')
 
 
 class StubStandardWebhookActions(plugin_base.WebhookActionsCapability):
@@ -697,6 +710,20 @@ class ProcessNotificationTests(helpers.TestCase):
             for call in ACTION_CALLS
         ]
         self.assertEqual([self.proj_id], project_ids)
+
+    async def test_plugin_delivery_id_in_metadata(self) -> None:
+        await self._add_rule(filter_expression='true')
+        body = {'repo': {'id': self.ext_id}}
+        await self._post(
+            self.webhook_id, body, headers={'X-Stub-Delivery': 'd-42'}
+        )
+        await self._post(self.webhook_id, body)
+        metadata = [
+            typing.cast('dict[str, typing.Any]', call['event'])['metadata']
+            for call in ACTION_CALLS
+        ]
+        self.assertEqual('d-42', metadata[0]['delivery_id'])
+        self.assertNotIn('delivery_id', metadata[1])
 
     async def test_handler_called_when_condition_matches(self) -> None:
         await self._add_rule(filter_expression='true')
@@ -1768,7 +1795,7 @@ class ProcessNotificationTests(helpers.TestCase):
     async def _set_implemented_by(
         self,
         *,
-        identifier_selector: str = '/repo/id',
+        identifier_selector: str | None = '/repo/id',
         user_subject_selector: str | None = None,
         user_type_selector: str | None = None,
         identity_integration_slug: str | None = None,
@@ -1781,24 +1808,24 @@ class ProcessNotificationTests(helpers.TestCase):
             {'wid': self.webhook_id},
             ['r'],
         )
+        # Property names come from the model the gateway reads, so a
+        # renamed field cannot pass here while the API writes another.
+        edge = models.WebhookIntegrationEdge(
+            identifier_selector=identifier_selector,
+            user_subject_selector=user_subject_selector,
+            user_type_selector=user_type_selector,
+            identity_integration_slug=identity_integration_slug,
+            event_type_selector=event_type_selector,
+        ).model_dump()
         await self.g.execute(
             'MATCH (w:Webhook {{id: {wid}}}),'
             ' (intg:Integration {{slug: {islug}}})'
-            ' CREATE (w)-[:IMPLEMENTED_BY {{'
-            'identifier_selector: {sel},'
-            ' user_subject_selector: {uss},'
-            ' user_type_selector: {uts},'
-            ' identity_integration_slug: {ips},'
-            ' event_type_selector: {ets}'
-            '}}]->(intg) RETURN w',
+            f' CREATE (w)-[:IMPLEMENTED_BY {cypher._props_template(edge)}]'
+            '->(intg) RETURN w',
             {
                 'wid': self.webhook_id,
                 'islug': self.integration_slug,
-                'sel': identifier_selector,
-                'uss': user_subject_selector,
-                'uts': user_type_selector,
-                'ips': identity_integration_slug,
-                'ets': event_type_selector,
+                **edge,
             },
             ['w'],
         )
@@ -1863,6 +1890,17 @@ class ProcessNotificationTests(helpers.TestCase):
         mock_lookup.assert_awaited_once_with(
             'pinned-identity', '12345', org_id=self.org_id
         )
+
+    async def test_no_identifier_selector_fails_delivery(self) -> None:
+        # An edge with no identifier_selector has no project to match.
+        # The delivery fails, so the sender shows it, and no action runs.
+        await self._add_rule(filter_expression='true')
+        await self._set_implemented_by(identifier_selector=None)
+        body = {'repo': {'id': self.ext_id}}
+        with self.override_environment(IMBI_GATEWAY_API_TOKEN=_TOKEN):
+            response = await self._post(self.webhook_id, body)
+        self.assertEqual(500, response.status_code)
+        self.assertEqual([], ACTION_CALLS)
 
     async def test_user_subject_selector_misses_returns_none(self) -> None:
         await self._add_rule(filter_expression='true')

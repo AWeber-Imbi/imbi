@@ -47,6 +47,9 @@ const WaitingPage = lazy(() =>
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
 )
+const LogsPage = lazy(() =>
+  import('./pages/LogsPage').then((m) => ({ default: m.LogsPage })),
+)
 const ReportsPage = lazy(() =>
   import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
 )
@@ -60,6 +63,11 @@ const UserProfilePage = lazy(() =>
 )
 const LoginPage = lazy(() =>
   import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })),
+)
+const ResetPasswordPage = lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({
+    default: m.ResetPasswordPage,
+  })),
 )
 const OAuthCallbackPage = lazy(() =>
   import('./pages/OAuthCallbackPage').then((m) => ({
@@ -101,6 +109,7 @@ function App() {
             <BootstrapGate fallback={<PageFallback />}>
               <Routes>
                 <Route element={<LoginPage />} path="/login" />
+                <Route element={<ResetPasswordPage />} path="/reset-password" />
                 <Route element={<OAuthCallbackPage />} path="/auth/callback" />
 
                 <Route
@@ -138,6 +147,14 @@ function App() {
                     </ProtectedRoute>
                   }
                   path="/documents/:subId?/:subAction?"
+                />
+                <Route
+                  element={
+                    <ProtectedRoute>
+                      <LogsPage />
+                    </ProtectedRoute>
+                  }
+                  path="/logs"
                 />
                 <Route
                   element={

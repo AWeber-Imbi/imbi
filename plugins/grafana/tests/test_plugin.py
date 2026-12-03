@@ -1,5 +1,6 @@
 """Tests for the Grafana plugin: manifest, signature, lifecycle, doctor."""
 
+import hashlib
 import unittest
 
 import httpx
@@ -116,6 +117,16 @@ class WebhookActionsTestCase(unittest.TestCase):
                 signature.scheme,
             ),
             ('x-grafana-alerting-signature', '', 'webhook', 'hmac-hex'),
+        )
+
+    def test_delivery_id_is_the_body_hash(self) -> None:
+        delivery_id = plugin.GrafanaWebhookActions.delivery_id
+        body = b'{"status": "firing"}'
+        self.assertEqual(
+            hashlib.sha256(body).hexdigest(), delivery_id({}, body)
+        )
+        self.assertNotEqual(
+            delivery_id({}, body), delivery_id({}, b'{"status": "resolved"}')
         )
 
 
