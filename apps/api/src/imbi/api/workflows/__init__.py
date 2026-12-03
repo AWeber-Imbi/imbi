@@ -22,6 +22,7 @@ import fastapi
 
 from imbi.api.swarms import SwarmStore
 from imbi.api.tickets import TicketStore, create_pool
+from imbi.api.tickets import pool as shared_pool
 from imbi.api.tickets import store as task_store
 from imbi.api.workflows import (
     deployment_trigger,
@@ -78,9 +79,8 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
     """Initialize the schemas, hold the workflow stores open, and sweep."""
     global _runs, _plugin_calls
     await initialize()
-    pool = create_pool()
+    pool = shared_pool()
     try:
-        await pool.open()
         _runs = RunStore(pool)
         _plugin_calls = plugin_calls.PluginCallStore(pool)
         definitions = WorkflowStore(pool)
@@ -123,7 +123,6 @@ async def store_lifespan() -> abc.AsyncGenerator[WorkflowStore]:
     finally:
         _runs = None
         _plugin_calls = None
-        await pool.close()
 
 
 def run_store() -> RunStore:

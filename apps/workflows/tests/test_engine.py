@@ -3631,6 +3631,7 @@ class AgentStepTestCase(EngineTestCase):
                 'roles': {},
                 'team': None,
                 'custom_fields': {},
+                'project_types': [],
             },
         )
         self.assertEqual(
@@ -5983,6 +5984,46 @@ class RenderTestCase(unittest.IsolatedAsyncioTestCase):
                     'filter': {'status': 'n=3'},
                 },
             },
+        )
+
+    async def test_roots_win_over_step_keys(self) -> None:
+        """A skipped trigger node keyed ``trigger`` cannot hide the
+        payload, and a step keyed ``item`` cannot hide the item."""
+        steps = {
+            'start': {
+                'node_key': 'trigger',
+                'node_type': 'manual',
+                'status': 'skipped',
+                'output': None,
+            },
+            'other': {
+                'node_key': 'item',
+                'node_type': 'deploy',
+                'status': 'succeeded',
+                'output': {'deployment_id': 'r1'},
+            },
+        }
+        with mock.patch.dict(
+            'os.environ', {'IMBI_PROMPT_RENDER_INPROCESS': 'true'}
+        ):
+            rendered = await engine._render(
+                {
+                    'whole': '{{ trigger.task_id }}',
+                    'text': 'task {{ trigger.task_id }}',
+                    'item': '{{ item.name }}',
+                    'index': '{{ index }}',
+                },
+                steps,
+                {
+                    'trigger': {'task_id': 't1'},
+                    'item': {'name': 'x'},
+                    'index': 2,
+                },
+                {},
+            )
+        self.assertEqual(
+            rendered,
+            {'whole': 't1', 'text': 'task t1', 'item': 'x', 'index': 2},
         )
 
 

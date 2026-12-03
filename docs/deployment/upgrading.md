@@ -147,6 +147,49 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
        removes the platform permissions from every role without
        `platform = true`.
 
+6. Service accounts now have an owner organization (`org_id`). Org
+   admins manage the service accounts of their organization, with
+   their API keys and client credentials, under
+   `/organizations/<slug>/service-accounts`. The UI page moved from
+   the Global admin section to the organization section. The
+   organization routes use the new organization permission
+   `service_account:manage` (create, change, delete, keys and
+   credentials) and `service_account:read`. Run `imbi-api
+   setup-permissions` after you deploy imbi-api: it gives
+   `service_account:manage` to the `admin` role. A caller can give a
+   service account only a role whose permissions they hold, and can
+   change, delete, or add a key or a credential to an account only when
+   they hold the permissions of its current role (`403`). A
+   service account slug stays unique in the install, because the slug
+   identifies the account in tokens.
+
+   Manual step: stop all imbi-api pods of the earlier release before a
+   pod of this release starts, as in step 7 of 2.71.0. The startup
+   backfill below runs only while the `(org_id, slug)` index of
+   `ServiceAccount`
+   is missing. A service account that an earlier pod makes after that
+   has no owner, and only a platform operator can manage it.
+
+    - At startup, imbi-api gives each service account that is a member
+      of exactly one organization the id of that organization, then
+      makes the unique index `serviceaccount_org_id_slug_unique_idx`.
+      The internal service accounts (`imbi-scheduler`, `imbi-gateway`,
+      `imbi-workflows`, `imbi-assistant`, `imbi-slackbot`) and the
+      accounts in more than one organization get no owner.
+
+   Behavior changes:
+
+    - A service account that `POST /service-accounts` or an agent makes
+      is owned by its organization.
+    - `POST /service-accounts/{slug}/organizations` adds an owned
+      account to a second organization and removes its owner. Only a
+      platform operator then manages it.
+    - The organization routes refuse a role with `platform = true` and
+      the roles of the internal services (`403`).
+    - The UI no longer manages the memberships of a service account in
+      other organizations. Use the `/service-accounts/*` API for an
+      account with no owner.
+
 ## 2.71.0
 
 1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and

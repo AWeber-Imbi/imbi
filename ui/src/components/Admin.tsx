@@ -240,12 +240,12 @@ const SECTIONS: SectionDef[] = [
   },
   {
     component: ServiceAccountManagement,
-    description: 'Manage service accounts and API keys',
+    description: 'Service accounts of the organization and their credentials',
     group: 'Access',
     icon: Bot,
     id: 'service-accounts',
     label: 'Service Accounts',
-    scope: 'system',
+    scope: 'org',
   },
   {
     component: RoleManagement,

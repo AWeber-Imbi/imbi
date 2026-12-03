@@ -1824,7 +1824,8 @@ export type SemverBump = 'major' | 'minor' | 'patch'
 // Service Account types
 export type ServiceAccount = Schemas['ServiceAccountResponse']
 
-export type ServiceAccountCreate = Schemas['ServiceAccountCreate']
+// A service account is made in the selected organization, which owns it.
+export type ServiceAccountCreate = Schemas['OrgServiceAccountCreate']
 
 // Part of the dashboard system-health types; see DashboardStatus.
 export type ServiceStatus = Schemas['ServiceStatus']

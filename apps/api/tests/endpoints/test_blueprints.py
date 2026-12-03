@@ -372,6 +372,195 @@ class BlueprintEndpointsTestCase(support.SharedAppTestCase):
 
         self.assertEqual(response.status_code, 400)
 
+    def _match_stage_blueprint(self) -> None:
+        """Have match() return a blueprint with a stage enum."""
+        from imbi.common import models as common_models
+
+        existing = common_models.Blueprint(
+            name='Stage',
+            slug='stage',
+            type='Project',
+            json_schema=common_models.Schema.model_validate(
+                {
+                    'type': 'object',
+                    'properties': {
+                        'stage': {'type': 'string', 'enum': ['a', 'b']}
+                    },
+                }
+            ),
+        )
+        self.mock_db.match.return_value = [existing]
+        self.mock_db.merge.return_value = None
+
+    def test_patch_blueprint_json_schema_subpath(self) -> None:
+        """A patch path inside json_schema applies to the schema."""
+        self._match_stage_blueprint()
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/stage',
+                json=[
+                    {
+                        'op': 'replace',
+                        'path': '/json_schema/properties/stage/enum',
+                        'value': ['a', 'b', 'c'],
+                    },
+                    {
+                        'op': 'add',
+                        'path': '/json_schema/properties/owner',
+                        'value': {'type': 'string'},
+                    },
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        merged = self.mock_db.merge.call_args.args[0]
+        schema = merged.json_schema.model_dump(
+            by_alias=True, exclude_none=True
+        )
+        self.assertEqual(
+            schema['properties']['stage']['enum'], ['a', 'b', 'c']
+        )
+        self.assertEqual(schema['properties']['owner'], {'type': 'string'})
+
+    def test_patch_blueprint_json_schema_subpath_bad_pattern(self) -> None:
+        """A pattern added inside json_schema still gets the check."""
+        self._match_stage_blueprint()
+
+        response = self.client.patch(
+            '/blueprints/Project/stage',
+            json=[
+                {
+                    'op': 'add',
+                    'path': '/json_schema/properties/stage/pattern',
+                    'value': '(?=a)',
+                }
+            ],
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.mock_db.merge.assert_not_called()
+
+    def test_patch_blueprint_json_schema_missing_path_400(self) -> None:
+        """A path inside json_schema that does not exist is a 400."""
+        self._match_stage_blueprint()
+
+        response = self.client.patch(
+            '/blueprints/Project/stage',
+            json=[
+                {
+                    'op': 'remove',
+                    'path': '/json_schema/properties/missing/enum',
+                }
+            ],
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Invalid patch', response.json()['detail'])
+
+    def test_patch_blueprint_path_into_string_400(self) -> None:
+        """A path that walks into a string field is a 400, not a 500."""
+        self._match_stage_blueprint()
+
+        response = self.client.patch(
+            '/blueprints/Project/stage',
+            json=[{'op': 'remove', 'path': '/name/0'}],
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Invalid patch', response.json()['detail'])
+
+    def test_patch_blueprint_stored_bad_pattern_untouched(self) -> None:
+        """A stored schema with a bad pattern does not block a patch to
+        another field."""
+        from imbi.common import models as common_models
+
+        existing = common_models.Blueprint.model_validate(
+            {
+                'name': 'Legacy',
+                'slug': 'legacy',
+                'type': 'Project',
+                'json_schema': (
+                    '{"type": "object", "properties": '
+                    '{"v": {"type": "string", "pattern": "(?=a)"}}}'
+                ),
+            }
+        )
+        self.mock_db.match.return_value = [existing]
+        self.mock_db.merge.return_value = None
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/legacy',
+                json=[{'op': 'replace', 'path': '/enabled', 'value': False}],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def test_patch_blueprint_json_schema_string_test_op(self) -> None:
+        """A test op on /json_schema with the returned string passes."""
+        self._match_stage_blueprint()
+        stored = self.mock_db.match.return_value[0]
+        schema_string = stored.model_dump(mode='json')['json_schema']
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/stage',
+                json=[
+                    {
+                        'op': 'test',
+                        'path': '/json_schema',
+                        'value': schema_string,
+                    },
+                    {'op': 'replace', 'path': '/enabled', 'value': False},
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()['enabled'])
+
+    def test_patch_blueprint_json_schema_number_to_bool(self) -> None:
+        """Swapping 1 for true in the schema is a change, not a no-op."""
+        from imbi.common import models as common_models
+
+        existing = common_models.Blueprint(
+            name='Flag',
+            slug='flag',
+            type='Project',
+            json_schema=common_models.Schema.model_validate(
+                {'type': 'object', 'properties': {'flag': {'default': 1}}}
+            ),
+        )
+        self.mock_db.match.return_value = [existing]
+        self.mock_db.merge.return_value = None
+
+        with mock.patch(
+            'imbi.api.endpoints.blueprints.openapi.refresh_blueprint_models',
+        ):
+            response = self.client.patch(
+                '/blueprints/Project/flag',
+                json=[
+                    {
+                        'op': 'replace',
+                        'path': '/json_schema/properties/flag/default',
+                        'value': True,
+                    }
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        merged = self.mock_db.merge.call_args.args[0]
+        schema = merged.json_schema.model_dump(
+            by_alias=True, exclude_none=True
+        )
+        self.assertIs(schema['properties']['flag']['default'], True)
+
     def test_blueprint_requires_authentication(self) -> None:
         """Verify blueprint endpoints reject unauthenticated."""
         from imbi.api.auth import permissions

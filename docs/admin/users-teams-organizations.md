@@ -300,6 +300,8 @@ user, a service account gets permissions from its role in each
 organization that it is a member of. A service account is never a platform
 administrator.
 
-To manage service accounts, their API keys, and their client credentials,
-open **Admin > Global Admin > Service Accounts**. Imbi also creates a
+To manage the service accounts of an organization, their API keys, and
+their client credentials, select the organization and open **Admin >
+Service Accounts**. The organization owns these accounts. See
+[Service Accounts](service-accounts.md). Imbi also creates a
 service account for each agent. See [Agents](agents.md).

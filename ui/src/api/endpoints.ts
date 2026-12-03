@@ -1899,94 +1899,107 @@ export const createApiKey = (name?: string) =>
 export const deleteApiKey = (keyId: string) =>
   apiClient.delete<void>(`/api-keys/${encodeURIComponent(keyId)}`)
 
-// Service Accounts
-export const listServiceAccounts = (
-  params?: { is_active?: boolean },
-  signal?: AbortSignal,
-) => apiClient.get<ServiceAccount[]>('/service-accounts', params, signal)
+// Service Accounts that the organization owns
+const serviceAccountsPath = (orgSlug: string, slug?: string) =>
+  `/organizations/${encodeURIComponent(orgSlug)}/service-accounts` +
+  (slug === undefined ? '' : `/${encodeURIComponent(slug)}`)
 
-export const getServiceAccount = (slug: string, signal?: AbortSignal) =>
-  apiClient.get<ServiceAccount>(
-    `/service-accounts/${encodeURIComponent(slug)}`,
+export const listServiceAccounts = (orgSlug: string, signal?: AbortSignal) =>
+  apiClient.get<ServiceAccount[]>(
+    serviceAccountsPath(orgSlug),
     undefined,
     signal,
   )
 
-export const createServiceAccount = (data: ServiceAccountCreate) =>
-  apiClient.post<ServiceAccount>('/service-accounts', data)
+export const getServiceAccount = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
+  apiClient.get<ServiceAccount>(
+    serviceAccountsPath(orgSlug, slug),
+    undefined,
+    signal,
+  )
+
+export const createServiceAccount = (
+  orgSlug: string,
+  data: ServiceAccountCreate,
+) => apiClient.post<ServiceAccount>(serviceAccountsPath(orgSlug), data)
 
 export const updateServiceAccount = (
+  orgSlug: string,
   slug: string,
   operations: PatchOperation[],
 ) =>
   apiClient.patch<ServiceAccount>(
-    `/service-accounts/${encodeURIComponent(slug)}`,
+    serviceAccountsPath(orgSlug, slug),
     operations,
   )
 
-export const deleteServiceAccount = (slug: string) =>
-  apiClient.delete(`/service-accounts/${encodeURIComponent(slug)}`)
+export const deleteServiceAccount = (orgSlug: string, slug: string) =>
+  apiClient.delete(serviceAccountsPath(orgSlug, slug))
 
-export const addServiceAccountToOrg = (
-  slug: string,
-  data: { organization_slug: string; role_slug: string },
-) =>
-  apiClient.post(
-    `/service-accounts/${encodeURIComponent(slug)}/organizations`,
-    data,
-  )
-
-export const updateServiceAccountOrgRole = (
-  slug: string,
+export const updateServiceAccountRole = (
   orgSlug: string,
+  slug: string,
   operations: PatchOperation[],
-) =>
-  apiClient.patch(
-    `/service-accounts/${encodeURIComponent(slug)}/organizations/${encodeURIComponent(orgSlug)}`,
-    operations,
-  )
-
-export const removeServiceAccountFromOrg = (slug: string, orgSlug: string) =>
-  apiClient.delete(
-    `/service-accounts/${encodeURIComponent(slug)}/organizations/${encodeURIComponent(orgSlug)}`,
-  )
+) => apiClient.patch(`${serviceAccountsPath(orgSlug, slug)}/role`, operations)
 
 // Service Account Client Credentials
-export const listClientCredentials = (slug: string, signal?: AbortSignal) =>
+export const listClientCredentials = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
   apiClient.get<ClientCredential[]>(
-    `/service-accounts/${encodeURIComponent(slug)}/client-credentials`,
+    `${serviceAccountsPath(orgSlug, slug)}/client-credentials`,
     undefined,
     signal,
   )
 
 export const createClientCredential = (
+  orgSlug: string,
   slug: string,
   data: ClientCredentialCreate,
 ) =>
   apiClient.post<ClientCredentialCreated>(
-    `/service-accounts/${encodeURIComponent(slug)}/client-credentials`,
+    `${serviceAccountsPath(orgSlug, slug)}/client-credentials`,
     data,
   )
 
-export const revokeClientCredential = (slug: string, clientId: string) =>
+export const revokeClientCredential = (
+  orgSlug: string,
+  slug: string,
+  clientId: string,
+) =>
   apiClient.delete(
-    `/service-accounts/${encodeURIComponent(slug)}/client-credentials/${encodeURIComponent(clientId)}`,
+    `${serviceAccountsPath(orgSlug, slug)}/client-credentials/${encodeURIComponent(clientId)}`,
   )
 
-export const rotateClientCredential = (slug: string, clientId: string) =>
+export const rotateClientCredential = (
+  orgSlug: string,
+  slug: string,
+  clientId: string,
+) =>
   apiClient.post<ClientCredentialCreated>(
-    `/service-accounts/${encodeURIComponent(slug)}/client-credentials/${encodeURIComponent(clientId)}/rotate`,
+    `${serviceAccountsPath(orgSlug, slug)}/client-credentials/${encodeURIComponent(clientId)}/rotate`,
   )
 
 // Service Account API Keys
-export const listServiceAccountApiKeys = (slug: string, signal?: AbortSignal) =>
+export const listServiceAccountApiKeys = (
+  orgSlug: string,
+  slug: string,
+  signal?: AbortSignal,
+) =>
   apiClient.get<ApiKey[]>(
-    `/service-accounts/${encodeURIComponent(slug)}/api-keys`,
+    `${serviceAccountsPath(orgSlug, slug)}/api-keys`,
     undefined,
     signal,
   )
 
 export const createServiceAccountApiKey = (
+  orgSlug: string,
   slug: string,
   data: {
     description?: string
@@ -1996,18 +2009,26 @@ export const createServiceAccountApiKey = (
   },
 ) =>
   apiClient.post<ApiKeyCreated>(
-    `/service-accounts/${encodeURIComponent(slug)}/api-keys`,
+    `${serviceAccountsPath(orgSlug, slug)}/api-keys`,
     data,
   )
 
-export const revokeServiceAccountApiKey = (slug: string, keyId: string) =>
+export const revokeServiceAccountApiKey = (
+  orgSlug: string,
+  slug: string,
+  keyId: string,
+) =>
   apiClient.delete(
-    `/service-accounts/${encodeURIComponent(slug)}/api-keys/${encodeURIComponent(keyId)}`,
+    `${serviceAccountsPath(orgSlug, slug)}/api-keys/${encodeURIComponent(keyId)}`,
   )
 
-export const rotateServiceAccountApiKey = (slug: string, keyId: string) =>
+export const rotateServiceAccountApiKey = (
+  orgSlug: string,
+  slug: string,
+  keyId: string,
+) =>
   apiClient.post<ApiKeyCreated>(
-    `/service-accounts/${encodeURIComponent(slug)}/api-keys/${encodeURIComponent(keyId)}/rotate`,
+    `${serviceAccountsPath(orgSlug, slug)}/api-keys/${encodeURIComponent(keyId)}/rotate`,
   )
 
 // Admin - Webhooks

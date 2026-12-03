@@ -49,6 +49,12 @@ class ServiceAccountsEndpointsTestCase(support.SharedAppTestCase):
             lambda: self.mock_db
         )
 
+        # The work of a locked transaction runs on the mock execute.
+        async def locked(_key, work):
+            return await work(self.mock_db.execute)
+
+        self.mock_db.locked.side_effect = locked
+
         # No runner pool uses a service account of these tests.
         self.runners = mock.AsyncMock(spec=harness.HarnessStore)
         self.runners.pool_names_of_service_account.return_value = []
@@ -382,7 +388,10 @@ class ServiceAccountsEndpointsTestCase(support.SharedAppTestCase):
 
     def test_remove_from_organization(self) -> None:
         """Test removing service account from org."""
-        self.mock_db.execute.return_value = [{'deleted': 1}]
+        self.mock_db.execute.side_effect = [
+            [{'slug': 'test-bot'}],
+            [{'deleted': 1}],
+        ]
 
         with mock.patch(
             'imbi.common.graph.parse_agtype',
@@ -393,6 +402,26 @@ class ServiceAccountsEndpointsTestCase(support.SharedAppTestCase):
             )
 
         self.assertEqual(response.status_code, 204)
+        # The removal from the owner also ends its ownership.
+        clear = self.mock_db.execute.await_args_list[0].args[0]
+        self.assertIn('REMOVE s.org_id', clear)
+        self.assertIn('WHERE s.org_id = o.id', clear)
+        # The clear and the removal run in one transaction.
+        self.mock_db.locked.assert_awaited_once()
+
+    def test_remove_from_organization_not_member(self) -> None:
+        """The removal is 404 when there is no membership."""
+        self.mock_db.execute.side_effect = [[], [{'deleted': 0}]]
+
+        with mock.patch(
+            'imbi.common.graph.parse_agtype',
+            side_effect=lambda x: x,
+        ):
+            response = self.client.delete(
+                '/service-accounts/test-bot/organizations/acme-corp',
+            )
+
+        self.assertEqual(response.status_code, 404)
 
     def test_patch_service_account_display_name(self) -> None:
         """Test patching only the display name."""

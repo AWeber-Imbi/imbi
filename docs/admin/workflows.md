@@ -315,6 +315,7 @@ before its runs start.
 | `title` | The title of the task |
 | `url` | The link to the task in the UI. `null` when `IMBI_UI_URL` is not set |
 | `project` | The slug of the first project of the task. `null` when the task has no project |
+| `project_types` | The project type slugs of the first project, such as `["library"]`. Empty when the task has no project |
 | `agent` | The slug of the agent |
 | `cost_usd` | The cost of the task in USD |
 | `type` | `bug`, `task`, or `feature` |
@@ -360,7 +361,7 @@ first ticket.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-and `custom_fields`.
+`custom_fields`, and `project_types`.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a comment started.
@@ -417,7 +418,7 @@ release writes starts no run.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-and `custom_fields`. `custom_fields` holds the values when the run
+`custom_fields`, and `project_types`. `custom_fields` holds the values when the run
 starts, which a later write can have changed; `changes` holds the values
 of the write.
 
@@ -1022,7 +1023,7 @@ port, and its output has only `task_id`.
 The output also has the ticket attributes of [Ticket state
 changed](#ticket-state-changed): `title`, `url`, `project`, `agent`,
 `cost_usd`, `type`, `priority`, `due_date`, `labels`, `roles`, `team`,
-and `custom_fields`.
+`custom_fields`, and `project_types`.
 
 `pull_requests` lists the pull request links of the ticket, then the
 pull requests of the organization's projects whose title or head branch
@@ -1066,6 +1067,7 @@ give an agent context in `hand_off.note` instead.
 | `ticket` | A short id such as `T-12`, or one plain reference such as `{{ trigger.task_id }}` |
 | `stage` | The new delivery stage, the `stage` custom field. A Ticket blueprint that matches the ticket must declare `stage`, or the step fails with `custom_fields_invalid` |
 | `stage_from` | Set the stage only when the current stage is in this list. Imbi does not compare the order of stages: list the stages that may move to `stage`. `""` matches a ticket with no stage. Empty means any stage |
+| `custom_fields` | Other custom fields to set, as `{field: value}`, such as `{"design": "{{ analysis.result.design }}"}`. A Ticket blueprint that matches the ticket must declare each field, or the step fails with `custom_fields_invalid`. `null` clears a field. Set the stage with `stage`, not here. `stage_from` guards only the stage: the other fields are set either way |
 | `labels_add`, `labels_remove` | Labels to add and to remove. Imbi normalizes them |
 | `roles` | People in named roles, as `{role: email}`. Merged into the roles of the ticket. Each person must be in the organization |
 | `due_date` | The new due date, as `YYYY-MM-DD`. `""` clears it |
@@ -1133,7 +1135,7 @@ key returns that failure and changes nothing.
 A workflow with this step needs `ticket:manage` to activate, and
 `ticket:create` too when `hand_off.agent_id` is set.
 
-**Output:** `task_id`, `stage`, `assignee`, `assignee_kind`, `roles`,
+**Output:** `task_id`, `stage`, `custom_fields`, `assignee`, `assignee_kind`, `roles`,
 `labels`, `changed` (`true` when the step changed the ticket),
 `handed_off` (`null` without `hand_off`, `false` when nobody matched),
 and `error` (`null` unless the step failed after a change).
@@ -2265,14 +2267,12 @@ seeded roles by name. When only one organization exists, you can omit
 `--organization`. The command does not change an account or a credential
 that already exists.
 
-You can also add the accounts in the Admin UI:
-
-1. Open **Admin > Global Admin > Service Accounts**.
-2. Open `imbi-workflows`. Under **Organization Memberships**, click **Add to
-   Organization**.
-3. Select the organization and the `imbi-workflows` role.
-4. Do steps 2 and 3 again for `imbi-scheduler` with the `imbi-scheduler`
-   role, and for `imbi-gateway` with the `imbi-gateway` role.
+A platform operator can also add an account to an organization with the
+API: `POST /service-accounts/imbi-workflows/organizations` with
+`{"organization_slug": "<slug>", "role_slug": "imbi-workflows"}`. Do the
+same for `imbi-scheduler` and `imbi-gateway` with the role of the same
+name. The Admin UI does not show the internal service accounts, because
+no organization owns them.
 
 For deploy, release, and rollback steps, the `imbi-workflows` account also
 needs the bounds of

@@ -97,6 +97,18 @@ FROM (
 ORDER BY seq
 """  # noqa: S608 - EVENTS is a constant
 
+#: The newest warning notice of each ticket. ``argMax`` by seq keeps
+#: one body when a row is in the table two times.
+_LAST_NOTICES_QUERY = f"""
+SELECT ticket_id, argMax(JSONExtractString(payload, 'body'), seq) AS body
+FROM {EVENTS}
+WHERE organization_id = {{organization_id:String}}
+  AND ticket_id IN (SELECT id FROM ticket_ids)
+  AND type = 'turn'
+  AND JSONExtractString(payload, 'kind') = 'warning'
+GROUP BY ticket_id
+"""  # noqa: S608 - EVENTS is a constant
+
 _EVENT_COUNTS_QUERY = f"""
 SELECT ticket_id, uniqExact(seq) AS events, max(seq) AS max_seq
 FROM {EVENTS}
@@ -295,6 +307,29 @@ async def last_archived_agent_turn(task: Row) -> str | None:
         },
     )
     return str(rows[0]['body']) if rows else None
+
+
+async def last_notices(
+    organization_id: str, ticket_ids: list[str]
+) -> dict[str, str]:
+    """Return the body of the newest warning notice, by ticket id.
+
+    One query for all the tickets. A ticket with no notice is not in
+    the result. Never raises: the notices only add detail to a page, so
+    a ClickHouse failure gives an empty result and a log entry.
+    """
+    if not ticket_ids:
+        return {}
+    try:
+        rows = await clickhouse.query(
+            _LAST_NOTICES_QUERY,
+            {'organization_id': organization_id},
+            tables={'ticket_ids': ticket_ids},
+        )
+    except Exception:  # noqa: BLE001 - the page shows no notice
+        LOGGER.warning('The last ticket notices did not load', exc_info=True)
+        return {}
+    return {str(row['ticket_id']): str(row['body']) for row in rows}
 
 
 async def event_counts(

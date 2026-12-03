@@ -3122,10 +3122,18 @@ class User(GraphModel):
 
 
 class ServiceAccount(GraphModel):
-    """Service account for machine-to-machine authentication."""
+    """Service account for machine-to-machine authentication.
+
+    ``org_id`` is the id of the organization that owns the account. An
+    owned account is a member of only that organization, and the admins
+    of that organization manage it. An account without ``org_id`` (an
+    internal service, or a member of more than one organization) is
+    managed only by a platform operator.
+    """
 
     slug: str
     display_name: str
+    org_id: str | None = None
     description: str | None = None
     is_active: bool = True
     last_authenticated: datetime.datetime | None = None

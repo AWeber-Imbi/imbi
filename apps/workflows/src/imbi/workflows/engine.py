@@ -17,10 +17,12 @@ import typing
 import uuid
 from collections import abc
 
+import psycopg
 from psycopg import sql
 from psycopg.types import json as pg_json
 
 from imbi.common import graph, models
+from imbi.common import settings as common_settings
 from imbi.common.auth import permissions as auth_permissions
 from imbi.common.prompts import pool as render_pool
 from imbi.common.prompts import rendering
@@ -128,10 +130,12 @@ class Engine:
 
         ``bindings`` is called for a notice on the trigger bindings.
         """
+        url = common_settings.Postgres().session_url
         while True:
             try:
-                async with self.store.pool.connection() as conn:
-                    await conn.set_autocommit(True)
+                async with await psycopg.AsyncConnection.connect(
+                    url, autocommit=True
+                ) as conn:
                     for channel in (
                         runtime.NOTIFY_CHANNEL,
                         runtime.BINDINGS_CHANNEL,
@@ -1141,12 +1145,14 @@ def _scope(
     """Return the values that references can name: typed, and for text.
 
     ``roots`` are the names that are not step keys: ``trigger``, and
-    ``item`` and ``index`` for a step of a for_each body. A skipped node
-    resolves to nothing: ``None`` as a whole value, and empty text for
-    each of its output fields in a template.
+    ``item`` and ``index`` for a step of a for_each body. A root wins
+    over a step with the same key, so a skipped trigger node keyed
+    ``trigger`` cannot hide the payload. A skipped node resolves to
+    nothing: ``None`` as a whole value, and empty text for each of its
+    output fields in a template.
     """
-    typed: dict[str, typing.Any] = dict(roots)
-    text: dict[str, typing.Any] = dict(roots)
+    typed: dict[str, typing.Any] = {}
+    text: dict[str, typing.Any] = {}
     for node_id, step in steps.items():
         key = step['node_key']
         if step['status'] in ('succeeded', 'failed'):
@@ -1154,6 +1160,8 @@ def _scope(
         elif step['status'] == 'skipped':
             typed[key] = None
             text[key] = _blank_output(nodes.get(node_id), step['node_type'])
+    typed.update(roots)
+    text.update(roots)
     return typed, text
 
 

@@ -536,10 +536,22 @@ vlabel = "PluginRegistration"
 attributes = ["slug"]
 unique = true
 
+# A ``ServiceAccount`` slug stays unique in the install, because the
+# slug identifies the principal in tokens and in permission checks.
+# ``org_id`` is the owning organization. Internal service accounts and
+# accounts in more than one organization have none. The initializer
+# copies ``org_id`` onto an older account that is a member of exactly
+# one organization, before it builds the ``(org_id, slug)`` index.
 [[vlabel_indexes]]
 vlabel = "ServiceAccount"
 attributes = ["slug"]
 unique = true
+
+[[vlabel_indexes]]
+vlabel = "ServiceAccount"
+attributes = ["org_id", "slug"]
+unique = true
+nulls_not_distinct = true
 
 [[vlabel_indexes]]
 vlabel = "Session"

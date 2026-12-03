@@ -256,6 +256,7 @@ class CreateTicketTestCase(test_workflow_runs.WorkflowRunTestCase):
                 'roles': {},
                 'team': None,
                 'custom_fields': {},
+                'project_types': [],
             },
         )
         events = await self.tasks.events(task['id'], 0, 10)

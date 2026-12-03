@@ -5,12 +5,33 @@ import {
   capabilities,
   hasFollowup,
   lastAttempts,
+  noticeText,
   resultText,
   targetLabel,
 } from '../runs'
 import type { ProjectRun } from '../types'
 
 describe('swarm run helpers', () => {
+  it('shows the last notice, else the outcome and its reason', () => {
+    const row = { last_notice: null, outcome: null, outcome_reason: null }
+    expect(noticeText(row)).toBeNull()
+    expect(noticeText({ ...row, outcome: 'done_acted' })).toBe('done_acted')
+    expect(
+      noticeText({
+        ...row,
+        outcome: 'failed_external',
+        outcome_reason: 'selection_failed',
+      }),
+    ).toBe('failed_external: selection_failed')
+    expect(
+      noticeText({
+        last_notice: 'FileNotFoundError: workflow/Analyze this project',
+        outcome: 'failed_external',
+        outcome_reason: 'selection_failed',
+      }),
+    ).toBe('FileNotFoundError: workflow/Analyze this project')
+  })
+
   it('names each target', () => {
     expect(targetLabel({ all_projects: true })).toBe('All projects')
     expect(targetLabel({ project_type: 'api' })).toBe('Type: api')

@@ -1,5 +1,6 @@
-"""Update ticket: change the stage, labels, roles, or due date of a
-ticket, comment on it, reopen it, or hand it to someone.
+"""Update ticket: change the stage, other custom fields, labels, roles,
+or due date of a ticket, comment on it, reopen it, or hand it to
+someone.
 
 imbi-api makes each change for the engine
 (``POST .../steps/{node_id}/update-ticket``) through the same ticket
@@ -15,6 +16,9 @@ import pydantic
 
 from imbi.common.workflows import step_type
 from imbi.common.workflows.registry import slack
+
+#: The custom field that holds the delivery stage of a ticket.
+STAGE_FIELD = 'stage'
 
 #: The longest comment or hand-off note, in characters.
 MAX_TEXT_LENGTH = 64 * 1024
@@ -84,6 +88,13 @@ class Params(pydantic.BaseModel):
         description='Set the stage only when the current stage is one of '
         'these. "" matches a ticket with no stage. Empty means any stage.',
     )
+    custom_fields: dict[str, typing.Any] = pydantic.Field(
+        default={},
+        max_length=20,
+        description='Other custom fields to set, {field: value}. A Ticket '
+        'blueprint must declare each one. null clears a field. The stage '
+        'goes in stage, not here.',
+    )
     labels_add: list[_Name] = pydantic.Field(
         default=[], max_length=20, description='Labels to add.'
     )
@@ -121,12 +132,22 @@ class Params(pydantic.BaseModel):
         default=None, description='Give the ticket to someone.'
     )
 
+    @pydantic.field_validator('custom_fields')
+    @classmethod
+    def _no_stage(cls, value: dict[str, typing.Any]) -> dict[str, typing.Any]:
+        # The stage has its own guard, stage_from.
+        if STAGE_FIELD in value:
+            raise ValueError('set the stage with stage, not custom_fields')
+        return value
+
 
 class Output(pydantic.BaseModel):
     #: The short id of the ticket, such as ``T-12``.
     task_id: str
     #: The ``stage`` custom field after the step.
     stage: str | None = None
+    #: The values of the custom fields after the step, ``{field: value}``.
+    custom_fields: dict[str, typing.Any] | None = None
     #: The email of the person who holds the ticket. ``None`` when an
     #: agent holds it.
     assignee: str | None = None
@@ -159,13 +180,15 @@ STEP = step_type.StepType(
     type='update_ticket',
     category='action',
     label='Update ticket',
-    description='Moves a ticket to a stage, changes its labels, roles, '
-    'or due date, comments on it, reopens it, or hands it off.',
+    description='Moves a ticket to a stage, changes its custom fields, '
+    'labels, roles, or due date, comments on it, reopens it, or hands it '
+    'off.',
     params=Params,
     output=Output,
     sample_output={
         'task_id': 'T-1',
         'stage': 'in_review',
+        'custom_fields': {'stage': 'in_review', 'design': 'Sample design.'},
         'assignee': 'person@example.com',
         'assignee_kind': 'person',
         'roles': {'tester': 'person@example.com'},

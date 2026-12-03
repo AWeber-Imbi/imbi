@@ -96,14 +96,39 @@ def create_pool() -> Pool:
     )
 
 
+_pool: Pool | None = None
+
+
+def pool() -> Pool:
+    """Return the pool that :func:`store_lifespan` opened.
+
+    The secret broker, harness, workflow, and model call stores use
+    this one pool. A pool for each store took more connections than
+    Postgres permits when imbi-api has two replicas. The swarm store
+    keeps its own pool: its sweep holds a connection while it takes
+    more, and must not wait on the other stores. Register
+    :func:`store_lifespan` before a hook that calls this; it closes the
+    pool after those hooks exit.
+
+    Raises:
+        RuntimeError: :func:`store_lifespan` has not opened the pool.
+
+    """
+    if _pool is None:
+        raise RuntimeError('store_lifespan has not opened the pool')
+    return _pool
+
+
 @contextlib.asynccontextmanager
 async def store_lifespan() -> abc.AsyncGenerator[TicketStore]:
     """Initialize the schema, hold the task store open, and sweep."""
+    global _pool
     await initialize()
-    pool = create_pool()
+    candidate = create_pool()
     try:
-        await pool.open()
-        store = TicketStore(pool)
+        await candidate.open()
+        _pool = candidate
+        store = TicketStore(candidate)
         await store.move_legacy_projects()
         stop = asyncio.Event()
         tasks = [
@@ -119,7 +144,8 @@ async def store_lifespan() -> abc.AsyncGenerator[TicketStore]:
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
     finally:
-        await pool.close()
+        _pool = None
+        await candidate.close()
 
 
 async def _inject_store(
@@ -178,6 +204,7 @@ __all__ = [
     'handoffs',
     'initialize',
     'log',
+    'pool',
     'store_lifespan',
     'sweeper',
 ]

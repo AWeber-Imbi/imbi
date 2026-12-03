@@ -156,6 +156,7 @@ class CommonActionFieldsTestCase(unittest.TestCase):
                 ],
             },
             set(),
+            (),
         )
         self.assertIsInstance(result, list)
         self.assertIn('non-existent error handler', result[0])

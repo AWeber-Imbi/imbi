@@ -157,6 +157,7 @@ unset.
 | `IMBI_AUTH_ENCRYPTION_KEY` | str | none | Fernet key that encrypts OAuth tokens and client secrets. Required when `ENVIRONMENT` is not `development`; generated per process in development. |
 | `IMBI_CONFIG_ENCRYPTION_KEY` | str | none | Fernet key that encrypts configuration secrets, for example AI provider keys and MCP server credentials. Required when `ENVIRONMENT` is not `development`; generated per process in development. |
 | `POSTGRES_URL` | PostgresDsn | `postgresql://postgres:secret@localhost:5432/imbi` | PostgreSQL DSN |
+| `POSTGRES_DIRECT_URL` | PostgresDsn | none | PostgreSQL DSN of the server itself, when `POSTGRES_URL` names a PgBouncer in transaction mode. `LISTEN`, migration locks, and the graph retry on a new backend use it. Defaults to `POSTGRES_URL`. |
 | `POSTGRES_GRAPH_NAME` | str | `imbi` | Apache AGE graph name |
 | `POSTGRES_MIN_POOL_SIZE` | int | `2` | Minimum connection pool size |
 | `POSTGRES_MAX_POOL_SIZE` | int | `10` | Maximum connection pool size |

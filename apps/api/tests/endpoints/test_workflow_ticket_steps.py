@@ -97,7 +97,7 @@ class TicketStepTestCase(test_workflow_runs.WorkflowRunTestCase):
 
     async def _cleanup_tasks(self) -> None:
         async with self.task_pool.connection() as conn:
-            for table in ('tickets', 'ticket_id_sequences'):
+            for table in ('ticket_projects', 'tickets', 'ticket_id_sequences'):
                 await conn.execute(
                     f'DELETE FROM tickets.{table} WHERE organization_id = %s',
                     (self.org,),
@@ -190,6 +190,31 @@ class GetTicketTestCase(TicketStepTestCase):
         self.assertEqual(body['description'], 'Ship the thing.')
         self.assertFalse(body['session_open'])
         self.assertEqual(body['pull_requests'], [])
+
+    async def test_reads_the_project_types(self) -> None:
+        suffix = uuid.uuid4().hex[:8]
+        project, kind = f'project-{suffix}', f'library-{suffix}'
+        await self.graph.execute(
+            'CREATE (p:Project {{id: {project}, slug: {project},'
+            ' name: {project}}})'
+            ' CREATE (pt:ProjectType {{id: {kind}, slug: {kind},'
+            ' name: {kind}}})'
+            ' CREATE (p)-[:TYPE]->(pt)'
+            ' RETURN p.id AS id',
+            {'project': project, 'kind': kind},
+            ['id'],
+        )
+        self.nodes += [project, kind]
+        task = await self.ticket(projects=[(project, project)])
+        await self.step({'ticket': task['short_id']})
+        body = (await self.post()).json()
+        self.assertEqual(body['project'], project)
+        self.assertEqual(body['project_types'], [kind])
+
+    async def test_no_project_has_no_project_types(self) -> None:
+        task = await self.ticket()
+        await self.step({'ticket': task['short_id']})
+        self.assertEqual((await self.post()).json()['project_types'], [])
 
     async def test_pull_requests_from_links_and_keys(self) -> None:
         task = await self.ticket()
@@ -568,6 +593,7 @@ class UpdateTicketTestCase(TicketStepTestCase):
             {
                 'task_id': short_id,
                 'stage': 'in_review',
+                'custom_fields': {'stage': 'in_review'},
                 'assignee': self.email,
                 'assignee_kind': 'person',
                 'roles': {'tester': self.tester, 'product-owner': self.lead},
@@ -651,6 +677,90 @@ class UpdateTicketTestCase(TicketStepTestCase):
         task = await self.ticket()
         response = await self.update(
             {'ticket': task['short_id'], 'stage': 'done'}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'custom_fields_invalid'
+        )
+
+    async def custom_blueprint(self, label: str) -> None:
+        bp = models.Blueprint(
+            name=f'Design {label}',
+            type='Ticket',
+            filter={'label': [label]},
+            json_schema=models.Schema.model_validate(
+                {
+                    'type': 'object',
+                    'properties': {
+                        'stage': {'type': 'string'},
+                        'design': {'type': 'string'},
+                    },
+                }
+            ),
+        )
+        await self.graph.create(bp)
+        self.nodes.append(bp.id)
+
+    async def test_custom_fields(self) -> None:
+        label = f'design-{uuid.uuid4().hex[:8]}'
+        await self.custom_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'analysis'}
+        )
+        short_id = task['short_id']
+        response = await self.update(
+            {
+                'ticket': short_id,
+                'stage': 'implementing',
+                'custom_fields': {'design': 'Add a retry.'},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body['changed'])
+        self.assertEqual(body['stage'], 'implementing')
+        self.assertEqual(
+            body['custom_fields'],
+            {'stage': 'implementing', 'design': 'Add a retry.'},
+        )
+        # A repeat changes nothing; null clears the field.
+        response = await self.update(
+            {'ticket': short_id, 'custom_fields': {'design': 'Add a retry.'}}
+        )
+        self.assertFalse(response.json()['changed'])
+        response = await self.update(
+            {'ticket': short_id, 'custom_fields': {'design': None}}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(response.json()['custom_fields'].get('design'))
+        self.assertEqual(response.json()['stage'], 'implementing')
+
+    async def test_custom_fields_kept_when_stage_from_skips(self) -> None:
+        label = f'design-{uuid.uuid4().hex[:8]}'
+        await self.custom_blueprint(label)
+        task = await self.ticket(
+            labels=[label], custom_fields={'stage': 'review'}
+        )
+        response = await self.update(
+            {
+                'ticket': task['short_id'],
+                'stage': 'implementing',
+                'stage_from': ['analysis'],
+                'custom_fields': {'design': 'Add a retry.'},
+            }
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            response.json()['custom_fields'],
+            {'stage': 'review', 'design': 'Add a retry.'},
+        )
+
+    async def test_custom_field_needs_a_blueprint(self) -> None:
+        label = f'stage-{uuid.uuid4().hex[:8]}'
+        await self.stage_blueprint(label)
+        task = await self.ticket(labels=[label])
+        response = await self.update(
+            {'ticket': task['short_id'], 'custom_fields': {'design': 'x'}}
         )
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(

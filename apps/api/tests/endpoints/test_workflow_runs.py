@@ -2177,6 +2177,7 @@ class EngineAgentTaskTestCase(WorkflowRunTestCase):
                 'roles': {},
                 'team': None,
                 'custom_fields': {},
+                'project_types': [],
             },
         )
 

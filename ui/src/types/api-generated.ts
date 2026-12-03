@@ -2549,6 +2549,339 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Org Service Accounts
+         * @description List the service accounts that the organization owns.
+         */
+        get: operations["list_org_service_accounts_api_organizations__org_slug__service_accounts_get"];
+        put?: never;
+        /**
+         * Create Org Service Account
+         * @description Create a service account that the organization owns.
+         *
+         *     A platform operator (``is_admin``) can give a role that grants
+         *     permissions that the operator does not hold.
+         *
+         *     Raises:
+         *         403: The role is a platform role or an internal service role,
+         *             or it grants a permission that the caller does not hold
+         *             and the caller is not a platform operator.
+         *         404: No such role.
+         *         409: The slug is in use.
+         */
+        post: operations["create_org_service_account_api_organizations__org_slug__service_accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Org Service Account
+         * @description Get a service account that the organization owns.
+         */
+        get: operations["get_org_service_account_api_organizations__org_slug__service_accounts__slug__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Org Service Account
+         * @description Delete a service account that the organization owns, and its
+         *     credentials.
+         */
+        delete: operations["delete_org_service_account_api_organizations__org_slug__service_accounts__slug__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Org Service Account
+         * @description Update a service account that the organization owns, with JSON
+         *     Patch (RFC 6902).
+         */
+        patch: operations["patch_org_service_account_api_organizations__org_slug__service_accounts__slug__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Org Service Account Role
+         * @description Change the role of the service account in the organization.
+         *
+         *     The body is one ``replace`` operation on ``/role_slug``. A platform
+         *     operator (``is_admin``) can give a role that grants permissions that
+         *     the operator does not hold.
+         *
+         *     Raises:
+         *         400: The patch is not valid.
+         *         403: The role is a platform role or an internal service role,
+         *             or it grants a permission that the caller does not hold
+         *             and the caller is not a platform operator.
+         *         404: No such role.
+         */
+        patch: operations["update_org_service_account_role_api_organizations__org_slug__service_accounts__slug__role_patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sa Api Keys
+         * @description List all API keys for a service account.
+         *
+         *     Returns metadata for all API keys (active and revoked). Key
+         *     secrets are not included in the response.
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         List of API key metadata
+         */
+        get: operations["list_sa_api_keys_api_organizations__org_slug__service_accounts__slug__api_keys_get"];
+        put?: never;
+        /**
+         * Create Sa Api Key
+         * @description Create a new API key for a service account.
+         *
+         *     The API key secret is returned only once during creation.
+         *     Store it securely as it cannot be retrieved later. The key
+         *     format is: ik_<16chars>_<32chars>
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         key_request: API key creation parameters
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         APIKeyCreateResponse with key_secret (shown only once)
+         *
+         *     Raises:
+         *         HTTPException: 404 if service account not found
+         *         HTTPException: 400 if expiration exceeds maximum allowed
+         */
+        post: operations["create_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/api-keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Sa Api Key
+         * @description Revoke an API key for a service account (soft delete).
+         *
+         *     Revoked keys can no longer be used for authentication but
+         *     remain in the database for audit purposes.
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         key_id: API key identifier to revoke
+         *         auth: Current authenticated user context
+         *
+         *     Raises:
+         *         HTTPException: 404 if key not found or not owned by the
+         *             service account
+         */
+        delete: operations["revoke_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/api-keys/{key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Sa Api Key
+         * @description Rotate an API key secret for a service account.
+         *
+         *     Generates a new secret while keeping the same key_id and
+         *     metadata. The old secret is immediately invalidated and the
+         *     new secret is returned (shown only once).
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         key_id: API key identifier to rotate
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         APIKeyCreateResponse with new key_secret (shown only once)
+         *
+         *     Raises:
+         *         HTTPException: 404 if key not found or not owned by the
+         *             service account
+         *         HTTPException: 400 if key is already revoked
+         */
+        post: operations["rotate_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys__key_id__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/client-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Client Credentials
+         * @description List all client credentials for a service account.
+         *
+         *     Returns metadata for all credentials (active and revoked).
+         *     Client secrets are not included in the response.
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         List of client credential metadata
+         */
+        get: operations["list_client_credentials_api_organizations__org_slug__service_accounts__slug__client_credentials_get"];
+        put?: never;
+        /**
+         * Create Client Credential
+         * @description Create a new client credential for a service account.
+         *
+         *     The client secret is returned only once during creation. Store it
+         *     securely as it cannot be retrieved later.
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         credential_request: Client credential creation parameters
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         ClientCredentialCreateResponse with client_secret
+         *         (shown once)
+         *
+         *     Raises:
+         *         HTTPException: 404 if service account not found
+         *         HTTPException: 400 if expiration exceeds maximum allowed
+         */
+        post: operations["create_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/client-credentials/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Client Credential
+         * @description Revoke a client credential (soft delete).
+         *
+         *     Revoked credentials can no longer be used for authentication
+         *     but remain in the database for audit purposes.
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         client_id: Client credential identifier to revoke
+         *         auth: Current authenticated user context
+         *
+         *     Raises:
+         *         HTTPException: 404 if credential not found or not owned
+         *             by the service account
+         */
+        delete: operations["revoke_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials__client_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/service-accounts/{slug}/client-credentials/{client_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Client Credential
+         * @description Rotate a client credential secret.
+         *
+         *     Generates a new secret while keeping the same client_id and
+         *     metadata. The old secret is immediately invalidated and the
+         *     new secret is returned (shown only once).
+         *
+         *     Args:
+         *         slug: Service account slug identifier
+         *         client_id: Client credential identifier to rotate
+         *         auth: Current authenticated user context
+         *
+         *     Returns:
+         *         ClientCredentialCreateResponse with new client_secret
+         *
+         *     Raises:
+         *         HTTPException: 404 if credential not found or not owned
+         *             by the service account
+         *         HTTPException: 400 if credential is already revoked
+         */
+        post: operations["rotate_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials__client_id__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/ai-providers/": {
         parameters: {
             query?: never;
@@ -8593,6 +8926,7 @@ export interface paths {
          *         422: ``invalid_definition``: the definition is not valid now
          *             (for example a marketplace is no longer allowed), or a plugin
          *             cannot be pinned.
+         *         502: ``source_unreadable``: git cannot be read.
          */
         post: operations["activate_swarm_api_organizations__org_slug__swarms__slug__activate_post"];
         delete?: never;
@@ -8744,7 +9078,10 @@ export interface paths {
         };
         /**
          * List Swarm Project Runs
-         * @description Return each attempt of each selected project, with its ticket.
+         * @description Return each attempt of each selected project, with its ticket
+         *     and the newest warning notice of that ticket. The notice is ticket
+         *     text, so it is only filled for admins and for callers with the
+         *     ``ticket:read`` permission.
          */
         get: operations["list_swarm_project_runs_api_organizations__org_slug__swarms__slug__runs__run_id__project_runs_get"];
         put?: never;
@@ -12973,7 +13310,7 @@ export interface paths {
          *
          *     The slugs of the internal services are reserved: only setup makes
          *     those accounts, and routes such as the MCP server credentials trust
-         *     them by slug.
+         *     them by slug. The organization of the membership owns the account.
          */
         post: operations["create_service_account_api_service_accounts_post"];
         delete?: never;
@@ -13061,6 +13398,11 @@ export interface paths {
         /**
          * Remove From Organization
          * @description Remove a service account from an organization.
+         *
+         *     When the organization owns the account (``org_id``), the removal
+         *     also ends that ownership. Otherwise the former organization could
+         *     still manage the account through its organization routes. The
+         *     clear and the removal run in one transaction.
          */
         delete: operations["remove_from_organization_api_service_accounts__slug__organizations__org_slug__delete"];
         options?: never;
@@ -21012,6 +21354,29 @@ export interface components {
             /** @description ``None`` when the run did not fail, when no step failed (a timeout), or when the archived step records are not available. */
             failure: components["schemas"]["RunFailure"] | null;
         };
+        /**
+         * OrgServiceAccountCreate
+         * @description Request model for creating a service account in the
+         *     organization of the path.
+         */
+        OrgServiceAccountCreate: {
+            /**
+             * Slug
+             * @description Unique slug identifier (lowercase, hyphens)
+             */
+            slug: string;
+            /** Display Name */
+            display_name: string;
+            /** Description */
+            description?: string | null;
+            /**
+             * Is Active
+             * @default true
+             */
+            is_active: boolean;
+            /** Role Slug */
+            role_slug: string;
+        };
         /** Organization */
         "Organization-Input": {
             /** Id */
@@ -25713,10 +26078,10 @@ export interface components {
              * @default true
              */
             is_active: boolean;
-            /** Organization Slug */
-            organization_slug: string;
             /** Role Slug */
             role_slug: string;
+            /** Organization Slug */
+            organization_slug: string;
         };
         /**
          * ServiceAccountResponse
@@ -26131,6 +26496,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -26521,6 +26888,8 @@ export interface components {
             outcome: string | null;
             /** Outcome Reason */
             outcome_reason: string | null;
+            /** Last Notice */
+            last_notice?: string | null;
             /** Cost Total */
             cost_total: string | null;
             /** Result */
@@ -26582,6 +26951,10 @@ export interface components {
             planner_ticket_id: string | null;
             /** Planner Ticket Short Id */
             planner_ticket_short_id: string | null;
+            /** Planner Outcome Reason */
+            planner_outcome_reason: string | null;
+            /** Planner Notice */
+            planner_notice?: string | null;
             /** Selection Done At */
             selection_done_at: string | null;
             /**
@@ -28657,6 +29030,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id?: string | null;
             /** Status */
@@ -28706,6 +29081,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -28767,6 +29144,10 @@ export interface components {
             task_id: string;
             /** Stage */
             stage?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
             /** Assignee */
             assignee?: string | null;
             /** Assignee Kind */
@@ -33139,6 +33520,477 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_org_service_accounts_api_organizations__org_slug__service_accounts_get: {
+        parameters: {
+            query?: {
+                is_active?: boolean | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_org_service_account_api_organizations__org_slug__service_accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgServiceAccountCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_org_service_account_api_organizations__org_slug__service_accounts__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_org_service_account_api_organizations__org_slug__service_accounts__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ``service_account_in_use``: a runner pool uses the service account as its credential. The ``detail`` object has ``error`` and ``message``. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_org_service_account_api_organizations__org_slug__service_accounts__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_org_service_account_role_api_organizations__org_slug__service_accounts__slug__role_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sa_api_keys_api_organizations__org_slug__service_accounts__slug__api_keys_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["APIKeyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                key_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_sa_api_key_api_organizations__org_slug__service_accounts__slug__api_keys__key_id__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                key_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIKeyCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_client_credentials_api_organizations__org_slug__service_accounts__slug__client_credentials_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientCredentialResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientCredentialCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientCredentialCreateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials__client_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                client_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_client_credential_api_organizations__org_slug__service_accounts__slug__client_credentials__client_id__rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                client_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientCredentialCreateResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -42895,8 +43747,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                slug: string;
                 org_slug: string;
+                slug: string;
             };
             cookie?: never;
         };

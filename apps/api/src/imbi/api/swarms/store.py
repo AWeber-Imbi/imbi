@@ -53,9 +53,11 @@ END_STATES = (
 DISPATCHING = ('selecting', 'running')
 #: The run states that end a run.
 RUN_END_STATES = ('finished', 'cancelled', 'failed')
-#: A run with the short id of its planner ticket, for its link.
+#: A run with the short id of its planner ticket, for its link, and the
+#: outcome reason of that ticket.
 _RUNS = (
-    'SELECT r.*, t.short_id AS planner_ticket_short_id FROM swarms.runs'
+    'SELECT r.*, t.short_id AS planner_ticket_short_id,'
+    ' t.outcome_reason AS planner_outcome_reason FROM swarms.runs'
     ' AS r LEFT JOIN tickets.tickets AS t ON t.id = r.planner_ticket_id'
 )
 #: The project run states that "Retry failed" starts again.

@@ -659,6 +659,16 @@ class RegistryTestCase(unittest.TestCase):
             ['Updated', 'Nobody', 'Not found'],
         )
 
+    def test_update_ticket_stage_not_in_custom_fields(self) -> None:
+        params = registry.STEP_TYPES['update_ticket'].params
+        params.model_validate(
+            {'ticket': 'T-1', 'custom_fields': {'design': 'x'}}
+        )
+        with self.assertRaises(pydantic.ValidationError):
+            params.model_validate(
+                {'ticket': 'T-1', 'custom_fields': {'stage': 'done'}}
+            )
+
     def test_create_ticket_step(self) -> None:
         step = registry.STEP_TYPES['create_ticket']
         self.assertEqual(
