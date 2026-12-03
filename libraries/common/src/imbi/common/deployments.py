@@ -901,9 +901,15 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
         LOGGER.exception(
             'Could not refresh the deployment state of project %s', project_id
         )
+        # Under the lock of sync_deployment_state, so that a sync which
+        # read the state before this write cannot store it again after
+        # the removal.
         try:
-            await db.execute(
-                _CLEAR_STATE_QUERY, {'project_id': project_id}, ['id']
+            await db.locked(
+                f'deployment-state:{project_id}',
+                lambda execute: execute(
+                    _CLEAR_STATE_QUERY, {'project_id': project_id}, ['id']
+                ),
             )
         except Exception:
             LOGGER.exception(
