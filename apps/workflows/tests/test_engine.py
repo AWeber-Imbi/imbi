@@ -5349,6 +5349,44 @@ class HttpStepTestCase(EngineTestCase):
         self.assertLess(body['time_limit_seconds'], 0.4)
         self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
 
+    async def test_wait_ends_by_the_limit_when_every_token_is_slow(
+        self,
+    ) -> None:
+        self.config.lease_seconds = 31
+        loop = asyncio.get_running_loop()
+        started: list[float] = []
+        sent: list[float] = []
+        send = self.api.http_step
+        assert send is not None
+
+        async def timed(request: httpx.Request) -> httpx.Response:
+            sent.append(loop.time())
+            return await send(request)
+
+        self.api.http_step = timed
+        self.answers = [self._response()]
+        bearer = executors.Api.bearer
+        http_step = executors.Executors._http
+
+        async def slow(self_: executors.Api) -> str:
+            await asyncio.sleep(0.3 if started else 0)
+            return await bearer(self_)
+
+        async def start(
+            self_: executors.Executors, call: executors.Call
+        ) -> executors.Outcome:
+            started.append(loop.time())
+            return await http_step(self_, call)
+
+        with (
+            mock.patch.object(executors.Api, 'bearer', slow),
+            mock.patch.object(executors.Executors, '_http', start),
+        ):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        read = self.calls[0].extensions['timeout']['read']
+        self.assertLessEqual(sent[0] + read, started[0] + 1.05)
+
     async def test_slow_org_slug_lookup_sends_nothing(self) -> None:
         # A lookup slower than the budget resumes the step with the
         # same attempt instead of sending with no time left.

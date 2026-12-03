@@ -247,7 +247,7 @@ class Api:
             )
             return self._token
 
-    async def request(
+    async def request(  # noqa: PLR0913
         self,
         method: str,
         path: str,
@@ -255,11 +255,13 @@ class Api:
         json: dict[str, typing.Any] | None = None,
         headers: dict[str, str] | None = None,
         wait_seconds: float | None = None,
+        token: str | None = None,
     ) -> dict[str, typing.Any]:
         """Call imbi-api and return the JSON body.
 
         ``wait_seconds`` replaces the timeout of the client for this
-        call.
+        call. ``token`` is sent instead of the cached one, so a caller
+        that got it in its own time budget does not wait for a refresh.
 
         Raises:
             StepError: ``forbidden`` and other ``4xx`` responses are not
@@ -274,7 +276,7 @@ class Api:
                 self._config.api_base_url + path,
                 json=json,
                 headers={
-                    'Authorization': f'Bearer {await self.bearer()}',
+                    'Authorization': f'Bearer {token or await self.bearer()}',
                     **(headers or {}),
                 },
                 timeout=httpx.USE_CLIENT_DEFAULT
@@ -1053,7 +1055,7 @@ class Executors:
                     call.node.id,
                     'http',
                 )
-                await self.api.bearer()
+                token = await self.api.bearer()
         except TimeoutError:
             return resume
         wait_seconds = (
@@ -1082,6 +1084,7 @@ class Executors:
                     'Idempotency-Key': f'{call.idempotency_key}:{attempt}'
                 },
                 wait_seconds=wait_seconds,
+                token=token,
             )
         except StepError as e:
             if e.code == 'call_in_progress':
