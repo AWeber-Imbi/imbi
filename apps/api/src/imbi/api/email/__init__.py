@@ -162,11 +162,13 @@ async def send_workflow_email(
     subject: str,
     body: str,
     organization_id: str,
+    template_name: str = 'workflow',
 ) -> models.EmailAudit:
     """Send the plain-text message of a workflow email step (ADR 0021).
 
     The caller resolves the recipients: Imbi users and teams of the
-    workflow's organization only.
+    workflow's organization only. Other plain-text notices use it with
+    their own ``template_name``, which the audit record keeps.
     """
     audit = await email_client.send_email(
         models.EmailMessage(
@@ -174,7 +176,7 @@ async def send_workflow_email(
             subject=subject,
             text_body=body,
             html_body='<pre>' + html.escape(body) + '</pre>',
-            template_name='workflow',
+            template_name=template_name,
         )
     )
     audit.organization_id = organization_id

@@ -103,11 +103,7 @@ export function MemberManagement() {
     onSuccess: (result) => {
       onSuccess()
       setInviting(false)
-      toast.success(
-        result.created
-          ? `Invited ${result.email}`
-          : `Added ${result.email} to the organization`,
-      )
+      toast.success(`Invited ${result.email}`)
     },
   })
 
@@ -235,9 +231,8 @@ function InviteDialog({
         <DialogHeader>
           <DialogTitle>Invite a member</DialogTitle>
           <DialogDescription>
-            A new user gets an account with no password. They sign in with SSO
-            or set a password with a password reset. An existing user only gets
-            the membership.
+            Imbi emails the user a link to set a password or to sign in. For a
+            member, this changes the role.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4 p-6">

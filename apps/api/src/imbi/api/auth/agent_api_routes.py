@@ -380,7 +380,6 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'PATCH /organizations/{org_slug}/teams/{slug}',
         'PATCH /organizations/{slug}',
         'POST /organizations/',
-        'POST /organizations/{org_slug}/members',
         'POST /organizations/{org_slug}/members/invite',
         'POST /organizations/{org_slug}/teams/',
         'POST /organizations/{org_slug}/teams/{slug}/members',

@@ -92,7 +92,6 @@ describe('MemberManagement', () => {
 
   it('invites a user', async () => {
     vi.mocked(endpoints.inviteOrganizationMember).mockResolvedValue({
-      created: true,
       email: 'new@example.com',
     })
     render(<MemberManagement />)

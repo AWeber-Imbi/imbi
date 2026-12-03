@@ -2294,30 +2294,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Add Member
-         * @description Add an existing user to the organization, or change their role.
-         *
-         *     Raises:
-         *         403: The role is a platform role or a service account role.
-         *         404: No such user or role.
-         */
-        post: operations["add_member_api_organizations__org_slug__members_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/members/invite": {
         parameters: {
             query?: never;
@@ -2329,16 +2305,20 @@ export interface paths {
         put?: never;
         /**
          * Invite Member
-         * @description Invite a user to the organization.
+         * @description Invite a user to the organization, or change the role of a
+         *     member.
          *
          *     A new email gets a new user with no password and no admin rights.
-         *     When ``IMBI_UI_URL`` is set, the user also gets an email: with
-         *     local login enabled, a password reset link to set a password
-         *     (``/reset-password``); else a welcome email with the login link
-         *     for SSO. An existing user only gets the membership.
+         *     When ``IMBI_UI_URL`` is set, Imbi sends an email: to a new user, a
+         *     link to set a password (``/reset-password``) when local login is
+         *     enabled, else a welcome email with the login link for SSO; to an
+         *     existing user, a notice that they are a member now. The response
+         *     is the same in all cases.
          *
          *     Raises:
-         *         403: The role is a platform role or a service account role.
+         *         403: The role is a platform role or a service account role, or
+         *             the role or the member's current role has a permission that
+         *             the caller does not have, or the email is the caller's.
          *         404: No such role.
          */
         post: operations["invite_member_api_organizations__org_slug__members_invite_post"];
@@ -2363,6 +2343,8 @@ export interface paths {
          * @description Remove a user from the organization.
          *
          *     Raises:
+         *         403: The member's role has a permission that the caller does
+         *             not have, or the member is the caller.
          *         404: The user is not a member.
          */
         delete: operations["remove_member_api_organizations__org_slug__members__email__delete"];
@@ -2375,7 +2357,9 @@ export interface paths {
          *
          *     Raises:
          *         400: The patch is not valid.
-         *         403: The role is a platform role or a service account role.
+         *         403: The role is a platform role or a service account role, or
+         *             the new or the current role has a permission that the
+         *             caller does not have, or the member is the caller.
          *         404: No such role, or the user is not a member.
          */
         patch: operations["update_member_role_api_organizations__org_slug__members__email__patch"];
@@ -19419,8 +19403,6 @@ export interface components {
         InviteResult: {
             /** Email */
             email: string;
-            /** Created */
-            created: boolean;
         };
         /**
          * LabelCount
@@ -20430,16 +20412,6 @@ export interface components {
              */
             servers: string[];
         };
-        /** MemberAdd */
-        MemberAdd: {
-            /**
-             * Email
-             * Format: email
-             */
-            email: string;
-            /** Role Slug */
-            role_slug: string;
-        };
         /** MemberInvite */
         MemberInvite: {
             /**
@@ -20447,10 +20419,10 @@ export interface components {
              * Format: email
              */
             email: string;
-            /** Role Slug */
-            role_slug: string;
             /** Display Name */
             display_name: string;
+            /** Role Slug */
+            role_slug: string;
         };
         /**
          * MergedConfig
@@ -32560,39 +32532,6 @@ export interface operations {
             };
         };
     };
-    add_member_api_organizations__org_slug__members_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemberAdd"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     invite_member_api_organizations__org_slug__members_invite_post: {
         parameters: {
             query?: never;
@@ -32609,7 +32548,7 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            201: {
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };

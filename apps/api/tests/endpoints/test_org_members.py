@@ -20,8 +20,10 @@ _MANAGE = 'organization:members:manage'
 
 
 class OrgMembersTestCase(support.SharedAppAsyncTestCase):
-    """Org A has the caller (role ``member``) and ``other``. Org B has
-    ``stranger``. ``plat`` is a platform role."""
+    """Org A has the caller and ``other`` (role ``role``, which grants
+    ``low``) and ``boss`` (role ``high``, which inherits from ``role``
+    and also grants ``high``). Org B has ``stranger``. ``plat`` is a
+    platform role. The caller holds ``low`` but not ``high``."""
 
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
@@ -29,9 +31,13 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.a = f'oma-{s}'
         self.b = f'omb-{s}'
         self.role = f'omr-{s}'
+        self.high = f'omh-{s}'
         self.plat = f'omp-{s}'
+        self.low_perm = f'omtest:low-{s}'
+        self.high_perm = f'omtest:high-{s}'
         self.caller = f'caller-{s}@example.com'
         self.other = f'other-{s}@example.com'
+        self.boss = f'boss-{s}@example.com'
         self.stranger = f'stranger-{s}@example.com'
         self.new = f'new-{s}@example.com'
         await graph.initialize()
@@ -42,16 +48,25 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
             """
             CREATE (a:Organization {{id: {a}, slug: {a}, name: {a}}})
             CREATE (b:Organization {{id: {b}, slug: {b}, name: {b}}})
-            CREATE (:Role {{slug: {role}, name: {role}}})
+            CREATE (lp:Permission {{name: {low_perm}}})
+            CREATE (hp:Permission {{name: {high_perm}}})
+            CREATE (r:Role {{slug: {role}, name: {role}}})
+            CREATE (h:Role {{slug: {high}, name: {high}}})
             CREATE (:Role {{slug: {plat}, name: {plat}, platform: true}})
+            CREATE (r)-[:GRANTS]->(lp)
+            CREATE (h)-[:GRANTS]->(hp)
+            CREATE (h)-[:INHERITS_FROM]->(r)
             CREATE (c:User {{id: {caller}, email: {caller}, display_name: 'C',
                             is_active: true}})
             CREATE (o:User {{id: {other}, email: {other}, display_name: 'O',
+                            is_active: true}})
+            CREATE (k:User {{id: {boss}, email: {boss}, display_name: 'K',
                             is_active: true}})
             CREATE (x:User {{id: {stranger}, email: {stranger},
                             display_name: 'X', is_active: true}})
             CREATE (c)-[:MEMBER_OF {{role: {role}}}]->(a)
             CREATE (o)-[:MEMBER_OF {{role: {role}}}]->(a)
+            CREATE (k)-[:MEMBER_OF {{role: {high}}}]->(a)
             CREATE (x)-[:MEMBER_OF {{role: {role}}}]->(b)
             RETURN 1 AS ok
             """,
@@ -59,15 +74,24 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
                 'a': self.a,
                 'b': self.b,
                 'role': self.role,
+                'high': self.high,
                 'plat': self.plat,
+                'low_perm': self.low_perm,
+                'high_perm': self.high_perm,
                 'caller': self.caller,
                 'other': self.other,
+                'boss': self.boss,
                 'stranger': self.stranger,
             },
             ['ok'],
         )
         self.is_admin = False
-        self.granted = {_MANAGE, 'organization:read', 'user:read'}
+        self.granted = {
+            _MANAGE,
+            'organization:read',
+            'user:read',
+            self.low_perm,
+        }
 
         async def current_user() -> permissions.AuthContext:
             return permissions.AuthContext(
@@ -97,10 +121,18 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         await self.client.aclose()
         await self.graph.execute(
             'MATCH (n) WHERE n.slug IN {slugs} OR n.email IN {emails}'
+            ' OR n.name IN {perms}'
             ' DETACH DELETE n RETURN 1 AS ok',
             {
-                'slugs': [self.a, self.b, self.role, self.plat],
-                'emails': [self.caller, self.other, self.stranger, self.new],
+                'slugs': [self.a, self.b, self.role, self.high, self.plat],
+                'emails': [
+                    self.caller,
+                    self.other,
+                    self.boss,
+                    self.stranger,
+                    self.new,
+                ],
+                'perms': [self.low_perm, self.high_perm],
             },
             ['ok'],
         )
@@ -121,22 +153,22 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
             json=[{'op': 'replace', 'path': '/role_slug', 'value': role}],
         )
 
+    async def _invite(
+        self, email: str, role: str, org: str | None = None
+    ) -> httpx.Response:
+        return await self.client.post(
+            f'/organizations/{org or self.a}/members/invite',
+            json={'email': email, 'display_name': 'N', 'role_slug': role},
+        )
+
     # Member routes
 
-    async def test_add_existing_user(self) -> None:
+    async def test_add_route_is_gone(self) -> None:
         response = await self.client.post(
             f'/organizations/{self.a}/members',
             json={'email': self.stranger, 'role_slug': self.role},
         )
-        self.assertEqual(response.status_code, 204, response.text)
-        self.assertEqual(await self._role_in(self.stranger, self.a), self.role)
-
-    async def test_add_unknown_user_is_404(self) -> None:
-        response = await self.client.post(
-            f'/organizations/{self.a}/members',
-            json={'email': self.new, 'role_slug': self.role},
-        )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 405)
 
     async def test_change_role_and_remove(self) -> None:
         response = await self._patch_role(self.other, self.role)
@@ -152,41 +184,24 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(response.status_code, 404)
 
     async def test_membership_required(self) -> None:
-        response = await self.client.post(
-            f'/organizations/{self.b}/members',
-            json={'email': self.other, 'role_slug': self.role},
-        )
+        response = await self._invite(self.other, self.role, org=self.b)
         self.assertEqual(response.status_code, 403)
         self.assertIsNone(await self._role_in(self.other, self.b))
 
     async def test_permission_required(self) -> None:
         self.granted = {'organization:read', 'organization:update'}
         for response in (
-            await self.client.post(
-                f'/organizations/{self.a}/members',
-                json={'email': self.stranger, 'role_slug': self.role},
-            ),
             await self._patch_role(self.other, self.role),
             await self.client.delete(
                 f'/organizations/{self.a}/members/{self.other}'
             ),
-            await self.client.post(
-                f'/organizations/{self.a}/members/invite',
-                json={
-                    'email': self.new,
-                    'display_name': 'N',
-                    'role_slug': self.role,
-                },
-            ),
+            await self._invite(self.new, self.role),
         ):
             self.assertEqual(response.status_code, 403, response.text)
         self.assertEqual(await self._role_in(self.other, self.a), self.role)
 
     async def test_platform_role_refused(self) -> None:
-        response = await self.client.post(
-            f'/organizations/{self.a}/members',
-            json={'email': self.stranger, 'role_slug': self.plat},
-        )
+        response = await self._invite(self.stranger, self.plat)
         self.assertEqual(response.status_code, 403)
         response = await self._patch_role(self.other, self.plat)
         self.assertEqual(response.status_code, 403)
@@ -196,24 +211,81 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         """The internal service roles are refused by slug, even with no
         ``platform`` property."""
         db = mock.AsyncMock()
-        db.execute.return_value = [{'platform': False}]
+        db.execute.return_value = [{'platform': False, 'permissions': []}]
         with self.assertRaises(fastapi.HTTPException) as ctx:
             await org_members._check_role(
-                db, common_permissions.SCHEDULER_ACCOUNT
+                db,
+                mock.Mock(is_admin=True),
+                common_permissions.SCHEDULER_ACCOUNT,
             )
         self.assertEqual(ctx.exception.status_code, 403)
 
-    async def _invite_new(
-        self, local_enabled: bool, reset: mock.AsyncMock | None = None
-    ) -> tuple[mock.AsyncMock, mock.AsyncMock]:
-        reset = reset or mock.AsyncMock()
-        welcome = mock.AsyncMock()
+    # Escalation
+
+    async def test_cannot_assign_a_role_with_more_permissions(self) -> None:
+        """``high`` grants ``high_perm`` (and, by inheritance,
+        ``low_perm``); the caller lacks ``high_perm``."""
+        response = await self._patch_role(self.other, self.high)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn(self.high_perm, response.json()['detail'])
+        response = await self._invite(self.new, self.high)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            await self.graph.match(models.User, {'email': self.new}), []
+        )
+        self.assertEqual(await self._role_in(self.other, self.a), self.role)
+
+    async def test_cannot_change_or_remove_a_stronger_member(self) -> None:
+        for response in (
+            await self._patch_role(self.boss, self.role),
+            await self.client.delete(
+                f'/organizations/{self.a}/members/{self.boss}'
+            ),
+            await self._invite(self.boss, self.role),
+        ):
+            self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(await self._role_in(self.boss, self.a), self.high)
+
+    async def test_cannot_change_own_membership(self) -> None:
+        for response in (
+            await self._patch_role(self.caller, self.role),
+            await self.client.delete(
+                f'/organizations/{self.a}/members/{self.caller}'
+            ),
+            await self._invite(self.caller, self.role),
+        ):
+            self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(await self._role_in(self.caller, self.a), self.role)
+
+    async def test_platform_operator_skips_the_subset_rule(self) -> None:
+        self.is_admin = True
+        response = await self._patch_role(self.other, self.high)
+        self.assertEqual(response.status_code, 204, response.text)
+        response = await self._patch_role(self.boss, self.role)
+        self.assertEqual(response.status_code, 204, response.text)
+
+    # Invite
+
+    async def _invite_with_mail(
+        self,
+        email: str,
+        local_enabled: bool = True,
+        reset: mock.AsyncMock | None = None,
+    ) -> dict[str, mock.AsyncMock]:
+        sent = {
+            'reset': reset or mock.AsyncMock(),
+            'welcome': mock.AsyncMock(),
+            'notice': mock.AsyncMock(),
+        }
         with (
             mock.patch.object(
-                org_members.mailer, 'send_password_reset', reset
+                org_members.mailer, 'send_password_reset', sent['reset']
             ),
             mock.patch.object(
-                org_members.mailer, 'send_welcome_email', welcome
+                org_members.mailer, 'send_welcome_email', sent['welcome']
+            ),
+            mock.patch.object(
+                org_members.mailer, 'send_workflow_email', sent['notice']
             ),
             mock.patch.object(
                 org_members.local_auth,
@@ -226,75 +298,51 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
                 return_value=mock.Mock(ui_url='https://imbi.test'),
             ),
         ):
-            response = await self.client.post(
-                f'/organizations/{self.a}/members/invite',
-                json={
-                    'email': self.new,
-                    'display_name': 'New',
-                    'role_slug': self.role,
-                },
-            )
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.json(), {'email': self.new, 'created': True})
-        return reset, welcome
+            response = await self._invite(email, self.role)
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json(), {'email': email})
+        return sent
 
     async def test_invite_new_local_user(self) -> None:
-        reset, welcome = await self._invite_new(local_enabled=True)
+        sent = await self._invite_with_mail(self.new)
         self.assertEqual(await self._role_in(self.new, self.a), self.role)
         users = await self.graph.match(models.User, {'email': self.new})
         self.assertIsNone(users[0].password_hash)
         self.assertFalse(users[0].is_admin)
-        reset.assert_awaited_once()
+        sent['reset'].assert_awaited_once()
         self.assertEqual(
-            reset.await_args.kwargs['reset_url_base'],
+            sent['reset'].await_args.kwargs['reset_url_base'],
             'https://imbi.test/reset-password',
         )
-        welcome.assert_not_awaited()
+        sent['welcome'].assert_not_awaited()
+        sent['notice'].assert_not_awaited()
 
     async def test_invite_new_sso_user(self) -> None:
-        reset, welcome = await self._invite_new(local_enabled=False)
-        reset.assert_not_awaited()
-        welcome.assert_awaited_once()
+        sent = await self._invite_with_mail(self.new, local_enabled=False)
+        sent['reset'].assert_not_awaited()
+        sent['welcome'].assert_awaited_once()
         self.assertEqual(
-            welcome.await_args.kwargs['login_url'], 'https://imbi.test/login'
+            sent['welcome'].await_args.kwargs['login_url'],
+            'https://imbi.test/login',
         )
-
-    async def test_invite_survives_mail_failure(self) -> None:
-        await self._invite_new(
-            local_enabled=True,
-            reset=mock.AsyncMock(side_effect=OSError('smtp down')),
-        )
-        self.assertEqual(await self._role_in(self.new, self.a), self.role)
 
     async def test_invite_existing_user(self) -> None:
-        send = mock.AsyncMock()
-        with mock.patch.object(org_members.mailer, 'send_welcome_email', send):
-            response = await self.client.post(
-                f'/organizations/{self.a}/members/invite',
-                json={
-                    'email': self.stranger,
-                    'display_name': 'Ignored',
-                    'role_slug': self.role,
-                },
-            )
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertFalse(response.json()['created'])
+        """Same response as for a new user; the user gets a notice."""
+        sent = await self._invite_with_mail(self.stranger)
         self.assertEqual(await self._role_in(self.stranger, self.a), self.role)
-        send.assert_not_awaited()
+        sent['reset'].assert_not_awaited()
+        sent['notice'].assert_awaited_once()
+        kwargs = sent['notice'].await_args.kwargs
+        self.assertEqual(kwargs['to_email'], self.stranger)
+        self.assertEqual(kwargs['organization_id'], self.a)
+        self.assertEqual(kwargs['template_name'], 'member_added')
+        self.assertIn(self.a, kwargs['subject'])
 
-    async def test_invite_platform_role_refused(self) -> None:
-        response = await self.client.post(
-            f'/organizations/{self.a}/members/invite',
-            json={
-                'email': self.new,
-                'display_name': 'New',
-                'role_slug': self.plat,
-            },
+    async def test_invite_survives_mail_failure(self) -> None:
+        await self._invite_with_mail(
+            self.new, reset=mock.AsyncMock(side_effect=OSError('smtp down'))
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(
-            await self.graph.match(models.User, {'email': self.new}), []
-        )
+        self.assertEqual(await self._role_in(self.new, self.a), self.role)
 
     # Organization reads and the user list
 
@@ -326,7 +374,7 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         response = await self.client.get(f'/organizations/{self.a}/members')
         self.assertEqual(response.status_code, 200)
         emails = {m['email'] for m in response.json()}
-        self.assertEqual(emails, {self.caller, self.other})
+        self.assertEqual(emails, {self.caller, self.other, self.boss})
 
     async def test_organization_update_uses_role_in_org(self) -> None:
         response = await self.client.patch(

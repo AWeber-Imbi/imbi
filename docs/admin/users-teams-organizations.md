@@ -128,29 +128,41 @@ administrator:
 
 | Route | Use |
 |---|---|
-| `POST /organizations/{org_slug}/members` | Add an existing user with a role (`email`, `role_slug`). For a member, this changes the role. |
-| `POST /organizations/{org_slug}/members/invite` | Invite a user (`email`, `display_name`, `role_slug`). Returns `email` and `created`. |
+| `POST /organizations/{org_slug}/members/invite` | Add a user (`email`, `display_name`, `role_slug`). For a member, this changes the role. Returns `202` with `email`. |
 | `PATCH /organizations/{org_slug}/members/{email}` | Change the role. The body is one JSON Patch `replace` of `/role_slug`. |
 | `DELETE /organizations/{org_slug}/members/{email}` | Remove the membership. |
 
-An invite for a new email creates the user with no password and without
-platform administrator rights. When `IMBI_UI_URL` is set, Imbi also sends
-an email:
+The invite is the only way to add a member. Its response is the same
+for a new email and for an existing account, so it does not tell the
+caller which accounts exist. An invite for a new email creates the user
+with no password and without platform administrator rights. When
+`IMBI_UI_URL` is set, Imbi also sends an email:
 
-- With local (password) login enabled, the email has a link to
+- A new user, with local (password) login enabled, gets a link to
   `/reset-password`. The user sets a password there, then signs in. See
   [Set a password from an email link](authentication.md#set-a-password-from-an-email-link).
-- With local login disabled, the welcome email has a link to the login
-  page. The user signs in with SSO.
+- A new user, with local login disabled, gets the welcome email with a
+  link to the login page. The user signs in with SSO.
+- An existing user gets a short notice that they are a member of the
+  organization now, with a link to the login page.
 
 If the email fails, the invite still succeeds, and Imbi logs the
-failure. An invite for an existing user only adds the membership and
-sends no email.
+failure.
 
-These routes refuse (`403`) a role with `platform = true` and the roles
-of the internal service accounts (`imbi-scheduler`, `imbi-gateway`,
-`imbi-workflows`, `imbi-assistant`, `imbi-slackbot`). A platform
-administrator uses `/users/{email}/organizations` to give these roles.
+These routes refuse (`403`) these changes:
+
+- A role with `platform = true`, and the roles of the internal service
+  accounts (`imbi-scheduler`, `imbi-gateway`, `imbi-workflows`,
+  `imbi-assistant`, `imbi-slackbot`). A platform administrator uses
+  `/users/{email}/organizations` to give these roles.
+- A role that has a permission which the caller does not have in the
+  organization. Inherited permissions count.
+- A change to, or the removal of, a member whose current role has a
+  permission which the caller does not have. For example, a manager
+  with a custom role cannot demote or remove an `admin`.
+- A change to, or the removal of, the caller's own membership.
+
+A platform administrator is not limited by the permission rules.
 
 ## Users
 
