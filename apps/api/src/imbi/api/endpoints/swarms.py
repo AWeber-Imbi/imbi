@@ -1237,8 +1237,9 @@ async def start_run(
     started the run; its tickets copy its depth and lineage.
 
     Raises:
-        403: ``internal_accountable``: ``started_by`` is one of Imbi's
-            own service accounts (see :func:`_refuse_internal`).
+        403: ``internal_accountable``: ``started_by``, or the activator
+            of an active version, is one of Imbi's own service accounts
+            (see :func:`_refuse_internal`).
         409: The model cannot be used (see :func:`_check_model`).
         422: ``too_many_projects``; ``cost_limit_too_high``; a project or
             the project type is not in the org.
@@ -1248,6 +1249,9 @@ async def start_run(
     org_id: str = swarm['organization_id']
     number: int = version['version']
     active = version['state'] == 'active'
+    accountable = version['activated_by'] if active else started_by
+    # A version activated before #1310 can have an internal activator.
+    _refuse_internal(accountable)
     _, settings = await service.organization(db, org_id)
     org_limit = settings.max_cost_per_run
     cost_limit = data.options.cost_limit
@@ -1293,7 +1297,7 @@ async def start_run(
                 'cost_limit': None if cost_limit is None else str(cost_limit),
             },
             'started_by': started_by,
-            'accountable': version['activated_by'] if active else started_by,
+            'accountable': accountable,
             'cost_limit': cost_limit,
             'candidates': candidates,
             'plugins': [p.model_dump(mode='json') for p in plugins],

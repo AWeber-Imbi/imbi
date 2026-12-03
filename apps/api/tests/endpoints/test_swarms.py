@@ -2141,6 +2141,27 @@ class StartRunTests(unittest.IsolatedAsyncioTestCase):
                 caught.exception.detail['error'], 'internal_accountable'
             )
 
+    async def test_refuses_an_internal_activator(self) -> None:
+        """An active version activated before the activation check can
+        have an internal ``activated_by``; it cannot start a run."""
+        for name in common_permissions.INTERNAL_ACCOUNTABLE:
+            with self.assertRaises(fastapi.HTTPException) as caught:
+                await swarms_api.start_run(
+                    mock.Mock(),
+                    mock.Mock(),
+                    mock.Mock(),
+                    'org',
+                    {'organization_id': 'org'},
+                    {'version': 1, 'state': 'active', 'activated_by': name},
+                    mock.Mock(),
+                    [],
+                    started_by='alice@example.com',
+                )
+            self.assertEqual(caught.exception.status_code, 403)
+            self.assertEqual(
+                caught.exception.detail['error'], 'internal_accountable'
+            )
+
 
 class ClaimPluginTests(unittest.TestCase):
     def test_swarm_ticket_adds_its_pinned_plugins(self) -> None:
