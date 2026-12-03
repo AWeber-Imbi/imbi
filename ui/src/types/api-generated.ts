@@ -4487,6 +4487,1765 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/projects/{project_id}/events/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Events
+         * @description List events for a specific project.
+         */
+        get: operations["list_project_events_api_organizations__org_slug__projects__project_id__events__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/operations-log/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Operation Logs
+         * @description List operations log entries for a specific project.
+         */
+        get: operations["list_project_operation_logs_api_organizations__org_slug__projects__project_id__operations_log__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Releases
+         * @description List releases for a project, newest first.
+         *
+         *     Optional ``committish`` and ``tag`` query parameters filter the
+         *     result; when both are omitted every release is returned. Both are
+         *     matched exactly. A null parameter is interpolated as Cypher ``null``
+         *     and short-circuits the corresponding clause via ``null IS NULL``.
+         *
+         *     ``committish`` also matches ``promoted_committish`` -- the commit a
+         *     release was promoted from, kept when the promote heals the node onto
+         *     the commit its tag resolves to. A deployment observed on the
+         *     pre-bump commit belongs to that release, not to nothing.
+         */
+        get: operations["list_releases_api_organizations__org_slug__projects__project_id__releases__get"];
+        put?: never;
+        /**
+         * Create Release
+         * @description Create a release for a project, or return the one that exists.
+         *
+         *     The call is idempotent: a release matching the body is returned with
+         *     ``200`` rather than conflicting, because more than one webhook can
+         *     announce the same release.  A ``deployment_status`` delivery and a
+         *     ``release`` delivery describe one artifact from two angles, and the
+         *     first to arrive must not make the second an error -- nor a second
+         *     node.  Only a first create answers ``201``.
+         */
+        post: operations["create_release_api_organizations__org_slug__projects__project_id__releases__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Current Releases
+         * @description List the most-current release per environment for a project.
+         *
+         *     For each environment the project is configured to deploy in
+         *     (``DEPLOYED_IN``), returns the release of the newest deployment
+         *     attempt that succeeded, plus ``latest_deployment`` when a newer
+         *     attempt of another status exists.  Environments with no deployment
+         *     events are returned with ``release=None``. Results are sorted by
+         *     ``Environment.sort_order`` ascending, then by name.
+         *
+         *     The deployment plugin (when bound) is consulted for live workflow
+         *     run status on any in-flight ``DeploymentEvent`` and aggregate CI
+         *     check-runs status on each env's currently-deployed version.
+         *     Hydration failures are tolerated silently.
+         */
+        get: operations["list_current_releases_api_organizations__org_slug__projects__project_id__releases_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Release
+         * @description Get a single release by id.
+         */
+        get: operations["get_release_api_organizations__org_slug__projects__project_id__releases__release_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Release
+         * @description Apply a JSON Patch (RFC 6902) to a release.
+         */
+        patch: operations["patch_release_api_organizations__org_slug__projects__project_id__releases__release_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/environments/{env_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Edge
+         * @description Get a single deployment edge by environment slug.
+         */
+        get: operations["get_deployment_edge_api_organizations__org_slug__projects__project_id__releases__release_id__environments__env_slug__get"];
+        put?: never;
+        /**
+         * Record Deployment
+         * @description Record a deployment event for a release in an environment.
+         *
+         *     Delegates persistence to :func:`append_deployment_event` so a webhook
+         *     status update for a run the in-product deploy flow already recorded
+         *     deduplicates on ``external_run_id`` (refreshing the existing event in
+         *     place) instead of appending a second, anonymous event that would blank
+         *     "Deployed by". The delegate's ``'no_release'`` / ``'no_env'``
+         *     discriminants map to the endpoint's distinct 404 / 422 responses.
+         */
+        post: operations["record_deployment_api_organizations__org_slug__projects__project_id__releases__release_id__environments__env_slug__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deployment Edges
+         * @description List every environment edge for a release.
+         */
+        get: operations["list_deployment_edges_api_organizations__org_slug__projects__project_id__releases__release_id__environments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/sbom": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Release Sbom
+         * @description Ingest a CycloneDX 1.7 SBoM for a release.
+         *
+         *     The payload is the verbatim CycloneDX document — no envelope.
+         *     The PUT is idempotent: existing dependency edges from this
+         *     release are dropped and rebuilt from the new SBoM, while
+         *     ``Component`` / ``ComponentRelease`` / ``ComponentIdentifier``
+         *     nodes are MERGE-ed so other projects keep their references.
+         */
+        put: operations["put_release_sbom_api_organizations__org_slug__projects__project_id__releases__release_id__sbom_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/dependencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Release Dependencies
+         * @description List the components ingested for a release.
+         *
+         *     Returns an empty ``components`` list when no SBoM has been
+         *     ingested yet — the release existing without an SBoM is the
+         *     common bootstrap case, not an error. ``404`` is returned only
+         *     when the release itself is unknown.
+         */
+        get: operations["list_release_dependencies_api_organizations__org_slug__projects__project_id__releases__release_id__dependencies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/services/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Services
+         * @description List integrations this project exists in.
+         */
+        get: operations["list_project_services_api_organizations__org_slug__projects__project_id__services__get"];
+        put?: never;
+        /**
+         * Create Project Service
+         * @description Add an EXISTS_IN link between a project and a service.
+         */
+        post: operations["create_project_service_api_organizations__org_slug__projects__project_id__services__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/services/{service_slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Project Service
+         * @description Update an existing EXISTS_IN link's identifier and URLs.
+         *
+         *     The edge must already exist; the ``service_slug`` path segment is
+         *     authoritative for which link is updated. Clearing ``dashboard_url``
+         *     (empty/absent) removes the mirrored ``Project.links`` entry.
+         */
+        put: operations["update_project_service_api_organizations__org_slug__projects__project_id__services__service_slug__put"];
+        post?: never;
+        /**
+         * Delete Project Service
+         * @description Remove an EXISTS_IN link.
+         */
+        delete: operations["delete_project_service_api_organizations__org_slug__projects__project_id__services__service_slug__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/release-period-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Release Period Status
+         * @description The blocked environments of the org and this project's approvals.
+         *
+         *     One entry per environment in an active period. A change into one of
+         *     them passes the deploy gate only when its commit matches one of
+         *     the entry's ``approvals``.
+         */
+        get: operations["project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Documents
+         * @description List documents attached to a specific project.
+         */
+        get: operations["list_project_documents_api_organizations__org_slug__projects__project_id__documents__get"];
+        put?: never;
+        /**
+         * Create Document
+         * @description Create a document attached to a project, optionally with tags.
+         */
+        post: operations["create_document_api_organizations__org_slug__projects__project_id__documents__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Document
+         * @description Retrieve a single project document.
+         */
+        get: operations["get_document_api_organizations__org_slug__projects__project_id__documents__document_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Document
+         * @description Delete a project document.
+         */
+        delete: operations["delete_document_api_organizations__org_slug__projects__project_id__documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Document
+         * @description Update document content and/or tag attachments via JSON Patch.
+         */
+        patch: operations["patch_document_api_organizations__org_slug__projects__project_id__documents__document_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Comment Threads
+         * @description List every comment thread on a document, comments oldest-first.
+         */
+        get: operations["list_comment_threads_api_organizations__org_slug__projects__project_id__documents__document_id__comments_get"];
+        put?: never;
+        /**
+         * Create Comment Thread
+         * @description Create a thread, its ``ON_DOCUMENT`` edge, and the root comment.
+         */
+        post: operations["create_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Reply
+         * @description Add a reply comment to an existing thread.
+         */
+        post: operations["create_reply_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Comment Thread
+         * @description Resolve or reopen a thread via JSON Patch (only ``/resolved``).
+         */
+        patch: operations["patch_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Comment
+         * @description Delete a comment. Author-only. Deletes the thread if it was the
+         *     root and no other comments remain.
+         */
+        delete: operations["delete_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Comment
+         * @description Edit a comment via JSON Patch (only ``/body`` and ``/mentions``).
+         *
+         *     Author-only.
+         */
+        patch: operations["patch_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Comment
+         * @description Toggle the principal in the comment's ``acknowledged_by`` array.
+         */
+        post: operations["acknowledge_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Configuration
+         * @description List configuration keys for a project via the assigned plugin.
+         */
+        get: operations["get_configuration_api_organizations__org_slug__projects__project_id__configuration__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/prefix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Configuration Prefix
+         * @description Resolve the key prefix the assigned plugin reads and writes under.
+         *
+         *     Keys come back with the prefix stripped and the capability options may
+         *     reference variables only the plugin can expand (``project_type_slug``
+         *     is remapped by an integration-level option), so the prefix has to be
+         *     resolved server-side for display.
+         *
+         *     Called without ``environment`` the placeholder is passed through as a
+         *     literal ``${environment}``: the segment genuinely varies per row, and
+         *     substituting any single environment's value would be misleading.
+         */
+        get: operations["get_configuration_prefix_api_organizations__org_slug__projects__project_id__configuration_prefix_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/values:fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch Values
+         * @description Fetch values for specific configuration keys.
+         */
+        post: operations["fetch_values_api_organizations__org_slug__projects__project_id__configuration_values_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/history:fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fetch History
+         * @description List the versions of one configuration key, newest first.
+         *
+         *     Values are included only for a caller who can read secrets, the
+         *     same rule as ``values:fetch``.
+         */
+        post: operations["fetch_history_api_organizations__org_slug__projects__project_id__configuration_history_fetch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/versions:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Write an earlier version's value back as the newest version.
+         *
+         *     The value is read and written on the server, so it never reaches
+         *     the browser and a writer without ``read_secrets`` can restore a
+         *     secret.
+         */
+        post: operations["restore_version_api_organizations__org_slug__projects__project_id__configuration_versions_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/configuration/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Configuration Value
+         * @description Set a configuration value via the assigned plugin.
+         */
+        put: operations["set_configuration_value_api_organizations__org_slug__projects__project_id__configuration__key__put"];
+        post?: never;
+        /**
+         * Delete Configuration Key
+         * @description Delete a configuration key via the assigned plugin.
+         */
+        delete: operations["delete_configuration_key_api_organizations__org_slug__projects__project_id__configuration__key__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/logs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Logs
+         * @description Search project logs via the assigned logs plugin.
+         *
+         *     ``environment`` is a repeated query param: ``?environment=production
+         *     &environment=staging``.  When two or more envs are passed, the
+         *     endpoint fans out one identity-scoped search per env in parallel,
+         *     merges entries by timestamp (desc), and returns the first ``limit``
+         *     entries.  Pagination via ``cursor`` is only supported for
+         *     single-env searches; multi-env returns ``next_cursor=None`` and
+         *     surfaces partial-failure / truncation notes via ``warnings``.
+         *
+         *     ``level`` is a repeated query param (``?level=ERROR&level=WARN``)
+         *     that pushes severity filtering down into the plugin's underlying
+         *     query so rare levels can still be located even when total volume
+         *     is high.
+         *
+         *     ``q`` is a native query of the plugin. The plugin applies it as an
+         *     extra AND clause.
+         */
+        get: operations["search_logs_api_organizations__org_slug__projects__project_id__logs__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/logs/histogram": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Log Histogram
+         * @description Return time-bucketed event counts for the histogram view.
+         *
+         *     Returns an empty list when the assigned plugin does not support
+         *     histograms (``PluginManifest.supports_histogram`` is ``False``).
+         *     Multi-env requests fan out one histogram per env and sum bucket
+         *     counts at matching timestamps; per-level counts are aggregated
+         *     across envs.
+         */
+        get: operations["get_log_histogram_api_organizations__org_slug__projects__project_id__logs_histogram_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/logs/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Log Schema
+         * @description Get the log schema (available fields) for the assigned logs plugin.
+         */
+        get: operations["get_log_schema_api_organizations__org_slug__projects__project_id__logs_schema_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/incidents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Incidents
+         * @description List the project's incidents via the assigned incidents plugin.
+         *
+         *     Live-queries the incident-management system (e.g. PagerDuty) for the
+         *     project's service over ``[start_time, end_time]`` (default: the last
+         *     7 days), optionally filtered by ``status`` (a repeated query param:
+         *     ``?status=triggered&status=acknowledged``). Read-only -- there is no
+         *     local incident store; the source system stays authoritative.
+         */
+        get: operations["list_incidents_api_organizations__org_slug__projects__project_id__incidents__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/lifecycle/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Project Lifecycle
+         * @description Push current Imbi state to the remote for one project.
+         *
+         *     Re-dispatches each assigned lifecycle plugin's ``on_project_updated``
+         *     upsert, so a sync both provisions a missing remote -- where the
+         *     plugin has somewhere to provision it -- and updates an existing one.
+         *     Returns aggregate per-plugin counts; a project with no lifecycle
+         *     plugins returns a zeroed summary.
+         */
+        post: operations["sync_project_lifecycle_api_organizations__org_slug__projects__project_id__lifecycle_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/refs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Refs
+         * @description List branches, tags, or the default ref for the project's repo.
+         */
+        get: operations["list_refs_api_organizations__org_slug__projects__project_id__deployments_refs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/refs/{ref}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Commits
+         * @description List recent commits on a branch / tag / SHA.
+         */
+        get: operations["list_commits_api_organizations__org_slug__projects__project_id__deployments_refs__ref__commits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/commits/{committish}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Commit
+         * @description Resolve a SHA / branch / tag / ``refs/pull/N/head``.
+         */
+        get: operations["resolve_commit_api_organizations__org_slug__projects__project_id__deployments_commits__committish__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Refs
+         * @description Compare two refs (``base..head``).
+         */
+        get: operations["compare_refs_api_organizations__org_slug__projects__project_id__deployments_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/check-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Commit Check Status
+         * @description Roll up the CI check-runs status for one commit.
+         *
+         *     The pre-flight read behind the promote / release forms' CI warning.  It
+         *     is deliberately the *same* call the promote gate makes
+         *     (:func:`_assert_ci_not_failing`) rather than a read of the synced
+         *     ``commits`` table, so what the operator is shown and what the gate
+         *     enforces cannot disagree.
+         *
+         *     Never errors on the plugin's behalf: an unreachable or unauthorized
+         *     check-runs API answers ``'unknown'``, which is also the status that
+         *     does not gate a promote.
+         */
+        get: operations["get_commit_check_status_api_organizations__org_slug__projects__project_id__deployments_check_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Deployment
+         * @description Trigger a deploy / redeploy / promote.
+         *
+         *     For ``deploy`` / ``redeploy``, dispatches the workflow with the
+         *     chosen committish; if the committish (or its ``ref_label``) matches
+         *     an existing ``Release`` version on the project, also records a
+         *     ``Deployment`` node for it.
+         *
+         *     For ``promote``: cuts a tag at ``from_committish``, creates a
+         *     release with the supplied notes on the remote, dispatches the
+         *     workflow against the tag for ``to_environment``, upserts the
+         *     matching ``Release`` node, and records the deployment event.
+         *
+         *     With an ``Idempotency-Key`` header, a repeat of the key by the same
+         *     principal returns the first response and does not act again
+         *     (ADR 0021). A repeat while the first call has no result gets
+         *     ``409 outcome_unknown``: the deployment may or may not have started.
+         */
+        post: operations["trigger_deployment_api_organizations__org_slug__projects__project_id__deployments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/drift-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Drift Notes
+         * @description Ingest one push to ``refs/notes/imbi-drift``.
+         *
+         *     The gateway's ``update_release_drift`` action forwards the push's
+         *     ``before``/``after`` here; the plugin diffs the notes tree between
+         *     them and each changed note lands on the Releases whose committish
+         *     it annotates (see :mod:`imbi.api.drift`).  ``updated`` counts the
+         *     Releases stamped -- zero is normal for notes on commits no Release
+         *     points at.
+         */
+        post: operations["ingest_drift_notes_api_organizations__org_slug__projects__project_id__deployments_drift_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/environments/{env_slug}/deployments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Unattached Deployment
+         * @description Record a deployment against a project and environment.
+         *
+         *     The release-scoped endpoint cannot express a deployment whose
+         *     release is unknown, and dropping such an event is how a real
+         *     rollout went unrecorded whenever release identity drifted.  This
+         *     records it anyway: the tag and committish the caller could not
+         *     resolve are stored on the node, and the sweeper attaches
+         *     ``HAS_DEPLOYMENT`` when the Release turns up.
+         *
+         *     A release that *is* resolvable is attached immediately, so a caller
+         *     that only lacks the lookup does not create a correlation backlog.
+         */
+        post: operations["record_unattached_deployment_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/environments/{env_slug}/deployments/{deployment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Fields
+         * @description Return the blueprint properties of a deployment.
+         */
+        get: operations["get_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Patch Deployment Fields
+         * @description Update the blueprint properties of a deployment.
+         *
+         *     The body is a JSON merge patch (RFC 7396) of the properties: an
+         *     object value merges into the stored object, and ``null`` removes a
+         *     key. So an agent that records a fact under a new key of an object
+         *     sends only that key. Each property that the body changes must
+         *     agree with the ``Deployment`` blueprints that match the project
+         *     types and the environment.
+         *
+         *     Raises:
+         *         404: The deployment is not in the project and environment.
+         *         422: ``custom_fields_invalid`` -- no matching blueprint
+         *             declares a property, or a value does not agree with its
+         *             schema.
+         */
+        patch: operations["patch_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/resync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resync Project Deployments
+         * @description Enqueue a backfill of Release and Deployment nodes.
+         *
+         *     The worker asks the project's deployment plugin for the most recent
+         *     ``limit`` deployments per environment, upserts any missing
+         *     ``Release`` nodes, and dedup-appends ``DeploymentEvent`` rows so the
+         *     badges advance even when the gateway webhook flow has lapsed.  A
+         *     deep backfill makes hundreds of remote API calls, so the work runs
+         *     as a Valkey-stream job; poll ``GET /deployments/sync-status`` for
+         *     the outcome.  No ``operations_log`` audit row is written -- the
+         *     ``Deployment`` node already carries the original creator via
+         *     ``performed_by``.
+         *
+         *     ``limit`` defaults to 1 (cheap webhook-lapse catch-up).  Raise it
+         *     (up to 100, the GitHub per-page ceiling) for a deeper backfill that
+         *     re-resolves ``performed_by`` on historical events -- e.g. to fix
+         *     stale deploy attribution after a user links their identity.
+         *
+         *     Surfaces 400 when the project's deployment plugin does not
+         *     advertise ``supports_deployment_sync`` -- callers should hide the
+         *     button using the plugin manifest flag.  Returns ``enqueued=False``
+         *     when the job was debounced or Valkey is unavailable.
+         */
+        post: operations["resync_project_deployments_api_organizations__org_slug__projects__project_id__deployments_resync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/sync-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Sync Status
+         * @description Return the project's last deployment-resync state.
+         */
+        get: operations["get_deployment_sync_status_api_organizations__org_slug__projects__project_id__deployments_sync_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/promote-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Promote Status
+         * @description Return the project's in-flight (or last) promote state.
+         *
+         *     The dispatch-driven promote returns as soon as the Release workflow is
+         *     dispatched, so this is how the UI follows the rest: ``building`` while
+         *     the artifact builds, ``deploying`` while the Deployment Imbi created
+         *     rolls out, then ``success`` once that rollout reports success.
+         *
+         *     Three ways it can end short of that, differing in what the operator
+         *     has to do next: ``build_failed`` blocks the release (fix the build and
+         *     promote a bumped version, or unblock to retry); ``deploy_failed``
+         *     leaves the tag shippable (redeploy it once the cause is fixed);
+         *     ``failed`` means Imbi lost track of the build or the rollout, so the
+         *     outcome is unknown and the tag is likewise left shippable.
+         */
+        get: operations["get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Deployment Run
+         * @description Fetch live status for an in-flight deployment workflow run.
+         *
+         *     Pass-through to plugin ``get_deployment_status``.  Used by the UI's
+         *     TanStack Query ``refetchInterval`` hook to flip
+         *     ``in_progress → success / failed`` without a page reload.
+         */
+        get: operations["get_deployment_run_api_organizations__org_slug__projects__project_id__deployments_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/tag-formats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Tag Formats
+         * @description The tag formats a release or promote tag is validated against.
+         *
+         *     The same cascade the write endpoints enforce (project, then project
+         *     type, then organization; see :func:`_resolve_tag_formats`), so the
+         *     UI can validate a tag before submitting it.  Empty means no policy.
+         *     With ``inherited``, the project's own override is left out, which
+         *     gives what the project falls back to without it.
+         */
+        get: operations["get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/draft-release-notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Release Notes
+         * @description Draft release notes for a tag promotion.
+         *
+         *     Calls the project's deployment plugin ``compare(base..head)`` to
+         *     enumerate the commits being promoted, asks Claude for a structured
+         *     ``{bump, version, reasoning, notes_markdown}`` payload, and returns
+         *     it.  Falls back to a deterministic conventional-commit-prefix
+         *     grouping with ``degraded=true`` when Claude is unavailable, the
+         *     response can't be parsed, or schema validation fails.  A base or
+         *     head the source host does not have is a 422 (see
+         *     :func:`_compare_refs`).
+         */
+        post: operations["draft_release_notes_api_organizations__org_slug__projects__project_id__deployments_draft_release_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/promotion-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Promotion Options
+         * @description Enumerate the from→to promotion gaps the popover offers.
+         *
+         *     For each promotion step (adjacent envs within one pipeline, per
+         *     :mod:`imbi.common.environments`; never across a ``terminal`` env)
+         *     where the from-env has a release deployed, returns the gap with
+         *     the from-env's current version + SHA, the to-env's current
+         *     version + SHA (when present), and the count of commits between
+         *     them via ``plugin.compare()``.  Plugin failures are tolerated:
+         *     the entry returns ``commits_pending=None``.  Gaps whose to-env
+         *     has ``can_promote`` false or unset are omitted: the promote
+         *     endpoint would reject them with a 400.
+         */
+        get: operations["list_promotion_options_api_organizations__org_slug__projects__project_id__deployments_promotion_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/recent-commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Recent Commits
+         * @description Recent commits for the project, newest first, from ClickHouse.
+         *
+         *     Ordered by push then author time across all synced refs; pass ``ref``
+         *     to scope to one branch.  Capped at 200.
+         */
+        get: operations["list_recent_commits_api_organizations__org_slug__projects__project_id__deployments_recent_commits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/release-drift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Release Drift
+         * @description Commits awaiting a release: the delta from the latest tag to HEAD.
+         *
+         *     Computed from ClickHouse: find the latest tag, the HEAD commit, and
+         *     the commits authored after the tag's commit.  With no prior tag the
+         *     drift is the full (capped) history and the suggestion is ``v0.1.0``.
+         */
+        get: operations["get_release_drift_api_organizations__org_slug__projects__project_id__deployments_release_drift_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/release-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Release History
+         * @description Release history: ClickHouse tags joined to their ``Release`` nodes.
+         *
+         *     A ``Release`` node whose tag ClickHouse has not synced is listed too,
+         *     flagged ``tag_synced=False`` -- see :func:`_unsynced_release_entry`
+         *     for why it cannot be left out.  Entries are newest tag first.
+         *
+         *     ``ci_status`` comes from the synced ``commits`` table, which the
+         *     deployment sync fills by walking ``DEPLOYED_TO`` edges.  A project
+         *     with no environments has none, so every release read ``'unknown'``
+         *     even with a green build in GitHub (#211); those projects get the
+         *     fallback chain in :func:`_fallback_ci_statuses` instead.
+         */
+        get: operations["get_release_history_api_organizations__org_slug__projects__project_id__deployments_release_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/cut": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cut Release
+         * @description Cut a git tag + GitHub release at ``committish`` -- no deployment.
+         *
+         *     The build-and-release-only (library / image) flow: validate the
+         *     tag against the configured formats and the committish, cut the tag +
+         *     release via the deployment plugin (reusing the promote machinery
+         *     minus the deploy step), upsert the matching ``Release`` node, and
+         *     record an audit row.
+         */
+        post: operations["cut_release_api_organizations__org_slug__projects__project_id__deployments_releases_cut_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Release
+         * @description Ratify an existing ``Release`` by creating it on the remote.
+         *
+         *     ``promote`` cuts the tag and records the ``Release`` node -- the
+         *     *intent* to ship.  This publishes the GitHub Release for it, which
+         *     is the *ratification*: the gateway calls it from the
+         *     ``deployment_status`` webhook once the rollout reports success, so a
+         *     failed rollout leaves a blocked release rather than a ratified one.
+         *
+         *     Title and notes come from the ``Release`` node, so the ratification
+         *     can't drift from what Imbi recorded at promote time.  Idempotent: a
+         *     release the remote already has is not an error, and the node's
+         *     ``github_release`` link is refreshed either way.  Blocked releases
+         *     are refused with a 409.
+         */
+        post: operations["publish_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Release Blockers
+         * @description Blockers on ``tag``, newest first.
+         *
+         *     Filtering by ``external_ref`` is how an outside process finds the
+         *     blocker it filed earlier so it can resolve it.
+         */
+        get: operations["list_release_blockers_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_get"];
+        put?: never;
+        /**
+         * Add Release Blocker
+         * @description File a blocker against ``tag``, refusing deploys and promotes.
+         */
+        post: operations["add_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers/{blocker_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Release Blocker
+         * @description Erase a blocker filed by mistake -- admin only.
+         *
+         *     Deleting throws away the record of what held the release up, which
+         *     is what blockers exist to keep, so the ordinary way to end one is
+         *     :func:`resolve_release_blocker`.  The deletion is written to the
+         *     operations log so the erasure itself stays visible.
+         */
+        delete: operations["delete_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Release Blocker
+         * @description Correct a blocker's type or wording.
+         */
+        patch: operations["update_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__patch"];
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers/{blocker_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Release Blocker
+         * @description Resolve one blocker, keeping the record of it.
+         *
+         *     Resolving an already-resolved blocker is a no-op rather than an
+         *     error; a 404 means no such blocker on the tag.
+         */
+        post: operations["resolve_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Block Release
+         * @description Block ``tag`` from being deployed or promoted, with a reason.
+         *
+         *     Kept for the callers written against it (the gateway's
+         *     ``block_release`` action among them); it files a ``manual`` blocker.
+         *     Re-blocking a release already blocked this way overwrites the reason
+         *     and re-stamps the actor rather than stacking a second blocker, which
+         *     is what it did when the state was a flag on the ``Release``.
+         *
+         *     A tag that has been synced but never cut through Imbi has no
+         *     ``Release`` node yet; one is created from the synced tag so the
+         *     block still holds.  A tag Imbi has never seen is a 404.
+         */
+        post: operations["block_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_post"];
+        /**
+         * Unblock Release
+         * @description Clear every open blocker on ``tag``, letting it ship again.
+         *
+         *     The flag this replaced was one bit, so its one caller meant "make
+         *     this release shippable" -- which is now every open blocker, not just
+         *     the manual one.  Unblocking an unblocked release is a no-op, not an
+         *     error; a 404 only means no ``Release`` node exists for the tag.
+         */
+        delete: operations["unblock_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/analysis/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Analysis */
+        get: operations["get_project_analysis_api_organizations__org_slug__projects__project_id__analysis__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/analysis/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Project Analysis */
+        post: operations["run_project_analysis_api_organizations__org_slug__projects__project_id__analysis_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/analysis/remediate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remediate Project Finding
+         * @description Apply one finding's fix, then return the refreshed report.
+         *
+         *     If the refresh cannot look up the project, the result is returned
+         *     with the previous report. With no previous report, the 503 stays.
+         */
+        post: operations["remediate_project_finding_api_organizations__org_slug__projects__project_id__analysis_remediate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/analysis/remediate-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remediate All Project Findings
+         * @description Apply every fixable finding in the current report (best-effort).
+         */
+        post: operations["remediate_all_project_findings_api_organizations__org_slug__projects__project_id__analysis_remediate_all_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/commits/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Commits And Tags
+         * @description Enqueue a full commit + tag history backfill for the project.
+         *
+         *     Resolves the project's ``commit-sync`` capability (404 when no
+         *     integration provides it, 400 when several are bound and none is the
+         *     default -- pass ``?source=<integration_slug>``) and confirms the
+         *     resolved integration can run a sync right now.  Returns
+         *     ``enqueued=False`` when the job was debounced or Valkey is
+         *     unavailable.
+         */
+        post: operations["sync_commits_and_tags_api_organizations__org_slug__projects__project_id__commits_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/commits/sync-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Commit Sync Status
+         * @description Return the project's last commit/tag sync state.
+         */
+        get: operations["get_commit_sync_status_api_organizations__org_slug__projects__project_id__commits_sync_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Pull Requests
+         * @description Enqueue a full pull-request history backfill for the project.
+         *
+         *     Resolves the project's ``pr-sync`` capability (404 when no
+         *     integration provides it, 400 when several are bound and none is the
+         *     default -- pass ``?source=<integration_slug>``) and confirms the
+         *     resolved integration can run a sync right now.  Returns
+         *     ``enqueued=False`` when the job was debounced or Valkey is
+         *     unavailable.
+         */
+        post: operations["sync_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests_sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/sync-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Pr Sync Status
+         * @description Return the project's last PR sync state.
+         */
+        get: operations["get_pr_sync_status_api_organizations__org_slug__projects__project_id__pull_requests_sync_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Pull Requests
+         * @description List pull requests for a single project.
+         *
+         *     Optional ``state`` filter accepts ``open`` or ``closed``.
+         *     Optional ``author`` filter accepts a GitHub login.
+         *     Results are ordered newest first.  Drafts are included and archived
+         *     projects are allowed: the project page filters drafts itself and
+         *     stays readable after the project is archived. The router
+         *     dependency checks that the project is in the organization.
+         */
+        get: operations["list_project_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Integrations
+         * @description List a project's ``USES`` capability overrides.
+         */
+        get: operations["list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get"];
+        /**
+         * Replace Project Integrations
+         * @description Replace a project's ``USES`` capability overrides.
+         *
+         *     Every submitted integration slug must belong to the project's
+         *     organization and have the targeted capability enabled. Rows are
+         *     grouped by capability kind and each kind's assignments are replaced
+         *     atomically via
+         *     :func:`imbi.api.plugins.assignment_writer.replace_capability_assignments`.
+         *
+         *     Raises:
+         *         404: Project not found, or an integration/identity-integration
+         *             slug does not resolve within the organization.
+         *         400: A referenced integration does not have the targeted
+         *             capability enabled.
+         */
+        put: operations["replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/plugins/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Plugins
+         * @description Effective capability bindings for a project's UI (merged view).
+         *
+         *     Raises:
+         *         404: Project not found.
+         */
+        get: operations["list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Score History */
+        get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/rescore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rescore Project
+         * @description Enqueue a score recompute of one project.
+         */
+        post: operations["rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/trend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Score Trend
+         * @description Return the current score and its change over the last *days* days.
+         */
+        get: operations["get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/integrations/": {
         parameters: {
             query?: never;
@@ -4782,26 +6541,6 @@ export interface paths {
         patch: operations["patch_webhook_api_organizations__org_slug__webhooks__webhook__patch"];
         trace?: never;
     };
-    "/api/organizations/{org_slug}/projects/{project_id}/events/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Events
-         * @description List events for a specific project.
-         */
-        get: operations["list_project_events_api_organizations__org_slug__projects__project_id__events__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/operations-log/": {
         parameters: {
             query?: never;
@@ -4861,277 +6600,6 @@ export interface paths {
          *     organization.
          */
         patch: operations["patch_operation_log_api_organizations__org_slug__operations_log__entry_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/operations-log/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Operation Logs
-         * @description List operations log entries for a specific project.
-         */
-        get: operations["list_project_operation_logs_api_organizations__org_slug__projects__project_id__operations_log__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Releases
-         * @description List releases for a project, newest first.
-         *
-         *     Optional ``committish`` and ``tag`` query parameters filter the
-         *     result; when both are omitted every release is returned. Both are
-         *     matched exactly. A null parameter is interpolated as Cypher ``null``
-         *     and short-circuits the corresponding clause via ``null IS NULL``.
-         *
-         *     ``committish`` also matches ``promoted_committish`` -- the commit a
-         *     release was promoted from, kept when the promote heals the node onto
-         *     the commit its tag resolves to. A deployment observed on the
-         *     pre-bump commit belongs to that release, not to nothing.
-         */
-        get: operations["list_releases_api_organizations__org_slug__projects__project_id__releases__get"];
-        put?: never;
-        /**
-         * Create Release
-         * @description Create a release for a project, or return the one that exists.
-         *
-         *     The call is idempotent: a release matching the body is returned with
-         *     ``200`` rather than conflicting, because more than one webhook can
-         *     announce the same release.  A ``deployment_status`` delivery and a
-         *     ``release`` delivery describe one artifact from two angles, and the
-         *     first to arrive must not make the second an error -- nor a second
-         *     node.  Only a first create answers ``201``.
-         */
-        post: operations["create_release_api_organizations__org_slug__projects__project_id__releases__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/current": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Current Releases
-         * @description List the most-current release per environment for a project.
-         *
-         *     For each environment the project is configured to deploy in
-         *     (``DEPLOYED_IN``), returns the release of the newest deployment
-         *     attempt that succeeded, plus ``latest_deployment`` when a newer
-         *     attempt of another status exists.  Environments with no deployment
-         *     events are returned with ``release=None``. Results are sorted by
-         *     ``Environment.sort_order`` ascending, then by name.
-         *
-         *     The deployment plugin (when bound) is consulted for live workflow
-         *     run status on any in-flight ``DeploymentEvent`` and aggregate CI
-         *     check-runs status on each env's currently-deployed version.
-         *     Hydration failures are tolerated silently.
-         */
-        get: operations["list_current_releases_api_organizations__org_slug__projects__project_id__releases_current_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Release
-         * @description Get a single release by id.
-         */
-        get: operations["get_release_api_organizations__org_slug__projects__project_id__releases__release_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Patch Release
-         * @description Apply a JSON Patch (RFC 6902) to a release.
-         */
-        patch: operations["patch_release_api_organizations__org_slug__projects__project_id__releases__release_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/environments/{env_slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Deployment Edge
-         * @description Get a single deployment edge by environment slug.
-         */
-        get: operations["get_deployment_edge_api_organizations__org_slug__projects__project_id__releases__release_id__environments__env_slug__get"];
-        put?: never;
-        /**
-         * Record Deployment
-         * @description Record a deployment event for a release in an environment.
-         *
-         *     Delegates persistence to :func:`append_deployment_event` so a webhook
-         *     status update for a run the in-product deploy flow already recorded
-         *     deduplicates on ``external_run_id`` (refreshing the existing event in
-         *     place) instead of appending a second, anonymous event that would blank
-         *     "Deployed by". The delegate's ``'no_release'`` / ``'no_env'``
-         *     discriminants map to the endpoint's distinct 404 / 422 responses.
-         */
-        post: operations["record_deployment_api_organizations__org_slug__projects__project_id__releases__release_id__environments__env_slug__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/environments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Deployment Edges
-         * @description List every environment edge for a release.
-         */
-        get: operations["list_deployment_edges_api_organizations__org_slug__projects__project_id__releases__release_id__environments_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/sbom": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Put Release Sbom
-         * @description Ingest a CycloneDX 1.7 SBoM for a release.
-         *
-         *     The payload is the verbatim CycloneDX document — no envelope.
-         *     The PUT is idempotent: existing dependency edges from this
-         *     release are dropped and rebuilt from the new SBoM, while
-         *     ``Component`` / ``ComponentRelease`` / ``ComponentIdentifier``
-         *     nodes are MERGE-ed so other projects keep their references.
-         */
-        put: operations["put_release_sbom_api_organizations__org_slug__projects__project_id__releases__release_id__sbom_put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/releases/{release_id}/dependencies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Release Dependencies
-         * @description List the components ingested for a release.
-         *
-         *     Returns an empty ``components`` list when no SBoM has been
-         *     ingested yet — the release existing without an SBoM is the
-         *     common bootstrap case, not an error. ``404`` is returned only
-         *     when the release itself is unknown.
-         */
-        get: operations["list_release_dependencies_api_organizations__org_slug__projects__project_id__releases__release_id__dependencies_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/services/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Services
-         * @description List integrations this project exists in.
-         */
-        get: operations["list_project_services_api_organizations__org_slug__projects__project_id__services__get"];
-        put?: never;
-        /**
-         * Create Project Service
-         * @description Add an EXISTS_IN link between a project and a service.
-         */
-        post: operations["create_project_service_api_organizations__org_slug__projects__project_id__services__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/services/{service_slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Update Project Service
-         * @description Update an existing EXISTS_IN link's identifier and URLs.
-         *
-         *     The edge must already exist; the ``service_slug`` path segment is
-         *     authoritative for which link is updated. Clearing ``dashboard_url``
-         *     (empty/absent) removes the mirrored ``Project.links`` entry.
-         */
-        put: operations["update_project_service_api_organizations__org_slug__projects__project_id__services__service_slug__put"];
-        post?: never;
-        /**
-         * Delete Project Service
-         * @description Remove an EXISTS_IN link.
-         */
-        delete: operations["delete_project_service_api_organizations__org_slug__projects__project_id__services__service_slug__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
         trace?: never;
     };
     "/api/organizations/{org_slug}/tags/": {
@@ -5350,30 +6818,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/projects/{project_id}/release-period-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Project Release Period Status
-         * @description The blocked environments of the org and this project's approvals.
-         *
-         *     One entry per environment in an active period. A change into one of
-         *     them passes the deploy gate only when its commit matches one of
-         *     the entry's ``approvals``.
-         */
-        get: operations["project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/documents/": {
         parameters: {
             query?: never;
@@ -5565,58 +7009,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Documents
-         * @description List documents attached to a specific project.
-         */
-        get: operations["list_project_documents_api_organizations__org_slug__projects__project_id__documents__get"];
-        put?: never;
-        /**
-         * Create Document
-         * @description Create a document attached to a project, optionally with tags.
-         */
-        post: operations["create_document_api_organizations__org_slug__projects__project_id__documents__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Document
-         * @description Retrieve a single project document.
-         */
-        get: operations["get_document_api_organizations__org_slug__projects__project_id__documents__document_id__get"];
-        put?: never;
-        post?: never;
-        /**
-         * Delete Document
-         * @description Delete a project document.
-         */
-        delete: operations["delete_document_api_organizations__org_slug__projects__project_id__documents__document_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Patch Document
-         * @description Update document content and/or tag attachments via JSON Patch.
-         */
-        patch: operations["patch_document_api_organizations__org_slug__projects__project_id__documents__document_id__patch"];
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/project-types/{type_slug}/documents/": {
         parameters: {
             query?: never;
@@ -5659,117 +7051,6 @@ export interface paths {
          * @description Create a document attached to a user (org member).
          */
         post: operations["create_user_document_api_organizations__org_slug__users__email__documents__post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Comment Threads
-         * @description List every comment thread on a document, comments oldest-first.
-         */
-        get: operations["list_comment_threads_api_organizations__org_slug__projects__project_id__documents__document_id__comments_get"];
-        put?: never;
-        /**
-         * Create Comment Thread
-         * @description Create a thread, its ``ON_DOCUMENT`` edge, and the root comment.
-         */
-        post: operations["create_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Create Reply
-         * @description Add a reply comment to an existing thread.
-         */
-        post: operations["create_reply_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Patch Comment Thread
-         * @description Resolve or reopen a thread via JSON Patch (only ``/resolved``).
-         */
-        patch: operations["patch_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Comment
-         * @description Delete a comment. Author-only. Deletes the thread if it was the
-         *     root and no other comments remain.
-         */
-        delete: operations["delete_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Patch Comment
-         * @description Edit a comment via JSON Patch (only ``/body`` and ``/mentions``).
-         *
-         *     Author-only.
-         */
-        patch: operations["patch_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}/acknowledge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Acknowledge Comment
-         * @description Toggle the principal in the comment's ``acknowledged_by`` array.
-         */
-        post: operations["acknowledge_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9936,146 +11217,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Configuration
-         * @description List configuration keys for a project via the assigned plugin.
-         */
-        get: operations["get_configuration_api_organizations__org_slug__projects__project_id__configuration__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/prefix": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Configuration Prefix
-         * @description Resolve the key prefix the assigned plugin reads and writes under.
-         *
-         *     Keys come back with the prefix stripped and the capability options may
-         *     reference variables only the plugin can expand (``project_type_slug``
-         *     is remapped by an integration-level option), so the prefix has to be
-         *     resolved server-side for display.
-         *
-         *     Called without ``environment`` the placeholder is passed through as a
-         *     literal ``${environment}``: the segment genuinely varies per row, and
-         *     substituting any single environment's value would be misleading.
-         */
-        get: operations["get_configuration_prefix_api_organizations__org_slug__projects__project_id__configuration_prefix_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/values:fetch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fetch Values
-         * @description Fetch values for specific configuration keys.
-         */
-        post: operations["fetch_values_api_organizations__org_slug__projects__project_id__configuration_values_fetch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/history:fetch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Fetch History
-         * @description List the versions of one configuration key, newest first.
-         *
-         *     Values are included only for a caller who can read secrets, the
-         *     same rule as ``values:fetch``.
-         */
-        post: operations["fetch_history_api_organizations__org_slug__projects__project_id__configuration_history_fetch_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/versions:restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Restore Version
-         * @description Write an earlier version's value back as the newest version.
-         *
-         *     The value is read and written on the server, so it never reaches
-         *     the browser and a writer without ``read_secrets`` can restore a
-         *     secret.
-         */
-        post: operations["restore_version_api_organizations__org_slug__projects__project_id__configuration_versions_restore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/configuration/{key}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Set Configuration Value
-         * @description Set a configuration value via the assigned plugin.
-         */
-        put: operations["set_configuration_value_api_organizations__org_slug__projects__project_id__configuration__key__put"];
-        post?: never;
-        /**
-         * Delete Configuration Key
-         * @description Delete a configuration key via the assigned plugin.
-         */
-        delete: operations["delete_configuration_key_api_organizations__org_slug__projects__project_id__configuration__key__delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/organizations/{org_slug}/logs/sources": {
         parameters: {
             query?: never;
@@ -10153,1031 +11294,6 @@ export interface paths {
          * @description Get the log schema (available fields) of the org logs plugin.
          */
         get: operations["get_org_log_schema_api_organizations__org_slug__logs_schema_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/logs/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Search Logs
-         * @description Search project logs via the assigned logs plugin.
-         *
-         *     ``environment`` is a repeated query param: ``?environment=production
-         *     &environment=staging``.  When two or more envs are passed, the
-         *     endpoint fans out one identity-scoped search per env in parallel,
-         *     merges entries by timestamp (desc), and returns the first ``limit``
-         *     entries.  Pagination via ``cursor`` is only supported for
-         *     single-env searches; multi-env returns ``next_cursor=None`` and
-         *     surfaces partial-failure / truncation notes via ``warnings``.
-         *
-         *     ``level`` is a repeated query param (``?level=ERROR&level=WARN``)
-         *     that pushes severity filtering down into the plugin's underlying
-         *     query so rare levels can still be located even when total volume
-         *     is high.
-         *
-         *     ``q`` is a native query of the plugin. The plugin applies it as an
-         *     extra AND clause.
-         */
-        get: operations["search_logs_api_organizations__org_slug__projects__project_id__logs__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/logs/histogram": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Log Histogram
-         * @description Return time-bucketed event counts for the histogram view.
-         *
-         *     Returns an empty list when the assigned plugin does not support
-         *     histograms (``PluginManifest.supports_histogram`` is ``False``).
-         *     Multi-env requests fan out one histogram per env and sum bucket
-         *     counts at matching timestamps; per-level counts are aggregated
-         *     across envs.
-         */
-        get: operations["get_log_histogram_api_organizations__org_slug__projects__project_id__logs_histogram_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/logs/schema": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Log Schema
-         * @description Get the log schema (available fields) for the assigned logs plugin.
-         */
-        get: operations["get_log_schema_api_organizations__org_slug__projects__project_id__logs_schema_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/incidents/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Incidents
-         * @description List the project's incidents via the assigned incidents plugin.
-         *
-         *     Live-queries the incident-management system (e.g. PagerDuty) for the
-         *     project's service over ``[start_time, end_time]`` (default: the last
-         *     7 days), optionally filtered by ``status`` (a repeated query param:
-         *     ``?status=triggered&status=acknowledged``). Read-only -- there is no
-         *     local incident store; the source system stays authoritative.
-         */
-        get: operations["list_incidents_api_organizations__org_slug__projects__project_id__incidents__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/lifecycle/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Project Lifecycle
-         * @description Push current Imbi state to the remote for one project.
-         *
-         *     Re-dispatches each assigned lifecycle plugin's ``on_project_updated``
-         *     upsert, so a sync both provisions a missing remote -- where the
-         *     plugin has somewhere to provision it -- and updates an existing one.
-         *     Returns aggregate per-plugin counts; a project with no lifecycle
-         *     plugins returns a zeroed summary.
-         */
-        post: operations["sync_project_lifecycle_api_organizations__org_slug__projects__project_id__lifecycle_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/refs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Refs
-         * @description List branches, tags, or the default ref for the project's repo.
-         */
-        get: operations["list_refs_api_organizations__org_slug__projects__project_id__deployments_refs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/refs/{ref}/commits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Commits
-         * @description List recent commits on a branch / tag / SHA.
-         */
-        get: operations["list_commits_api_organizations__org_slug__projects__project_id__deployments_refs__ref__commits_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/commits/{committish}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Resolve Commit
-         * @description Resolve a SHA / branch / tag / ``refs/pull/N/head``.
-         */
-        get: operations["resolve_commit_api_organizations__org_slug__projects__project_id__deployments_commits__committish__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/compare": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Compare Refs
-         * @description Compare two refs (``base..head``).
-         */
-        get: operations["compare_refs_api_organizations__org_slug__projects__project_id__deployments_compare_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/check-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Commit Check Status
-         * @description Roll up the CI check-runs status for one commit.
-         *
-         *     The pre-flight read behind the promote / release forms' CI warning.  It
-         *     is deliberately the *same* call the promote gate makes
-         *     (:func:`_assert_ci_not_failing`) rather than a read of the synced
-         *     ``commits`` table, so what the operator is shown and what the gate
-         *     enforces cannot disagree.
-         *
-         *     Never errors on the plugin's behalf: an unreachable or unauthorized
-         *     check-runs API answers ``'unknown'``, which is also the status that
-         *     does not gate a promote.
-         */
-        get: operations["get_commit_check_status_api_organizations__org_slug__projects__project_id__deployments_check_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Trigger Deployment
-         * @description Trigger a deploy / redeploy / promote.
-         *
-         *     For ``deploy`` / ``redeploy``, dispatches the workflow with the
-         *     chosen committish; if the committish (or its ``ref_label``) matches
-         *     an existing ``Release`` version on the project, also records a
-         *     ``Deployment`` node for it.
-         *
-         *     For ``promote``: cuts a tag at ``from_committish``, creates a
-         *     release with the supplied notes on the remote, dispatches the
-         *     workflow against the tag for ``to_environment``, upserts the
-         *     matching ``Release`` node, and records the deployment event.
-         *
-         *     With an ``Idempotency-Key`` header, a repeat of the key by the same
-         *     principal returns the first response and does not act again
-         *     (ADR 0021). A repeat while the first call has no result gets
-         *     ``409 outcome_unknown``: the deployment may or may not have started.
-         */
-        post: operations["trigger_deployment_api_organizations__org_slug__projects__project_id__deployments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/drift-notes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ingest Drift Notes
-         * @description Ingest one push to ``refs/notes/imbi-drift``.
-         *
-         *     The gateway's ``update_release_drift`` action forwards the push's
-         *     ``before``/``after`` here; the plugin diffs the notes tree between
-         *     them and each changed note lands on the Releases whose committish
-         *     it annotates (see :mod:`imbi.api.drift`).  ``updated`` counts the
-         *     Releases stamped -- zero is normal for notes on commits no Release
-         *     points at.
-         */
-        post: operations["ingest_drift_notes_api_organizations__org_slug__projects__project_id__deployments_drift_notes_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/environments/{env_slug}/deployments": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Record Unattached Deployment
-         * @description Record a deployment against a project and environment.
-         *
-         *     The release-scoped endpoint cannot express a deployment whose
-         *     release is unknown, and dropping such an event is how a real
-         *     rollout went unrecorded whenever release identity drifted.  This
-         *     records it anyway: the tag and committish the caller could not
-         *     resolve are stored on the node, and the sweeper attaches
-         *     ``HAS_DEPLOYMENT`` when the Release turns up.
-         *
-         *     A release that *is* resolvable is attached immediately, so a caller
-         *     that only lacks the lookup does not create a correlation backlog.
-         */
-        post: operations["record_unattached_deployment_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/environments/{env_slug}/deployments/{deployment_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Deployment Fields
-         * @description Return the blueprint properties of a deployment.
-         */
-        get: operations["get_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Patch Deployment Fields
-         * @description Update the blueprint properties of a deployment.
-         *
-         *     The body is a JSON merge patch (RFC 7396) of the properties: an
-         *     object value merges into the stored object, and ``null`` removes a
-         *     key. So an agent that records a fact under a new key of an object
-         *     sends only that key. Each property that the body changes must
-         *     agree with the ``Deployment`` blueprints that match the project
-         *     types and the environment.
-         *
-         *     Raises:
-         *         404: The deployment is not in the project and environment.
-         *         422: ``custom_fields_invalid`` -- no matching blueprint
-         *             declares a property, or a value does not agree with its
-         *             schema.
-         */
-        patch: operations["patch_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/resync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Resync Project Deployments
-         * @description Enqueue a backfill of Release and Deployment nodes.
-         *
-         *     The worker asks the project's deployment plugin for the most recent
-         *     ``limit`` deployments per environment, upserts any missing
-         *     ``Release`` nodes, and dedup-appends ``DeploymentEvent`` rows so the
-         *     badges advance even when the gateway webhook flow has lapsed.  A
-         *     deep backfill makes hundreds of remote API calls, so the work runs
-         *     as a Valkey-stream job; poll ``GET /deployments/sync-status`` for
-         *     the outcome.  No ``operations_log`` audit row is written -- the
-         *     ``Deployment`` node already carries the original creator via
-         *     ``performed_by``.
-         *
-         *     ``limit`` defaults to 1 (cheap webhook-lapse catch-up).  Raise it
-         *     (up to 100, the GitHub per-page ceiling) for a deeper backfill that
-         *     re-resolves ``performed_by`` on historical events -- e.g. to fix
-         *     stale deploy attribution after a user links their identity.
-         *
-         *     Surfaces 400 when the project's deployment plugin does not
-         *     advertise ``supports_deployment_sync`` -- callers should hide the
-         *     button using the plugin manifest flag.  Returns ``enqueued=False``
-         *     when the job was debounced or Valkey is unavailable.
-         */
-        post: operations["resync_project_deployments_api_organizations__org_slug__projects__project_id__deployments_resync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/sync-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Deployment Sync Status
-         * @description Return the project's last deployment-resync state.
-         */
-        get: operations["get_deployment_sync_status_api_organizations__org_slug__projects__project_id__deployments_sync_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/promote-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Promote Status
-         * @description Return the project's in-flight (or last) promote state.
-         *
-         *     The dispatch-driven promote returns as soon as the Release workflow is
-         *     dispatched, so this is how the UI follows the rest: ``building`` while
-         *     the artifact builds, ``deploying`` while the Deployment Imbi created
-         *     rolls out, then ``success`` once that rollout reports success.
-         *
-         *     Three ways it can end short of that, differing in what the operator
-         *     has to do next: ``build_failed`` blocks the release (fix the build and
-         *     promote a bumped version, or unblock to retry); ``deploy_failed``
-         *     leaves the tag shippable (redeploy it once the cause is fixed);
-         *     ``failed`` means Imbi lost track of the build or the rollout, so the
-         *     outcome is unknown and the tag is likewise left shippable.
-         */
-        get: operations["get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/runs/{run_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Deployment Run
-         * @description Fetch live status for an in-flight deployment workflow run.
-         *
-         *     Pass-through to plugin ``get_deployment_status``.  Used by the UI's
-         *     TanStack Query ``refetchInterval`` hook to flip
-         *     ``in_progress → success / failed`` without a page reload.
-         */
-        get: operations["get_deployment_run_api_organizations__org_slug__projects__project_id__deployments_runs__run_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/tag-formats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Tag Formats
-         * @description The tag formats a release or promote tag is validated against.
-         *
-         *     The same cascade the write endpoints enforce (project, then project
-         *     type, then organization; see :func:`_resolve_tag_formats`), so the
-         *     UI can validate a tag before submitting it.  Empty means no policy.
-         *     With ``inherited``, the project's own override is left out, which
-         *     gives what the project falls back to without it.
-         */
-        get: operations["get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/draft-release-notes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Draft Release Notes
-         * @description Draft release notes for a tag promotion.
-         *
-         *     Calls the project's deployment plugin ``compare(base..head)`` to
-         *     enumerate the commits being promoted, asks Claude for a structured
-         *     ``{bump, version, reasoning, notes_markdown}`` payload, and returns
-         *     it.  Falls back to a deterministic conventional-commit-prefix
-         *     grouping with ``degraded=true`` when Claude is unavailable, the
-         *     response can't be parsed, or schema validation fails.  A base or
-         *     head the source host does not have is a 422 (see
-         *     :func:`_compare_refs`).
-         */
-        post: operations["draft_release_notes_api_organizations__org_slug__projects__project_id__deployments_draft_release_notes_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/promotion-options": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Promotion Options
-         * @description Enumerate the from→to promotion gaps the popover offers.
-         *
-         *     For each promotion step (adjacent envs within one pipeline, per
-         *     :mod:`imbi.common.environments`; never across a ``terminal`` env)
-         *     where the from-env has a release deployed, returns the gap with
-         *     the from-env's current version + SHA, the to-env's current
-         *     version + SHA (when present), and the count of commits between
-         *     them via ``plugin.compare()``.  Plugin failures are tolerated:
-         *     the entry returns ``commits_pending=None``.  Gaps whose to-env
-         *     has ``can_promote`` false or unset are omitted: the promote
-         *     endpoint would reject them with a 400.
-         */
-        get: operations["list_promotion_options_api_organizations__org_slug__projects__project_id__deployments_promotion_options_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/recent-commits": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Recent Commits
-         * @description Recent commits for the project, newest first, from ClickHouse.
-         *
-         *     Ordered by push then author time across all synced refs; pass ``ref``
-         *     to scope to one branch.  Capped at 200.
-         */
-        get: operations["list_recent_commits_api_organizations__org_slug__projects__project_id__deployments_recent_commits_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/release-drift": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Release Drift
-         * @description Commits awaiting a release: the delta from the latest tag to HEAD.
-         *
-         *     Computed from ClickHouse: find the latest tag, the HEAD commit, and
-         *     the commits authored after the tag's commit.  With no prior tag the
-         *     drift is the full (capped) history and the suggestion is ``v0.1.0``.
-         */
-        get: operations["get_release_drift_api_organizations__org_slug__projects__project_id__deployments_release_drift_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/release-history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Release History
-         * @description Release history: ClickHouse tags joined to their ``Release`` nodes.
-         *
-         *     A ``Release`` node whose tag ClickHouse has not synced is listed too,
-         *     flagged ``tag_synced=False`` -- see :func:`_unsynced_release_entry`
-         *     for why it cannot be left out.  Entries are newest tag first.
-         *
-         *     ``ci_status`` comes from the synced ``commits`` table, which the
-         *     deployment sync fills by walking ``DEPLOYED_TO`` edges.  A project
-         *     with no environments has none, so every release read ``'unknown'``
-         *     even with a green build in GitHub (#211); those projects get the
-         *     fallback chain in :func:`_fallback_ci_statuses` instead.
-         */
-        get: operations["get_release_history_api_organizations__org_slug__projects__project_id__deployments_release_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/cut": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Cut Release
-         * @description Cut a git tag + GitHub release at ``committish`` -- no deployment.
-         *
-         *     The build-and-release-only (library / image) flow: validate the
-         *     tag against the configured formats and the committish, cut the tag +
-         *     release via the deployment plugin (reusing the promote machinery
-         *     minus the deploy step), upsert the matching ``Release`` node, and
-         *     record an audit row.
-         */
-        post: operations["cut_release_api_organizations__org_slug__projects__project_id__deployments_releases_cut_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Publish Release
-         * @description Ratify an existing ``Release`` by creating it on the remote.
-         *
-         *     ``promote`` cuts the tag and records the ``Release`` node -- the
-         *     *intent* to ship.  This publishes the GitHub Release for it, which
-         *     is the *ratification*: the gateway calls it from the
-         *     ``deployment_status`` webhook once the rollout reports success, so a
-         *     failed rollout leaves a blocked release rather than a ratified one.
-         *
-         *     Title and notes come from the ``Release`` node, so the ratification
-         *     can't drift from what Imbi recorded at promote time.  Idempotent: a
-         *     release the remote already has is not an error, and the node's
-         *     ``github_release`` link is refreshed either way.  Blocked releases
-         *     are refused with a 409.
-         */
-        post: operations["publish_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__publish_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Release Blockers
-         * @description Blockers on ``tag``, newest first.
-         *
-         *     Filtering by ``external_ref`` is how an outside process finds the
-         *     blocker it filed earlier so it can resolve it.
-         */
-        get: operations["list_release_blockers_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_get"];
-        put?: never;
-        /**
-         * Add Release Blocker
-         * @description File a blocker against ``tag``, refusing deploys and promotes.
-         */
-        post: operations["add_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers/{blocker_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Release Blocker
-         * @description Erase a blocker filed by mistake -- admin only.
-         *
-         *     Deleting throws away the record of what held the release up, which
-         *     is what blockers exist to keep, so the ordinary way to end one is
-         *     :func:`resolve_release_blocker`.  The deletion is written to the
-         *     operations log so the erasure itself stays visible.
-         */
-        delete: operations["delete_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__delete"];
-        options?: never;
-        head?: never;
-        /**
-         * Update Release Blocker
-         * @description Correct a blocker's type or wording.
-         */
-        patch: operations["update_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__patch"];
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/blockers/{blocker_id}/resolve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Resolve Release Blocker
-         * @description Resolve one blocker, keeping the record of it.
-         *
-         *     Resolving an already-resolved blocker is a no-op rather than an
-         *     error; a 404 means no such blocker on the tag.
-         */
-        post: operations["resolve_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__resolve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/deployments/releases/{tag}/block": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Block Release
-         * @description Block ``tag`` from being deployed or promoted, with a reason.
-         *
-         *     Kept for the callers written against it (the gateway's
-         *     ``block_release`` action among them); it files a ``manual`` blocker.
-         *     Re-blocking a release already blocked this way overwrites the reason
-         *     and re-stamps the actor rather than stacking a second blocker, which
-         *     is what it did when the state was a flag on the ``Release``.
-         *
-         *     A tag that has been synced but never cut through Imbi has no
-         *     ``Release`` node yet; one is created from the synced tag so the
-         *     block still holds.  A tag Imbi has never seen is a 404.
-         */
-        post: operations["block_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_post"];
-        /**
-         * Unblock Release
-         * @description Clear every open blocker on ``tag``, letting it ship again.
-         *
-         *     The flag this replaced was one bit, so its one caller meant "make
-         *     this release shippable" -- which is now every open blocker, not just
-         *     the manual one.  Unblocking an unblocked release is a no-op, not an
-         *     error; a 404 only means no ``Release`` node exists for the tag.
-         */
-        delete: operations["unblock_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/analysis/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Project Analysis */
-        get: operations["get_project_analysis_api_organizations__org_slug__projects__project_id__analysis__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/analysis/run": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Run Project Analysis */
-        post: operations["run_project_analysis_api_organizations__org_slug__projects__project_id__analysis_run_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/analysis/remediate": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Remediate Project Finding
-         * @description Apply one finding's fix, then return the refreshed report.
-         *
-         *     If the refresh cannot look up the project, the result is returned
-         *     with the previous report. With no previous report, the 503 stays.
-         */
-        post: operations["remediate_project_finding_api_organizations__org_slug__projects__project_id__analysis_remediate_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/analysis/remediate-all": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Remediate All Project Findings
-         * @description Apply every fixable finding in the current report (best-effort).
-         */
-        post: operations["remediate_all_project_findings_api_organizations__org_slug__projects__project_id__analysis_remediate_all_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/commits/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Commits And Tags
-         * @description Enqueue a full commit + tag history backfill for the project.
-         *
-         *     Resolves the project's ``commit-sync`` capability (404 when no
-         *     integration provides it, 400 when several are bound and none is the
-         *     default -- pass ``?source=<integration_slug>``) and confirms the
-         *     resolved integration can run a sync right now.  Returns
-         *     ``enqueued=False`` when the job was debounced or Valkey is
-         *     unavailable.
-         */
-        post: operations["sync_commits_and_tags_api_organizations__org_slug__projects__project_id__commits_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/commits/sync-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Commit Sync Status
-         * @description Return the project's last commit/tag sync state.
-         */
-        get: operations["get_commit_sync_status_api_organizations__org_slug__projects__project_id__commits_sync_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/sync": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Sync Pull Requests
-         * @description Enqueue a full pull-request history backfill for the project.
-         *
-         *     Resolves the project's ``pr-sync`` capability (404 when no
-         *     integration provides it, 400 when several are bound and none is the
-         *     default -- pass ``?source=<integration_slug>``) and confirms the
-         *     resolved integration can run a sync right now.  Returns
-         *     ``enqueued=False`` when the job was debounced or Valkey is
-         *     unavailable.
-         */
-        post: operations["sync_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests_sync_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/sync-status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Pr Sync Status
-         * @description Return the project's last PR sync state.
-         */
-        get: operations["get_pr_sync_status_api_organizations__org_slug__projects__project_id__pull_requests_sync_status_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/pull-requests/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Pull Requests
-         * @description List pull requests for a single project.
-         *
-         *     Optional ``state`` filter accepts ``open`` or ``closed``.
-         *     Optional ``author`` filter accepts a GitHub login.
-         *     Results are ordered newest first.  Drafts are included and archived
-         *     projects are allowed: the project page filters drafts itself and
-         *     stays readable after the project is archived. The router
-         *     dependency checks that the project is in the organization.
-         */
-        get: operations["list_project_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11523,122 +11639,6 @@ export interface paths {
          *     2.0 = maximally dissimilar.
          */
         get: operations["search_api_organizations__org_slug__search_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/integrations/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Integrations
-         * @description List a project's ``USES`` capability overrides.
-         */
-        get: operations["list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get"];
-        /**
-         * Replace Project Integrations
-         * @description Replace a project's ``USES`` capability overrides.
-         *
-         *     Every submitted integration slug must belong to the project's
-         *     organization and have the targeted capability enabled. Rows are
-         *     grouped by capability kind and each kind's assignments are replaced
-         *     atomically via
-         *     :func:`imbi.api.plugins.assignment_writer.replace_capability_assignments`.
-         *
-         *     Raises:
-         *         404: Project not found, or an integration/identity-integration
-         *             slug does not resolve within the organization.
-         *         400: A referenced integration does not have the targeted
-         *             capability enabled.
-         */
-        put: operations["replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/plugins/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Project Plugins
-         * @description Effective capability bindings for a project's UI (merged view).
-         *
-         *     Raises:
-         *         404: Project not found.
-         */
-        get: operations["list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/score/history": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Score History */
-        get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/score/rescore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Rescore Project
-         * @description Enqueue a score recompute of one project.
-         */
-        post: operations["rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/organizations/{org_slug}/projects/{project_id}/score/trend": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Score Trend
-         * @description Return the current score and its change over the last *days* days.
-         */
-        get: operations["get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -36627,554 +36627,6 @@ export interface operations {
             };
         };
     };
-    list_integrations_api_organizations__org_slug__integrations__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_integration_api_organizations__org_slug__integrations__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IntegrationCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_integration_api_organizations__org_slug__integrations__slug__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_integration_api_organizations__org_slug__integrations__slug__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    update_integration_api_organizations__org_slug__integrations__slug__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IntegrationUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    update_integration_credentials_api_organizations__org_slug__integrations__slug__credentials_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["IntegrationCredentialsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: string[];
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    set_login_provider_api_organizations__org_slug__integrations__slug__login_provider_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["LoginProviderUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IntegrationResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_capability_assignments_api_organizations__org_slug__integrations__slug__capabilities__kind__assignments_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-                kind: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CapabilityAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    replace_capability_assignments_endpoint_api_organizations__org_slug__integrations__slug__capabilities__kind__assignments_put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                slug: string;
-                kind: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CapabilityAssignmentsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CapabilityAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    run_workflow_step_api_organizations__org_slug__integrations__integration_slug__workflow_steps__step_type__run_post: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
-            path: {
-                org_slug: string;
-                integration_slug: string;
-                step_type: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StepRunRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["StepResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_choices_api_organizations__org_slug__integrations__integration_slug__workflow_steps__step_type__choices_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                integration_slug: string;
-                step_type: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ChoicesRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Choice"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_webhooks_api_organizations__org_slug__webhooks__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_webhook_api_organizations__org_slug__webhooks__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WebhookCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_webhook_api_organizations__org_slug__webhooks__webhook__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                webhook: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_webhook_api_organizations__org_slug__webhooks__webhook__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                webhook: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_webhook_api_organizations__org_slug__webhooks__webhook__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                webhook: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchOperation"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WebhookResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     list_project_events_api_organizations__org_slug__projects__project_id__events__get: {
         parameters: {
             query?: {
@@ -37202,183 +36654,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventsPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_operation_logs_api_organizations__org_slug__operations_log__get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                cursor?: string | null;
-                project_id?: string | null;
-                project_slug?: string | null;
-                environment_slug?: string | null;
-                entry_type?: string | null;
-                ticket_slug?: string | null;
-                performed_by?: string | null;
-                since?: string | null;
-                until?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperationLogListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_operation_log_api_organizations__org_slug__operations_log__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperationLogResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_operation_log_api_organizations__org_slug__operations_log__entry_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entry_id: string;
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperationLogResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_operation_log_api_organizations__org_slug__operations_log__entry_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entry_id: string;
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_operation_log_api_organizations__org_slug__operations_log__entry_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                entry_id: string;
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchOperation"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OperationLogResponse"];
                 };
             };
             /** @description Validation Error */
@@ -37949,6 +37224,3184 @@ export interface operations {
             };
         };
     };
+    project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePeriodEnvironmentStatus"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_project_documents_api_organizations__org_slug__projects__project_id__documents__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                tag?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_document_api_organizations__org_slug__projects__project_id__documents__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_document_api_organizations__org_slug__projects__project_id__documents__document_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_document_api_organizations__org_slug__projects__project_id__documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_document_api_organizations__org_slug__projects__project_id__documents__document_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_comment_threads_api_organizations__org_slug__projects__project_id__documents__document_id__comments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentThreadListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentThreadCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentThreadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_reply_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                thread_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentBodyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                thread_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentThreadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                thread_id: string;
+                comment_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                thread_id: string;
+                comment_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    acknowledge_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                document_id: string;
+                thread_id: string;
+                comment_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_configuration_api_organizations__org_slug__projects__project_id__configuration__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigKeyResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_configuration_prefix_api_organizations__org_slug__projects__project_id__configuration_prefix_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigPrefixResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    fetch_values_api_organizations__org_slug__projects__project_id__configuration_values_fetch_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigKeyValueResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    fetch_history_api_organizations__org_slug__projects__project_id__configuration_history_fetch_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigHistoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigVersion"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    restore_version_api_organizations__org_slug__projects__project_id__configuration_versions_restore_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigKeyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_configuration_value_api_organizations__org_slug__projects__project_id__configuration__key__put: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigValue"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigKeyResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_configuration_key_api_organizations__org_slug__projects__project_id__configuration__key__delete: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    search_logs_api_organizations__org_slug__projects__project_id__logs__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                cursor?: string | null;
+                limit?: number;
+                filter?: string[];
+                level?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogResultResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_log_histogram_api_organizations__org_slug__projects__project_id__logs_histogram_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string[];
+                start_time?: string | null;
+                end_time?: string | null;
+                bucket_count?: number;
+                filter?: string[];
+                q?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogHistogramBucketResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_log_schema_api_organizations__org_slug__projects__project_id__logs_schema_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_incidents_api_organizations__org_slug__projects__project_id__incidents__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                start_time?: string | null;
+                end_time?: string | null;
+                status?: string[];
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IncidentResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    sync_project_lifecycle_api_organizations__org_slug__projects__project_id__lifecycle_sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LifecycleSyncSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_refs_api_organizations__org_slug__projects__project_id__deployments_refs_get: {
+        parameters: {
+            query?: {
+                kind?: "default" | "branch" | "tag" | "all";
+                q?: string | null;
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ref"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_commits_api_organizations__org_slug__projects__project_id__deployments_refs__ref__commits_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Commit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    resolve_commit_api_organizations__org_slug__projects__project_id__deployments_commits__committish__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                committish: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Commit"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    compare_refs_api_organizations__org_slug__projects__project_id__deployments_compare_get: {
+        parameters: {
+            query: {
+                base: string;
+                head: string;
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_commit_check_status_api_organizations__org_slug__projects__project_id__deployments_check_status_get: {
+        parameters: {
+            query: {
+                committish: string;
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitCheckStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    trigger_deployment_api_organizations__org_slug__projects__project_id__deployments_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeployActionRequest"] | components["schemas"]["PromoteActionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentTriggerResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    ingest_drift_notes_api_organizations__org_slug__projects__project_id__deployments_drift_notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DriftNotesPushBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DriftNotesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    record_unattached_deployment_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                env_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnattachedDeploymentBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnattachedDeploymentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                env_slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentFieldsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                env_slug: string;
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentFieldsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    resync_project_deployments_api_organizations__org_slug__projects__project_id__deployments_resync_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentResyncEnqueueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_deployment_sync_status_api_organizations__org_slug__projects__project_id__deployments_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentSyncStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromoteStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_deployment_run_api_organizations__org_slug__projects__project_id__deployments_runs__run_id__get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeploymentRun"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get: {
+        parameters: {
+            query?: {
+                inherited?: boolean;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagFormat"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    draft_release_notes_api_organizations__org_slug__projects__project_id__deployments_draft_release_notes_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+                /** @description IANA time zone of the requester; dates use the date in this zone. */
+                tz?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftReleaseNotesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftReleaseNotesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_promotion_options_api_organizations__org_slug__projects__project_id__deployments_promotion_options_get: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionOption"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_recent_commits_api_organizations__org_slug__projects__project_id__deployments_recent_commits_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                ref?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentCommit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_release_drift_api_organizations__org_slug__projects__project_id__deployments_release_drift_get: {
+        parameters: {
+            query?: {
+                /** @description IANA time zone of the requester; dates use the date in this zone. */
+                tz?: string;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDriftResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_release_history_api_organizations__org_slug__projects__project_id__deployments_release_history_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseHistoryEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    cut_release_api_organizations__org_slug__projects__project_id__deployments_releases_cut_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseCutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseCutResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    publish_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__publish_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReleasePublishRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleasePublishResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_release_blockers_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_get: {
+        parameters: {
+            query?: {
+                status?: ("open" | "resolved") | null;
+                external_ref?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlocker"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    add_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockerCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlocker"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+                blocker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    update_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+                blocker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockerUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlocker"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    resolve_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+                blocker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockerResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlocker"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    block_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    unblock_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseBlockResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_project_analysis_api_organizations__org_slug__projects__project_id__analysis__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    run_project_analysis_api_organizations__org_slug__projects__project_id__analysis_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnalysisReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    remediate_project_finding_api_organizations__org_slug__projects__project_id__analysis_remediate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemediateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    remediate_all_project_findings_api_organizations__org_slug__projects__project_id__analysis_remediate_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediateAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    sync_commits_and_tags_api_organizations__org_slug__projects__project_id__commits_sync_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitSyncEnqueueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_commit_sync_status_api_organizations__org_slug__projects__project_id__commits_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommitSyncStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    sync_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests_sync_post: {
+        parameters: {
+            query?: {
+                source?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRSyncEnqueueResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_pr_sync_status_api_organizations__org_slug__projects__project_id__pull_requests_sync_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PRSyncStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_project_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests__get: {
+        parameters: {
+            query?: {
+                state?: string | null;
+                author?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PullRequestListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectIntegrationsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginAssignmentResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_score_history_api_organizations__org_slug__projects__project_id__score_history_get: {
+        parameters: {
+            query?: {
+                granularity?: "raw" | "hour" | "day";
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RescoreResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreTrend"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_integrations_api_organizations__org_slug__integrations__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_integration_api_organizations__org_slug__integrations__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_integration_api_organizations__org_slug__integrations__slug__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_integration_api_organizations__org_slug__integrations__slug__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    update_integration_api_organizations__org_slug__integrations__slug__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    update_integration_credentials_api_organizations__org_slug__integrations__slug__credentials_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IntegrationCredentialsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string[];
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    set_login_provider_api_organizations__org_slug__integrations__slug__login_provider_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginProviderUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_capability_assignments_api_organizations__org_slug__integrations__slug__capabilities__kind__assignments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    replace_capability_assignments_endpoint_api_organizations__org_slug__integrations__slug__capabilities__kind__assignments_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                slug: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapabilityAssignmentsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityAssignment"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    run_workflow_step_api_organizations__org_slug__integrations__integration_slug__workflow_steps__step_type__run_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                org_slug: string;
+                integration_slug: string;
+                step_type: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepRunRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_choices_api_organizations__org_slug__integrations__integration_slug__workflow_steps__step_type__choices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                integration_slug: string;
+                step_type: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChoicesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Choice"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_webhooks_api_organizations__org_slug__webhooks__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_webhook_api_organizations__org_slug__webhooks__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_webhook_api_organizations__org_slug__webhooks__webhook__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_webhook_api_organizations__org_slug__webhooks__webhook__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_webhook_api_organizations__org_slug__webhooks__webhook__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                webhook: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    list_operation_logs_api_organizations__org_slug__operations_log__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                project_id?: string | null;
+                project_slug?: string | null;
+                environment_slug?: string | null;
+                entry_type?: string | null;
+                ticket_slug?: string | null;
+                performed_by?: string | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationLogListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    create_operation_log_api_organizations__org_slug__operations_log__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    get_operation_log_api_organizations__org_slug__operations_log__entry_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    delete_operation_log_api_organizations__org_slug__operations_log__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    patch_operation_log_api_organizations__org_slug__operations_log__entry_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchOperation"][];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationLogResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
     list_tags_api_organizations__org_slug__tags__get: {
         parameters: {
             query?: never;
@@ -38446,38 +40899,6 @@ export interface operations {
             };
         };
     };
-    project_release_period_status_api_organizations__org_slug__projects__project_id__release_period_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleasePeriodEnvironmentStatus"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     list_documents_api_organizations__org_slug__documents__get: {
         parameters: {
             query?: {
@@ -38847,179 +41268,6 @@ export interface operations {
             };
         };
     };
-    list_project_documents_api_organizations__org_slug__projects__project_id__documents__get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                cursor?: string | null;
-                tag?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_document_api_organizations__org_slug__projects__project_id__documents__post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DocumentCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_document_api_organizations__org_slug__projects__project_id__documents__document_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_document_api_organizations__org_slug__projects__project_id__documents__document_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_document_api_organizations__org_slug__projects__project_id__documents__document_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                document_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchOperation"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DocumentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     list_project_type_documents_api_organizations__org_slug__project_types__type_slug__documents__get: {
         parameters: {
             query?: {
@@ -39151,259 +41399,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_comment_threads_api_organizations__org_slug__projects__project_id__documents__document_id__comments_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentThreadListResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommentThreadCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentThreadResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    create_reply_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                thread_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CommentBodyCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_comment_thread_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                thread_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchOperation"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentThreadResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                thread_id: string;
-                comment_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                thread_id: string;
-                comment_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PatchOperation"][];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    acknowledge_comment_api_organizations__org_slug__projects__project_id__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                document_id: string;
-                thread_id: string;
-                comment_id: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -45609,269 +47604,6 @@ export interface operations {
             };
         };
     };
-    get_configuration_api_organizations__org_slug__projects__project_id__configuration__get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigKeyResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_configuration_prefix_api_organizations__org_slug__projects__project_id__configuration_prefix_get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigPrefixResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    fetch_values_api_organizations__org_slug__projects__project_id__configuration_values_fetch_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigKeyValueResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    fetch_history_api_organizations__org_slug__projects__project_id__configuration_history_fetch_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfigHistoryRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigVersion"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    restore_version_api_organizations__org_slug__projects__project_id__configuration_versions_restore_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfigRestoreRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigKeyResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    set_configuration_value_api_organizations__org_slug__projects__project_id__configuration__key__put: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ConfigValue"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ConfigKeyResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_configuration_key_api_organizations__org_slug__projects__project_id__configuration__key__delete: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                key: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
     list_log_sources_api_organizations__org_slug__logs_sources_get: {
         parameters: {
             query?: never;
@@ -46006,1536 +47738,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    search_logs_api_organizations__org_slug__projects__project_id__logs__get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string[];
-                start_time?: string | null;
-                end_time?: string | null;
-                cursor?: string | null;
-                limit?: number;
-                filter?: string[];
-                level?: string[];
-                q?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LogResultResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_log_histogram_api_organizations__org_slug__projects__project_id__logs_histogram_get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string[];
-                start_time?: string | null;
-                end_time?: string | null;
-                bucket_count?: number;
-                filter?: string[];
-                q?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LogHistogramBucketResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_log_schema_api_organizations__org_slug__projects__project_id__logs_schema_get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                environment?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_incidents_api_organizations__org_slug__projects__project_id__incidents__get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                start_time?: string | null;
-                end_time?: string | null;
-                status?: string[];
-                cursor?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["IncidentResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    sync_project_lifecycle_api_organizations__org_slug__projects__project_id__lifecycle_sync_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LifecycleSyncSummary"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_refs_api_organizations__org_slug__projects__project_id__deployments_refs_get: {
-        parameters: {
-            query?: {
-                kind?: "default" | "branch" | "tag" | "all";
-                q?: string | null;
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ref"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_commits_api_organizations__org_slug__projects__project_id__deployments_refs__ref__commits_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                ref: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Commit"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    resolve_commit_api_organizations__org_slug__projects__project_id__deployments_commits__committish__get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                committish: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Commit"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    compare_refs_api_organizations__org_slug__projects__project_id__deployments_compare_get: {
-        parameters: {
-            query: {
-                base: string;
-                head: string;
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CompareResult"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_commit_check_status_api_organizations__org_slug__projects__project_id__deployments_check_status_get: {
-        parameters: {
-            query: {
-                committish: string;
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommitCheckStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    trigger_deployment_api_organizations__org_slug__projects__project_id__deployments_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: {
-                "Idempotency-Key"?: string | null;
-            };
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeployActionRequest"] | components["schemas"]["PromoteActionRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentTriggerResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    ingest_drift_notes_api_organizations__org_slug__projects__project_id__deployments_drift_notes_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DriftNotesPushBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DriftNotesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    record_unattached_deployment_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                env_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UnattachedDeploymentBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnattachedDeploymentResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                env_slug: string;
-                deployment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentFieldsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    patch_deployment_fields_api_organizations__org_slug__projects__project_id__deployments_environments__env_slug__deployments__deployment_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                env_slug: string;
-                deployment_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentFieldsResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    resync_project_deployments_api_organizations__org_slug__projects__project_id__deployments_resync_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentResyncEnqueueResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_deployment_sync_status_api_organizations__org_slug__projects__project_id__deployments_sync_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentSyncStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_promote_status_api_organizations__org_slug__projects__project_id__deployments_promote_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromoteStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_deployment_run_api_organizations__org_slug__projects__project_id__deployments_runs__run_id__get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                run_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeploymentRun"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_tag_formats_api_organizations__org_slug__projects__project_id__deployments_tag_formats_get: {
-        parameters: {
-            query?: {
-                inherited?: boolean;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TagFormat"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    draft_release_notes_api_organizations__org_slug__projects__project_id__deployments_draft_release_notes_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-                /** @description IANA time zone of the requester; dates use the date in this zone. */
-                tz?: string;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DraftReleaseNotesRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DraftReleaseNotesResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_promotion_options_api_organizations__org_slug__projects__project_id__deployments_promotion_options_get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PromotionOption"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_recent_commits_api_organizations__org_slug__projects__project_id__deployments_recent_commits_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                ref?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RecentCommit"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_release_drift_api_organizations__org_slug__projects__project_id__deployments_release_drift_get: {
-        parameters: {
-            query?: {
-                /** @description IANA time zone of the requester; dates use the date in this zone. */
-                tz?: string;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseDriftResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_release_history_api_organizations__org_slug__projects__project_id__deployments_release_history_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseHistoryEntry"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    cut_release_api_organizations__org_slug__projects__project_id__deployments_releases_cut_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReleaseCutRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseCutResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    publish_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__publish_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["ReleasePublishRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleasePublishResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_release_blockers_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_get: {
-        parameters: {
-            query?: {
-                status?: ("open" | "resolved") | null;
-                external_ref?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlocker"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    add_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BlockerCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlocker"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    delete_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-                blocker_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    update_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-                blocker_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BlockerUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlocker"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    resolve_release_blocker_api_organizations__org_slug__projects__project_id__deployments_releases__tag__blockers__blocker_id__resolve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-                blocker_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BlockerResolveRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlocker"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    block_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ReleaseBlockRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlockResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    unblock_release_api_organizations__org_slug__projects__project_id__deployments_releases__tag__block_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-                tag: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ReleaseBlockResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_project_analysis_api_organizations__org_slug__projects__project_id__analysis__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisReport"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    run_project_analysis_api_organizations__org_slug__projects__project_id__analysis_run_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AnalysisReport"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    remediate_project_finding_api_organizations__org_slug__projects__project_id__analysis_remediate_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RemediateRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemediateResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    remediate_all_project_findings_api_organizations__org_slug__projects__project_id__analysis_remediate_all_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemediateAllResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    sync_commits_and_tags_api_organizations__org_slug__projects__project_id__commits_sync_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommitSyncEnqueueResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_commit_sync_status_api_organizations__org_slug__projects__project_id__commits_sync_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CommitSyncStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    sync_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests_sync_post: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PRSyncEnqueueResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_pr_sync_status_api_organizations__org_slug__projects__project_id__pull_requests_sync_status_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PRSyncStatus"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_project_pull_requests_api_organizations__org_slug__projects__project_id__pull_requests__get: {
-        parameters: {
-            query?: {
-                state?: string | null;
-                author?: string | null;
-                limit?: number;
-                offset?: number;
-            };
-            header?: never;
-            path: {
-                project_id: string;
-                org_slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PullRequestListResponse"];
                 };
             };
             /** @description Validation Error */
@@ -48084,208 +48286,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchResult"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_project_integrations_api_organizations__org_slug__projects__project_id__integrations__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    replace_project_integrations_api_organizations__org_slug__projects__project_id__integrations__put: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectIntegrationsUpdate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectIntegrationAssignment"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    list_project_plugins_api_organizations__org_slug__projects__project_id__plugins__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PluginAssignmentResponse"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_score_history_api_organizations__org_slug__projects__project_id__score_history_get: {
-        parameters: {
-            query?: {
-                granularity?: "raw" | "hour" | "day";
-                from?: string | null;
-                to?: string | null;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreHistoryResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RescoreResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
-                };
-            };
-        };
-    };
-    get_score_trend_api_organizations__org_slug__projects__project_id__score_trend_get: {
-        parameters: {
-            query?: {
-                days?: number;
-            };
-            header?: never;
-            path: {
-                org_slug: string;
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreTrend"];
                 };
             };
             /** @description Validation Error */
