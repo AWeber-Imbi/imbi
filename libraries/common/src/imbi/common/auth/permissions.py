@@ -945,15 +945,13 @@ async def narrow_to_accountable(
     accountable principal has too, and ``check_member`` requires that
     principal's membership as well.
 
-    Applies to any service account that sends the header, not only to
-    the scheduler's: the slug of that account is configurable, and the
-    limit can only remove permissions, so another account gains nothing
-    by sending it. Returns ``ctx`` unchanged for a user. For an internal
-    accountable principal or an admin, returns a copy with
-    ``accountable`` only: the permissions stay, and the name stays
-    available to checks that refuse an internal principal, whatever the
-    slug of the scheduler's account is. Otherwise returns a narrowed
-    copy, so a cached context is never changed.
+    The request header is honoured only from the scheduler's service
+    account (see :func:`_scheduled_task_accountable`). Returns ``ctx``
+    unchanged for a user. For an internal accountable principal or an
+    admin, returns a copy with ``accountable`` only: the permissions
+    stay, and the name stays available to checks that refuse an
+    internal principal. Otherwise returns a narrowed copy, so a cached
+    context is never changed.
 
     Returns ``ctx`` unchanged when it already has an accountable
     principal: the ``accountable`` claim of an agent API token is
@@ -1011,6 +1009,21 @@ async def narrow_to_accountable(
     )
 
 
+def _scheduled_task_accountable(
+    ctx: AuthContext, request: fastapi.Request
+) -> str | None:
+    """Return the :data:`SCHEDULED_TASK_ACCOUNTABLE` header only for the
+    scheduler's service account. The accountable principal is an
+    identity (attribution, ``who`` checks), so another service account
+    must not name one (#1316)."""
+    if (
+        ctx.service_account is None
+        or ctx.service_account.slug != SCHEDULER_ACCOUNT
+    ):
+        return None
+    return request.headers.get(SCHEDULED_TASK_ACCOUNTABLE)
+
+
 async def get_current_user(
     request: fastapi.Request,
     db: graph.Pool,
@@ -1044,7 +1057,7 @@ async def get_current_user(
         db, credentials.credentials, auth_settings()
     )
     return await narrow_to_accountable(
-        db, ctx, request.headers.get(SCHEDULED_TASK_ACCOUNTABLE)
+        db, ctx, _scheduled_task_accountable(ctx, request)
     )
 
 
@@ -1172,7 +1185,7 @@ async def get_current_user_cookie_fallback(
             headers={'WWW-Authenticate': 'Bearer'},
         )
     return await narrow_to_accountable(
-        db, ctx, request.headers.get(SCHEDULED_TASK_ACCOUNTABLE)
+        db, ctx, _scheduled_task_accountable(ctx, request)
     )
 
 

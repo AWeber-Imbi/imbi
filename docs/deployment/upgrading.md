@@ -77,6 +77,14 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Scheduler: imbi-api now reads the `X-Imbi-Scheduled-Task-Accountable`
+   header only from the `imbi-scheduler` service account (#1316). Before,
+   any service account could send it and act as the user that it named.
+   If you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, set it back
+   to `imbi-scheduler` before you deploy imbi-api. Otherwise imbi-api
+   ignores the header, and scheduled tasks run with all the permissions
+   of the scheduler's service account, not those of their accountable
+   person.
 1. Swarms: imbi-api now records each workspace archive that no manifest
    names (an archive that a repeat upload replaced, or an archive of a
    deleted swarm) in the new table `swarms.orphaned_archives`, in the
