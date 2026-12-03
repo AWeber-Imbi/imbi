@@ -432,13 +432,15 @@ async def _list_impl(
     since: str | None = None,
     until: str | None = None,
     has_environment: bool = False,
+    include_metrics: bool = True,
 ) -> fastapi.Response:
     """Core implementation for listing operations log entries.
 
     ``forced_filters`` are applied unconditionally (e.g. project_id from the
     URL path). ``query_filters`` come from query-string parameters and are
     applied only when non-None. ``has_environment`` keeps only the entries
-    that name an environment.
+    that name an environment. ``include_metrics=False`` skips the metrics
+    aggregates of the first page.
     """
     if limit < 1 or limit > MAX_LIMIT:
         raise fastapi.HTTPException(
@@ -518,7 +520,7 @@ async def _list_impl(
     # Only compute metrics on the first page (no cursor) — the client
     # stores them once and paginates through ``data`` afterward.
     metrics: OperationLogMetrics | None = None
-    if cursor is None:
+    if cursor is None and include_metrics:
         metrics = await _compute_metrics(
             ' AND '.join(metrics_clauses), metrics_params
         )
@@ -604,10 +606,13 @@ async def list_operation_logs(
     since: str | None = None,
     until: str | None = None,
     has_environment: bool = False,
+    include_metrics: bool = True,
 ) -> fastapi.Response:
     """List the operations log entries of the organization (newest
     first, keyset paginated). Set ``has_environment`` to keep only the
-    entries that name an environment."""
+    entries that name an environment. Set ``include_metrics`` to false
+    to get no ``metrics`` (they are an aggregate of all the matching
+    entries)."""
     return await _list_impl(
         request=request,
         limit=limit,
@@ -624,6 +629,7 @@ async def list_operation_logs(
         since=since,
         until=until,
         has_environment=has_environment,
+        include_metrics=include_metrics,
     )
 
 

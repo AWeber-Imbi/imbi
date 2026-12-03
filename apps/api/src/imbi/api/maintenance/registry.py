@@ -540,13 +540,15 @@ OPERATIONS: dict[MaintenanceSlug, OperationDefinition] = {
         ),
         OperationDefinition(
             slug='opslog-released-backfill',
-            label='Mark Library Release Actions as Released',
+            label='Repair Release-Action Entries',
             description=(
                 'Before the upgrade, release actions (cut, publish, '
                 'blocker removal) wrote Deployed entries with no '
                 'environment. For a releasable project (a library) '
-                'they become Released entries. The entries of other '
-                'projects are not changed. Only entries that a release '
+                'they become Released entries. For other projects, '
+                'blocker removals become Released entries, and cuts and '
+                'publishes are deleted: the Deployed entry of the '
+                'deployment records them. Only entries that a release '
                 'action wrote are changed. '
                 'Entries queued before the upgrade can arrive after '
                 'the first run, so make sure the operations_log sink '

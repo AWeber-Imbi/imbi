@@ -43,6 +43,7 @@ export function useInfiniteOperationsLog(
           cursor: pageParam as string | undefined,
           filters,
           limit: PAGE_SIZE,
+          metrics: true,
         },
         signal,
       ),
