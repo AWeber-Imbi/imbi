@@ -237,6 +237,9 @@ class Role(models.Node):  # type: ignore[misc]
 
     priority: int = 0
     is_system: bool = False
+    #: The role can grant platform permissions. Only a platform
+    #: operator can set it.
+    platform: bool = False
 
     permissions: typing.Annotated[
         list[Permission],

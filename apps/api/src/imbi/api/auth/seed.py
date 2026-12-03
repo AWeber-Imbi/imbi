@@ -5,6 +5,7 @@ import typing
 
 import nanoid
 
+from imbi.api.auth import internal_services
 from imbi.common import graph
 from imbi.common.auth import permissions as common_permissions
 
@@ -960,9 +961,15 @@ DEFAULT_ROLES: list[tuple[str, str, str, int, list[str], bool]] = [
     (
         'admin',
         'Administrator',
-        'Full system access with all permissions',
+        'Full access to the organization',
         1000,
-        [perm[0] for perm in STANDARD_PERMISSIONS],  # All permissions
+        # All permissions, but not the platform permissions: only a
+        # platform operator (`is_admin`) has those.
+        [
+            perm[0]
+            for perm in STANDARD_PERMISSIONS
+            if not common_permissions.is_platform_permission(perm[0])
+        ],
         False,
     ),
     (
@@ -1287,6 +1294,13 @@ if sum(role[5] for role in DEFAULT_ROLES) != 1:
         'Exactly one DEFAULT_ROLES entry must set is_default=True'
     )
 
+# The roles of the internal service accounts. The seed sets
+# ``platform = true`` on them, so their platform permissions (for
+# example the scheduler's ``admin:maintenance:*``) count.
+PLATFORM_ROLES: frozenset[str] = frozenset(
+    s.role_slug for s in internal_services.INTERNAL_SERVICES
+)
+
 
 async def cleanup_retired_permissions(db: graph.Graph) -> int:
     """Detach-delete retired and renamed permissions.
@@ -1400,13 +1414,14 @@ async def seed_default_roles(db: graph.Graph) -> int:
         role_maps.append(
             f'{{{{slug: {{r_s_{i}}}, name: {{r_n_{i}}},'
             f' description: {{r_d_{i}}}, priority: {{r_p_{i}}},'
-            f' is_default: {{r_dflt_{i}}}}}}}'
+            f' is_default: {{r_dflt_{i}}}, platform: {{r_pf_{i}}}}}}}'
         )
         params[f'r_s_{i}'] = slug
         params[f'r_n_{i}'] = name
         params[f'r_d_{i}'] = description
         params[f'r_p_{i}'] = priority
         params[f'r_dflt_{i}'] = is_default
+        params[f'r_pf_{i}'] = slug in PLATFORM_ROLES
         for j, perm_name in enumerate(permission_names):
             grant_maps.append(
                 f'{{{{slug: {{r_s_{i}}}, perm: {{g_{i}_{j}}}}}}}'
@@ -1422,6 +1437,7 @@ async def seed_default_roles(db: graph.Graph) -> int:
         'r.description = role.description, '
         'r.priority = role.priority, '
         'r.is_default = role.is_default, '
+        'r.platform = role.platform, '
         'r.is_system = true '
         'RETURN sum(CASE WHEN existing IS NULL THEN 1 ELSE 0 END) '
         'AS created'
@@ -1514,6 +1530,36 @@ async def seed_default_organization(
     return is_new
 
 
+async def revoke_platform_grants(db: graph.Graph) -> int:
+    """Remove the platform permissions from roles without ``platform``.
+
+    The seed only adds grants, so an install seeded when the ``admin``
+    role had all permissions keeps its platform grants. Custom roles can
+    have them too. ``load_principal_permissions`` ignores these grants,
+    and this function removes them. Idempotent.
+    """
+    records = await db.execute(
+        'MATCH (r:Role)-[g:GRANTS]->(p:Permission) '
+        'WHERE (r.platform IS NULL OR r.platform <> true) '
+        'AND (p.name IN {names} OR p.name STARTS WITH {prefix}) '
+        'DELETE g '
+        'RETURN count(g) AS revoked',
+        {
+            'names': sorted(common_permissions.PLATFORM_PERMISSIONS),
+            'prefix': common_permissions.PLATFORM_PERMISSION_PREFIX,
+        },
+        columns=['revoked'],
+    )
+    revoked = (
+        int(graph.parse_agtype(records[0]['revoked']) or 0) if records else 0
+    )
+    if revoked:
+        LOGGER.info(
+            'Removed %d platform grants from non-platform roles', revoked
+        )
+    return revoked
+
+
 async def seed_permissions_and_roles(db: graph.Graph) -> dict[str, int]:
     """Seed permissions, prune retired permissions, then seed default
     roles.
@@ -1539,6 +1585,7 @@ async def seed_permissions_and_roles(db: graph.Graph) -> dict[str, int]:
     permissions_created = await seed_permissions(db)
     retired = await cleanup_retired_permissions(db)
     roles_created = await seed_default_roles(db)
+    await revoke_platform_grants(db)
     return {
         'retired': retired,
         'permissions': permissions_created,

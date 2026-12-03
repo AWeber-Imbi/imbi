@@ -31,7 +31,9 @@ process caches the value.
 | `auth_providers:read` | See the setting (`GET /admin/local-auth`) |
 | `auth_providers:write` | Change the setting (`PUT /admin/local-auth`) |
 
-Only the `admin` role has these permissions.
+These are platform permissions. Only a platform administrator
+(`is_admin`) has them. See
+[Platform permissions](roles-and-permissions.md#platform-permissions).
 
 ### Password rules
 

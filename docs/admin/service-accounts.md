@@ -35,10 +35,10 @@ organization. The slug identifies the account in its tokens.
 
 | Permission | Lets you | Roles that have it |
 |---|---|---|
-| `service_account:create` | Create service accounts | `admin` |
+| `service_account:create` | Create service accounts | none |
 | `service_account:read` | View service accounts | `admin`, `developer` |
-| `service_account:update` | Update service accounts | `admin` |
-| `service_account:delete` | Delete service accounts | `admin` |
+| `service_account:update` | Update service accounts | none |
+| `service_account:delete` | Delete service accounts | none |
 
 <!-- END GENERATED -->
 

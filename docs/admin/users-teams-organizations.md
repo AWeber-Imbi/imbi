@@ -190,7 +190,7 @@ A platform administrator is a user with **Account type** set to
 |---|---|---|
 | Where you set it | On the user account | On a membership in one organization |
 | Scope | The full installation | The routes of its organization. Other routes use the union of all the roles of the user, so the role also applies there. See [Permissions across organizations](roles-and-permissions.md#permissions-across-organizations) |
-| Permission checks | Passes every permission check | Has every permission |
+| Permission checks | Passes every permission check | Has every permission, but not the [platform permissions](roles-and-permissions.md#platform-permissions) |
 | **Admin** menu in the UI | Shows | Does not show |
 | Membership | Still necessary for the agents, agent tasks, workflows, and secrets of an organization | Is a membership |
 | Service accounts | Cannot be one | Can have it |

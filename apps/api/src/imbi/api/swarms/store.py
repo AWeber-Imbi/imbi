@@ -53,6 +53,11 @@ END_STATES = (
 DISPATCHING = ('selecting', 'running')
 #: The run states that end a run.
 RUN_END_STATES = ('finished', 'cancelled', 'failed')
+#: A run with the short id of its planner ticket, for its link.
+_RUNS = (
+    'SELECT r.*, t.short_id AS planner_ticket_short_id FROM swarms.runs'
+    ' AS r LEFT JOIN tickets.tickets AS t ON t.id = r.planner_ticket_id'
+)
 #: The project run states that "Retry failed" starts again.
 RETRY_STATES = ('failed', 'interrupted')
 #: The modes of an attempt that a person adds for one project run.
@@ -403,7 +408,7 @@ class SwarmStore:
 
     async def run(self, organization_id: str, run_id: uuid.UUID) -> Row | None:
         return await self._one(
-            'SELECT * FROM swarms.runs WHERE organization_id = %s AND id = %s',
+            _RUNS + ' WHERE r.organization_id = %s AND r.id = %s',
             (organization_id, run_id),
         )
 
@@ -412,8 +417,8 @@ class SwarmStore:
     ) -> list[Row]:
         """Return the runs of a swarm, newest first."""
         return await self._all(
-            'SELECT * FROM swarms.runs WHERE organization_id = %s'
-            ' AND swarm_id = %s ORDER BY created_at DESC LIMIT %s',
+            _RUNS + ' WHERE r.organization_id = %s'
+            ' AND r.swarm_id = %s ORDER BY r.created_at DESC LIMIT %s',
             (organization_id, swarm_id, limit),
         )
 

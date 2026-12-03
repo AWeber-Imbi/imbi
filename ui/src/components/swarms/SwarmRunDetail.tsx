@@ -1,10 +1,12 @@
 import { useState } from 'react'
 
+import { Link } from 'react-router-dom'
+
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { controlSwarmRun } from '@/api/endpoints'
-import { agentsPath } from '@/components/agents/agentsNav'
+import { agentsPath, ticketsPath } from '@/components/agents/agentsNav'
 import { formatCost } from '@/components/agents/taskEvents'
 import { AdminTable } from '@/components/ui/admin-table'
 import { Badge } from '@/components/ui/badge'
@@ -171,6 +173,14 @@ export function SwarmRunDetail({
             </span>
             <RelativeTime value={r.created_at} />
             <span>Target: {targetLabel(r.target)}</span>
+            {r.planner_ticket_short_id && (
+              <Link
+                className="text-action hover:underline"
+                to={ticketsPath(orgSlug, r.planner_ticket_short_id)}
+              >
+                Planner ticket {r.planner_ticket_short_id}
+              </Link>
+            )}
             <span>Concurrency {String(r.options.concurrency ?? 1)}</span>
             {r.options.exit_on_error === true && (
               <span>Stops at the first failure</span>

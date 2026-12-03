@@ -120,8 +120,11 @@ imbi-api setup-prompts           # seed the default prompts only
 ```
 
 All of them are idempotent and safe to re-run. `setup-permissions` also
-refreshes each default role's permission grants and prunes permissions retired
-by a previous release; run it before `setup-service-accounts`, which grants each
+refreshes each default role's permission grants, prunes permissions retired
+by a previous release, and removes the platform permissions from roles that do
+not have `platform` (see
+[Platform permissions](../admin/roles-and-permissions.md#platform-permissions));
+run it before `setup-service-accounts`, which grants each
 account a role by name. `setup-service-accounts` takes `--organization <slug>`
 when more than one organization exists. `setup-prompts` creates each default
 prompt as version 1 with a `stable` label only when the prompt does not exist.

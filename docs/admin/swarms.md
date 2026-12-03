@@ -158,7 +158,9 @@ activation too: `swarm:write`, the owner team (or admin), a valid
 definition, and `swarm:push_default_branch` for a version that pushes
 to the default branch. No run can use a retired version.
 
-1. The run starts in `selecting`, with a planner ticket.
+1. The run starts in `selecting`, with a planner ticket. The run page
+   links to it: when the run fails in `selecting`, the ticket has the
+   reason.
 2. The planner sends the candidate projects, then a selection row for
    each project.
 3. Each selected project gets a project run. A swarm has at most one open
