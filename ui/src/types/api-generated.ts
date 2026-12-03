@@ -28441,6 +28441,13 @@ export interface components {
          *     The slug, id, and notification_path are system-generated.
          */
         WebhookCreate: {
+            /** @description How the sender signs a delivery. The gateway verifies it with the secret of the webhook. Only without an integration. */
+            signature?: components["schemas"]["WebhookSignature"] | null;
+            /**
+             * Delivery Id Selector
+             * @description Where the id of a delivery is. Values that start with "/" are JSON pointers into the request body; other values are HTTP header names. Only without an integration.
+             */
+            delivery_id_selector?: string | null;
             /**
              * Identifier Selector
              * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
@@ -28484,6 +28491,13 @@ export interface components {
          * @description Response model for a webhook.
          */
         WebhookResponse: {
+            /** @description How the sender signs a delivery. The gateway verifies it with the secret of the webhook. Only without an integration. */
+            signature?: components["schemas"]["WebhookSignature"] | null;
+            /**
+             * Delivery Id Selector
+             * @description Where the id of a delivery is. Values that start with "/" are JSON pointers into the request body; other values are HTTP header names. Only without an integration.
+             */
+            delivery_id_selector?: string | null;
             /**
              * Identifier Selector
              * @description JSON Pointer that extracts the project identifier from the webhook payload (e.g. /repository/id).
@@ -28564,6 +28578,56 @@ export interface components {
             handler_config?: {
                 [key: string]: unknown;
             } | unknown[];
+        };
+        /**
+         * WebhookSignature
+         * @description How a remote signs a webhook delivery.
+         *
+         *     With the default ``hmac-hex`` scheme, the signature header holds one
+         *     or more comma-separated ``<prefix><token>`` tokens. Each is the HMAC
+         *     of the raw request body, keyed by the signing secret, with the hash
+         *     ``algorithm`` and the token ``encoding`` of the fields of those names
+         *     (by default SHA-256 and hex).
+         *
+         *     With the ``standard-webhooks`` scheme, the remote follows the
+         *     `Standard Webhooks <https://www.standardwebhooks.com/>`_
+         *     specification: the header holds space-separated ``<prefix><base64>``
+         *     tokens, each the HMAC-SHA256 of ``<webhook-id>.<webhook-timestamp>.``
+         *     followed by the raw body, where the id and timestamp come from the
+         *     ``webhook-id`` and ``webhook-timestamp`` request headers. The secret
+         *     is the base64 key, with or without its ``whsec_`` prefix, and the
+         *     gateway drops a delivery whose timestamp is too far from now.
+         *
+         *     The gateway accepts the delivery when one token matches.
+         */
+        WebhookSignature: {
+            /** Header */
+            header: string;
+            /** Prefix */
+            prefix: string;
+            /**
+             * Scheme
+             * @default hmac-hex
+             * @enum {string}
+             */
+            scheme: "hmac-hex" | "standard-webhooks";
+            /**
+             * Algorithm
+             * @default sha256
+             * @enum {string}
+             */
+            algorithm: "sha1" | "sha256" | "sha512";
+            /**
+             * Encoding
+             * @default hex
+             * @enum {string}
+             */
+            encoding: "hex" | "base64";
+            /**
+             * Secret
+             * @enum {string}
+             */
+            secret: "webhook" | "edge";
         };
         /** Workflow */
         Workflow: {

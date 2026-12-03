@@ -104,6 +104,10 @@ The host invokes the action callable with keyword-only arguments:
   `payload.<field>` (plus `type`, `metadata`, …). Most actions rely on
   `ctx` and `external_identifier` instead.
 
+An `ActionDescriptor` with `project_scoped=False` can run with no project
+(`ctx.project_id == ''`), for a webhook with no integration. The default
+`True` makes the gateway skip the action for such a webhook.
+
 ## Delivery signatures
 
 A remote that signs its deliveries declares how with the `signature()`
@@ -114,8 +118,10 @@ class method. It returns a `WebhookSignature`:
 - `secret` — `webhook` for the `Webhook.secret`, or `edge` for the
   `webhook_secret_enc` that the plugin writes to each project's
   `EXISTS_IN` edge
-- `scheme` — `hmac-hex` (the default): each token is the hex HMAC-SHA256
-  of the raw body. `standard-webhooks`: the remote follows the
+- `scheme` — `hmac-hex` (the default): each token is the HMAC of the raw
+  body, with the hash `algorithm` (`sha1`, `sha256` (the default), or
+  `sha512`) and the token `encoding` (`hex` (the default) or `base64`).
+  `standard-webhooks`: the remote follows the
   [Standard Webhooks](https://www.standardwebhooks.com/) specification
   (`webhook-signature` header, `v1,` prefix, base64 tokens over the
   `webhook-id`, `webhook-timestamp`, and body)

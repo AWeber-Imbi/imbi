@@ -20,12 +20,14 @@ import typing
 from imbi.common.plugins import base as plugin_base
 
 
-def _descriptor(
+def _descriptor(  # noqa: PLR0913
     name: str,
     label: str,
     description: str,
     callable_path: str,
     model_path: str,
+    *,
+    project_scoped: bool = True,
 ) -> plugin_base.ActionDescriptor:
     """Build an :class:`ActionDescriptor` from string import paths.
 
@@ -40,6 +42,7 @@ def _descriptor(
         description=description,
         callable=typing.cast('typing.Any', callable_path),
         config_model=typing.cast('typing.Any', model_path),
+        project_scoped=project_scoped,
     )
 
 
@@ -133,6 +136,7 @@ class GatewayWebhookActions(plugin_base.WebhookActionsCapability):
                 ),
                 callable_path='imbi.gateway.actions:create_ticket',
                 model_path='imbi.gateway.actions:CreateTicketConfig',
+                project_scoped=False,
             ),
             # The name before ADR 0028. Saved webhook rules name it.
             _descriptor(
@@ -144,6 +148,7 @@ class GatewayWebhookActions(plugin_base.WebhookActionsCapability):
                 ),
                 callable_path='imbi.gateway.actions:create_ticket',
                 model_path='imbi.gateway.actions:CreateTicketConfig',
+                project_scoped=False,
             ),
             _descriptor(
                 name='start_workflow',
@@ -156,6 +161,7 @@ class GatewayWebhookActions(plugin_base.WebhookActionsCapability):
                 ),
                 callable_path='imbi.gateway.actions:start_workflow',
                 model_path='imbi.gateway.actions:StartWorkflowConfig',
+                project_scoped=False,
             ),
         ]
 

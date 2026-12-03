@@ -71,9 +71,25 @@ The fields below are available when you select an integration:
 | Identity Integration Slug | Optional. The identity plugin that finds the user. Empty: the identity plugins of the integration |
 | Event Type Selector | The event type of the delivery. A value that starts with `/` is a JSON Pointer into the body. Any other value is an HTTP header name, for example `x-github-event`. When the header is not there, Imbi uses the value itself as the event type |
 
-In this release, the gateway processes only webhooks that have an
-integration. It accepts a delivery to a webhook without an integration,
-logs a warning, and does nothing more.
+### Webhooks with no integration
+
+A webhook with no integration is for the whole organization. Use it for a
+sender that is not an Imbi integration, for example a Front rule webhook
+that starts an agent. The gateway matches no project and runs the rules one
+time. Actions that need a project are skipped; `create_ticket` and
+`start_workflow` run with no project.
+
+The fields below are available when you select no integration:
+
+| Field | What to enter |
+|---|---|
+| Signature | How the sender signs a delivery. **HMAC of the body**: set the **Header**, the **Token prefix**, the **Algorithm** (SHA-1, SHA-256, or SHA-512), and the **Encoding** (hex or base64). **Standard Webhooks**: see [standardwebhooks.com](https://www.standardwebhooks.com/). The **Secret** is the signing key |
+| Delivery ID Selector | Where the unique id of a delivery is. A value that starts with `/` is a JSON Pointer into the body, for example `/id`. Any other value is an HTTP header name. Without an id, `create_ticket` and `start_workflow` skip the delivery |
+
+A webhook with a signature must also have a secret, and the reverse. The
+gateway drops a delivery that does not verify. Example, a Front rule
+webhook: header `x-front-signature`, no prefix, SHA-1, base64, delivery id
+`/id`.
 
 When you edit a webhook, the form also shows the **ID**, the
 **Notification Path**, and the **Slug**. If you change the integration,

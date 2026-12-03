@@ -305,9 +305,19 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
     LOGGER.debug('sel: %r', sel)
     LOGGER.debug('%s rules: %r', len(rules), rules)
 
-    if sel is None or integration is None:
-        LOGGER.warning(
-            'Global webhooks are not yet implemented (webhook_id=%r)',
+    if integration is None:
+        await _process_org_notification(
+            request,
+            response,
+            webhook=webhook,
+            org=org,
+            rules=rules,
+            webhook_id=webhook_id,
+        )
+        return
+    if sel is None:
+        LOGGER.error(
+            'Webhook %r has an integration but no IMPLEMENTED_BY edge',
             webhook_id,
             extra={'webhook_id': webhook_id},
         )
@@ -439,28 +449,14 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
             },
         )
         return
-    filter_results = [
-        rule.evaluate_condition(context, webhook_id=webhook_id)
-        for rule in rules
-    ]
-    if not any(filter_results):
-        LOGGER.debug(
-            'Ignoring notification: no filter matches'
-            ' (webhook_id=%r integration=%r)',
-            webhook_id,
-            integration_slug,
-            extra={
-                'webhook_id': webhook_id,
-                'integration_slug': integration_slug,
-            },
-        )
+    matched_rules = _matched_rules(
+        rules,
+        context,
+        webhook_id=webhook_id,
+        integration_slug=integration_slug,
+    )
+    if not matched_rules:
         return
-
-    matched_rules = [
-        rule
-        for rule, enabled in zip(rules, filter_results, strict=True)
-        if enabled
-    ]
     resolver = _make_user_resolver(identity_candidates, org_id)
     try:
         for proj_record in project_records:
@@ -513,6 +509,154 @@ async def process_notification(  # noqa: PLR0911, PLR0915 - linear webhook pipel
 
     # indicates that we actually did something
     response.status_code = http.HTTPStatus.ACCEPTED
+
+
+def _matched_rules(
+    rules: list[WebhookRule],
+    context: object,
+    *,
+    webhook_id: str,
+    integration_slug: str,
+) -> list[WebhookRule]:
+    """Return the rules whose filter matches ``context``, in order."""
+    matched = [
+        rule
+        for rule in rules
+        if rule.evaluate_condition(context, webhook_id=webhook_id)
+    ]
+    if not matched:
+        LOGGER.debug(
+            'Ignoring notification: no filter matches'
+            ' (webhook_id=%r integration=%r)',
+            webhook_id,
+            integration_slug,
+            extra={
+                'webhook_id': webhook_id,
+                'integration_slug': integration_slug,
+            },
+        )
+    return matched
+
+
+async def _process_org_notification(  # noqa: PLR0913
+    request: fastapi.Request,
+    response: fastapi.Response,
+    *,
+    webhook: dict[str, typing.Any],
+    org: dict[str, typing.Any],
+    rules: list[WebhookRule],
+    webhook_id: str,
+) -> None:
+    """Process a delivery to a webhook that has no integration.
+
+    No project is matched: the rules run once, with no project in the
+    plugin context. The ``signature`` and the ``delivery_id_selector``
+    of the webhook replace what a plugin supplies. A webhook with a
+    signature or a secret must have both, and the delivery must verify
+    (fail closed). A rule whose plugin needs credentials is skipped,
+    because there is no integration to supply them.
+    """
+    secret_enc = webhook.get('secret')
+    raw_signature = _json_dict(webhook.get('signature'))
+    try:
+        signature = (
+            plugin_base.WebhookSignature.model_validate(raw_signature)
+            if raw_signature
+            else None
+        )
+    except pydantic.ValidationError:
+        LOGGER.exception(
+            'Webhook %r has an invalid signature; dropping delivery',
+            webhook_id,
+            extra={'webhook_id': webhook_id},
+        )
+        return
+    verified = False
+    if signature is not None or secret_enc:
+        if signature is None or not secret_enc:
+            LOGGER.warning(
+                'Webhook %r needs both a signature and a secret;'
+                ' dropping delivery',
+                webhook_id,
+                extra={'webhook_id': webhook_id},
+            )
+            return
+        result = await _verify_webhook_delivery(
+            request,
+            signature,
+            secret_enc=secret_enc,
+            webhook_id=webhook_id,
+            integration_slug='',
+        )
+        if result is None:
+            return
+        verified = result
+
+    body = await _extract_json_body(request)
+    org_id = str(org.get('id') or '')
+    _set_access_log_context(request, user_id=None, event='')
+    recorder = DeliveryRecorder(org_id)
+    context = await _record_and_build_filter_context(
+        [{'project_id': ''}],
+        recorder=recorder,
+        headers=request.headers,
+        webhook_id=webhook_id,
+        integration_slug='',
+        user_id=None,
+        event_type='',
+        body=body,
+        github_signature_verified=verified,
+        signature_header=None if signature is None else signature.header,
+        delivery_id=_selected_delivery_id(
+            webhook.get('delivery_id_selector'), body, request.headers
+        ),
+    )
+    matched_rules = _matched_rules(
+        rules, context, webhook_id=webhook_id, integration_slug=''
+    )
+    if not matched_rules:
+        return
+    try:
+        await _run_handlers(
+            org_slug=str(org['slug']),
+            org_id=org_id,
+            project_id='',
+            project_slug='',
+            team_slug=None,
+            integration_slug='',
+            integration_options={},
+            capability_options={},
+            integration_credentials={},
+            external_identifier='',
+            event={**context, 'signature_verified': verified},
+            user_id=None,
+            rules=matched_rules,
+            webhook_id=webhook_id,
+            outcomes=recorder.outcomes_for(''),
+        )
+    finally:
+        await recorder.record_dispositions()
+    response.status_code = http.HTTPStatus.ACCEPTED
+
+
+def _selected_delivery_id(
+    selector: object, body: object, headers: 'abc.Mapping[str, str]'
+) -> str | None:
+    """Return the delivery id at ``selector``, or ``None``.
+
+    A selector that starts with ``/`` is a JSON pointer into ``body``;
+    any other value is a header name.
+    """
+    if not isinstance(selector, str) or not selector:
+        return None
+    if selector.startswith('/'):
+        try:
+            value = jsonpointer.JsonPointer(selector).resolve(body)
+        except jsonpointer.JsonPointerException:
+            return None
+    else:
+        value = headers.get(selector)
+    return None if value is None or value == '' else str(value)
 
 
 def _identity_candidate_slugs(
@@ -647,8 +791,9 @@ def _verify_webhook_signature(  # noqa: PLR0913
     ``signature`` says which header carries the tokens and how they are
     computed; ``None`` (the plugin declares none) cannot verify. With the
     ``hmac-hex`` scheme the header is one or more comma-separated
-    ``<prefix><hex>`` tokens, each an HMAC-SHA256 of the raw request body
-    keyed by the decrypted secret; with ``standard-webhooks`` it is
+    ``<prefix><token>`` tokens, each an HMAC of the raw request body
+    keyed by the decrypted secret, with the hash and the encoding of the
+    signature; with ``standard-webhooks`` it is
     space-separated ``<prefix><base64>`` tokens over the id, timestamp,
     and body (see :func:`_standard_webhooks_expectation`). The delivery
     is accepted if any token matches (constant-time, so a secret rotation
@@ -659,7 +804,7 @@ def _verify_webhook_signature(  # noqa: PLR0913
     signature_header = (
         None if signature is None else headers.get(signature.header)
     )
-    if not signature_header:
+    if signature is None or not signature_header:
         LOGGER.warning(
             'Signature required but header missing; dropping delivery '
             '(webhook_id=%r integration=%r)',
@@ -687,7 +832,7 @@ def _verify_webhook_signature(  # noqa: PLR0913
         return False
     if not secret:
         return False
-    if signature is not None and signature.scheme == 'standard-webhooks':
+    if signature.scheme == 'standard-webhooks':
         expected = _standard_webhooks_expectation(
             secret=secret,
             raw_body=raw_body,
@@ -700,10 +845,13 @@ def _verify_webhook_signature(  # noqa: PLR0913
             return False
         tokens = signature_header.split()
     else:
-        prefix = '' if signature is None else signature.prefix
-        expected = (
-            prefix
-            + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+        digest = hmac.new(
+            secret.encode(), raw_body, signature.algorithm
+        ).digest()
+        expected = signature.prefix + (
+            digest.hex()
+            if signature.encoding == 'hex'
+            else base64.b64encode(digest).decode()
         )
         tokens = signature_header.split(',')
     # Compare bytes: compare_digest raises TypeError on non-ASCII str.
@@ -1128,6 +1276,15 @@ async def _run_handlers(  # noqa: PLR0913
             )
             continue
         entry, descriptor = resolved
+        if descriptor.project_scoped and not project_id:
+            outcomes.append(
+                HandlerOutcome(
+                    handler=rule.handler,
+                    status='skipped',
+                    error='requires a project',
+                )
+            )
+            continue
         credentials = _credentials_for_plugin(
             entry,
             integration_credentials,

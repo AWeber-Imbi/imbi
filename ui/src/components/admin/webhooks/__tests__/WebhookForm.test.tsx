@@ -78,3 +78,33 @@ describe('WebhookForm secret handling', () => {
     })
   })
 })
+
+describe('WebhookForm with no integration', () => {
+  const signature = {
+    algorithm: 'sha1',
+    encoding: 'base64',
+    header: 'x-front-signature',
+    prefix: '',
+    scheme: 'hmac-hex',
+    secret: 'webhook',
+  } as const
+
+  it('keeps the signature and the delivery id selector', async () => {
+    const onSave = vi.fn()
+    const { WebhookForm } = await import('../WebhookForm')
+    render(
+      <WebhookForm
+        onCancel={vi.fn()}
+        onSave={onSave}
+        webhook={webhook({ delivery_id_selector: '/id', signature })}
+      />,
+    )
+    fireEvent.change(screen.getByLabelText('Delivery ID Selector'), {
+      target: { value: ' x-request-id ' },
+    })
+    fireEvent.click(screen.getByText('Save Changes'))
+    const data = onSave.mock.calls[0][0]
+    expect(data.signature).toEqual(signature)
+    expect(data.delivery_id_selector).toBe('x-request-id')
+  })
+})

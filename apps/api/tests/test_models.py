@@ -1,3 +1,4 @@
+import typing
 import unittest
 
 import pydantic
@@ -270,6 +271,52 @@ class WebhookCreateModelTestCase(unittest.TestCase):
         )
         self.assertEqual(len(obj.rules), 1)
         self.assertEqual(obj.rules[0].handler_config, {})
+
+    _SIGNATURE: typing.ClassVar[dict[str, str]] = {
+        'header': 'x-front-signature',
+        'prefix': '',
+        'scheme': 'hmac-hex',
+        'algorithm': 'sha1',
+        'encoding': 'base64',
+        'secret': 'webhook',
+    }
+
+    def test_signature_without_integration_valid(self) -> None:
+        obj = domain_models.WebhookCreate.model_validate(
+            self._valid_payload(
+                signature=self._SIGNATURE, delivery_id_selector='/id'
+            ),
+        )
+        assert obj.signature is not None
+        self.assertEqual('sha1', obj.signature.algorithm)
+        self.assertEqual('/id', obj.delivery_id_selector)
+
+    def test_org_fields_refused_with_integration(self) -> None:
+        for field, value in (
+            ('signature', self._SIGNATURE),
+            ('delivery_id_selector', '/id'),
+        ):
+            with (
+                self.subTest(field=field),
+                self.assertRaisesRegex(
+                    pydantic.ValidationError, 'requires no integration_slug'
+                ),
+            ):
+                domain_models.WebhookCreate.model_validate(
+                    self._valid_payload(
+                        integration_slug='github',
+                        identifier_selector='/repo/id',
+                        **{field: value},
+                    ),
+                )
+
+    def test_signature_edge_secret_refused(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            domain_models.WebhookCreate.model_validate(
+                self._valid_payload(
+                    signature={**self._SIGNATURE, 'secret': 'edge'}
+                ),
+            )
 
 
 class WebhookUpdateModelTestCase(unittest.TestCase):

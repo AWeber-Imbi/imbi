@@ -1974,3 +1974,5 @@ export type WebhookCreate = Schemas['WebhookCreate']
 
 // Webhook types
 export type WebhookRule = Schemas['WebhookRuleResponse']
+
+export type WebhookSignature = Schemas['WebhookSignature']

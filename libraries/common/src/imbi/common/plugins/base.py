@@ -1327,6 +1327,9 @@ class ActionDescriptor(pydantic.BaseModel):
     )
     callable: pydantic.ImportString[WebhookActionCallable]
     config_model: pydantic.ImportString[type[pydantic.BaseModel]]
+    #: Whether the action needs a project. A webhook with no integration
+    #: matches no project, and the host skips such actions for it.
+    project_scoped: bool = True
 
 
 class ToolDescriptor(pydantic.BaseModel):
@@ -2196,8 +2199,10 @@ class WebhookSignature(pydantic.BaseModel):
     """How a remote signs a webhook delivery.
 
     With the default ``hmac-hex`` scheme, the signature header holds one
-    or more comma-separated ``<prefix><hex>`` tokens. Each is the
-    HMAC-SHA256 of the raw request body, keyed by the signing secret.
+    or more comma-separated ``<prefix><token>`` tokens. Each is the HMAC
+    of the raw request body, keyed by the signing secret, with the hash
+    ``algorithm`` and the token ``encoding`` of the fields of those names
+    (by default SHA-256 and hex).
 
     With the ``standard-webhooks`` scheme, the remote follows the
     `Standard Webhooks <https://www.standardwebhooks.com/>`_
@@ -2222,6 +2227,10 @@ class WebhookSignature(pydantic.BaseModel):
     #: How the token is computed: ``hmac-hex`` (the default) or
     #: ``standard-webhooks``.
     scheme: typing.Literal['hmac-hex', 'standard-webhooks'] = 'hmac-hex'
+    #: The hash of the ``hmac-hex`` scheme.
+    algorithm: typing.Literal['sha1', 'sha256', 'sha512'] = 'sha256'
+    #: The token encoding of the ``hmac-hex`` scheme.
+    encoding: typing.Literal['hex', 'base64'] = 'hex'
     #: Where the signing secret is. ``webhook``: the ``Webhook.secret``,
     #: one for the webhook. ``edge``: the ``webhook_secret_enc`` of each
     #: project's ``EXISTS_IN`` edge, which the plugin writes with a

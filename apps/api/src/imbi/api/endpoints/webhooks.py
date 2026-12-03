@@ -297,6 +297,14 @@ def _parse_json_rules(raw: typing.Any) -> list[typing.Any]:
 webhooks_router = fastapi.APIRouter(tags=['Webhooks'])
 
 
+def _org_props(data: models.OrgWebhookFields) -> dict[str, typing.Any]:
+    """Return the ``Webhook`` properties of a webhook with no integration.
+
+    The graph client stores the signature map as JSON.
+    """
+    return data.model_dump(include=set(models.OrgWebhookFields.model_fields))
+
+
 @webhooks_router.post('/', status_code=201)
 async def create_webhook(
     org_slug: str,
@@ -337,6 +345,7 @@ async def create_webhook(
         'secret': (
             encryptor.encrypt(data.secret) if data.secret is not None else None
         ),
+        **_org_props(data),
         # The person accountable for what the rules do: an agent task
         # that a rule makes is theirs (ADR 0020).
         'created_by': auth.principal_name,
@@ -551,6 +560,8 @@ async def patch_webhook(
         'description': existing_webhook.get('description'),
         'icon': existing_webhook.get('icon'),
         'secret': None,
+        'signature': graph.parse_agtype(existing_webhook.get('signature')),
+        'delivery_id_selector': existing_webhook.get('delivery_id_selector'),
         'integration_slug': (
             existing_tps.get('slug') if existing_tps else None
         ),
@@ -621,6 +632,7 @@ async def patch_webhook(
         'description': data.description,
         'icon': data.icon,
         'secret': encrypted_secret,
+        **_org_props(data),
         # Every patch rewrites the rules, so whoever patched last is
         # accountable for what they do (ADR 0020).
         'created_by': auth.principal_name,
