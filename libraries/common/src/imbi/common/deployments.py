@@ -818,6 +818,12 @@ SET p.deployment_state = {state}
 RETURN p.id AS id
 """
 
+_CLEAR_STATE_QUERY: typing.Final[typing.LiteralString] = """
+MATCH (p:Project) WHERE p.id = {project_id}
+REMOVE p.deployment_state
+RETURN p.id AS id
+"""
+
 
 async def sync_deployment_state(
     db: graph.Graph, project_id: str, *, dry_run: bool = False
@@ -864,7 +870,7 @@ async def sync_deployment_state(
                     f'A deployment of project {project_id} in environment '
                     f'{slug!r} has no id'
                 )
-            state[slug] = state_ids(entry)
+            state[slug] = _state_ids(entry)
         if rows and _decode(rows[0]['state']) == state:
             return False
         if not dry_run:
@@ -884,7 +890,10 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
     Call it after each write that can change the reader's answer.  A
     failure is logged, not raised: the write that called this has
     already committed, and a stale state must not turn that write into
-    an error.
+    an error.  The stored state is then removed, so that
+    :func:`current_and_latest_from_state` reads the project through
+    :func:`current_and_latest_by_project` until a refresh succeeds,
+    instead of from ids that the write superseded.
     """
     try:
         await sync_deployment_state(db, project_id)
@@ -892,6 +901,21 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
         LOGGER.exception(
             'Could not refresh the deployment state of project %s', project_id
         )
+        # Under the lock of sync_deployment_state, so that a sync which
+        # read the state before this write cannot store it again after
+        # the removal.
+        try:
+            await db.locked(
+                f'deployment-state:{project_id}',
+                lambda execute: execute(
+                    _CLEAR_STATE_QUERY, {'project_id': project_id}, ['id']
+                ),
+            )
+        except Exception:
+            LOGGER.exception(
+                'Could not remove the stale deployment state of project %s',
+                project_id,
+            )
 
 
 _STATE_QUERY: typing.Final[typing.LiteralString] = """
@@ -962,22 +986,23 @@ async def current_and_latest_from_state(
     )
     # A node with two ``HAS_DEPLOYMENT`` edges comes back as two rows;
     # keep the highest release id, as :func:`_newest_per_environment`
-    # does for the reader.
-    nodes: dict[str | None, ProjectDeployment] = {}
+    # does for the reader.  Keyed by the node's own project too, so a
+    # stored id cannot show another project's deployment.
+    nodes: dict[tuple[str, str | None], ProjectDeployment] = {}
     for node in _to_project_deployments(rows):
-        kept = nodes.get(node.id)
+        kept = nodes.get((node.project_id, node.id))
         if kept is None or _release_id(node) > _release_id(kept):
-            nodes[node.id] = node
+            nodes[(node.project_id, node.id)] = node
     out: list[EnvironmentReleaseState] = []
     for project_id, state in stored.items():
         for pair in state.values():
-            latest = nodes.get(pair.get('latest'))
+            latest = nodes.get((project_id, pair.get('latest')))
             if latest is not None:
                 out.append(
                     EnvironmentReleaseState(
                         project_id,
                         latest.environment,
-                        nodes.get(pair.get('current')),
+                        nodes.get((project_id, pair.get('current'))),
                         latest,
                     )
                 )
@@ -988,7 +1013,7 @@ def _release_id(node: ProjectDeployment) -> str:
     return str((node.release or {}).get('id') or '')
 
 
-def state_ids(entry: EnvironmentReleaseState) -> dict[str, str | None]:
+def _state_ids(entry: EnvironmentReleaseState) -> dict[str, str | None]:
     """The ids of the current and latest attempt of one environment,
     as :func:`sync_deployment_state` stores them."""
     return {

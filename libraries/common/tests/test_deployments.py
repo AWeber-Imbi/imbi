@@ -22,6 +22,7 @@ dotenv.load_dotenv()
 
 ORG = 'test-deployments-org'
 PROJECT_ID = 'test-deployments-project'
+OTHER_PROJECT_ID = 'test-deployments-project-2'
 RELEASE_ID = 'test-deployments-release'
 OTHER_RELEASE_ID = 'test-deployments-release-2'
 ENV = 'test-deployments-env'
@@ -72,6 +73,7 @@ class DeploymentNodeTestCase(unittest.IsolatedAsyncioTestCase):
         )
         for label, key, value in (
             ('Project', 'id', PROJECT_ID),
+            ('Project', 'id', OTHER_PROJECT_ID),
             ('Release', 'id', RELEASE_ID),
             ('Release', 'id', OTHER_RELEASE_ID),
             ('Environment', 'slug', ENV),
@@ -1200,6 +1202,34 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             await deployments.sync_deployment_state(self.graph, PROJECT_ID)
         self.assertEqual(before, await self.stored())
 
+    async def test_failed_refresh_removes_the_stale_state(self) -> None:
+        await self.upsert(status='success', external_run_id='1', timestamp=NOW)
+        self.assertIsNotNone(await self.stored())
+        # The next write commits, but its refresh fails.
+        with (
+            mock.patch.object(
+                deployments,
+                'sync_deployment_state',
+                mock.AsyncMock(side_effect=RuntimeError('lock timeout')),
+            ),
+            self.assertLogs(deployments.LOGGER, 'ERROR'),
+        ):
+            await self.upsert(
+                status='success',
+                external_run_id='2',
+                timestamp=NOW + datetime.timedelta(hours=1),
+            )
+        self.assertIsNone(await self.stored())
+        # The reader falls back, so it shows the new deployment.
+        self.assertEqual(
+            await deployments.current_and_latest_by_project(
+                self.graph, [PROJECT_ID]
+            ),
+            await deployments.current_and_latest_from_state(
+                self.graph, [PROJECT_ID]
+            ),
+        )
+
 
 class StateReaderTests(DeploymentNodeTestCase):
     """``current_and_latest_from_state`` answers like the reader."""
@@ -1287,6 +1317,25 @@ class StateReaderTests(DeploymentNodeTestCase):
         old, new = await self.both()
         self.assertEqual(1, len(new))
         self.assertEqual(old, new)
+
+    async def test_another_projects_ids_do_not_show(self) -> None:
+        await self.upsert(status='success', external_run_id='1')
+        # A second project whose stored state names the first project's
+        # deployments.
+        await self.graph.execute(
+            'MATCH (p:Project) WHERE p.id = {project_id}'
+            ' CREATE (o:Project {{id: {other},'
+            ' deployment_state: p.deployment_state}})'
+            ' RETURN o.id AS id',
+            {'project_id': PROJECT_ID, 'other': OTHER_PROJECT_ID},
+            ['id'],
+        )
+        self.assertEqual(
+            [],
+            await deployments.current_and_latest_from_state(
+                self.graph, [OTHER_PROJECT_ID]
+            ),
+        )
 
     async def test_no_projects(self) -> None:
         self.assertEqual(

@@ -2223,12 +2223,14 @@ class CurrentReleasesTestCase(_CurrentReleasesTestBase):
 
 
 class SharedCurrentReaderTestCase(_ReleasesTestBase):
-    """Matrix 12: the projects list and project detail agree.
+    """Matrix 12: the projects list and project detail map one reader
+    answer to the same current release and ``latest_deployment``.
 
-    Both surfaces read ``Deployment`` nodes through
-    ``current_and_latest_by_project``, so one stubbed reader answer has
-    to produce the same current release and the same
-    ``latest_deployment`` in both responses.
+    The detail reads ``current_and_latest_by_project`` and the list
+    reads the ids that reader stored, through
+    ``current_and_latest_from_state``.  Both are stubbed with one answer
+    here; ``libraries/common/tests/test_deployments.py`` checks that the
+    two readers agree.
     """
 
     def setUp(self) -> None:
@@ -2259,11 +2261,15 @@ class SharedCurrentReaderTestCase(_ReleasesTestBase):
         ]
         ch = mock.MagicMock()
         ch.query = mock.AsyncMock(return_value=[])
-        # The projects list reads the same nodes through the reader.
+        # The projects list reads the same nodes from the stored state.
         list_db = mock.AsyncMock()
         with (
             mock.patch(
                 'imbi.common.deployments.current_and_latest_by_project',
+                reader,
+            ),
+            mock.patch(
+                'imbi.common.deployments.current_and_latest_from_state',
                 reader,
             ),
             mock.patch(
@@ -2328,7 +2334,7 @@ class SharedCurrentReaderTestCase(_ReleasesTestBase):
         ch.query = mock.AsyncMock(return_value=[])
         with (
             mock.patch(
-                'imbi.common.deployments.current_and_latest_by_project',
+                'imbi.common.deployments.current_and_latest_from_state',
                 mock.AsyncMock(return_value=[state]),
             ),
             mock.patch(
