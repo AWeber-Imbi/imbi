@@ -427,7 +427,7 @@ class ValidationTestCase(unittest.TestCase):
             [(i.code, i.edge_index) for i in issues], [('duplicate_edge', 1)]
         )
 
-    def test_wide_any_join_at_limits_is_fast(self) -> None:
+    def test_wide_any_join_at_limits_call_budget(self) -> None:
         # A chain of decisions, each with its second port into one join:
         # 100 nodes, 197 edges, and branch sets of up to 98 entries.
         count = validation.MAX_NODES - 2
