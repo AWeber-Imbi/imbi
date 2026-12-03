@@ -15,7 +15,9 @@ _SLUGS_QUERY: typing.LiteralString = """
 MATCH (o:Organization {{id: {org}}})
 OPTIONAL MATCH (a:Agent {{id: {agent}}})-[:BELONGS_TO]->(o)
 OPTIONAL MATCH (t:Team {{id: {team}}})-[:BELONGS_TO]->(o)
-RETURN o.slug AS org_slug, a.slug AS agent_slug, t.slug AS team_slug
+OPTIONAL MATCH (:Project {{id: {project}}})-[:TYPE]->(pt:ProjectType)
+RETURN o.slug AS org_slug, a.slug AS agent_slug, t.slug AS team_slug,
+       collect(DISTINCT pt.slug) AS project_types
 """
 
 
@@ -32,14 +34,21 @@ def project(task: dict[str, typing.Any]) -> str | None:
     return projects[0]['project_slug'] if projects else None
 
 
+def _project_id(task: dict[str, typing.Any]) -> str:
+    """Return the id of the first project of a task, or ``''``."""
+    projects: list[dict[str, str]] = task.get('projects') or []
+    return projects[0]['project_id'] if projects else ''
+
+
 async def attributes(
     db: graph.Graph | None, task: dict[str, typing.Any]
 ) -> dict[str, typing.Any]:
     """Return ``title``, ``url``, ``project``, ``agent`` (the agent
     slug), ``cost_usd``, ``type``, ``priority``, ``due_date``,
-    ``labels``, ``roles``, ``team`` (the team slug), and
-    ``custom_fields`` of a task.
-    Without ``db``, ``url``, ``agent``, and ``team`` are ``None``."""
+    ``labels``, ``roles``, ``team`` (the team slug), ``custom_fields``,
+    and ``project_types`` (the type slugs of the first project) of a
+    task. Without ``db``, ``url``, ``agent``, ``team``, and
+    ``project_types`` are ``None``."""
     found = (
         await db.execute(
             _SLUGS_QUERY,
@@ -47,8 +56,9 @@ async def attributes(
                 'org': task['organization_id'],
                 'agent': task['agent_id'],
                 'team': task.get('team_id') or '',
+                'project': _project_id(task),
             },
-            ['org_slug', 'agent_slug', 'team_slug'],
+            ['org_slug', 'agent_slug', 'team_slug', 'project_types'],
         )
         if db is not None
         else []
@@ -68,6 +78,11 @@ async def attributes(
         'roles': task.get('roles'),
         'team': graph.parse_agtype(row.get('team_slug')),
         'custom_fields': task.get('custom_fields'),
+        'project_types': (
+            sorted(graph.parse_agtype(row.get('project_types')) or [])
+            if found
+            else None
+        ),
     }
 
 

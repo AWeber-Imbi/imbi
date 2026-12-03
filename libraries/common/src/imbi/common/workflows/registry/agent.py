@@ -424,6 +424,9 @@ class TicketAttributes(pydantic.BaseModel):
     team: str | None = None
     #: The values of the custom fields, ``{field: value}``.
     custom_fields: dict[str, typing.Any] | None = None
+    #: The project type slugs of the first project, such as
+    #: ``["library"]``. Empty when the task has no project.
+    project_types: list[str] | None = None
 
 
 #: The sample values of :class:`TicketAttributes`.
@@ -440,6 +443,7 @@ SAMPLE_ATTRIBUTES: dict[str, typing.Any] = {
     'roles': {'reviewer': 'person@example.com'},
     'team': 'sample-team',
     'custom_fields': {'severity': 'sev2'},
+    'project_types': ['http-api'],
 }
 
 
