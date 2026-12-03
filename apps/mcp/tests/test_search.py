@@ -46,6 +46,16 @@ class SearchTestCase(unittest.IsolatedAsyncioTestCase):
             await self.ranked('note', 'list_notes', 'get_team'),
             ['list_notes'],
         )
+        self.assertEqual(
+            await self.ranked('releases', 'get_release', 'get_team'),
+            ['get_release'],
+        )
+
+    async def test_past_tense_finds_the_verb(self) -> None:
+        self.assertEqual(
+            await self.ranked('archived', 'archive_project', 'get_team'),
+            ['archive_project'],
+        )
 
     async def test_word_ending_in_s_is_not_a_plural(self) -> None:
         self.assertEqual(

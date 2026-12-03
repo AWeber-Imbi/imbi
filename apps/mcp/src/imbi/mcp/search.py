@@ -107,7 +107,7 @@ _ALIASES = {
 }
 
 
-_SIBILANT = ('s', 'x', 'z', 'ch', 'sh')
+_SIBILANT = ('ss', 'us', 'x', 'zz', 'ch', 'sh')
 _NOT_PLURAL = ('ss', 'us', 'is')
 _MAX_QUERY_WORDS = 32
 
@@ -132,6 +132,8 @@ def _stem(word: str) -> str:
             if word.endswith(suffix) and len(word) - len(suffix) >= _MIN_STEM:
                 word = word[: -len(suffix)]
                 break
+    if word.endswith('e') and len(word) > _MIN_STEM:
+        word = word[:-1]
     return word
 
 
