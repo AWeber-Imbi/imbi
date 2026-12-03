@@ -2567,9 +2567,10 @@ export interface paths {
          * @description Create a service account that the organization owns.
          *
          *     Raises:
+         *         403: The role is a platform role or an internal service role,
+         *             or it grants a permission that the caller does not hold.
          *         404: No such role.
          *         409: The slug is in use.
-         *         422: The role is a platform role or an internal service role.
          */
         post: operations["create_org_service_account_api_organizations__org_slug__service_accounts_post"];
         delete?: never;
@@ -2629,8 +2630,9 @@ export interface paths {
          *
          *     Raises:
          *         400: The patch is not valid.
+         *         403: The role is a platform role or an internal service role,
+         *             or it grants a permission that the caller does not hold.
          *         404: No such role.
-         *         422: The role is a platform role or an internal service role.
          */
         patch: operations["update_org_service_account_role_api_organizations__org_slug__service_accounts__slug__role_patch"];
         trace?: never;
