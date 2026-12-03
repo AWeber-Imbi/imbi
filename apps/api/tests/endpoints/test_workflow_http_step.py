@@ -339,6 +339,13 @@ class HttpStepTestCase(WorkflowRunTestCase):
         self._assert_error(response, 504, 'http_timeout', retry=True)
         self.assertEqual((self.broker.calls, self.sent), ([], []))
 
+    def test_a_call_is_not_stale_before_its_cleanup_ends(self) -> None:
+        self.assertGreater(
+            workflow_runs.HTTP_STALE_AFTER,
+            workflow_runs.HTTP_CALL_TIMEOUT
+            + 2 * secrets_broker.REVOKE_TIMEOUT,
+        )
+
     async def test_revocation_does_not_count_in_the_budget(self) -> None:
         await self._start_with_secret()
         self.broker.revoke_seconds = 0.5

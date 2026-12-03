@@ -3188,8 +3188,9 @@ class HttpStepCall(pydantic.BaseModel):
 #: Seconds one request of an HTTP request step may take at most.
 HTTP_CALL_TIMEOUT = 60.0
 #: A ``running`` call older than this did not finish: a repeat of its
-#: idempotency key sets it to ``outcome_unknown``.
-HTTP_STALE_AFTER = HTTP_CALL_TIMEOUT + 15
+#: idempotency key sets it to ``outcome_unknown``. It covers the request
+#: and the revocation of the secret's lease and its audit write after.
+HTTP_STALE_AFTER = HTTP_CALL_TIMEOUT + 2 * secrets_broker.REVOKE_TIMEOUT + 15
 #: The HTTP status and the ``retry`` flag of each error code of the
 #: route (``detail={'error': <code>, 'retry': <bool>}``). Any other
 #: code, such as a secret broker refusal, is ``422`` and not retried.
