@@ -26,6 +26,19 @@ describe('ApiUnavailable', () => {
     expect(screen.queryByText(/can't reach its API/)).toBeNull()
   })
 
+  it('makes the app inert and takes focus while shown', () => {
+    const appRoot = document.createElement('div')
+    appRoot.id = 'root'
+    document.body.append(appRoot)
+    act(() => markApiDown())
+    renderScreen()
+    expect(appRoot.inert).toBe(true)
+    expect(screen.getByRole('alertdialog')).toHaveFocus()
+    act(() => markApiUp())
+    expect(appRoot.inert).toBe(false)
+    appRoot.remove()
+  })
+
   it('stays up while the API still fails', async () => {
     vi.stubGlobal(
       'fetch',

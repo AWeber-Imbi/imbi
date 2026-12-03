@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, CloudOff, Copy, RefreshCw } from 'lucide-react'
+import { createPortal } from 'react-dom'
 
 import { apiUrl } from '@/api/client'
 import logoDark from '@/assets/logo-dark.svg'
@@ -23,6 +24,8 @@ import {
 // Seconds to wait before each automatic attempt; the last value repeats.
 const RETRY_SCHEDULE = [5, 10, 20, 30]
 const STATUS_PATH = '/status'
+// A probe that hangs must not stop the retry loop.
+const PROBE_TIMEOUT_MS = 10_000
 
 /**
  * Full-screen overlay shown while imbi-api is unreachable. The app stays
@@ -53,6 +56,8 @@ function ApiUnavailableScreen({
   const [attempt, setAttempt] = useState(1)
   const [remaining, setRemaining] = useState(delayFor(1))
   const [checking, setChecking] = useState(false)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
   const total = delayFor(attempt)
 
   const check = useCallback(async () => {
@@ -60,6 +65,7 @@ function ApiUnavailableScreen({
     try {
       const response = await fetch(apiUrl(STATUS_PATH), {
         credentials: 'include',
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       })
       if (response.ok) {
         markApiUp()
@@ -74,6 +80,16 @@ function ApiUnavailableScreen({
     setAttempt(attempt + 1)
     setRemaining(delayFor(attempt + 1))
   }, [attempt, queryClient])
+
+  // Modal: keep keyboard and pointer input out of the page underneath.
+  useEffect(() => {
+    const appRoot = document.getElementById('root')
+    if (appRoot) appRoot.inert = true
+    dialogRef.current?.focus()
+    return () => {
+      if (appRoot) appRoot.inert = false
+    }
+  }, [])
 
   useEffect(() => {
     if (checking) return
@@ -96,8 +112,15 @@ function ApiUnavailableScreen({
     `Page: ${window.location.href}`,
   ].join('\n')
 
-  return (
-    <div className="bg-tertiary text-primary fixed inset-0 z-100 flex flex-col overflow-auto">
+  return createPortal(
+    <div
+      aria-labelledby={titleId}
+      aria-modal="true"
+      className="bg-tertiary text-primary fixed inset-0 z-100 flex flex-col overflow-auto outline-none"
+      ref={dialogRef}
+      role="alertdialog"
+      tabIndex={-1}
+    >
       <header className="border-tertiary bg-primary flex min-h-14 items-center gap-6 border-b px-6">
         <div className="flex items-center gap-2">
           <img
@@ -120,7 +143,7 @@ function ApiUnavailableScreen({
                 <CloudOff aria-hidden="true" className="size-6" />
               </div>
               <div className="flex flex-col gap-1">
-                <h1 className="text-2xl font-medium">
+                <h1 className="text-2xl font-medium" id={titleId}>
                   Imbi can&apos;t reach its API
                 </h1>
                 <p className="text-secondary text-sm leading-relaxed">
@@ -208,7 +231,8 @@ function ApiUnavailableScreen({
           </Alert>
         </div>
       </main>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
