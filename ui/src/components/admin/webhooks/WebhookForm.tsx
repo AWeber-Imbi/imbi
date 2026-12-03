@@ -406,6 +406,10 @@ export function WebhookForm({
                 )}
               </Label>
               <Input
+                aria-describedby={
+                  errors.secret ? 'webhook-secret-error' : undefined
+                }
+                aria-invalid={errors.secret ? true : undefined}
                 className={errors.secret ? 'border-red-500' : ''}
                 disabled={isLoading}
                 onChange={(e) => setSecret(e.target.value)}
@@ -418,6 +422,7 @@ export function WebhookForm({
               {errors.secret && (
                 <div
                   className={'text-danger mt-1 flex items-center gap-1 text-xs'}
+                  id="webhook-secret-error"
                 >
                   <AlertCircle className="size-3" />
                   {errors.secret}

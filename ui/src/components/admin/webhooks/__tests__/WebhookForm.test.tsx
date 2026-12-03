@@ -141,5 +141,8 @@ describe('WebhookForm with no integration', () => {
     fireEvent.click(screen.getByText('Save Changes'))
     expect(onSave).not.toHaveBeenCalled()
     expect(screen.getByText('A secret requires a signature')).toBeTruthy()
+    const input = screen.getByPlaceholderText('(unchanged)')
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.getAttribute('aria-describedby')).toBe('webhook-secret-error')
   })
 })
