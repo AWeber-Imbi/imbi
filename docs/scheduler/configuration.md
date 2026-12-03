@@ -127,4 +127,7 @@ advisory lock over a short-lived lease row.
 
 Cancellation is broadcast with `pg_notify`, so cancelling a run reaches whichever
 replica is holding the HTTP call open and interrupts it, not just the replica
-that received the request.
+that received the request. At startup the engine waits until both `LISTEN`s are
+open before it fires anything, so a cancel is not lost in that window. The wait
+is at most 5 seconds; after that the engine starts and logs a warning, and the
+listeners keep retrying in the background.

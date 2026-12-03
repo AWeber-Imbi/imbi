@@ -50,6 +50,11 @@ class StubExecutor:
         self.fired: list[str] = []
         #: The accountable person of each task fired, in order.
         self.accountable: list[str] = []
+        #: Set on entry to `execute`. When `release` is set to an event, each
+        #: call holds until that event is set, so a test controls how long a
+        #: run stays in flight instead of guessing with a delay.
+        self.started = asyncio.Event()
+        self.release: asyncio.Event | None = None
 
     async def execute(
         self,
@@ -62,6 +67,9 @@ class StubExecutor:
     ) -> runs.Run:
         self.fired.append(task.slug)
         self.accountable.append(accountable or task.accountable)
+        self.started.set()
+        if self.release is not None:
+            await self.release.wait()
         delay = self.delays.get(task.slug, self.delay)
         if delay:
             await asyncio.sleep(delay)
@@ -295,7 +303,7 @@ class InstanceLimitTests(EngineTestCase):
         # The reason the limit is a lease in Postgres rather than a counter in
         # the process: a second replica claims the next firing while the first
         # is still executing the previous one.
-        self.executor.delay = 0.3
+        release = self.executor.release = asyncio.Event()
         task = await self.tasks.create(
             helpers.build_task(
                 trigger={'kind': 'interval', 'seconds': 1},
@@ -311,19 +319,20 @@ class InstanceLimitTests(EngineTestCase):
             self.settings,
         )
         first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(self.executor.started.wait(), timeout=10)
         stored = await self.tasks.get(task.slug)
         assert stored is not None
         await self.tasks.reschedule(stored)
         second = await other.tick(
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
         )
+        release.set()
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
         self.assertEqual([], other._executor.fired)  # type: ignore[attr-defined]
 
     async def test_second_overlapping_run_is_skipped(self) -> None:
-        self.executor.delay = 0.2
+        release = self.executor.release = asyncio.Event()
         await self.tasks.create(
             helpers.build_task(
                 trigger={'kind': 'interval', 'seconds': 1},
@@ -334,13 +343,14 @@ class InstanceLimitTests(EngineTestCase):
             )
         )
         first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(self.executor.started.wait(), timeout=10)
         stored = await self.tasks.get('nightly-recompute')
         assert stored is not None
         await self.tasks.reschedule(stored)
         second = await self.engine.tick(
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
         )
+        release.set()
         await first
         self.assertEqual(['skipped'], [run.state for run in second])
 
@@ -349,7 +359,7 @@ class InstanceLimitTests(EngineTestCase):
     ) -> None:
         # A target slower than its interval would otherwise disable itself
         # after `consecutive_skips_limit` firings.
-        self.executor.delay = 0.2
+        release = self.executor.release = asyncio.Event()
         task = await self.tasks.create(
             helpers.build_task(
                 trigger={'kind': 'interval', 'seconds': 1},
@@ -361,13 +371,14 @@ class InstanceLimitTests(EngineTestCase):
             )
         )
         first = asyncio.create_task(self.engine.tick(utc(2026, 7, 28, 6)))
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(self.executor.started.wait(), timeout=10)
         stored = await self.tasks.get(task.slug)
         assert stored is not None
         await self.tasks.reschedule(stored)
         await self.engine.tick(
             datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=1)
         )
+        release.set()
         await first
         stored = await self.tasks.get(task.slug)
         assert stored is not None
@@ -619,7 +630,6 @@ class WiringTests(EngineTestCase):
 class ListenTests(EngineTestCase):
     async def test_a_task_mutation_wakes_the_engine(self) -> None:
         async with self.engine.listening():
-            await asyncio.sleep(0.1)
             await self.tasks.create(helpers.build_task())
             for _ in range(50):
                 if self.engine._wake.is_set():
@@ -663,6 +673,25 @@ class ListenerReconnectTests(EngineTestCase):
                 await asyncio.wait_for(task, timeout=5)
         self.assertTrue(connected.is_set())
         self.assertGreaterEqual(attempts, 3)
+
+    async def test_listening_does_not_wait_forever_for_postgres(
+        self,
+    ) -> None:
+        # Waiting for `LISTEN` is bounded: with Postgres down, the replica
+        # still starts and keeps retrying in the background.
+        async def dead_connect(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError('postgres is down')
+
+        with (
+            unittest.mock.patch.object(engine, 'LISTEN_READY_TIMEOUT', 0.05),
+            unittest.mock.patch.object(
+                engine.psycopg.AsyncConnection, 'connect', dead_connect
+            ),
+            self.assertLogs(engine.LOGGER, 'WARNING') as logs,
+        ):
+            async with asyncio.timeout(2), self.engine.listening():
+                pass
+        self.assertIn('not live', '\n'.join(logs.output))
 
     async def test_shutdown_is_not_delayed_by_the_backoff(self) -> None:
         # `CancelledError` must propagate rather than be caught and slept on,

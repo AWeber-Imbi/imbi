@@ -942,7 +942,9 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         task = await self.tasks.create(helpers.build_task())
         async with self.engine.listening():
             firing = asyncio.create_task(self.engine.run_now(task))
-            await self._wait_for_lease(task.id)
+            # The call, not just the lease: the lease is taken first, and a
+            # cancel in between ends the run before the request is sent.
+            await self._wait_for_slot(task.slug)
             run_id = await self._lease_run_id(task.id)
             self.assertTrue(await self.engine.cancel(str(run_id)))
             run = await asyncio.wait_for(firing, timeout=10)
@@ -970,6 +972,63 @@ class CancelEnforcementTests(test_engine.EngineTestCase):
         self.assertEqual('cancelled', run.state)
         self.assertIn('before the request was sent', run.error_message)
         self.assertEqual([], self.executor.fired)
+
+    async def test_a_cancel_during_the_last_check_is_honoured(self) -> None:
+        # The NOTIFY can arrive while the flag check after the semaphore is
+        # still in flight: the check read the flag before the cancel
+        # committed, and the run is not yet in `_in_flight`. The cancel must
+        # not be lost, or the run fires anyway.
+        task = await self.tasks.create(helpers.build_task())
+        run_id = uuid.uuid4()
+        await self.tasks.acquire_lease(
+            task.id,
+            run_id=run_id,
+            limit=5,
+            ttl=datetime.timedelta(minutes=1),
+        )
+        checks = 0
+
+        async def cancel_requested(_run_id: uuid.UUID) -> bool:
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                self.engine._cancel_local(str(run_id))
+            return False
+
+        with mock.patch.object(
+            self.tasks, 'cancel_requested', cancel_requested
+        ):
+            run = await self.engine._execute(
+                task, datetime.datetime.now(datetime.UTC), run_id
+            )
+        self.assertEqual('cancelled', run.state)
+        self.assertIn('before the request was sent', run.error_message)
+        self.assertEqual([], self.executor.fired)
+
+    async def test_a_cancel_sent_on_entering_listening_is_enforced(
+        self,
+    ) -> None:
+        # `listening()` must not return before its `LISTEN` is open: a NOTIFY
+        # sent before then is lost, and the run sits out its timeout.
+        connect = engine_module.psycopg.AsyncConnection.connect
+
+        async def slow_connect(*args: typing.Any, **kwargs: typing.Any):
+            await asyncio.sleep(0.5)
+            return await connect(*args, **kwargs)
+
+        self.executor.delay = 30
+        task = await self.tasks.create(helpers.build_task())
+        firing = asyncio.create_task(self.engine.run_now(task))
+        await self._wait_for_slot(task.slug)
+        with mock.patch.object(
+            engine_module.psycopg.AsyncConnection, 'connect', slow_connect
+        ):
+            async with self.engine.listening():
+                await self.engine.cancel(
+                    str(await self._lease_run_id(task.id))
+                )
+                run = await asyncio.wait_for(firing, timeout=10)
+        self.assertEqual('cancelled', run.state)
 
     async def test_a_cancel_while_queued_for_a_slot_is_honoured(self) -> None:
         # With the ceiling saturated, a leased run waits inside the semaphore.
