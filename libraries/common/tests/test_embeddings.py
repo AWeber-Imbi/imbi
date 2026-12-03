@@ -106,8 +106,10 @@ class EmbedSyncTests(unittest.TestCase):
 
         embeddings.embed(['a'], 'text')
         embeddings.embed(['b'], 'text')
-        # TextEmbedding constructor called only once
-        mock_cls.assert_called_once()
+        # TextEmbedding constructor called only once, with no CPU arena
+        mock_cls.assert_called_once_with(
+            model_name=mock.ANY, enable_cpu_mem_arena=False
+        )
 
 
 class EmbedAsyncTests(unittest.IsolatedAsyncioTestCase):

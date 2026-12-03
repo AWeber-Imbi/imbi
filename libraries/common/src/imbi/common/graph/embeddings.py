@@ -70,8 +70,12 @@ def _get_model(model_name: str) -> fastembed.TextEmbedding:
                 model_name,
                 spec.fastembed_id,
             )
+            # The ONNX Runtime CPU arena grows to the largest batch it
+            # has seen and does not give memory back, so a long-running
+            # process grows until it is killed.
             _models[model_name] = fastembed.TextEmbedding(
                 model_name=spec.fastembed_id,
+                enable_cpu_mem_arena=False,
             )
     return _models[model_name]
 

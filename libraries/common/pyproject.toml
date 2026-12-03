@@ -44,7 +44,7 @@ dependencies = [
 databases = [
   "apache-iggy>=0.10.0",
   "clickhouse-connect[async]==1.0.0",
-  "fastembed>=0.6",
+  "fastembed>=0.7.4",
   "pgvector>=0.3",
   "psycopg[binary,pool]>=3.3",
   "psycopg-pool>=3.3.3",
