@@ -346,3 +346,40 @@ async def member_project_org_id(
 
 #: Router or route ``dependencies`` for a route on one project.
 PROJECT_MEMBER = [fastapi.Depends(member_project_org_id)]
+
+_SERVICE_ACCOUNT_IN_ORG_QUERY: typing.LiteralString = """
+MATCH (s:ServiceAccount {{slug: {slug}, org_id: {org_id}}})
+RETURN s.slug AS slug
+"""
+
+
+async def member_service_account_org_id(
+    slug: str,
+    db: graph.Pool,
+    org_id: MemberOrgId,
+) -> str:
+    """:func:`member_org_id` for routes under
+    ``/organizations/{org_slug}/service-accounts/{slug}``.
+
+    The organization must own the service account (``org_id``). An
+    account of another organization, an internal service account, or
+    an account in more than one organization is not found here.
+
+    Raises:
+        403: The caller is not a member of the organization.
+        404: No such organization, or it does not own the account.
+
+    """
+    if not await db.execute(
+        _SERVICE_ACCOUNT_IN_ORG_QUERY,
+        {'slug': slug, 'org_id': org_id},
+        ['slug'],
+    ):
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Service account {slug!r} not found'
+        )
+    return org_id
+
+
+#: Router or route ``dependencies`` for a route on one service account.
+SERVICE_ACCOUNT_MEMBER = [fastapi.Depends(member_service_account_org_id)]

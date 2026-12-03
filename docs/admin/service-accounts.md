@@ -16,8 +16,18 @@ A service account authenticates with one of two credentials:
 | API key | A static bearer token. Send it on each request | Simple scripts and services that cannot do an OAuth token request |
 | Client credential | A client id and a secret. Exchange them for a short-lived access token with the OAuth 2.0 `client_credentials` grant | Services that can refresh a token |
 
-To manage service accounts, open **Admin > Global Admin > Service
-Accounts**. The **Admin** item shows only for platform administrators.
+A service account has an owner organization (`org_id`). An owned
+service account is a member of only that organization. The admins of that
+organization manage it. A service account with no owner is an internal
+service account, or a member of more than one organization. Only a
+platform operator manages it, with the `/service-accounts/*` API.
+
+To manage the service accounts of an organization, select the
+organization, then open **Admin > Service Accounts** in the organization
+section.
+
+The slug of a service account is unique in the install, not only in its
+organization. The slug identifies the account in its tokens.
 
 ## Permissions
 
@@ -32,15 +42,20 @@ Accounts**. The **Admin** item shows only for platform administrators.
 
 <!-- END GENERATED -->
 
-`service_account:update` also covers the memberships, the API keys, and
-the client credentials of a service account. The service account routes
-are not organization routes. They use the union of your roles in all your
-organizations. See
+`service_account:update` also covers the role, the API keys, and the
+client credentials of a service account. The routes under
+`/organizations/{org_slug}/service-accounts` use your role in that
+organization only, and act only on the service accounts that the
+organization owns. A service account of a different organization gives
+`404`.
+
+The global `/service-accounts/*` routes are for platform operators. They
+use the union of your roles in all your organizations. See
 [Permissions across organizations](roles-and-permissions.md#permissions-across-organizations).
 
 ## Create a service account
 
-1. Open **Admin > Global Admin > Service Accounts**.
+1. Select the organization, then open **Admin > Service Accounts**.
 2. Click **New Service Account**.
 3. Enter the fields in the table below.
 4. Click **Create Service Account**.
@@ -51,23 +66,25 @@ organizations. See
 | Slug | Required. You cannot change the slug later |
 | Description | Optional. What the account does and who owns it |
 | Account active | On by default. An inactive account cannot authenticate |
-| Organization | Required. The first organization of the account |
-| Role | Required. The role of the account in that organization |
+| Role | Required. The role of the account in the organization |
+
+The organization owns the new account. An organization cannot give a
+role with `platform = true`, or the role of an internal service account
+(`422`).
 
 A new service account has no credentials. Add an API key or a client
 credential after you create the account.
 
-## Organization memberships
+## Role
 
-A service account can be a member of many organizations, with one role in
-each.
+To change the role of the account, open it and select a different role
+under **Role**. The API is
+`PATCH /organizations/{org_slug}/service-accounts/{slug}/role` with one
+`replace` operation on `/role_slug`.
 
-1. Open the service account.
-2. Under **Organization Memberships**, click **Add to Organization**.
-3. Select the organization and the role.
-
-To change a role, select a different role in the row of the organization.
-To remove a membership, click the remove button in the row.
+A platform operator can add an account to a second organization with
+`POST /service-accounts/{slug}/organizations`. The account then has no
+owner, and the organization pages do not show it.
 
 ## API keys
 
@@ -85,7 +102,8 @@ curl --fail -H "Authorization: Bearer ik_..." https://imbi.example.com/api/organ
 ```
 
 The dialog creates a key with no scopes and no expiry. The API
-(`POST /service-accounts/{slug}/api-keys`) also accepts these fields:
+(`POST /organizations/{org_slug}/service-accounts/{slug}/api-keys`) also
+accepts these fields:
 
 | Field | Meaning |
 |---|---|
@@ -173,9 +191,10 @@ The agent acts as this account when it calls the Imbi API. See
 
 A membership with no role gives no permissions. To let an agent use the
 Imbi API tools, give its service account a role in the organization of
-the agent (see [Organization memberships](#organization-memberships)).
-The **Organization Memberships** card shows such a membership as
-**No role**, and the API returns its `role` as `null`.
+the agent (see [Role](#role)). The **Role** card shows such a membership
+as **No role**, and the API returns its `role` as `null`.
+
+The organization of the agent owns its service account.
 
 Keep the agent's service account in one organization only. If it is a
 member of more than one organization, Imbi gives the agent no API token

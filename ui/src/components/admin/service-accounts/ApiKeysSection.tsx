@@ -35,6 +35,8 @@ interface ApiKeysSectionProps {
   onConfirmRevoke: (keyId: string) => void
   onConfirmRotate: (keyId: string) => void
   onNewlyCreatedKeyChange: (key: ApiKeyCreated | null) => void
+  /** The organization that owns the account. */
+  orgSlug: string
   revokeApiKeyMutation: UseMutationResult<unknown, unknown, string>
   rotateApiKeyMutation: UseMutationResult<ApiKeyCreated, unknown, string>
 }
@@ -46,6 +48,7 @@ export function ApiKeysSection({
   onConfirmRevoke,
   onConfirmRotate,
   onNewlyCreatedKeyChange,
+  orgSlug,
   revokeApiKeyMutation,
   rotateApiKeyMutation,
 }: ApiKeysSectionProps) {
@@ -62,8 +65,9 @@ export function ApiKeysSection({
     error: keysError,
     isLoading: keysLoading,
   } = useQuery({
-    queryFn: ({ signal }) => listServiceAccountApiKeys(account.slug, signal),
-    queryKey: ['serviceAccountApiKeys', account.slug],
+    queryFn: ({ signal }) =>
+      listServiceAccountApiKeys(orgSlug, account.slug, signal),
+    queryKey: ['serviceAccountApiKeys', orgSlug, account.slug],
   })
 
   const handleCreateKey = () => {

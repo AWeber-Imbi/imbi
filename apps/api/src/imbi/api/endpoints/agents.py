@@ -448,9 +448,10 @@ DETACH DELETE c, s, a
 RETURN 1 AS deleted
 """
 
-#: Makes the service account of agent ``a`` in organization ``o``.
+#: Makes the service account of agent ``a`` in organization ``o``,
+#: which owns it.
 _CREATE_SERVICE_ACCOUNT: typing.LiteralString = """
-CREATE (s:ServiceAccount {{id: {sa_id}, slug: {sa_slug},
+CREATE (s:ServiceAccount {{id: {sa_id}, slug: {sa_slug}, org_id: o.id,
                           display_name: {sa_display_name},
                           description: {sa_description},
                           is_active: true, created_at: {sa_created_at}}})

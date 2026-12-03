@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useOrganization } from '@/contexts/OrganizationContext'
 import { useAdminCrud } from '@/hooks/useAdminCrud'
 import { useAdminNav } from '@/hooks/useAdminNav'
 import { formatDateTime } from '@/lib/formatDate'
@@ -45,6 +46,9 @@ export function ServiceAccountManagement() {
   } = useAdminNav()
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  // The Admin page renders an organization section only with a
+  // selected organization.
+  const orgSlug = useOrganization().selectedOrganization?.slug ?? ''
 
   const {
     createMutation,
@@ -59,13 +63,14 @@ export function ServiceAccountManagement() {
     { operations: PatchOperation[]; slug: string },
     string
   >({
-    createFn: createServiceAccount,
+    createFn: (data) => createServiceAccount(orgSlug, data),
     deleteErrorLabel: 'service account',
-    deleteFn: deleteServiceAccount,
-    listFn: (signal) => listServiceAccounts(undefined, signal),
+    deleteFn: (slug) => deleteServiceAccount(orgSlug, slug),
+    listFn: orgSlug ? (signal) => listServiceAccounts(orgSlug, signal) : null,
     onMutationSuccess: goToList,
-    queryKey: ['serviceAccounts'],
-    updateFn: ({ operations, slug }) => updateServiceAccount(slug, operations),
+    queryKey: ['serviceAccounts', orgSlug],
+    updateFn: ({ operations, slug }) =>
+      updateServiceAccount(orgSlug, slug, operations),
   })
 
   // Filter service accounts
@@ -86,9 +91,10 @@ export function ServiceAccountManagement() {
 
   // Fetch full SA detail (with orgs) when viewing/editing a specific account
   const { data: selectedAccount = null } = useQuery({
-    enabled: !!selectedAccountSlug && viewMode === 'edit',
-    queryFn: ({ signal }) => getServiceAccount(selectedAccountSlug!, signal),
-    queryKey: ['serviceAccount', selectedAccountSlug],
+    enabled: !!orgSlug && !!selectedAccountSlug && viewMode === 'edit',
+    queryFn: ({ signal }) =>
+      getServiceAccount(orgSlug, selectedAccountSlug!, signal),
+    queryKey: ['serviceAccount', orgSlug, selectedAccountSlug],
   })
 
   const handleDelete = (account: ServiceAccount) => {
@@ -99,8 +105,8 @@ export function ServiceAccountManagement() {
     if (viewMode === 'create') {
       createMutation.mutate(data)
     } else if (selectedAccount) {
-      // Strip org/role fields for update — they're only for creation
-      const { organization_slug: _, role_slug: __, ...updateData } = data
+      // The role has its own route; it is only set here on creation.
+      const { role_slug: _, ...updateData } = data
       const operations = buildDiffPatch(
         selectedAccount as unknown as Record<string, unknown>,
         updateData as unknown as Record<string, unknown>,
@@ -131,6 +137,7 @@ export function ServiceAccountManagement() {
           selectedAccount ? () => handleDelete(selectedAccount) : undefined
         }
         onSave={handleSave}
+        orgSlug={orgSlug}
       />
     )
   }

@@ -28,6 +28,7 @@ from .agents import agents_router
 from .ai_model_defaults import ai_model_defaults_router
 from .ai_models import ai_models_router, ai_provider_imports_router
 from .ai_providers import ai_providers_router
+from .client_credentials import client_credentials_router
 from .comments import attention_router, comments_router
 from .components import (
     component_releases_router,
@@ -83,6 +84,7 @@ from .release_periods import (
     release_periods_router,
 )
 from .releases import releases_router
+from .sa_api_keys import sa_api_keys_router
 from .scoring import org_scores_router, project_scoring_router
 from .search import search_router
 from .secret_broker import (
@@ -101,6 +103,7 @@ from .secret_broker import (
 from .secret_broker import (
     resolutions_router as secret_resolutions_router,
 )
+from .service_accounts import org_service_accounts_router
 from .swarm_harness import swarm_harness_router
 from .swarm_sources import swarm_sources_router
 from .swarms import swarms_router
@@ -139,6 +142,18 @@ org_router = fastapi.APIRouter(
 org_router.include_router(
     teams_router,
     prefix='/teams',
+)
+# The organization owns these service accounts (``org_id``). The key
+# and credential routers have ``/service-accounts/{slug}`` in their
+# own prefix.
+org_router.include_router(org_service_accounts_router)
+org_router.include_router(
+    sa_api_keys_router,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+)
+org_router.include_router(
+    client_credentials_router,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
 )
 org_router.include_router(
     ai_providers_router,

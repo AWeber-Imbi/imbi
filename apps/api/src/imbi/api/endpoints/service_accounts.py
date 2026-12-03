@@ -9,6 +9,7 @@ import pydantic
 
 from imbi.api import harness, models
 from imbi.api.auth import internal_services, permissions
+from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers
 from imbi.common import graph
 from imbi.common import patch as json_patch
@@ -20,6 +21,32 @@ service_accounts_router = fastapi.APIRouter(
     tags=['Service Accounts'],
     dependencies=[fastapi.Depends(_helpers.guard_internal_service_accounts)],
 )
+
+#: Mounted on ``org_router``: the service accounts that the organization
+#: in the path owns (``org_id``).
+org_service_accounts_router = fastapi.APIRouter(
+    prefix='/service-accounts',
+    tags=['Service Accounts'],
+)
+
+#: The roles of the internal services. Only setup assigns them.
+_INTERNAL_ROLES = frozenset(
+    s.role_slug for s in internal_services.INTERNAL_SERVICES
+)
+
+_ROLE_PLATFORM_QUERY: typing.LiteralString = """
+MATCH (r:Role {{slug: {slug}}})
+RETURN r.platform AS platform
+"""
+
+#: An account in more than one organization has no owner.
+_CLEAR_SHARED_OWNER_QUERY: typing.LiteralString = """
+MATCH (s:ServiceAccount {{slug: {slug}}})-[:MEMBER_OF]->(o:Organization)
+WITH s, count(o) AS orgs
+WHERE orgs > 1 AND s.org_id IS NOT NULL
+REMOVE s.org_id
+RETURN s.slug AS slug
+"""
 
 
 @service_accounts_router.post(
@@ -41,8 +68,14 @@ async def create_service_account(
 
     The slugs of the internal services are reserved: only setup makes
     those accounts, and routes such as the MCP server credentials trust
-    them by slug.
+    them by slug. The organization of the membership owns the account.
     """
+    return await _create_service_account(db, sa_create)
+
+
+async def _create_service_account(
+    db: graph.Graph, sa_create: models.ServiceAccountCreate
+) -> models.ServiceAccountResponse:
     if sa_create.slug in {s.slug for s in internal_services.INTERNAL_SERVICES}:
         raise fastapi.HTTPException(
             status_code=400,
@@ -67,7 +100,7 @@ async def create_service_account(
     MATCH (o:Organization {{slug: {org_slug}}})
     MATCH (r:Role {{slug: {role_slug}}})
     MERGE (s)-[m:MEMBER_OF]->(o)
-    SET m.role = {role_slug}
+    SET m.role = {role_slug}, s.org_id = o.id
     RETURN o.name AS org_name,
            o.slug AS org_slug,
            r.slug AS role
@@ -283,6 +316,7 @@ async def patch_service_account(
                 if 'avatar_url' in patched
                 else existing.avatar_url
             ),
+            org_id=existing.org_id,
             created_at=existing.created_at,
             last_authenticated=existing.last_authenticated,
         )
@@ -403,6 +437,7 @@ async def add_to_organization(
             f'organization {org_slug!r}, '
             f'or role {role_slug!r} not found',
         )
+    await db.execute(_CLEAR_SHARED_OWNER_QUERY, {'slug': slug}, ['slug'])
 
 
 @service_accounts_router.patch(
@@ -477,3 +512,189 @@ async def remove_from_organization(
             detail=f'Service account {slug!r} is not a '
             f'member of organization {org_slug!r}',
         )
+
+
+async def _require_org_role(db: graph.Graph, role_slug: str) -> None:
+    """Refuse a role that an organization cannot give.
+
+    A role with ``platform = true`` can grant platform permissions, and
+    only setup gives the roles of the internal services.
+
+    Raises:
+        404: No such role.
+        422: The role is a platform role or an internal service role.
+
+    """
+    records = await db.execute(
+        _ROLE_PLATFORM_QUERY, {'slug': role_slug}, ['platform']
+    )
+    if not records:
+        raise fastapi.HTTPException(
+            status_code=404, detail=f'Role {role_slug!r} not found'
+        )
+    if (
+        role_slug in _INTERNAL_ROLES
+        or graph.parse_agtype(records[0]['platform']) is True
+    ):
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'An organization cannot assign the role {role_slug!r}',
+        )
+
+
+@org_service_accounts_router.post(
+    '',
+    response_model=models.ServiceAccountResponse,
+    status_code=201,
+)
+async def create_org_service_account(
+    org_slug: str,
+    sa_create: models.OrgServiceAccountCreate,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:create')
+        ),
+    ],
+) -> models.ServiceAccountResponse:
+    """Create a service account that the organization owns.
+
+    Raises:
+        404: No such role.
+        409: The slug is in use.
+        422: The role is a platform role or an internal service role.
+
+    """
+    await _require_org_role(db, sa_create.role_slug)
+    return await _create_service_account(
+        db,
+        models.ServiceAccountCreate(
+            **sa_create.model_dump(), organization_slug=org_slug
+        ),
+    )
+
+
+@org_service_accounts_router.get(
+    '', response_model=list[models.ServiceAccountResponse]
+)
+async def list_org_service_accounts(
+    org_id: org_auth.MemberOrgId,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:read')
+        ),
+    ],
+    is_active: bool | None = None,
+) -> list[models.ServiceAccountResponse]:
+    """List the service accounts that the organization owns."""
+    parameters: dict[str, typing.Any] = {'org_id': org_id}
+    if is_active is not None:
+        parameters['is_active'] = is_active
+    nodes = await db.match(models.ServiceAccount, parameters, order_by='slug')
+    return [
+        models.ServiceAccountResponse.model_validate(sa, from_attributes=True)
+        for sa in nodes
+    ]
+
+
+@org_service_accounts_router.get(
+    '/{slug}',
+    response_model=models.ServiceAccountResponse,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+)
+async def get_org_service_account(
+    slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:read')
+        ),
+    ],
+) -> models.ServiceAccountResponse:
+    """Get a service account that the organization owns."""
+    return await get_service_account(slug, db, auth)
+
+
+@org_service_accounts_router.patch(
+    '/{slug}',
+    response_model=models.ServiceAccountResponse,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+)
+async def patch_org_service_account(
+    slug: str,
+    operations: list[json_patch.PatchOperation],
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:update')
+        ),
+    ],
+) -> models.ServiceAccountResponse:
+    """Update a service account that the organization owns, with JSON
+    Patch (RFC 6902)."""
+    return await patch_service_account(slug, operations, db, auth)
+
+
+@org_service_accounts_router.patch(
+    '/{slug}/role',
+    status_code=204,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+)
+async def update_org_service_account_role(
+    org_slug: str,
+    slug: str,
+    operations: list[json_patch.PatchOperation],
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:update')
+        ),
+    ],
+) -> None:
+    """Change the role of the service account in the organization.
+
+    The body is one ``replace`` operation on ``/role_slug``.
+
+    Raises:
+        400: The patch is not valid.
+        404: No such role.
+        422: The role is a platform role or an internal service role.
+
+    """
+    role_slug = _helpers.extract_role_slug(operations)
+    await _require_org_role(db, role_slug)
+    await _helpers.update_membership_role(
+        db,
+        principal_label='ServiceAccount',
+        principal_match_prop='slug',
+        principal_value=slug,
+        org_slug=org_slug,
+        role_slug=role_slug,
+    )
+
+
+@org_service_accounts_router.delete(
+    '/{slug}',
+    status_code=204,
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+)
+async def delete_org_service_account(
+    slug: str,
+    db: graph.Pool,
+    runners: harness.Store,
+    auth: typing.Annotated[
+        permissions.AuthContext,
+        fastapi.Depends(
+            permissions.require_permission('service_account:delete')
+        ),
+    ],
+) -> None:
+    """Delete a service account that the organization owns, and its
+    credentials."""
+    await delete_service_account(slug, db, runners, auth)

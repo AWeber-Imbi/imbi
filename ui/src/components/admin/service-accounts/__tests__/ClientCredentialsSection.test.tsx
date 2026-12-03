@@ -29,6 +29,7 @@ describe('ClientCredentialsSection', () => {
         onConfirmRevoke={vi.fn()}
         onConfirmRotate={vi.fn()}
         onNewlyCreatedCredentialChange={vi.fn()}
+        orgSlug="acme"
         revokeCredentialMutation={mutation}
         rotateCredentialMutation={mutation}
       />,

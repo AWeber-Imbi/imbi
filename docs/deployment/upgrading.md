@@ -323,6 +323,40 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    deletes them 90 days after they fired. To delete them before then,
    delete their rows from `scheduler_runs` in ClickHouse by `task_id`.
 
+9. Service accounts now have an owner organization (`org_id`). Org
+   admins manage the service accounts of their organization, with
+   their API keys and client credentials, under
+   `/organizations/<slug>/service-accounts`. The UI page moved from
+   the Global admin section to the organization section. A service
+   account slug stays unique in the install, because the slug
+   identifies the account in tokens.
+
+   Manual step: stop all imbi-api pods of the earlier release before a
+   pod of this release starts, as in step 7. The startup backfill
+   below runs only while the `(org_id, slug)` index of `ServiceAccount`
+   is missing. A service account that an earlier pod makes after that
+   has no owner, and only a platform operator can manage it.
+
+    - At startup, imbi-api gives each service account that is a member
+      of exactly one organization the id of that organization, then
+      makes the unique index `serviceaccount_org_id_slug_unique_idx`.
+      The internal service accounts (`imbi-scheduler`, `imbi-gateway`,
+      `imbi-workflows`, `imbi-assistant`, `imbi-slackbot`) and the
+      accounts in more than one organization get no owner.
+
+   Behavior changes:
+
+    - A service account that `POST /service-accounts` or an agent makes
+      is owned by its organization.
+    - `POST /service-accounts/{slug}/organizations` adds an owned
+      account to a second organization and removes its owner. Only a
+      platform operator then manages it.
+    - The organization routes refuse a role with `platform = true` and
+      the roles of the internal services (`422`).
+    - The UI no longer manages the memberships of a service account in
+      other organizations. Use the `/service-accounts/*` API for an
+      account with no owner.
+
 ## 2.70.0
 
 1. The analytics data of a deleted organization (its ClickHouse rows,
