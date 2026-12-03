@@ -288,6 +288,10 @@ class IdentityBundle(pydantic.BaseModel):
     #: agent has no ``github_app`` binding. A swarm planner, which has no
     #: project, reads GitHub on this host.
     github_host: str | None = None
+    #: The GitHub App binding reference of each marketplace (by slug)
+    #: that has one. The runner clones the plugins of such a
+    #: marketplace with it instead of the agent's binding.
+    marketplace_bindings: dict[str, str] = {}
     #: The subagents of the pinned agent version, with their slugs.
     subagents: list[BundleSubagent] = []
 
@@ -959,6 +963,9 @@ async def _identity(
             ),
             'repositories': await _repositories(db, store, task, settings),
             'github_host': await _github_host(store, task, settings),
+            'marketplace_bindings': await store.marketplace_bindings(
+                task['organization_id']
+            ),
             # Delegation depth is capped at 2: a child ticket cannot
             # start children, so it gets no subagents. The root gets
             # the full subagent tree instead.

@@ -10,8 +10,10 @@ import {
   getAgentPlatformConfig,
   listAgentMarketplaces,
   putAgentPlatformConfig,
+  setAgentMarketplaceBinding,
   syncAgentMarketplace,
 } from '@/api/endpoints'
+import { BindingReferenceSelect } from '@/components/admin/secrets/BindingReferenceSelect'
 import { ServicePromptTab } from '@/components/admin/ServicePromptTab'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -40,6 +42,7 @@ import type {
   AgentPlatformConfigResponse,
 } from '@/types'
 
+import { isGitHubAppBinding } from './access'
 import {
   parseLabels,
   parseSettingsText,
@@ -201,6 +204,12 @@ function MarketplacesCard({
       void refresh()
     },
   })
+  const bind = useMutation({
+    mutationFn: ({ binding, slug }: { binding: null | string; slug: string }) =>
+      setAgentMarketplaceBinding(orgSlug, slug, binding),
+    onError,
+    onSuccess: () => void refresh(),
+  })
   const remove = useMutation({
     mutationFn: (s: string) => deleteAgentMarketplace(orgSlug, s),
     onError,
@@ -213,7 +222,9 @@ function MarketplacesCard({
         <div className="text-[15px] font-medium">Plugin marketplaces</div>
         <p className="text-tertiary text-xs">
           Claude Code plugin marketplaces, read through the organization's
-          GitHub integration at the head of the default branch.
+          GitHub integration at the head of the default branch. Runners clone a
+          marketplace with its GitHub App binding, or else with the agent's own;
+          an agent needs a marketplace_fetch grant on the binding.
         </p>
       </div>
       {marketplaces.length === 0 ? (
@@ -239,6 +250,17 @@ function MarketplacesCard({
                 <div className="text-secondary truncate font-mono text-xs">
                   {m.url}
                 </div>
+              </div>
+              <div className="w-56">
+                <BindingReferenceSelect
+                  disabled={!canWrite || bind.isPending}
+                  emptyLabel="Agent's GitHub App"
+                  filter={isGitHubAppBinding}
+                  label={`GitHub App binding of ${m.slug}`}
+                  onChange={(binding) => bind.mutate({ binding, slug: m.slug })}
+                  orgSlug={orgSlug}
+                  value={m.github_app_binding ?? null}
+                />
               </div>
               <span className="text-secondary text-xs whitespace-nowrap">
                 {m.plugins?.length ?? 0} plugins

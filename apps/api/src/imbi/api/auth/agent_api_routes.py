@@ -298,6 +298,7 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         'DELETE /prompts/{namespace}/{slug}',
         'DELETE /prompts/{namespace}/{slug}/labels/{label}',
         'PATCH /prompts/{namespace}/{slug}',
+        'PATCH /organizations/{org_slug}/agent-marketplaces/{slug}',
         'POST /organizations/{org_slug}/agent-marketplaces/',
         'POST /organizations/{org_slug}/agent-marketplaces/{slug}/sync',
         'POST /organizations/{org_slug}/prompts/',

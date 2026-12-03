@@ -743,6 +743,18 @@ class HarnessStore:
             (organization_id,),
         )
 
+    async def marketplace_bindings(
+        self, organization_id: str
+    ) -> dict[str, str]:
+        """Return the GitHub App binding of each marketplace of an
+        organization that has one, by slug."""
+        rows = await self._fetch_all(
+            'SELECT slug, github_app_binding FROM harness.marketplaces'
+            ' WHERE organization_id = %s AND github_app_binding IS NOT NULL',
+            (organization_id,),
+        )
+        return {row['slug']: row['github_app_binding'] for row in rows}
+
     async def marketplace_ids(self) -> list[str]:
         """Return the id of every marketplace in every organization."""
         rows = await self._fetch_all(
@@ -788,7 +800,8 @@ class HarnessStore:
     async def set_marketplace_sync(
         self, marketplace_id: uuid.UUID, changes: Row
     ) -> Row | None:
-        """Record the result of a sync: the catalog, or ``sync_error``."""
+        """Set the ``changes`` columns of a marketplace: the result of a
+        sync (the catalog, or ``sync_error``), or its binding."""
         statement = sql.SQL(
             'UPDATE harness.marketplaces SET {sets}, updated_at = NOW()'
             ' WHERE id = %s RETURNING *'

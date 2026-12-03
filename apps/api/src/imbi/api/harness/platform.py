@@ -244,6 +244,31 @@ def check_reference(value: str, *, field: bool = True) -> None:
         raise ValueError(f'Invalid secret reference {value!r}') from err
 
 
+async def github_app_config(
+    store: harness_store.HarnessStore, organization_id: str, reference: str
+) -> dict[str, typing.Any]:
+    """The provider configuration of an enabled ``github_app`` binding
+    of the organization.
+
+    Raises:
+        ValueError: The binding is not found, not a ``github_app``
+            binding, or disabled.
+
+    """
+    provider = await store.binding_provider(organization_id, reference)
+    if provider is None:
+        raise ValueError(f'Secret binding {reference!r} not found')
+    if provider['type'] != 'github_app':
+        raise ValueError(
+            f'Secret binding {reference!r} is not a github_app binding'
+        )
+    if not provider['enabled']:
+        raise ValueError(
+            f'Secret binding {reference!r} or its provider is disabled'
+        )
+    return provider['config'] or {}
+
+
 def _is_origin(value: str) -> bool:
     """Return true when ``value`` is an ``https`` origin, written as
     ``https://host[:port]`` in lower case and with nothing else."""

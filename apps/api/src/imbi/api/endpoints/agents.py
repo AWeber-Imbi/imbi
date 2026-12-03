@@ -1054,17 +1054,10 @@ async def _check_platform(
     if binding is not None and binding != (
         current.github_app_binding if current else None
     ):
-        provider = await store.binding_provider(org_id, binding)
-        if provider is None:
-            raise _unprocessable(f'Secret binding {binding!r} not found')
-        if provider['type'] != 'github_app':
-            raise _unprocessable(
-                f'Secret binding {binding!r} is not a github_app binding'
-            )
-        if not provider['enabled']:
-            raise _unprocessable(
-                f'Secret binding {binding!r} or its provider is disabled'
-            )
+        try:
+            await platform.github_app_config(store, org_id, binding)
+        except ValueError as err:
+            raise _unprocessable(str(err)) from err
     await _check_egress(store, org_id, settings, current)
     _version, config = await platform.load(store, org_id)
     problems = platform.widenings(config, settings)

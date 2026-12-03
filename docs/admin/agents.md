@@ -566,6 +566,22 @@ the token is refused or the clone fails, the runner clones a `github.com`
 repository anonymously. This works only for a public repository. Otherwise, and for a
 repository on another host, the task fails with `marketplace_fetch_failed`.
 
+### A marketplace on another GitHub host
+
+The runner clones the plugins of a marketplace with the agent's GitHub App
+binding. When the marketplace is on another host, for example a GitHub
+Enterprise marketplace for an agent that works on `github.com`, give the
+marketplace its own binding:
+
+1. In **Plugin marketplaces**, select the GitHub App binding for the
+   marketplace host in the row of the marketplace. Imbi refuses a binding
+   for another host.
+2. Give each agent that uses the marketplace a grant on that binding with
+   the `marketplace_fetch` purpose and the `file_descriptor` delivery mode.
+
+Select **Agent's GitHub App** to use the agent's binding again. The change
+applies to the next task. It is not part of the agent version.
+
 ## Usage
 
 Open **Reports > Agent Usage**. Select a range (the last 7, 30, or 90 days) and

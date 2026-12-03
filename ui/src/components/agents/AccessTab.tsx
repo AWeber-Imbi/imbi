@@ -12,7 +12,6 @@ import { SecretDialog } from '@/components/admin/secrets/SecretDialog'
 import {
   type SecretBinding,
   type SecretGrant,
-  type SecretProvider,
   SETUP_PURPOSES,
 } from '@/components/admin/secrets/types'
 import { Button } from '@/components/ui/button'
@@ -25,6 +24,7 @@ import {
   coveringGrant,
   covers,
   GITHUB_PURPOSES,
+  isGitHubAppBinding,
   purposeSuggestions,
 } from './access'
 import type { SettingsDraft } from './agentDraft'
@@ -383,12 +383,4 @@ function GrantTable({
       </tbody>
     </table>
   )
-}
-
-// The agent's own GitHub App: a binding of an enabled github_app provider.
-function isGitHubAppBinding(
-  _binding: SecretBinding,
-  provider?: SecretProvider,
-): boolean {
-  return provider?.type === 'github_app' && provider.enabled
 }
