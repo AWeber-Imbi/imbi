@@ -119,17 +119,20 @@ def _attribute_path(node: jinja2.nodes.Node) -> list[str] | None:
 def _attribute_paths(value: typing.Any) -> list[list[str]]:
     """Return each dotted name in the templates of ``value``.
 
-    A subscript with a string literal counts as a dot.
+    A subscript with a string literal counts as a dot. A name that the
+    template sets itself, such as a loop variable, is left out.
     Call it after :func:`_references`, which reports a template that
     does not parse.
     """
     if isinstance(value, str):
         if '{{' not in value and '{%' not in value:
             return []
-        found = _JINJA.parse(value).find_all(
-            (jinja2.nodes.Getattr, jinja2.nodes.Getitem)
-        )
-        return [p for p in map(_attribute_path, found) if p]
+        parsed = _JINJA.parse(value)
+        outside = jinja2.meta.find_undeclared_variables(parsed)
+        found = parsed.find_all((jinja2.nodes.Getattr, jinja2.nodes.Getitem))
+        return [
+            p for p in map(_attribute_path, found) if p and p[0] in outside
+        ]
     if isinstance(value, list):
         items: list[typing.Any] = value
         return [p for v in items for p in _attribute_paths(v)]
@@ -143,6 +146,23 @@ def _output_fields(node: graph.Node) -> list[agent_step.OutputField] | None:
     """Return the output fields of a node with structured output."""
     step = registry.get(node.type)
     return agent_step.structured_fields(step, node.params) if step else None
+
+
+def _top_fields(node: graph.Node) -> list[str] | None:
+    """Return the top-level output fields of ``node``.
+
+    ``None`` when they are open-ended: an unknown type, or an output
+    model that allows extra fields.
+    """
+    step = registry.get(node.type)
+    if step is None or step.output.model_config.get('extra') == 'allow':
+        return None
+    found: list[str] = []
+    for name, info in step.output.model_fields.items():
+        found.append(name)
+        if isinstance(info.alias, str):
+            found.append(info.alias)
+    return found
 
 
 def _renderable(node: graph.Node) -> dict[str, typing.Any]:
@@ -660,8 +680,41 @@ class _Validator:
                         'this one',
                         node_id=node_id,
                     )
+            self._check_step_fields(node, ancestors, scope)
             self._check_result_fields(node)
             self._check_condition_types(node)
+
+    def _check_step_fields(
+        self, node: graph.Node, ancestors: set[str], scope: set[str]
+    ) -> None:
+        """Report a reference to a field that a step's output lacks.
+
+        Only the first name after the step key is checked: what is
+        under it can be open-ended, such as the ``result`` of an agent.
+        """
+        reported: set[str] = set()
+        for path in _attribute_paths(_renderable(node)):
+            source_id = self.by_key.get(path[0])
+            if (
+                path[0] in scope
+                or source_id not in ancestors
+                or path[1] in agent_step.RESERVED_NAMES
+            ):
+                continue
+            source = self.nodes[source_id]
+            fields = _top_fields(source)
+            reference = '.'.join(path[:2])
+            if fields is None or path[1] in fields or reference in reported:
+                continue
+            reported.add(reference)
+            self.issues.add(
+                'error',
+                'unknown_output_field',
+                f'{node.title}: {{{{ {reference} }}}} names no output of '
+                f'{source.title} ({source.type}). Its outputs are '
+                f'{", ".join(sorted(set(fields)))}',
+                node_id=node.id,
+            )
 
     def _check_result_fields(self, node: graph.Node) -> None:
         """Report a reference to a result field that a step lacks."""
