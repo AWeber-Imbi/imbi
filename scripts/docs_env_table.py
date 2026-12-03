@@ -291,6 +291,9 @@ DESCRIPTIONS: dict[str, str] = {
     'transport: `iggy`, `iggy+tcp`, `iggy+quic`, `iggy+http`, `iggy+ws`.',
     'IGGY_CONNECT_TIMEOUT': 'Connection timeout in seconds',
     'IGGY_MAX_CONNECT_ATTEMPTS': 'Connection attempts at startup',
+    'IGGY_MESSAGE_EXPIRY': (
+        'How long a topic keeps a message: seconds or an ISO 8601 duration'
+    ),
     'VALKEY_URL': 'Valkey DSN',
     'IMBI_PLUGINS': 'Comma-separated `package.module:Attr` paths of plugins '
     'that do not use the `imbi_plugin_*` package name',

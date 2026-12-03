@@ -1,3 +1,4 @@
+import datetime
 import logging
 import os
 import pathlib
@@ -325,6 +326,14 @@ class Iggy(pydantic_settings.BaseSettings):
     )
     connect_timeout: float = 10.0
     max_connect_attempts: int = 10
+    #: How long a topic keeps a message. Iggy cannot delete one message,
+    #: so the expiry is what removes the events of a deleted organization.
+    #: Seven days gives the ClickHouse sink a long weekend of outage, plus
+    #: time to notice the lag on the maintenance page, before a message
+    #: it did not consume is lost.
+    message_expiry: datetime.timedelta = pydantic.Field(
+        default=datetime.timedelta(days=7), gt=datetime.timedelta(0)
+    )
 
 
 class Plugins(ConfigFileSettings):
