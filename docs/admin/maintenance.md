@@ -92,8 +92,9 @@ The page has two tabs: **Operations** and **Activity**.
 The descriptions come from the code. Imbi runs only **Sync Agent
 Marketplaces**, **Sync CVE Catalog**, **Prune AI Model Calls**,
 **Prune Plugin Step Calls**, **Purge Deleted Organizations**, **Purge
-Deleted Projects and Documents**, **Close Out Stuck Deployments**, and
-**Classify Recent Commits for Drift** on a
+Deleted Projects and Documents**, **Close Out Stuck Deployments**,
+**Classify Recent Commits for Drift**, and **Backfill Deployment State**
+on a
 schedule, as system jobs
 (see [Scheduled jobs](scheduled-jobs.md)). It runs no other operation on a schedule. To run one now, see
 [Run an operation](#run-an-operation).

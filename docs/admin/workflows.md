@@ -424,11 +424,21 @@ of the write.
 
 To start one run per ticket at a time, set **Concurrency** to **One run
 per key**, then set the concurrency key to `{{ trigger.task_id }}`. With
-the other modes, the concurrency key does not apply. To skip a repeat of
-the same move, set the dedupe key to
-`{{ trigger.task_id }}:{{ trigger.field }}:{{ trigger.to_value }}`.
-Include `field`: without it, two different fields that change to the
-same value make the same key, and Imbi skips the second run.
+the other modes, the concurrency key does not apply.
+
+Do not set a dedupe key for this trigger. Imbi starts one run of each
+trigger for each write, also when it gets the same write again, so a
+repeat of a write starts no second run without a dedupe key. A key that
+you make from the trigger fields cannot tell a repeat from a new move:
+
+- A key such as
+  `{{ trigger.task_id }}:{{ trigger.field }}:{{ trigger.to_value }}`
+  is the same for a ticket that moves to `implementing`, then to
+  `review`, then to `implementing` again. Imbi skips the second
+  `implementing` run. A dedupe window does not prevent this for a
+  return within the window.
+- When a field is cleared, `to_value` is `null`. A key that names a
+  `null` value has no value, and Imbi does not dedupe the run.
 
 A person who cannot read tickets sees only `task_id` and `status` of a
 run that a field change started.
