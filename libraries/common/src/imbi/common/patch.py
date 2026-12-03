@@ -99,10 +99,21 @@ def apply_patch(
             status_code=422,
             detail=f'Patch test operation failed: {e}',
         ) from e
-    except (jsonpatch.JsonPatchConflict, jsonpatch.InvalidJsonPatch) as e:
+    except (
+        jsonpatch.JsonPatchConflict,
+        jsonpatch.InvalidJsonPatch,
+        jsonpatch.JsonPointerException,
+    ) as e:
         raise fastapi.HTTPException(
             status_code=400,
             detail=f'Invalid patch: {e}',
+        ) from e
+    except TypeError as e:
+        # A path that walks into a scalar (a string, a number) fails
+        # inside jsonpatch with a plain Python error, not a patch error.
+        raise fastapi.HTTPException(
+            status_code=400,
+            detail=f'Invalid patch: a path does not resolve: {e}',
         ) from e
 
     if not isinstance(result, dict):

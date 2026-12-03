@@ -133,3 +133,20 @@ class ApplyPatchTests(unittest.TestCase):
             patch.apply_patch(doc, ops)
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertIn('Root path', ctx.exception.detail)
+
+    def test_path_into_string_raises_400(self) -> None:
+        """A remove that walks into a string is a 400, not a TypeError."""
+        doc = {'name': 'Test'}
+        ops = [patch.PatchOperation(op='remove', path='/name/0')]
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            patch.apply_patch(doc, ops)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_path_into_scalar_raises_400(self) -> None:
+        """A replace below a scalar is a 400, not a pointer error."""
+        doc = {'count': 5}
+        ops = [patch.PatchOperation(op='replace', path='/count/x', value=1)]
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            patch.apply_patch(doc, ops)
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertIn('Invalid patch', ctx.exception.detail)
