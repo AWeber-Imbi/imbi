@@ -38,6 +38,7 @@ import { RelativeTime } from '@/components/ui/RelativeTime'
 import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from '@/contexts/ThemeContext'
 import { useHasPermission } from '@/hooks/useHasPermission'
+import { apiErrorCode } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import type { Ticket, TicketEvent, TicketResolve } from '@/types'
 
@@ -286,7 +287,7 @@ export function RequestCard({
             ? (error.data as undefined | { detail?: Record<string, string> })
                 ?.detail
             : undefined
-        if (error instanceof ApiError && detail?.error === 'request_resolved')
+        if (detail && apiErrorCode(error) === 'request_resolved')
           setTaken({ by: detail.resolved_by, status: detail.status })
       },
     })

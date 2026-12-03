@@ -1,4 +1,4 @@
-import { ApiUnavailableError } from '@/api/client'
+import { shouldLogout } from '@/api/client'
 import { session } from '@/lib/storage'
 import type { TokenResponse } from '@/types'
 
@@ -28,7 +28,7 @@ export async function bootstrapAuth(deps: BootstrapDeps): Promise<void> {
   } catch (error) {
     console.error('[Auth] Token refresh failed during initialization:', error)
     // imbi-api is down: keep the session and show the API-unavailable screen.
-    if (error instanceof ApiUnavailableError) return
+    if (!shouldLogout(error)) return
     deps.clearTokens()
     triggerRedirect(deps)
   }

@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { ApiError, apiUrl } from '@/api/client'
+import { ApiError, apiUrl, shouldLogout } from '@/api/client'
 import {
   getCurrentUser,
   loginWithPassword,
@@ -106,7 +106,9 @@ export function useAuth(): UseAuthReturn {
 
   const refreshTokenMutation = useMutation({
     mutationFn: () => refreshTokenApi(),
-    onError: () => {
+    onError: (error) => {
+      // imbi-api is down: keep the session and show the API-unavailable screen.
+      if (!shouldLogout(error)) return
       clearTokens()
       if (location.pathname !== '/login') {
         // Save current path before redirecting to login

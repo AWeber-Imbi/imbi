@@ -1,4 +1,5 @@
 import { apiClient, ApiError } from '@/api/client'
+import { apiErrorCode } from '@/lib/apiError'
 import type { PatchOperation } from '@/types'
 import type { components } from '@/types/api-generated'
 
@@ -88,5 +89,4 @@ export const getReleasePeriodStatus = (
 export const isReleasePeriodRefusal = (error: unknown): boolean =>
   error instanceof ApiError &&
   error.status === 409 &&
-  (error.data as undefined | { detail?: { error?: string } })?.detail?.error ===
-    'release_period_blocked'
+  apiErrorCode(error) === 'release_period_blocked'

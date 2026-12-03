@@ -16,7 +16,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '../../api/client'
+import { ApiError, ApiUnavailableError } from '../../api/client'
 import * as endpoints from '../../api/endpoints'
 import { BootstrapGate } from '../../components/BootstrapGate'
 import { useAuthStore } from '../../stores/authStore'
@@ -453,6 +453,27 @@ describe('useAuth', () => {
     expect(sessionStorage.getItem('imbi_redirect_after_login')).toBe(
       '/projects',
     )
+  })
+
+  it('refreshToken mutation failure while imbi-api is down: keeps the session', async () => {
+    const token = setValidAccess()
+    vi.mocked(endpoints.getCurrentUser).mockResolvedValue(validUser as never)
+    vi.mocked(endpoints.refreshToken).mockRejectedValue(
+      new ApiUnavailableError(),
+    )
+
+    const { Wrapper } = setupEnv('/projects')
+    const { result } = renderHook(() => useAuth(), { wrapper: Wrapper })
+
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true))
+
+    await act(async () => {
+      await expect(result.current.refreshToken()).rejects.toThrow()
+    })
+
+    expect(latestLocation.pathname).toBe('/projects')
+    expect(useAuthStore.getState().accessToken).toBe(token)
+    expect(sessionStorage.getItem('imbi_redirect_after_login')).toBeNull()
   })
 
   // ── Redirect-key invariant (HB-2) ───────────────────────────────────

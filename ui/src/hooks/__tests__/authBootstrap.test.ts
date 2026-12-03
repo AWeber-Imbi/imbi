@@ -101,6 +101,19 @@ describe('bootstrapAuth', () => {
     expect(sessionStorage.getItem('imbi_redirect_after_login')).toBeNull()
   })
 
+  it('refresh fails on /reset-password: stays on the page, does NOT save its token URL', async () => {
+    const { deps, onRedirect } = makeDeps({
+      pathname: '/reset-password',
+      search: '?token=secret',
+    })
+    deps.refreshTokenApi = vi.fn().mockRejectedValue(new Error('boom'))
+
+    await bootstrapAuth(deps)
+
+    expect(onRedirect).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('imbi_redirect_after_login')).toBeNull()
+  })
+
   it('expired access token still attempts a refresh', async () => {
     const { deps, refreshTokenApi, setTokens } = makeDeps({
       accessToken: 'old',

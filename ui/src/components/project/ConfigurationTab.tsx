@@ -44,7 +44,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Sk } from '@/components/ui/skeleton'
 import { useTheme } from '@/contexts/ThemeContext'
-import { extractApiErrorDetail } from '@/lib/apiError'
+import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
 import { deriveChipColors } from '@/lib/chip-colors'
 import { parseServerTs } from '@/lib/formatDate'
 import { containsCredentials, maskSecret } from '@/lib/maskSecret'
@@ -900,17 +900,14 @@ function ConfigLoadError({ error }: { error: unknown }) {
           error.data as
             | undefined
             | {
-                detail?:
-                  | string
-                  | { error?: string; plugin_id?: string; start_url?: string }
+                detail?: string | { plugin_id?: string; start_url?: string }
               }
         )?.detail
       : undefined
   const isIdentityRequired =
     error instanceof ApiError &&
     error.status === 401 &&
-    typeof detail === 'object' &&
-    detail?.error === 'identity_required'
+    apiErrorCode(error) === 'identity_required'
   const pluginId =
     isIdentityRequired && typeof detail === 'object'
       ? detail.plugin_id
