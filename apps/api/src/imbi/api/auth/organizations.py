@@ -397,17 +397,10 @@ SERVICE_ROLES = frozenset(
     s.role_slug for s in internal_services.INTERNAL_SERVICES
 )
 
-#: The role, and the permissions it grants with those of the roles it
-#: inherits from, as ``load_principal_permissions`` collects them.
+#: Whether the role exists, and whether it is a platform role.
 _ROLE_QUERY: typing.LiteralString = """
 MATCH (r:Role {{slug: {role_slug}}})
-OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(ancestor:Role)
-WITH r, collect(DISTINCT ancestor) AS ancestors
-UNWIND ancestors + [r] AS role
-WITH r, role
-OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission)
-RETURN coalesce(r.platform, false) AS platform,
-       collect(DISTINCT perm.name) AS permissions
+RETURN coalesce(r.platform, false) AS platform
 """
 
 
@@ -452,7 +445,7 @@ async def check_assignable_role(
 
     """
     records = await db.execute(
-        _ROLE_QUERY, {'role_slug': role_slug}, ['platform', 'permissions']
+        _ROLE_QUERY, {'role_slug': role_slug}, ['platform']
     )
     if not records:
         raise fastapi.HTTPException(
@@ -465,10 +458,9 @@ async def check_assignable_role(
         raise _forbidden(
             f'Only a platform operator can assign role {role_slug!r}'
         )
-    granted: typing.Any = graph.parse_agtype(records[0]['permissions'])
     check_held(
         auth,
-        {str(p) for p in typing.cast(list[object], granted or [])},
+        await common_permissions.load_role_permissions(db, role_slug),
         f'Role {role_slug!r}',
     )
 
