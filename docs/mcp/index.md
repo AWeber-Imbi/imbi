@@ -21,9 +21,9 @@ In code mode, `tools/list` has five tools, about 4 KB:
 
 | Tool | What it does |
 |---|---|
-| `tags` | Lists the tool groups (the API tags) and the number of tools in each |
-| `search` | Finds tools by a query, for example `archive a project`. Shows 8 tools unless the agent asks for more |
-| `get_schema` | Shows the parameters of the named tools |
+| `tags` | Lists the tool groups (the API tags) and the number of tools in each, or each tool with the first paragraph of its description |
+| `search` | Finds tools by a query, for example `archive a project`. Shows 8 tools, each with the first paragraph of its description, unless the agent asks for more |
+| `get_schema` | Shows the full description and the parameters of the named tools, with each parameter's description |
 | `exec_read` | Runs Python that calls read-only tools. Read only, so a client can allow it without asking |
 | `exec_write` | Runs Python that calls any tool, including tools that create, change, or delete data. Destructive |
 
@@ -31,8 +31,6 @@ The agent finds a tool with `search`, reads its parameters with
 `get_schema`, and then sends code like this to `exec_read`:
 
 ```python
-import asyncio
-
 projects, teams = await asyncio.gather(
     call_tool('list_projects_api_organizations', {'org_slug': 'acme'}),
     call_tool('list_teams_api_organizations', {'org_slug': 'acme'}),
@@ -50,6 +48,10 @@ return {'projects': len(projects['result']), 'teams': len(teams['result'])}
   seconds.
 - `exec_read` refuses a tool that is not read only and names
   `exec_write` instead.
+- `asyncio` is already imported.
+- A parameter the tool does not define fails the call and lists the valid parameters, so a misspelled filter is not silently dropped.
+- A result over 50 KB, measured as JSON, is refused with its size: the agent filters or counts in the code instead. Changes an `exec_write` run made before the end stand.
+- A run that returns nothing says so, and a syntax error names its line and column.
 
 ### Tools mode
 

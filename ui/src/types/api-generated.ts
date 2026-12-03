@@ -4097,7 +4097,9 @@ export interface paths {
         };
         /**
          * List Projects
-         * @description List projects in the organization.
+         * @description List projects in the organization. Pass ``slim=true`` unless you
+         *     need full records: the full listing of a large organization runs to
+         *     megabytes.
          *
          *     By default archived projects are excluded.  Pass
          *     ``include_archived=true`` to include them.
