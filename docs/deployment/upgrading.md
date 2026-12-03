@@ -157,7 +157,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    credentials) and `service_account:read`. Run `imbi-api
    setup-permissions` after you deploy imbi-api: it gives
    `service_account:manage` to the `admin` role. A caller can give a
-   service account only a role whose permissions they hold (`403`). A
+   service account only a role whose permissions they hold, and can
+   change, delete, or add a key or a credential to an account only when
+   they hold the permissions of its current role (`403`). A
    service account slug stays unique in the install, because the slug
    identifies the account in tokens.
 

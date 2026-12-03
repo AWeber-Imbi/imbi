@@ -50,7 +50,9 @@ organization gives `404`. `service_account:read` lets you view them.
 `service_account:manage` lets you create, change, and delete them, and
 manage their role, API keys, and client credentials. You can give a
 service account only a role whose permissions you have in the
-organization (`403`). `service_account:create`, `:update`, and
+organization (`403`). To change or delete an account, or to add a key
+or a credential to it, you must also have all the permissions of its
+current role (`403`). `service_account:create`, `:update`, and
 `:delete` are platform permissions for the global routes.
 
 The global `/service-accounts/*` routes are for platform operators. They

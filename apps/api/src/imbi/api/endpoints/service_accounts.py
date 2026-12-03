@@ -35,6 +35,12 @@ _INTERNAL_ROLES = frozenset(
     s.role_slug for s in internal_services.INTERNAL_SERVICES
 )
 
+_MEMBER_ROLE_QUERY: typing.LiteralString = """
+MATCH (:ServiceAccount {{slug: {slug}}})
+      -[m:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
+RETURN m.role AS role
+"""
+
 _ROLE_PLATFORM_QUERY: typing.LiteralString = """
 MATCH (r:Role {{slug: {slug}}})
 RETURN r.platform AS platform
@@ -547,6 +553,20 @@ async def _require_org_role(
             status_code=422,
             detail=f'An organization cannot assign the role {role_slug!r}',
         )
+    await _require_held_role(db, role_slug, auth)
+
+
+async def _require_held_role(
+    db: graph.Graph, role_slug: str, auth: permissions.AuthContext
+) -> None:
+    """Refuse when the role grants a permission that the caller does
+    not hold. A platform operator holds all of them.
+
+    Raises:
+        403: The role grants a permission that the caller does not
+            hold.
+
+    """
     if auth.is_admin:
         return
     missing = sorted(
@@ -564,6 +584,43 @@ async def _require_org_role(
                 f' hold: {", ".join(missing)}'
             ),
         )
+
+
+async def require_manageable_service_account(
+    org_slug: str,
+    slug: str,
+    db: graph.Pool,
+    auth: typing.Annotated[
+        permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
+    ],
+) -> None:
+    """Refuse a change to a service account that is stronger than the
+    caller.
+
+    The caller must hold each permission of the current role of the
+    account in the organization. Otherwise a key, a credential, or a
+    changed account would let the caller act with more access than
+    they have. Use it after :func:`member_org_id` narrowed the
+    permissions to the organization.
+
+    Raises:
+        403: The role of the account grants a permission that the
+            caller does not hold.
+
+    """
+    records = await db.execute(
+        _MEMBER_ROLE_QUERY, {'slug': slug, 'org_slug': org_slug}, ['role']
+    )
+    role = graph.parse_agtype(records[0]['role']) if records else None
+    if role:
+        await _require_held_role(db, str(role), auth)
+
+
+#: Route ``dependencies`` for a change to an account of the organization.
+_MANAGE_SERVICE_ACCOUNT = [
+    *org_auth.SERVICE_ACCOUNT_MEMBER,
+    fastapi.Depends(require_manageable_service_account),
+]
 
 
 @org_service_accounts_router.post(
@@ -646,7 +703,7 @@ async def get_org_service_account(
 @org_service_accounts_router.patch(
     '/{slug}',
     response_model=models.ServiceAccountResponse,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+    dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
 async def patch_org_service_account(
     slug: str,
@@ -667,7 +724,7 @@ async def patch_org_service_account(
 @org_service_accounts_router.patch(
     '/{slug}/role',
     status_code=204,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+    dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
 async def update_org_service_account_role(
     org_slug: str,
@@ -706,7 +763,7 @@ async def update_org_service_account_role(
 @org_service_accounts_router.delete(
     '/{slug}',
     status_code=204,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+    dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
 async def delete_org_service_account(
     slug: str,
@@ -725,6 +782,10 @@ async def delete_org_service_account(
 
 
 async def org_service_account_manager(
+    request: fastapi.Request,
+    org_slug: str,
+    slug: str,
+    db: graph.Pool,
     auth: typing.Annotated[
         permissions.AuthContext, fastapi.Depends(permissions.get_current_user)
     ],
@@ -737,8 +798,17 @@ async def org_service_account_manager(
     permission. In an organization, ``service_account:manage`` gives
     the same access to the accounts that the organization owns. Use
     this only on those mounts, after :func:`member_org_id` narrowed the
-    permissions to the organization.
+    permissions to the organization. A change also needs
+    :func:`require_manageable_service_account`: a key or a credential
+    acts with the role of the account.
+
+    Raises:
+        403: A change to an account whose role grants a permission that
+            the caller does not hold.
 
     """
+    if request.method in ('GET', 'HEAD'):
+        return
+    await require_manageable_service_account(org_slug, slug, db, auth)
     if common_permissions.holds('service_account:manage', auth.permissions):
         auth.permissions = auth.permissions | {'service_account:update'}

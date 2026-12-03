@@ -260,6 +260,59 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
         self.permissions |= {'project:delete'}
         self.assertEqual((await self._create()).status_code, 201)
 
+    async def test_account_stronger_than_the_caller_is_refused(
+        self,
+    ) -> None:
+        strong = f'{self.role}-strong'
+        await self._run(
+            'MATCH (o:Organization {{slug: {org}}})'
+            ' MERGE (p:Permission {{name: "project:delete"}})'
+            ' CREATE (r:Role {{slug: {strong}, name: {strong}}})'
+            ' CREATE (r)-[:GRANTS]->(p)'
+            ' CREATE (s:ServiceAccount {{slug: {slug}, display_name: "S",'
+            ' is_active: true, org_id: o.id}})'
+            ' CREATE (s)-[:MEMBER_OF {{role: {strong}}}]->(o)'
+            ' RETURN 1 AS ok',
+            org=self.org,
+            strong=strong,
+            slug=self.slug,
+        )
+        self.addAsyncCleanup(
+            self._run,
+            'MATCH (r:Role {{slug: {strong}}}) DETACH DELETE r RETURN 1 AS ok',
+            strong=strong,
+        )
+        url = f'{self._base()}/{self.slug}'
+        patch = [{'op': 'replace', 'path': '/display_name', 'value': 'T'}]
+        role = [{'op': 'replace', 'path': '/role_slug', 'value': self.role}]
+
+        async def changes() -> list[httpx.Response]:
+            return [
+                await self.client.post(f'{url}/api-keys', json={'name': 'k'}),
+                await self.client.post(
+                    f'{url}/client-credentials', json={'name': 'c'}
+                ),
+                await self.client.patch(url, json=patch),
+                await self.client.patch(f'{url}/role', json=role),
+            ]
+
+        for response in [*await changes(), await self.client.delete(url)]:
+            self.assertEqual(response.status_code, 403, response.text)
+        # Reads stay allowed.
+        self.assertEqual((await self.client.get(url)).status_code, 200)
+        keys = await self.client.get(f'{url}/api-keys')
+        self.assertEqual(keys.status_code, 200, keys.text)
+
+        # A caller who holds the permissions of the role can change it.
+        self.permissions |= {'project:delete'}
+        for response in await changes():
+            self.assertIn(response.status_code, (200, 201, 204), response.text)
+        # Now the account has the weaker role: the caller without
+        # project:delete can delete it.
+        self.permissions -= {'project:delete'}
+        deleted = await self.client.delete(url)
+        self.assertEqual(deleted.status_code, 204, deleted.text)
+
     async def test_slug_is_unique(self) -> None:
         self.assertEqual((await self._create()).status_code, 201)
         self.assertEqual((await self._create()).status_code, 409)
