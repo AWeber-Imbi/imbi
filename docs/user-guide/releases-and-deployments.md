@@ -285,7 +285,9 @@ only when all of these are true:
 - The tagged commit is one commit after the approved commit.
 - It changes only the version files below, and in each file it changes
   only the version of the project itself. Imbi reads each file at both
-  commits and compares them without that version. The version of the
+  commits and parses it to find that version. Both versions must be
+  semver or PEP 440 versions. The new file, with the new version put back
+  to the old one, must be byte-identical to the old file. The version of the
   project is `project.version` or `tool.poetry.version` in
   `pyproject.toml`, `metadata.version` in `setup.cfg`, the top-level
   `version` in `package.json`, the top-level `version` and

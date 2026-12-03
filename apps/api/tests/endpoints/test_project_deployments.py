@@ -4500,6 +4500,7 @@ class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
 _APPROVED_SHA = '3c1ea7b' + 'f' * 33
 #: The version-bump commit that the build tagged.
 _TAGGED_SHA = '27f2f81abcdef'
+_SETUP_CFG = '[metadata]\nname = app\nversion = {}\n'
 _PYPROJECT = '[project]\nname = "app"\nversion = "{}"\ndependencies = []\n'
 #: A version-bump commit's only change: (path, before, after).
 _BUMP = (
@@ -4897,6 +4898,48 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         )
         await self._assert_the_bump_needs_its_own_approval()
 
+    async def test_a_setup_cfg_key_case_change_is_refused(self) -> None:
+        """#1291: the parser lowercases keys; the raw text does not."""
+        cfg = '[metadata]\n{0} = app\nversion = {1}\n'
+        self._compare(
+            (
+                'setup.cfg',
+                cfg.format('name', '2.45.2'),
+                cfg.format('Name', '2.45.3'),
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_setup_cfg_default_section_change_is_refused(
+        self,
+    ) -> None:
+        """#1291: a DEFAULT section is not a section to the parser."""
+        self._compare(
+            (
+                'setup.cfg',
+                _SETUP_CFG.format('2.45.2'),
+                '[DEFAULT]\nname = evil\n' + _SETUP_CFG.format('2.45.3'),
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_version_type_change_is_refused(self) -> None:
+        """#1291: ``1 == 1.0`` in Python, but the text changed."""
+        toml = '[project]\nname = "app"\nversion = {}\n'
+        self._compare(('pyproject.toml', toml.format('1'), toml.format('1.0')))
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_an_attr_version_is_refused(self) -> None:
+        """#1291: only a semver or PEP 440 version is a bump."""
+        self._compare(
+            (
+                'setup.cfg',
+                _SETUP_CFG.format('2.45.2'),
+                _SETUP_CFG.format('attr: app.__version__'),
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
     async def test_a_version_file_that_does_not_parse_is_refused(
         self,
     ) -> None:
@@ -4924,7 +4967,6 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
             '"": {{"name": "app", "version": "{0}"}}, '
             '"node_modules/left-pad": {{"version": "1.3.0"}}}}}}'
         )
-        setup_cfg = '[metadata]\nname = app\nversion = {0}\n'
         self._compare(
             _BUMP,
             *(
@@ -4933,7 +4975,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
                     ('uv.lock', uv_lock),
                     ('ui/package.json', package),
                     ('ui/package-lock.json', package_lock),
-                    ('setup.cfg', setup_cfg),
+                    ('setup.cfg', _SETUP_CFG),
                     ('VERSION', '{0}\n'),
                 )
             ),

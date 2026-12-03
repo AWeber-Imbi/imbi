@@ -22,7 +22,7 @@ import zoneinfo
 
 import fastapi
 
-from imbi.common import clickhouse, graph, models
+from imbi.common import clickhouse, graph, models, versioning
 from imbi.common.plugins import base as plugin_base
 
 #: The ``detail.error`` of the 409 that the gate raises.
@@ -190,8 +190,8 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
 
 
 #: The files a version-bump commit may change, by file name. Only the
-#: project's own version may change in them (:func:`_split_version`), so
-#: a dependency or script change in ``pyproject.toml`` is not a bump.
+#: project's own version may change in them (:func:`_only_version_changed`),
+#: so a dependency or script change in ``pyproject.toml`` is not a bump.
 VERSION_FILES = frozenset(
     {
         'package-lock.json',
@@ -203,22 +203,34 @@ VERSION_FILES = frozenset(
         'version.txt',
     }
 )
-_BARE_VERSION = re.compile(r'\s*v?[0-9][0-9A-Za-z.+-]*\s*')
+#: A PEP 440 version, with an optional ``v``. Semver is
+#: :data:`versioning.SEMVER_TAG_RE`.
+_PEP440 = re.compile(
+    r'v?(?:[0-9]+!)?[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?'
+    r'(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?'
+)
 
 
-def _split_version(name: str, text: str) -> tuple[object, list[str]]:
-    """Parse the version file ``name``. Return the document without the
-    project's own version, and that version.
+def _strict_version(value: object) -> typing.TypeIs[str]:
+    """``True`` for a semver or PEP 440 version string."""
+    return isinstance(value, str) and bool(
+        versioning.SEMVER_TAG_RE.fullmatch(value) or _PEP440.fullmatch(value)
+    )
 
-    A ``version`` of a dependency or of a nested object stays in the
-    document (#1291). Raises when ``text`` does not parse.
+
+def _versions(name: str, text: str) -> list[object]:
+    """The project's own version in the version file ``name``, once for
+    each place that sets it.
+
+    The parse only finds the version; :func:`_only_version_changed`
+    compares the raw text. A ``version`` of a dependency or of a nested
+    object is not the project's (#1291). Raises when ``text`` does not
+    parse.
     """
     if name in ('VERSION', 'version.txt'):
-        if not _BARE_VERSION.fullmatch(text):
-            raise ValueError(f'{name} holds more than a version')
-        return None, [text.strip()]
+        return [text.strip()]
     doc: typing.Any
-    holders: list[dict[str, typing.Any] | None]
+    holders: list[typing.Any]
     if name.endswith('.json'):
         doc = json.loads(text)
         holders = [doc]
@@ -227,8 +239,7 @@ def _split_version(name: str, text: str) -> tuple[object, list[str]]:
     elif name == 'setup.cfg':
         parser = configparser.RawConfigParser()
         parser.read_string(text)
-        doc = {s: dict(parser[s]) for s in parser.sections()}
-        holders = [doc.get('metadata')]
+        holders = [dict(parser['metadata'])]
     else:
         doc = tomllib.loads(text)
         if name == 'uv.lock':
@@ -241,14 +252,37 @@ def _split_version(name: str, text: str) -> tuple[object, list[str]]:
             ]
         else:
             holders = [doc.get('project'), doc.get('tool', {}).get('poetry')]
-    versions: list[typing.Any] = [
-        h.pop('version')
-        for h in holders
-        if isinstance(h, dict) and 'version' in h
+    return [
+        h['version'] for h in holders if isinstance(h, dict) and 'version' in h
     ]
-    if not all(isinstance(v, str) for v in versions):
-        raise ValueError(f'{name} has a version that is not a string')
-    return doc, versions
+
+
+def _only_version_changed(name: str, old: str, new: str) -> bool:
+    """``True`` when ``new`` is ``old`` with only the project's version
+    changed, from one strict version string to another.
+
+    The new text, with each new version put back to the old one, must
+    be byte-identical to the old text, and the new version must occur
+    once for each place that sets it. So a key, a section, a type, or a
+    dependency that changes is not a bump. Raises when a file does not
+    parse.
+    """
+    changed = [
+        (o, n)
+        for o, n in zip(
+            _versions(name, old), _versions(name, new), strict=True
+        )
+        if o != n
+    ]
+    if len(set(changed)) != 1:
+        return False
+    old_version, new_version = changed[0]
+    return (
+        _strict_version(old_version)
+        and _strict_version(new_version)
+        and new.count(new_version) == len(changed)
+        and new.replace(new_version, old_version) == old
+    )
 
 
 async def is_version_bump(
@@ -286,11 +320,9 @@ async def is_version_bump(
         if old is None or new is None:
             return False
         try:
-            old_doc, old_version = _split_version(name, old)
-            new_doc, new_version = _split_version(name, new)
+            if not _only_version_changed(name, old, new):
+                return False
         except Exception:  # noqa: BLE001 -- fail closed
-            return False
-        if old_doc != new_doc or old_version == new_version:
             return False
     return True
 
