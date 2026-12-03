@@ -638,6 +638,10 @@ class ListenTests(EngineTestCase):
         self.assertTrue(self.engine._wake.is_set())
 
 
+async def _dead_connect(*_args: object, **_kwargs: object) -> object:
+    raise RuntimeError('postgres is down')
+
+
 class ListenerReconnectTests(EngineTestCase):
     """A dropped subscription must come back, not end the process's."""
 
@@ -679,13 +683,10 @@ class ListenerReconnectTests(EngineTestCase):
     ) -> None:
         # Waiting for `LISTEN` is bounded: with Postgres down, the replica
         # still starts and keeps retrying in the background.
-        async def dead_connect(*_args: object, **_kwargs: object) -> object:
-            raise RuntimeError('postgres is down')
-
         with (
             unittest.mock.patch.object(engine, 'LISTEN_READY_TIMEOUT', 0.05),
             unittest.mock.patch.object(
-                engine.psycopg.AsyncConnection, 'connect', dead_connect
+                engine.psycopg.AsyncConnection, 'connect', _dead_connect
             ),
             self.assertLogs(engine.LOGGER, 'WARNING') as logs,
         ):
@@ -696,13 +697,10 @@ class ListenerReconnectTests(EngineTestCase):
     async def test_shutdown_is_not_delayed_by_the_backoff(self) -> None:
         # `CancelledError` must propagate rather than be caught and slept on,
         # or a stop would wait out the retry delay.
-        async def dead_connect(*_args: object, **_kwargs: object) -> object:
-            raise RuntimeError('postgres is down')
-
         with (
             unittest.mock.patch.object(engine, 'LISTEN_RETRY_MIN_DELAY', 30.0),
             unittest.mock.patch.object(
-                engine.psycopg.AsyncConnection, 'connect', dead_connect
+                engine.psycopg.AsyncConnection, 'connect', _dead_connect
             ),
         ):
             task = asyncio.create_task(
