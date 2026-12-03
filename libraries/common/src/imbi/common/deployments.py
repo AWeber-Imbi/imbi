@@ -410,8 +410,17 @@ async def upsert_deployment(
         return None
     node_id = str(graph.parse_agtype(rows[0]['id']))
     if status == 'success':
-        # Also on a noop, so a repeat repairs a link that failed.
-        await _link_environment(db, org_slug, project_id, env_slug)
+        # Also on a noop, so a repeat repairs a link that failed.  The
+        # write is already committed, so a failed link must not stop the
+        # state refresh below or turn the write into an error.
+        try:
+            await _link_environment(db, org_slug, project_id, env_slug)
+        except Exception:
+            LOGGER.exception(
+                'Could not link project %s to environment %s',
+                project_id,
+                env_slug,
+            )
     # Also on a noop: ``unchanged`` does not compare the environment, so
     # a replay can still move the deployment to another one.
     await refresh_deployment_state(db, project_id)

@@ -21,8 +21,9 @@ Paths address a component by its nanoid, never by purl: purls carry
 the purl-to-id resolution step.
 
 Every report here is "currently deployed only" — it reads the current
-release of each environment from the project's stored deployment state
-rather than deriving it from deployment history. A release deployed
+release of each environment from the project's stored deployment state.
+A project that has no stored state gets its current release from its
+deployment history (``current_and_latest_from_state``). A release deployed
 without an SBoM PUT carries no component edges and is therefore
 invisible to these reports.
 """

@@ -152,17 +152,26 @@ The current release of an environment is the release of its newest
 attempt of any status. `imbi.common.deployments.current_and_latest_by_project`
 reads both from the `Deployment` nodes.
 
+Not every recorded attempt is eligible. Current and latest come only from
+deployments that have a `Release` (`(:Release)-[:HAS_DEPLOYMENT]->`). A
+deployment with no release counts as latest only while it is `pending` or
+`in_progress`. Thus, if release A has a successful deployment and a newer
+successful deployment B has no release, A is both current and latest.
+
 Every deployment write then stores the ids of those two nodes in
 `Project.deployment_state`, so the projects list and the reports read them
 by id instead of scanning every `Deployment` (issue #998). When that
-refresh fails, the stored state is removed and the readers use the full
-scan until a later refresh succeeds. The `deployment-state-check` and
+refresh fails, Imbi tries to remove the stored state. When the removal
+succeeds, the readers use the full scan until a later refresh succeeds.
+When the removal also fails, the stale state stays in place until a later
+refresh or a backfill. The `deployment-state-check` and
 `deployment-state-backfill` maintenance operations report and repair a
 stale state.
 
 **Deployment sync** asks the plugin which deployment is active in each
 environment. When Imbi never recorded that deployment, the sync imports
-it, so it becomes the newest success.
+it with the deployment time from the provider. It becomes the current
+release only when no newer successful deployment is recorded.
 
 ## How records get in
 

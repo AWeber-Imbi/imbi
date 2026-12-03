@@ -1230,6 +1230,22 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             ),
         )
 
+    async def test_failed_link_still_refreshes(self) -> None:
+        with (
+            mock.patch.object(
+                deployments,
+                '_link_environment',
+                mock.AsyncMock(side_effect=RuntimeError('lock timeout')),
+            ),
+            self.assertLogs(deployments.LOGGER, 'ERROR'),
+        ):
+            written = await self.upsert(status='success', external_run_id='1')
+        assert written is not None
+        self.assertEqual(
+            {ENV: {'current': written.id, 'latest': written.id}},
+            await self.stored(),
+        )
+
 
 class StateReaderTests(DeploymentNodeTestCase):
     """``current_and_latest_from_state`` answers like the reader."""

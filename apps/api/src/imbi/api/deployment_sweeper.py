@@ -136,9 +136,11 @@ async def _record(
     to attach to, so it is written straight to the node.
 
     *timestamp* is when the rollout actually ended, not when the sweep
-    noticed.  It matters: the current release is the newest successful
-    attempt, so closing a week-old success at sweep time would let it
-    supersede a release that shipped after it.  See
+    noticed.  It is the time of the status change; the upsert keeps the
+    node's ``created_at``.  The current-release readers order by
+    ``created_at`` and use this timestamp only when ``created_at`` is
+    absent, so for such a node a close-out at sweep time would let a
+    week-old success supersede a release that shipped after it.  See
     :func:`_close_out_at` for the bound that keeps a remote from
     reporting an end time the sweep could not have observed.
 
