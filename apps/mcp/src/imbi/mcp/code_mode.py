@@ -62,7 +62,8 @@ SEARCH_LIMIT = 8
 MAX_RESULT_BYTES = 50_000
 
 #: Run before the caller's code, so `asyncio.gather` works as the tool
-#: descriptions say. Error line numbers are shifted back by its length.
+#: descriptions say. Syntax error line numbers are shifted back by its
+#: length.
 _PRELUDE = 'import asyncio\n'
 _PRELUDE_LINES = _PRELUDE.count('\n')
 
@@ -176,7 +177,9 @@ def _render_detailed(tools: abc.Sequence[fastmcp_tools.Tool]) -> str:
     return '\n\n'.join(blocks)
 
 
-class GetSchemas:
+def _get_schema(
+    get_catalog: fastmcp_code_mode.GetToolCatalog,
+) -> fastmcp_tools.Tool:
     """`get_schema`, with each parameter's description at `detailed`.
 
     FastMCP's `detailed` level leaves parameter descriptions to `full`,
@@ -184,53 +187,44 @@ class GetSchemas:
     documents value grammars such as the project `filter`.
     """
 
-    def __call__(
-        self, get_catalog: fastmcp_code_mode.GetToolCatalog
-    ) -> fastmcp_tools.Tool:
-        async def get_schema(
-            tools: typing.Annotated[
-                list[str], 'List of tool names to get schemas for'
-            ],
-            detail: typing.Annotated[
-                fastmcp_code_mode.ToolDetailLevel,
-                "'brief' for names and summaries, 'detailed' for "
-                'parameters with their descriptions as markdown, '
-                "'full' for complete JSON schemas",
-            ] = 'detailed',
-            ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
-        ) -> str:
-            """Get parameter schemas for specific tools.
+    async def get_schema(
+        tools: typing.Annotated[
+            list[str], 'List of tool names to get schemas for'
+        ],
+        detail: typing.Annotated[
+            fastmcp_code_mode.ToolDetailLevel,
+            "'brief' for names and summaries, 'detailed' for "
+            'parameters with their descriptions as markdown, '
+            "'full' for complete JSON schemas",
+        ] = 'detailed',
+        ctx: fastmcp_context.Context = None,  # type: ignore[assignment]
+    ) -> str:
+        """Get parameter schemas for specific tools.
 
-            Use after searching to get the detail needed to call a tool.
-            """
-            by_name = {tool.name: tool for tool in await get_catalog(ctx)}
-            matched = [by_name[name] for name in tools if name in by_name]
-            missing = [name for name in tools if name not in by_name]
-            if not matched:
-                return f'Tools not found: {", ".join(missing)}'
-            if detail == 'full':
-                data = search_base.serialize_tools_for_output_json(matched)
-                if missing:
-                    data.append({'not_found': missing})
-                return json.dumps(data, indent=2)
-            if detail == 'brief':
-                rendered = '\n'.join(
-                    f'- {tool.name}: {summary(tool.description)}'
-                    for tool in matched
-                )
-            else:
-                rendered = _render_detailed(matched)
+        Use after searching to get the detail needed to call a tool.
+        """
+        by_name = {tool.name: tool for tool in await get_catalog(ctx)}
+        matched = [by_name[name] for name in tools if name in by_name]
+        missing = [name for name in tools if name not in by_name]
+        if missing and not matched:
+            return f'Tools not found: {", ".join(missing)}'
+        if detail == 'full':
+            data = search_base.serialize_tools_for_output_json(matched)
             if missing:
-                rendered += f'\n\nTools not found: {", ".join(missing)}'
-            return rendered
+                data.append({'not_found': missing})
+            return json.dumps(data, indent=2)
+        if detail == 'brief':
+            rendered = '\n'.join(
+                f'- {tool.name}: {summary(tool.description)}'
+                for tool in matched
+            )
+        else:
+            rendered = _render_detailed(matched)
+        if missing:
+            rendered += f'\n\nTools not found: {", ".join(missing)}'
+        return rendered
 
-        return fastmcp_tools.Tool.from_function(
-            fn=get_schema, name='get_schema'
-        )
-
-
-def _size(n: int) -> str:
-    return f'{n / 1000:,.0f} KB'
+    return fastmcp_tools.Tool.from_function(fn=get_schema, name='get_schema')
 
 
 def _bounded(result: object) -> object:
@@ -242,9 +236,9 @@ def _bounded(result: object) -> object:
     )
     if size > MAX_RESULT_BYTES:
         raise exceptions.ToolError(
-            f'The code ran to the end, so any changes it made stand, but '
-            f'its result is {_size(size)}, over the '
-            f'{_size(MAX_RESULT_BYTES)} limit. Return only what you need: '
+            'The code ran to the end, so any changes it made stand, but '
+            f'its result is {size:,} bytes, over the '
+            f'{MAX_RESULT_BYTES:,}-byte limit. Return only what you need: '
             'filter, count, or pick fields in the code.'
         )
     return result
@@ -414,7 +408,7 @@ class ImbiCodeMode(fastmcp_code_mode.CodeMode):
             discovery_tools=[
                 lambda get_catalog: tags(_summarized(get_catalog)),
                 lambda get_catalog: search(_summarized(get_catalog)),
-                GetSchemas(),
+                _get_schema,
             ],
             execute_tool_name=WRITE_TOOL,
             execute_description=WRITE_DESCRIPTION,

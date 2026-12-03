@@ -314,6 +314,10 @@ class CodeModeServerTestCase(_TestCase):
         self.assertFalse(result.is_error, _text(result))
         self.assertEqual(code_mode.NO_RESULT, _text(result))
         self.assertEqual(['POST /projects/p/archive'], self.api.calls)
+        with self.subTest('a falsy result is still a result'):
+            result = await self.run_code('exec_read', 'return 0')
+            self.assertFalse(result.is_error, _text(result))
+            self.assertEqual('0', _text(result))
 
     async def test_unknown_parameter_is_refused(self) -> None:
         result = await self.run_code(
@@ -387,7 +391,9 @@ class LimitsTestCase(_TestCase):
             "return 'x' * 2000",
         )
         self.assertTrue(result.is_error)
-        self.assertIn('2 KB, over the 1 KB limit', _text(result))
+        self.assertRegex(
+            _text(result), r'is 2,\d{3} bytes, over the 1,000-byte limit'
+        )
         self.assertIn('changes it made stand', _text(result))
         self.assertEqual(['POST /projects/p/archive'], self.api.calls)
 
