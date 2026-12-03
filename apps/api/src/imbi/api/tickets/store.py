@@ -3451,8 +3451,15 @@ class TicketStore:
                             }
                         )
                     if write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
+                        # As in requeue_chain, a reported external write
+                        # comes first.
                         await _close(
-                            write, 'failed_external', RUNNER_LOST, actor
+                            write,
+                            'failed_external',
+                            EXTERNAL_WRITE_REPORTED
+                            if task['external_write_at'] is not None
+                            else RUNNER_LOST,
+                            actor,
                         )
                     else:
                         await _set_status(

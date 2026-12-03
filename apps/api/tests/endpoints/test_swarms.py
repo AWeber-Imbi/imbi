@@ -1485,6 +1485,40 @@ class LostPodTests(SwarmTestCase):
             ('closed', 'failed_external', ticket_store.RUNNER_LOST),
         )
 
+    async def test_a_lost_heartbeat_at_the_cap_keeps_a_reported_write(
+        self,
+    ) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        await test_agent_tasks.AgentTaskTestCase.open_session(
+            self, str(ticket['id'])
+        )
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'UPDATE tickets.tickets SET external_write_at = NOW(),'
+                ' runner_lost_count = %s WHERE id = %s',
+                (ticket_store.RUNNER_LOST_LIMIT - 1, ticket['id']),
+            )
+            cursor = await conn.execute(
+                'SELECT id FROM tickets.sessions'
+                ' WHERE ticket_id = %s AND closed_at IS NULL',
+                (ticket['id'],),
+            )
+            (session_id,) = await cursor.fetchone() or (None,)
+        actor = ticket_store.Actor('system', 'imbi', 'test')
+        ticket = await self.store.close_session(
+            self.org, short_id, session_id, 'heartbeat_lost', actor
+        )
+        self.assertEqual(
+            (ticket['status'], ticket['outcome_reason']),
+            ('closed', ticket_store.EXTERNAL_WRITE_REPORTED),
+        )
+        self.assertEqual(service.project_run_state(ticket), 'interrupted')
+
     async def test_a_paused_ticket_does_not_count_a_lost_runner(
         self,
     ) -> None:
