@@ -482,10 +482,12 @@ class HeldTestCase(unittest.TestCase):
 class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
     """A scheduler request gets only what its accountable principal has."""
 
-    def _scheduler(self) -> permissions.AuthContext:
+    def _scheduler(
+        self, slug: str = permissions.SCHEDULER_ACCOUNT
+    ) -> permissions.AuthContext:
         return permissions.AuthContext(
             service_account=models.ServiceAccount(
-                slug='imbi-scheduler', display_name='Scheduler'
+                slug=slug, display_name='Scheduler'
             ),
             auth_method='client_credentials',
             permissions={'project:read', 'workflow:run'},
@@ -622,3 +624,75 @@ class NarrowToAccountableTestCase(unittest.IsolatedAsyncioTestCase):
             permissions={'project:read'},
         )
         self.assertIs(ctx, await self._narrow(ctx, 'other@example.com'))
+
+    async def _authenticate(
+        self,
+        ctx: permissions.AuthContext,
+        accountable: str,
+        principal: models.User,
+    ) -> list[permissions.AuthContext]:
+        """Authenticate ``ctx`` with the header naming ``accountable``,
+        through both dependencies that read the header."""
+        db = mock.AsyncMock()
+        db.match.return_value = [principal]
+        request = mock.Mock(
+            headers={permissions.SCHEDULED_TASK_ACCOUNTABLE: accountable},
+            cookies={},
+        )
+        credentials = mock.Mock(credentials='token')
+        with (
+            mock.patch.object(
+                permissions,
+                '_authenticate_token',
+                mock.AsyncMock(return_value=ctx),
+            ),
+            mock.patch.object(permissions, 'auth_settings'),
+            mock.patch.object(
+                permissions,
+                'load_principal_permissions',
+                mock.AsyncMock(return_value={'project:read'}),
+            ),
+        ):
+            return [
+                await permissions.get_current_user(request, db, credentials),
+                await permissions.get_current_user_cookie_fallback(
+                    db, request, credentials
+                ),
+            ]
+
+    async def test_other_account_cannot_name_an_admin(self) -> None:
+        ctx = self._scheduler('ci-bot')
+        admin = self._user(email='admin@example.com', is_admin=True)
+        for result in await self._authenticate(
+            ctx, 'admin@example.com', admin
+        ):
+            self.assertIs(ctx, result)
+            self.assertEqual('ci-bot', result.accountable_principal)
+
+    async def test_other_account_cannot_name_an_owner_team_user(self) -> None:
+        """``check_who`` and ``origin_id`` of a manual workflow start get
+        the account, not the user, so ``who: owner_team`` refuses it."""
+        ctx = self._scheduler('ci-bot')
+        for result in await self._authenticate(
+            ctx, 'dev@example.com', self._user()
+        ):
+            self.assertIs(ctx, result)
+            self.assertEqual('ci-bot', result.accountable_principal)
+
+    async def test_scheduler_still_acts_for_the_accountable(self) -> None:
+        admin = self._user(email='admin@example.com', is_admin=True)
+        for result in await self._authenticate(
+            self._scheduler(), 'admin@example.com', admin
+        ):
+            self.assertEqual('admin@example.com', result.accountable_principal)
+            self.assertEqual(
+                {'project:read', 'workflow:run'}, result.permissions
+            )
+        for result in await self._authenticate(
+            self._scheduler(), 'dev@example.com', self._user()
+        ):
+            self.assertEqual('dev@example.com', result.accountable_principal)
+            self.assertEqual(
+                ('User', 'email', 'dev@example.com'), result.on_behalf_of
+            )
+            self.assertEqual({'project:read'}, result.permissions)
