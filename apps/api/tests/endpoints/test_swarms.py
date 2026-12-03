@@ -320,6 +320,23 @@ class DefinitionTests(SwarmTestCase):
         response = await self.client.get(f'{self.base}/bump/versions/1/export')
         self.assertEqual(response.status_code, 200, response.text)
 
+    async def test_prompt_must_be_a_file(self) -> None:
+        action = {
+            'name': 'c',
+            'type': 'claude',
+            'task_prompt': 'Analyze this project',
+        }
+        definition = {**DEFINITION, 'actions': [action]}
+        response = await self.create_swarm(definition=definition)
+        self.assertEqual(response.status_code, 422, response.text)
+        errors = response.json()['detail']['errors']
+        self.assertTrue(errors[0].startswith('actions.0.task_prompt: '))
+        action['task_prompt'] = 'prompts/task.md'
+        response = await self.create_swarm(
+            definition=definition, files={'prompts/task.md': 'Do it.'}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+
     async def test_reserved_slugs(self) -> None:
         for slug in ('new', 'runs', 'schema'):
             response = await self.create_swarm(slug=slug)
@@ -1941,7 +1958,7 @@ class ValidationTests(unittest.TestCase):
     def refused(self, plugins: dict[str, typing.Any]) -> list[str]:
         with self.assertRaises(swarm_validation.InvalidDefinition) as ctx:
             swarm_validation.validate(
-                {'name': 'x', 'plugins': plugins}, ['ours']
+                {'name': 'x', 'plugins': plugins}, ['ours'], ()
             )
         return ctx.exception.errors
 
@@ -1971,6 +1988,7 @@ class ValidationTests(unittest.TestCase):
                 'plugins': {'enabled_plugins': {'tool@ours': True}},
             },
             ['ours'],
+            (),
         )
         self.assertIs(definition['github']['create_pull_request'], False)
         self.assertTrue(swarm_validation.pushes_default_branch(definition))

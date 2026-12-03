@@ -368,6 +368,7 @@ function EditorForm({
           <ActionsSection
             actions={definition.actions ?? []}
             errors={placed.actions}
+            files={Object.keys(draft.files).sort()}
             onChange={(actions: Action[], shifted?: boolean) => {
               setDefinition({ ...definition, actions })
               // An error at an action index no longer points to its action.

@@ -34,6 +34,13 @@ import {
 import { ErrorList, Part, SELECT } from './parts'
 import { SchemaForm } from './SchemaForm'
 
+/** The fields of a claude action that name a file of the swarm. */
+const PROMPTS = [
+  ['task_prompt', 'Task prompt'],
+  ['planning_prompt', 'Planning prompt'],
+  ['validation_prompt', 'Validation prompt'],
+] as const
+
 /**
  * The actions in three groups (Primary, Followup, On error), and the
  * detail of the selected one (design 2).
@@ -41,6 +48,7 @@ import { SchemaForm } from './SchemaForm'
 export function ActionsSection({
   actions,
   errors,
+  files,
   onChange,
   orgSlug,
   readOnly = false,
@@ -48,6 +56,8 @@ export function ActionsSection({
 }: {
   actions: Action[]
   errors: Map<number, string[]>
+  /** The paths of the files of the swarm. */
+  files: string[]
   /** `shifted` is true when an action moved to a different index. */
   onChange: (actions: Action[], shifted?: boolean) => void
   orgSlug: string
@@ -139,6 +149,7 @@ export function ActionsSection({
             action={action}
             common={models.common}
             errors={errors.get(selected) ?? []}
+            files={files}
             handlers={actions
               .filter((a) => stageOf(a) === 'on_error')
               .map((a) => a.name)}
@@ -178,6 +189,7 @@ function ActionDetail({
   action,
   common,
   errors,
+  files,
   handlers,
   model,
   onChange,
@@ -190,6 +202,7 @@ function ActionDetail({
   action: Action
   common: string[]
   errors: string[]
+  files: string[]
   handlers: string[]
   model: string
   onChange: (action: Action) => void
@@ -200,6 +213,8 @@ function ActionDetail({
   schema: JsonSchema
 }) {
   const onError = stageOf(action) === 'on_error'
+  // A claude action selects each prompt from the files of the swarm.
+  const prompts = action.type === 'claude' ? PROMPTS : []
   const id = `action-${action.name}`
   const set = (patch: Record<string, unknown>) =>
     onChange({ ...action, ...patch } as Action)
@@ -270,7 +285,37 @@ function ActionDetail({
         </FormField>
       </div>
 
-      <Part title={`${action.type} fields`}>{form({ omit: common })}</Part>
+      <Part title={`${action.type} fields`}>
+        {form({ omit: [...common, ...prompts.map(([f]) => f)] })}
+        {prompts.map(([field, label]) => {
+          const value = String(action[field] ?? '')
+          return (
+            <FormField
+              description="The path of a file of the swarm (Files)"
+              htmlFor={`${id}-${field}`}
+              key={field}
+              label={label}
+              required={field === 'task_prompt'}
+            >
+              <select
+                aria-required={field === 'task_prompt'}
+                className={SELECT}
+                id={`${id}-${field}`}
+                onChange={(e) => set({ [field]: e.target.value || null })}
+                value={value}
+              >
+                <option value="">None</option>
+                {/* Keep a value that names no file, so it shows. */}
+                {[...new Set([value, ...files])].filter(Boolean).map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </FormField>
+          )
+        })}
+      </Part>
 
       <Part title="When it runs">
         <ConditionList

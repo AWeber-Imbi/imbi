@@ -17,18 +17,18 @@ def _definition(**extra: object) -> dict[str, object]:
 
 class ValidateTestCase(unittest.TestCase):
     def test_valid(self) -> None:
-        result = validation.validate(_definition(), set())
+        result = validation.validate(_definition(), set(), ())
         self.assertIsInstance(result, models.WorkflowConfiguration)
 
     def test_errors_are_listed(self) -> None:
-        result = validation.validate({'actions': 'no'}, set())
+        result = validation.validate({'actions': 'no'}, set(), ())
         self.assertIsInstance(result, list)
         self.assertTrue(any(e.startswith('name: ') for e in result))
         self.assertTrue(any(e.startswith('actions: ') for e in result))
 
     def test_mcp_servers_refused(self) -> None:
         result = validation.validate(
-            _definition(mcp_servers={'x': {'type': 'stdio'}}), set()
+            _definition(mcp_servers={'x': {'type': 'stdio'}}), set(), ()
         )
         self.assertIsInstance(result, list)
         self.assertIn('mcp_servers is not supported', '\n'.join(result))
@@ -47,7 +47,7 @@ class ValidateTestCase(unittest.TestCase):
             }
         )
         self.assertEqual(
-            validation.validate(data, {'ours'}),
+            validation.validate(data, {'ours'}, ()),
             [
                 "plugins: marketplace 'elsewhere' is not allowed in this "
                 'organization',
@@ -56,14 +56,40 @@ class ValidateTestCase(unittest.TestCase):
             ],
         )
         self.assertIsInstance(
-            validation.validate(data, {'ours', 'theirs', 'elsewhere'}),
+            validation.validate(data, {'ours', 'theirs', 'elsewhere'}, ()),
             models.WorkflowConfiguration,
         )
 
     def test_callable_is_a_reference(self) -> None:
         action = {'name': 'c', 'type': 'callable', 'callable': 'no colon'}
-        result = validation.validate(_definition(actions=[action]), set())
+        result = validation.validate(_definition(actions=[action]), set(), ())
         self.assertIsInstance(result, list)
+
+    def test_prompt_must_be_a_file(self) -> None:
+        action = {
+            'name': 'c',
+            'type': 'claude',
+            'task_prompt': './prompts/task.md',
+            'validation_prompt': 'Analyze this project',
+        }
+        data = _definition(actions=[action])
+        self.assertEqual(
+            validation.validate(data, set(), {'prompts/task.md'}),
+            [
+                "actions.0.validation_prompt: 'Analyze this project' is "
+                'not a file of the version; give the path of a file, for '
+                'example prompts/task.md'
+            ],
+        )
+        self.assertIsInstance(
+            validation.validate(
+                data, set(), {'prompts/task.md', 'Analyze this project'}
+            ),
+            models.WorkflowConfiguration,
+        )
+        result = validation.validate(data, set(), ())
+        assert isinstance(result, list)
+        self.assertTrue(result[0].startswith('actions.0.task_prompt: '))
 
     def test_json_schema(self) -> None:
         schema = validation.json_schema()
