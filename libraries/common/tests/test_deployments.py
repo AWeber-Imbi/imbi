@@ -1288,6 +1288,25 @@ class StateReaderTests(DeploymentNodeTestCase):
         self.assertEqual(1, len(new))
         self.assertEqual(old, new)
 
+    async def test_another_projects_ids_do_not_show(self) -> None:
+        await self.upsert(status='success', external_run_id='1')
+        # A second project whose stored state names the first project's
+        # deployments.
+        await self.graph.execute(
+            'MATCH (p:Project) WHERE p.id = {project_id}'
+            ' CREATE (o:Project {{id: {other},'
+            ' deployment_state: p.deployment_state}})'
+            ' RETURN o.id AS id',
+            {'project_id': PROJECT_ID, 'other': 'other-project'},
+            ['id'],
+        )
+        self.assertEqual(
+            [],
+            await deployments.current_and_latest_from_state(
+                self.graph, ['other-project']
+            ),
+        )
+
     async def test_no_projects(self) -> None:
         self.assertEqual(
             [],

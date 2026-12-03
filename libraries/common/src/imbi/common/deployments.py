@@ -962,22 +962,23 @@ async def current_and_latest_from_state(
     )
     # A node with two ``HAS_DEPLOYMENT`` edges comes back as two rows;
     # keep the highest release id, as :func:`_newest_per_environment`
-    # does for the reader.
-    nodes: dict[str | None, ProjectDeployment] = {}
+    # does for the reader.  Keyed by the node's own project too, so a
+    # stored id cannot show another project's deployment.
+    nodes: dict[tuple[str, str | None], ProjectDeployment] = {}
     for node in _to_project_deployments(rows):
-        kept = nodes.get(node.id)
+        kept = nodes.get((node.project_id, node.id))
         if kept is None or _release_id(node) > _release_id(kept):
-            nodes[node.id] = node
+            nodes[(node.project_id, node.id)] = node
     out: list[EnvironmentReleaseState] = []
     for project_id, state in stored.items():
         for pair in state.values():
-            latest = nodes.get(pair.get('latest'))
+            latest = nodes.get((project_id, pair.get('latest')))
             if latest is not None:
                 out.append(
                     EnvironmentReleaseState(
                         project_id,
                         latest.environment,
-                        nodes.get(pair.get('current')),
+                        nodes.get((project_id, pair.get('current'))),
                         latest,
                     )
                 )

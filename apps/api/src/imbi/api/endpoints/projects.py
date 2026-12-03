@@ -1619,6 +1619,8 @@ _RESERVED_FIELDS = frozenset(
         'updated_at',
         'archived',
         'archived_at',
+        # Written only by ``sync_deployment_state`` (issue #998).
+        'deployment_state',
     }
 )
 
