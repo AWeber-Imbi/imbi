@@ -150,6 +150,9 @@ class ApplicationLifespanTestCase(unittest.TestCase):
             loop.close()
         return captured[0]
 
+    @unittest.mock.patch.dict(
+        'os.environ', {'POSTHOG_AI_OBSERVABILITY': 'false'}
+    )
     def test_anthropic_hook_uses_the_ai_provider_token(self) -> None:
         """With IMBI_AI_PROVIDER_API, the client sends the WIF token."""
         client, sdk_client = self._provider_hook_client()
