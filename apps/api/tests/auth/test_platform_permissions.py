@@ -164,6 +164,34 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 }
             )
 
+    async def test_platform_role_ignores_non_platform_ancestor(
+        self,
+    ) -> None:
+        # The granting role must also have platform = true: a platform
+        # role does not get a platform permission from an ancestor
+        # role without platform.
+        prole = f'{self.role}-platform'
+
+        async def cleanup() -> None:
+            await self.db.execute(
+                'MATCH (r:Role {{slug: {slug}}}) DETACH DELETE r',
+                {'slug': prole},
+            )
+
+        self.addAsyncCleanup(cleanup)
+        await self.db.execute(
+            'MATCH (a:Role {{slug: {role}}}) '
+            'CREATE (:Role {{slug: {slug}, name: {slug}, platform: true}})'
+            '-[:INHERITS_FROM]->(a) RETURN 1 AS ok',
+            {'role': self.role, 'slug': prole},
+            ['ok'],
+        )
+        load = common_permissions.load_role_permissions
+        self.assertEqual(await load(self.db, prole), {'project:read'})
+        scheduler = await load(self.db, common_permissions.SCHEDULER_ACCOUNT)
+        self.assertEqual(len(_SCHEDULER_MAINTENANCE), 8)
+        self.assertLessEqual(_SCHEDULER_MAINTENANCE, scheduler)
+
     async def test_setup_removes_platform_grants(self) -> None:
         await seed.revoke_platform_grants(self.db)
         records = await self.db.execute(

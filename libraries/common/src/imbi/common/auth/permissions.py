@@ -347,7 +347,8 @@ async def load_principal_permissions(
     relationships. With ``org_slug``, only the role in that
     organization counts; without it, the roles in all of them. A
     platform permission (:func:`is_platform_permission`) counts only
-    when the role of the membership has ``platform = true``.
+    when the role of the membership and the role that grants it both
+    have ``platform = true``.
 
     This filter is the security guarantee for platform permissions.
     ``setup-permissions`` (``revoke_platform_grants``) and the 422 of
@@ -392,16 +393,19 @@ async def load_principal_permissions(
 async def load_role_permissions(db: graph.Graph, role: str) -> set[str]:
     """Get the permission names that the role ``role`` grants, with the
     roles that it inherits from. As :func:`load_principal_permissions`,
-    a platform permission counts only when ``role`` has ``platform``."""
+    a platform permission counts only when ``role`` and the role that
+    grants it both have ``platform``."""
     return await _granted(
         db, 'MATCH (r:Role {{slug: {role}}}) ' + _ROLE_GRANTS, {'role': role}
     )
 
 
 # The grants of the start roles ``r`` and their ancestors: all names,
-# and the names under a start role with ``platform = true``. Only the
-# start role (the role of the membership) decides: a role that inherits
-# from a platform role does not get its platform permissions. Apache AGE
+# and the names that a role with ``platform = true`` grants under a
+# start role with ``platform = true``. Both roles must have it: a role
+# that inherits from a platform role does not get its platform
+# permissions, and a platform role does not get a platform permission
+# from a non-platform ancestor. Apache AGE
 # does not honor the zero-hop case in variable-length paths (``*0..``),
 # so the start role itself would be excluded from the traversal. Collect
 # ancestors with ``*1..`` then union the start role back in.
@@ -413,7 +417,7 @@ _ROLE_GRANTS = (
     'OPTIONAL MATCH (role)-[:GRANTS]->(perm:Permission) '
     'RETURN collect(DISTINCT perm.name), '
     'collect(DISTINCT CASE WHEN r.platform = true '
-    'THEN perm.name END)'
+    'AND role.platform = true THEN perm.name END)'
 )
 
 
