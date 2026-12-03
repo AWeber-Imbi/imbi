@@ -1050,20 +1050,22 @@ class PasswordResetConfirm(pydantic.BaseModel):
         return domain_models.validate_password_policy(value)
 
 
-#: Mark the token used and return it, in one statement: two requests
-#: with one token cannot both get it.
-_CLAIM_RESET_TOKEN: typing.LiteralString = """
+_FIND_RESET_TOKEN: typing.LiteralString = """
 MATCH (t:PasswordResetToken {{token: {token}}})
 WHERE NOT coalesce(t.used, false)
-SET t.used = true, t.used_at = {now}
-RETURN t.email AS email, t.expires_at AS expires_at
+RETURN t.expires_at AS expires_at
 """
 
-_SET_PASSWORD: typing.LiteralString = """
-MATCH (u:User {{email: {email}}})
+#: Mark the token used and set the password, in one statement: both
+#: change or neither does, and two requests with one token cannot both
+#: use it.
+_CLAIM_AND_SET_PASSWORD: typing.LiteralString = """
+MATCH (t:PasswordResetToken {{token: {token}}})
+WHERE NOT coalesce(t.used, false)
+MATCH (u:User {{email: t.email}})
 WHERE coalesce(u.is_active, true)
   AND NOT coalesce(u.is_service_account, false)
-SET u.password_hash = {password_hash}
+SET t.used = true, t.used_at = {now}, u.password_hash = {password_hash}
 RETURN u.email AS email
 """
 
@@ -1090,13 +1092,9 @@ async def confirm_password_reset(
         status_code=400, detail='The reset link is not valid or has expired'
     )
     now = datetime.datetime.now(datetime.UTC)
+    token = password_auth.reset_token_hash(body.token)
     records = await db.execute(
-        _CLAIM_RESET_TOKEN,
-        {
-            'token': password_auth.reset_token_hash(body.token),
-            'now': now.isoformat(),
-        },
-        ['email', 'expires_at'],
+        _FIND_RESET_TOKEN, {'token': token}, ['expires_at']
     )
     if not records:
         raise invalid
@@ -1111,9 +1109,10 @@ async def confirm_password_reset(
         password_auth.hash_password, body.password
     )
     if not await db.execute(
-        _SET_PASSWORD,
+        _CLAIM_AND_SET_PASSWORD,
         {
-            'email': graph.parse_agtype(records[0]['email']),
+            'token': token,
+            'now': now.isoformat(),
             'password_hash': password_hash,
         },
         ['email'],

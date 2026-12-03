@@ -2318,8 +2318,9 @@ export interface paths {
          *     When ``IMBI_UI_URL`` is set, Imbi sends an email: to a new user, a
          *     link to set a password (``/reset-password``) when local login is
          *     enabled, else a welcome email with the login link for SSO; to an
-         *     existing user, a notice that they are a member now. The response
-         *     is the same in all cases.
+         *     existing user, a notice that they are a member now, or the link to
+         *     set a password when the user has no password and local login is
+         *     enabled. The response is the same in all cases.
          *
          *     Raises:
          *         403: The role is a platform role or a service account role, or

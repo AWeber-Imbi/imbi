@@ -72,7 +72,10 @@ export function ResetPasswordPage() {
               <Input
                 autoComplete="new-password"
                 id="new-password"
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value)
+                  setError('')
+                }}
                 type="password"
                 value={password}
               />
@@ -87,7 +90,10 @@ export function ResetPasswordPage() {
               <Input
                 autoComplete="new-password"
                 id="confirm-password"
-                onChange={(e) => setConfirm(e.target.value)}
+                onChange={(e) => {
+                  setConfirm(e.target.value)
+                  setError('')
+                }}
                 type="password"
                 value={confirm}
               />
@@ -97,7 +103,7 @@ export function ResetPasswordPage() {
               disabled={saving || !password || !confirm}
               type="submit"
             >
-              Set password
+              {saving ? 'Setting password...' : 'Set password'}
             </Button>
           </form>
         )}

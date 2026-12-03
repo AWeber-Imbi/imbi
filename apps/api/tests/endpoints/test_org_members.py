@@ -326,6 +326,12 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
 
     async def test_invite_existing_user(self) -> None:
         """Same response as for a new user; the user gets a notice."""
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}}) SET u.password_hash = "x"'
+            ' RETURN 1 AS ok',
+            {'email': self.stranger},
+            ['ok'],
+        )
         sent = await self._invite_with_mail(self.stranger)
         self.assertEqual(await self._role_in(self.stranger, self.a), self.role)
         sent['reset'].assert_not_awaited()
@@ -335,6 +341,14 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.assertEqual(kwargs['organization_id'], self.a)
         self.assertEqual(kwargs['template_name'], 'member_added')
         self.assertIn(self.a, kwargs['subject'])
+
+    async def test_invite_existing_user_with_no_password(self) -> None:
+        """An account with no password (its setup email failed) gets
+        the link to set a password again."""
+        sent = await self._invite_with_mail(self.stranger)
+        sent['reset'].assert_awaited_once()
+        self.assertEqual(sent['reset'].await_args.kwargs['display_name'], 'X')
+        sent['notice'].assert_not_awaited()
 
     async def test_invite_survives_mail_failure(self) -> None:
         await self._invite_with_mail(

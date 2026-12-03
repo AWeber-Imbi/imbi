@@ -145,9 +145,11 @@ with no password and without platform administrator rights. When
   link to the login page. The user signs in with SSO.
 - An existing user gets a short notice that they are a member of the
   organization now, with a link to the login page.
+- An existing user with no password, with local login enabled, gets the
+  link to `/reset-password` again.
 
 If the email fails, the invite still succeeds, and Imbi logs the
-failure.
+failure. To send a new link to set a password, invite the user again.
 
 These routes refuse (`403`) these changes:
 

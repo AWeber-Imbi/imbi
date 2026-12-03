@@ -70,7 +70,7 @@ export function MemberManagement() {
     queryFn: ({ signal }) => listOrganizationMembers(orgSlug, signal),
     queryKey: membersKey,
   })
-  const { data: roles = [] } = useQuery({
+  const { data: roles = [], error: rolesError } = useQuery({
     enabled: canManage,
     queryFn: ({ signal }) => getRoles(signal),
     queryKey: ['roles'],
@@ -125,8 +125,8 @@ export function MemberManagement() {
   return (
     <AdminSection
       createLabel="Invite"
-      error={error}
-      errorTitle="Failed to load members"
+      error={error ?? rolesError}
+      errorTitle={error ? 'Failed to load members' : 'Failed to load roles'}
       onCreate={canManage ? () => setInviting(true) : undefined}
       onSearchChange={setSearch}
       search={search}

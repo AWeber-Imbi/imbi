@@ -494,6 +494,7 @@ class OrganizationEndpointsTestCase(support.SharedAppTestCase):
         patch = [{'op': 'add', 'path': '/slack_team_id', 'value': 'T012AB3CD'}]
         response = self.client.patch('/organizations/engineering', json=patch)
         self.assertEqual(response.status_code, 403, response.text)
+        self.assertIn('Only an install admin', response.json()['detail'])
         response = self.client.post(
             '/organizations/',
             json={

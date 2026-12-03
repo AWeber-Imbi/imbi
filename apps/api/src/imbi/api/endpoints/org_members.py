@@ -19,7 +19,6 @@ caller which accounts exist.
 
 import logging
 import typing
-from urllib import parse as urlparse
 
 import fastapi
 import pydantic
@@ -70,8 +69,9 @@ async def invite_member(
     When ``IMBI_UI_URL`` is set, Imbi sends an email: to a new user, a
     link to set a password (``/reset-password``) when local login is
     enabled, else a welcome email with the login link for SSO; to an
-    existing user, a notice that they are a member now. The response
-    is the same in all cases.
+    existing user, a notice that they are a member now, or the link to
+    set a password when the user has no password and local login is
+    enabled. The response is the same in all cases.
 
     Raises:
         403: The role is a platform role or a service account role, or
@@ -104,7 +104,26 @@ async def invite_member(
     ui_url = settings.get_server_config().ui_url
     if ui_url:
         try:
-            if existing:
+            # An account with no password (a new one, or one whose
+            # first setup email failed) gets a link to set one.
+            set_password = (
+                not existing or not existing[0].password_hash
+            ) and (await local_auth.get_config(db)).enabled
+            if set_password:
+                await mailer.send_password_reset(
+                    email_client,
+                    templates,
+                    db,
+                    username=address,
+                    email=address,
+                    display_name=(
+                        existing[0].display_name
+                        if existing
+                        else data.display_name
+                    ),
+                    reset_url_base=f'{ui_url}/reset-password',
+                )
+            elif existing:
                 await mailer.send_workflow_email(
                     email_client,
                     to_email=address,
@@ -116,16 +135,6 @@ async def invite_member(
                     ),
                     organization_id=org_id,
                     template_name='member_added',
-                )
-            elif (await local_auth.get_config(db)).enabled:
-                await mailer.send_password_reset(
-                    email_client,
-                    templates,
-                    db,
-                    username=address,
-                    email=address,
-                    display_name=data.display_name,
-                    reset_url_base=f'{ui_url}/reset-password',
                 )
             else:
                 await mailer.send_welcome_email(
@@ -160,7 +169,6 @@ async def update_member_role(
         404: No such role, or the user is not a member.
 
     """
-    email = urlparse.unquote(email)
     role_slug = _helpers.extract_role_slug(operations)
     await org_auth.check_assignable_role(db, auth, role_slug)
     await org_auth.check_member_target(
@@ -191,7 +199,6 @@ async def remove_member(
         404: The user is not a member.
 
     """
-    email = urlparse.unquote(email)
     await org_auth.check_member_target(
         db, auth, org_slug, 'User', 'email', email
     )

@@ -125,4 +125,11 @@ describe('MemberManagement', () => {
     expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
     expect(screen.queryByRole('combobox')).toBeNull()
   })
+
+  it('shows a roles failure instead of controls with no roles', async () => {
+    vi.mocked(endpoints.getRoles).mockRejectedValue(new Error('boom'))
+    render(<MemberManagement />)
+    expect(await screen.findByText('Failed to load roles')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
 })
