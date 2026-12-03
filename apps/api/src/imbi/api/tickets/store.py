@@ -3395,7 +3395,10 @@ class TicketStore:
         value, as in :meth:`set_control`: ``pause`` moves the task to
         ``paused`` (a ``held`` task stays ``held``), ``run`` moves a
         ``running`` task back to ``queued``, and ``cancel`` closes it with
-        ``cancelled_by_human``.
+        ``cancelled_by_human``. A ``heartbeat_lost`` close of a
+        ``running`` task increments ``runner_lost_count``, as in
+        :func:`requeue_chain`; at ``RUNNER_LOST_LIMIT`` the task closes
+        as ``failed_external`` (``runner_lost``).
 
         Raises:
             TaskNotFound: No such task.
@@ -3437,7 +3440,24 @@ class TicketStore:
                             write, 'paused', 'session_closed', actor
                         )
                 elif task['status'] == 'running':
-                    await _set_status(write, 'queued', 'session_closed', actor)
+                    if reason == 'heartbeat_lost':
+                        # The runner left in the middle of the work, as
+                        # in requeue_chain. The first path to see it
+                        # counts it; the other then sees ``queued``.
+                        await write.update(
+                            {
+                                'runner_lost_count': task['runner_lost_count']
+                                + 1
+                            }
+                        )
+                    if write.task['runner_lost_count'] >= RUNNER_LOST_LIMIT:
+                        await _close(
+                            write, 'failed_external', RUNNER_LOST, actor
+                        )
+                    else:
+                        await _set_status(
+                            write, 'queued', 'session_closed', actor
+                        )
         return write.task
 
     async def stale_sessions(self, stale_seconds: int) -> list[Row]:

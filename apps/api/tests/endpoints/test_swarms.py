@@ -1443,6 +1443,48 @@ class LostPodTests(SwarmTestCase):
         project_run = (await self.project_runs(run['id']))[0]
         self.assertEqual(project_run['state'], 'failed')
 
+    async def test_a_lost_heartbeat_counts_once_toward_the_cap(
+        self,
+    ) -> None:
+        await self.active_swarm()
+        run = (await self.start()).json()
+        await self.selected('T-2')
+        short_id = (await self.project_runs(run['id']))[0]['short_id']
+        ticket = await self.store.get(self.org, short_id)
+        assert ticket is not None
+        actor = ticket_store.Actor('system', 'imbi', 'test')
+        for count in range(1, ticket_store.RUNNER_LOST_LIMIT + 1):
+            await test_agent_tasks.AgentTaskTestCase.open_session(
+                self, str(ticket['id'])
+            )
+            async with self.pool.connection() as conn:
+                cursor = await conn.execute(
+                    'SELECT id FROM tickets.sessions'
+                    ' WHERE ticket_id = %s AND closed_at IS NULL',
+                    (ticket['id'],),
+                )
+                (session_id,) = await cursor.fetchone() or (None,)
+            # The sweeper sees the loss first; the chain requeue then
+            # sees a queued ticket and does not count it again.
+            ticket = await self.store.close_session(
+                self.org, short_id, session_id, 'heartbeat_lost', actor
+            )
+            if count < ticket_store.RUNNER_LOST_LIMIT:
+                async with self.pool.connection() as conn, conn.transaction():
+                    await ticket_store.requeue_chain(
+                        conn, ticket['chain_id'], 2, actor
+                    )
+                ticket = await self.store.get(self.org, short_id)
+                assert ticket is not None
+                self.assertEqual(
+                    (ticket['status'], ticket['runner_lost_count']),
+                    ('queued', count),
+                )
+        self.assertEqual(
+            (ticket['status'], ticket['outcome'], ticket['outcome_reason']),
+            ('closed', 'failed_external', ticket_store.RUNNER_LOST),
+        )
+
     async def test_a_paused_ticket_does_not_count_a_lost_runner(
         self,
     ) -> None:
