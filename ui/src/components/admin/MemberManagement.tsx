@@ -70,7 +70,11 @@ export function MemberManagement() {
     queryFn: ({ signal }) => listOrganizationMembers(orgSlug, signal),
     queryKey: membersKey,
   })
-  const { data: roles = [], error: rolesError } = useQuery({
+  const {
+    data: roles = [],
+    error: rolesError,
+    isSuccess: rolesReady,
+  } = useQuery({
     enabled: canManage,
     queryFn: ({ signal }) => getRoles(signal),
     queryKey: ['roles'],
@@ -129,7 +133,7 @@ export function MemberManagement() {
       createLabel="Invite"
       error={error ?? rolesError}
       errorTitle={error ? 'Failed to load members' : 'Failed to load roles'}
-      onCreate={canManage ? () => setInviting(true) : undefined}
+      onCreate={canManage && rolesReady ? () => setInviting(true) : undefined}
       onSearchChange={setSearch}
       search={search}
       searchPlaceholder="Search members..."
@@ -153,7 +157,7 @@ export function MemberManagement() {
             render: (m) =>
               canManage ? (
                 <Select
-                  disabled={updateRole.isPending}
+                  disabled={updateRole.isPending || !rolesReady}
                   onValueChange={(role) =>
                     updateRole.mutate({ email: m.email, role })
                   }

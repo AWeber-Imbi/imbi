@@ -128,6 +128,24 @@ describe('MemberManagement', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
+  it('disables the controls until the roles load', async () => {
+    let resolveRoles: (roles: Role[]) => void = () => {}
+    vi.mocked(endpoints.getRoles).mockReturnValue(
+      new Promise((resolve) => {
+        resolveRoles = resolve
+      }),
+    )
+    render(<MemberManagement />)
+    const select = await screen.findByRole('combobox', {
+      name: 'Role for bo@example.com',
+    })
+    expect(select).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Invite' })).toBeNull()
+    resolveRoles([{ name: 'Admin', slug: 'admin' } as Role])
+    await waitFor(() => expect(select).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Invite' })).toBeVisible()
+  })
+
   it('shows a roles failure instead of controls with no roles', async () => {
     vi.mocked(endpoints.getRoles).mockRejectedValue(new Error('boom'))
     render(<MemberManagement />)
