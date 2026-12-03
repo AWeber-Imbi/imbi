@@ -98,7 +98,7 @@ class SweeperTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """A late close-out must not claim to have happened now.
 
-        The current-release pointer only moves forward, so closing a
+        The current release is the newest success, so closing a
         week-old success at sweep time would let it supersede a release
         that shipped after it.
         """
@@ -291,7 +291,7 @@ class SweeperTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, summary.attached)
         self.assertEqual('rel-9', self.attach.await_args.kwargs['release_id'])
         # Now that it has a release, the close-out goes through the
-        # release path so a success still moves current_release.
+        # release path like any other deployment event.
         self.assertEqual('rel-9', self.append.await_args.kwargs['release_id'])
 
     async def test_unresolvable_release_writes_the_node_directly(
