@@ -2566,9 +2566,13 @@ export interface paths {
          * Create Org Service Account
          * @description Create a service account that the organization owns.
          *
+         *     A platform operator (``is_admin``) can give a role that grants
+         *     permissions that the operator does not hold.
+         *
          *     Raises:
          *         403: The role is a platform role or an internal service role,
-         *             or it grants a permission that the caller does not hold.
+         *             or it grants a permission that the caller does not hold
+         *             and the caller is not a platform operator.
          *         404: No such role.
          *         409: The slug is in use.
          */
@@ -2626,12 +2630,15 @@ export interface paths {
          * Update Org Service Account Role
          * @description Change the role of the service account in the organization.
          *
-         *     The body is one ``replace`` operation on ``/role_slug``.
+         *     The body is one ``replace`` operation on ``/role_slug``. A platform
+         *     operator (``is_admin``) can give a role that grants permissions that
+         *     the operator does not hold.
          *
          *     Raises:
          *         400: The patch is not valid.
          *         403: The role is a platform role or an internal service role,
-         *             or it grants a permission that the caller does not hold.
+         *             or it grants a permission that the caller does not hold
+         *             and the caller is not a platform operator.
          *         404: No such role.
          */
         patch: operations["update_org_service_account_role_api_organizations__org_slug__service_accounts__slug__role_patch"];
