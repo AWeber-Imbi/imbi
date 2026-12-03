@@ -19,6 +19,7 @@ from collections import abc
 
 import fastapi
 
+from imbi.api import tickets
 from imbi.api.harness import metrics, sweeper, tokens
 from imbi.api.harness.store import (
     GRACE_SECONDS,
@@ -32,7 +33,6 @@ from imbi.api.harness.store import (
     PoolInUse,
     RunnerBusy,
 )
-from imbi.api.tickets import create_pool
 from imbi.common import lifespan, pauses, relational
 
 SCHEMATA_PATH = pathlib.Path(__file__).parent / 'schemata.toml'
@@ -58,25 +58,20 @@ async def store_lifespan() -> abc.AsyncGenerator[HarnessStore]:
     refresh the pool gauges."""
     global _store
     await initialize()
-    pool = create_pool()
+    store = HarnessStore(tickets.pool())
+    stop = asyncio.Event()
+    sweep = asyncio.create_task(sweeper.run_sweeper(store, stop=stop))
+    gauges = asyncio.create_task(metrics.run_refresher(store, stop=stop))
+    _store = store
     try:
-        await pool.open()
-        store = HarnessStore(pool)
-        stop = asyncio.Event()
-        sweep = asyncio.create_task(sweeper.run_sweeper(store, stop=stop))
-        gauges = asyncio.create_task(metrics.run_refresher(store, stop=stop))
-        _store = store
-        try:
-            yield store
-        finally:
-            _store = None
-            stop.set()
-            for task in (sweep, gauges):
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+        yield store
     finally:
-        await pool.close()
+        _store = None
+        stop.set()
+        for task in (sweep, gauges):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 def get_store() -> HarnessStore:
