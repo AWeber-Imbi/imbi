@@ -140,15 +140,19 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
     CREATE INDEX CONCURRENTLY IF NOT EXISTS tokenmetadata_properties_gin ON imbi."TokenMetadata" USING gin (properties ag_catalog.gin_agtype_ops);
     ```
 
-    If a concurrent build fails, PostgreSQL keeps an invalid index with
-    that name. `IF NOT EXISTS` (here and in imbi-api) then skips it, and
-    queries do not use it. Find invalid indexes with this query:
+    A failed or interrupted concurrent build can keep an invalid index
+    with that name. `IF NOT EXISTS` (here and in imbi-api) then skips it,
+    and queries do not use it. After each prebuild, also when all
+    statements succeed, find invalid indexes with this query:
 
     ```sql
     SELECT c.relname FROM pg_index i
       JOIN pg_class c ON c.oid = i.indexrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname = 'imbi' AND NOT i.indisvalid;
+     WHERE n.nspname = 'imbi' AND NOT i.indisvalid
+       AND c.relname IN ('project_id_idx', 'release_id_idx',
+                         'component_properties_gin', 'project_properties_gin',
+                         'release_properties_gin', 'tokenmetadata_properties_gin');
     ```
 
     For each index that it shows, run `DROP INDEX CONCURRENTLY imbi.<name>`,
