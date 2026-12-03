@@ -1,6 +1,6 @@
 """Tests for the workflow graph validation and step type registry."""
 
-import time
+import sys
 import typing
 import unittest
 
@@ -427,7 +427,7 @@ class ValidationTestCase(unittest.TestCase):
             [(i.code, i.edge_index) for i in issues], [('duplicate_edge', 1)]
         )
 
-    def test_wide_any_join_at_limits_is_fast(self) -> None:
+    def test_wide_any_join_at_limits_call_budget(self) -> None:
         # A chain of decisions, each with its second port into one join:
         # 100 nodes, 197 edges, and branch sets of up to 98 entries.
         count = validation.MAX_NODES - 2
@@ -442,9 +442,23 @@ class ValidationTestCase(unittest.TestCase):
         edges += [(f'd{i}', 0, f'd{i + 1}') for i in range(count - 1)]
         edges += [(f'd{i}', 1, 'join') for i in range(count)]
         edges.append((f'd{count - 1}', 0, 'join'))
-        started = time.monotonic()
-        issues = _check(nodes, edges)
-        self.assertLess(time.monotonic() - started, 1.0)
+        # Count Python calls (generator steps included), not wall time,
+        # so CI load and coverage do not change the result. The old
+        # pairwise any-join check made millions of calls here; the
+        # indexed one makes a small fraction of the budget.
+        calls = 0
+
+        def profile(_frame: object, event: str, _arg: object) -> None:
+            nonlocal calls
+            if event == 'call':
+                calls += 1
+
+        sys.setprofile(profile)
+        try:
+            issues = _check(nodes, edges)
+        finally:
+            sys.setprofile(None)
+        self.assertLess(calls, 1_000_000)
         self.assertEqual(issues, [])
 
 
