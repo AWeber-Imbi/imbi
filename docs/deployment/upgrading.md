@@ -75,6 +75,78 @@ To restart iggy-connect:
 These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 2.30.0, 2.29.0 to 2.29.4, 2.27.0, 2.26.1, 2.21.0, 2.21.1.
 
+## 2.72.0
+
+1. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
+2. Organization log search: new `/organizations/{org_slug}/logs` routes
+   and the new `logs:read` permission. After you deploy imbi-api, run
+   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
+   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
+   that must serve the search. Until you do, the integration is not a
+   source of the search. See
+   [Organization log search](../plugins/index.md#organization-log-search).
+   Logz.io fills the **Service** column only after you set the new
+   `service_field` option on the integration.
+3. Rescoring one project has a new route,
+   `POST /organizations/{org_slug}/projects/{project_id}/score/rescore`,
+   that checks membership of the project's organization.
+   `POST /scoring/rescore` now needs `scoring_policy:rescore_all` for every
+   form, so an API client that has only `scoring_policy:rescore` and sends
+   a `project_id` to it gets `403`. Change it to the new route.
+4. A webhook with an integration now needs an `identifier_selector`. The
+   API refuses a create or update without one (`422`). imbi-gateway
+   fails each delivery to an older webhook that has none (`500`) and logs
+   an error. These deliveries also failed before this release. Set an
+   `identifier_selector` on each such webhook.
+5. Platform permissions: the `admin` role no longer gives the
+   [platform permissions](../admin/roles-and-permissions.md#platform-permissions),
+   for example `user:update`, `role:update`, `organization:delete`,
+   `auth_providers:write` and `admin:maintenance:*`. Only a platform
+   administrator (`is_admin`) has them. Imbi ignores them on all roles
+   that do not have `platform = true`, from the moment that you deploy.
+   Each new imbi-api process applies this rule at once. After a later
+   change to a role, an API key can keep its old permissions for up to
+   60 seconds (the API-key cache).
+   Thus an organization `admin` without `is_admin` can no longer
+   create, update or delete users.
+   `/login-providers/*`, `GET /roles/{slug}/users` and
+   `GET /roles/{slug}/service-accounts` are for platform administrators
+   only.
+    1. Before you deploy imbi-api, find the users without `is_admin`
+       whose role in an organization (or a role that it inherits from)
+       grants a platform permission. This includes the `admin` role and
+       custom roles:
+
+        ```cypher
+        MATCH (u:User)-[m:MEMBER_OF]->(o:Organization)
+        WHERE u.is_admin IS NULL OR u.is_admin = false
+        MATCH (r:Role {slug: m.role})
+        OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(a:Role)
+        WITH u, o, r, collect(DISTINCT a) + [r] AS roles
+        UNWIND roles AS role
+        MATCH (role)-[:GRANTS]->(p:Permission)
+        WHERE p.name STARTS WITH 'admin:maintenance:' OR p.name IN [
+          'user:create', 'user:update', 'user:delete',
+          'role:create', 'role:update', 'role:delete',
+          'organization:create', 'organization:delete',
+          'service_account:create', 'service_account:update',
+          'service_account:delete',
+          'auth_providers:read', 'auth_providers:write',
+          'admin:plugins:manage', 'admin:dashboard:read',
+          'admin:events:read',
+          'blueprint:write', 'blueprint:delete',
+          'scoring_policy:write', 'scoring_policy:delete',
+          'scoring_policy:rescore_all']
+        RETURN DISTINCT u.email, o.slug, r.slug
+        ```
+
+       These users lose the platform functions. Set **Account type** to
+       **Administrator** on each user that must keep them.
+    2. After you deploy imbi-api, run `imbi-api setup-permissions`. It
+       sets `platform` on the roles of the Imbi service accounts and
+       removes the platform permissions from every role without
+       `platform = true`.
+
 ## 2.71.0
 
 1. Swarms (ADR 0029, phase P2): imbi-api stores swarm definitions and
@@ -132,64 +204,6 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    `client_max_body_size`, needs a change: set it to 101 MiB or more, so
    that a 100 MiB archive and the multipart fields pass. The AWS ALB needs no change. Deploy
    imbi-harness and imbi-api together.
-5. imbi-mcp serves [code mode](../mcp/index.md#code-mode) by default: `tools/list` has five tools instead of one tool for each operation. The agent runner of this release asks for the tools mode with the `X-Imbi-MCP-Mode: tools` header, but an older runner does not, and its agents get no Imbi tools (the runner logs `none of the N mapped tools`). Upgrade imbi-harness (the `imbi-harness` chart) before imbi-mcp, or set `IMBI_MCP_MODE=tools` on imbi-mcp until every runner is upgraded. Other MCP clients that call operations by name need `?mode=tools` or the header.
-6. Organization log search: new `/organizations/{org_slug}/logs` routes
-   and the new `logs:read` permission. After you deploy imbi-api, run
-   `imbi-api setup-permissions`. It gives `logs:read` to the `admin` and
-   `developer` roles. Set `adhoc_log_group_names` on each AWS integration
-   that must serve the search. Until you do, the integration is not a
-   source of the search. See
-   [Organization log search](../plugins/index.md#organization-log-search).
-   Logz.io fills the **Service** column only after you set the new
-   `service_field` option on the integration.
-7. Platform permissions: the `admin` role no longer gives the
-   [platform permissions](../admin/roles-and-permissions.md#platform-permissions),
-   for example `user:update`, `role:update`, `organization:delete`,
-   `auth_providers:write` and `admin:maintenance:*`. Only a platform
-   administrator (`is_admin`) has them. Imbi ignores them on all roles
-   that do not have `platform = true`, from the moment that you deploy.
-   Each new imbi-api process applies this rule at once. After a later
-   change to a role, an API key can keep its old permissions for up to
-   60 seconds (the API-key cache).
-   Thus an organization `admin` without `is_admin` can no longer
-   create, update or delete users.
-   `/login-providers/*`, `GET /roles/{slug}/users` and
-   `GET /roles/{slug}/service-accounts` are for platform administrators
-   only.
-    1. Before you deploy imbi-api, find the users without `is_admin`
-       whose role in an organization (or a role that it inherits from)
-       grants a platform permission. This includes the `admin` role and
-       custom roles:
-
-        ```cypher
-        MATCH (u:User)-[m:MEMBER_OF]->(o:Organization)
-        WHERE u.is_admin IS NULL OR u.is_admin = false
-        MATCH (r:Role {slug: m.role})
-        OPTIONAL MATCH (r)-[:INHERITS_FROM*1..]->(a:Role)
-        WITH u, o, r, collect(DISTINCT a) + [r] AS roles
-        UNWIND roles AS role
-        MATCH (role)-[:GRANTS]->(p:Permission)
-        WHERE p.name STARTS WITH 'admin:maintenance:' OR p.name IN [
-          'user:create', 'user:update', 'user:delete',
-          'role:create', 'role:update', 'role:delete',
-          'organization:create', 'organization:delete',
-          'service_account:create', 'service_account:update',
-          'service_account:delete',
-          'auth_providers:read', 'auth_providers:write',
-          'admin:plugins:manage', 'admin:dashboard:read',
-          'admin:events:read',
-          'blueprint:write', 'blueprint:delete',
-          'scoring_policy:write', 'scoring_policy:delete',
-          'scoring_policy:rescore_all']
-        RETURN DISTINCT u.email, o.slug, r.slug
-        ```
-
-       These users lose the platform functions. Set **Account type** to
-       **Administrator** on each user that must keep them.
-    2. After you deploy imbi-api, run `imbi-api setup-permissions`. It
-       sets `platform` on the roles of the Imbi service accounts and
-       removes the platform permissions from every role without
-       `platform = true`.
 
 5. Release actions (cut, publish, blocker removal) of a releasable
    project (a library) now write **Released** operations-log entries.

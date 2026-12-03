@@ -1434,8 +1434,13 @@ export interface paths {
          * Create Harness Child Ticket
          * @description Make a child ticket (origin ``ticket``) in the chain of a ticket.
          *
-         *     The child agent must be a subagent of the parent's pinned agent
-         *     version. ``agent_id``, when set, names it instead of ``agent_slug``.
+         *     The child agent must be in the subagent tree of the parent's pinned
+         *     agent version: a subagent, or a subagent of a subagent, and so on.
+         *     The root claim froze the tree, so a later change to an agent does
+         *     not change it for the running chain. A chain that started before
+         *     Imbi froze the tree reads it at each call, so for it a later change
+         *     to an agent in the tree does change it.
+         *     ``agent_id``, when set, names it instead of ``agent_slug``.
          *     With ``output_fields``, the child must return structured output, as
          *     the agent of a workflow agent step does.
          *
@@ -1448,11 +1453,12 @@ export interface paths {
          *         403: Another chain or another agent, ``delegation_depth`` (the
          *             parent is itself a child ticket: delegation depth is capped
          *             at 2), ``subagent_forbidden`` (the child agent is not in the
-         *             ``subagents`` of the parent's pinned agent version), or
+         *             subagent tree of the parent's pinned agent version), or
          *             ``owner_forbidden`` (the owner of the parent can no longer
          *             make agent tasks in the organization).
          *         404: No such task.
-         *         409: The parent is closed, the child agent is disabled, or the
+         *         409: The parent is closed, its chain does not run
+         *             (``chain_not_running``), the child agent is disabled, or the
          *             runner of the chain does not have a label that the child
          *             agent needs (``runner_label_missing``), or the pod of the
          *             chain does not have an egress destination that the child
@@ -11051,6 +11057,26 @@ export interface paths {
         get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organizations/{org_slug}/projects/{project_id}/score/rescore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rescore Project
+         * @description Enqueue a score recompute of one project.
+         */
+        post: operations["rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -46662,6 +46688,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScoreHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rescore_project_api_organizations__org_slug__projects__project_id__score_rescore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org_slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RescoreResponse"];
                 };
             };
             /** @description Validation Error */

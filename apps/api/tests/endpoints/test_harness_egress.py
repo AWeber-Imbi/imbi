@@ -906,7 +906,22 @@ class ChildEgressTests(EgressTestCase):
             headers={'Authorization': f'Bearer {self.token}'},
         )
 
+    async def test_the_pod_has_the_subagent_destinations(self) -> None:
+        self.assertEqual(
+            sorted(grant['slug'] for grant in self.root_egress),
+            sorted([self.held['slug'], self.other['slug']]),
+        )
+        response = await self.child('outsider')
+        self.assertEqual(response.status_code, 201, response.text)
+
     async def test_child_needs_the_pod_destinations(self) -> None:
+        # A destination that a subagent gets after the chain started is
+        # not in the pod.
+        late = await self.destination('late')
+        await self.set_agent(
+            self.outsider_id,
+            settings={'egress_destinations': [late['slug']]},
+        )
         response = await self.child('outsider')
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(
