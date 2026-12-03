@@ -513,31 +513,30 @@ async def remove_from_organization(
 
     When the organization owns the account (``org_id``), the removal
     also ends that ownership. Otherwise the former organization could
-    still manage the account through its organization routes.
+    still manage the account through its organization routes. The
+    clear and the removal run in one transaction.
     """
-    await db.execute(
-        _CLEAR_REMOVED_OWNER_QUERY,
-        {'slug': slug, 'org_slug': org_slug},
-        ['slug'],
-    )
+    params = {'slug': slug, 'org_slug': org_slug}
     query: typing.LiteralString = """
     MATCH (s:ServiceAccount {{slug: {slug}}})
           -[m:MEMBER_OF]->(o:Organization {{slug: {org_slug}}})
     DELETE m
     RETURN count(m) AS deleted
     """
-    records = await db.execute(
-        query,
-        {'slug': slug, 'org_slug': org_slug},
-        ['deleted'],
-    )
-    deleted = graph.parse_agtype(records[0]['deleted']) if records else 0
-    if not records or deleted == 0:
-        raise fastapi.HTTPException(
-            status_code=404,
-            detail=f'Service account {slug!r} is not a '
-            f'member of organization {org_slug!r}',
-        )
+
+    async def work(execute: graph.CypherExecute) -> None:
+        await execute(_CLEAR_REMOVED_OWNER_QUERY, params, ['slug'])
+        records = await execute(query, params, ['deleted'])
+        deleted = graph.parse_agtype(records[0]['deleted']) if records else 0
+        if not records or deleted == 0:
+            # The exception rolls back the clear too.
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Service account {slug!r} is not a '
+                f'member of organization {org_slug!r}',
+            )
+
+    await db.locked(f'service-account-membership:{slug}', work)
 
 
 async def _require_org_role(
@@ -769,6 +768,15 @@ async def update_org_service_account_role(
     '',
     status_code=204,
     dependencies=_MANAGE_SERVICE_ACCOUNT,
+    responses={
+        409: {
+            'description': (
+                '``service_account_in_use``: a runner pool uses the '
+                'service account as its credential. The ``detail`` '
+                'object has ``error`` and ``message``.'
+            ),
+        },
+    },
 )
 async def delete_org_service_account(
     slug: str,

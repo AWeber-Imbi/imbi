@@ -13308,7 +13308,8 @@ export interface paths {
          *
          *     When the organization owns the account (``org_id``), the removal
          *     also ends that ownership. Otherwise the former organization could
-         *     still manage the account through its organization routes.
+         *     still manage the account through its organization routes. The
+         *     clear and the removal run in one transaction.
          */
         delete: operations["remove_from_organization_api_service_accounts__slug__organizations__org_slug__delete"];
         options?: never;
@@ -33428,6 +33429,13 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ``service_account_in_use``: a runner pool uses the service account as its credential. The ``detail`` object has ``error`` and ``message``. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
