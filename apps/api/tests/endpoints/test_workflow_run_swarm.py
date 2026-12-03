@@ -47,8 +47,8 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
         self.slug = f'wf-{uuid.uuid4().hex[:8]}'
         await self._workflow({'swarm': 'bump', 'target': 'all_projects'})
 
-    async def _can_run(self, *_: typing.Any) -> bool:
-        return self.allowed
+    async def _can_run(self, _db: typing.Any, _org: str, email: str) -> bool:
+        return self.allowed and email != 'stranger@example.com'
 
     async def _drop_workflows(self) -> None:
         async with self.pool.connection() as conn:
@@ -217,6 +217,19 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
                 response = await self._step(run_id)
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(response.json()['detail']['error'], error)
+
+    async def test_origin_person_who_cannot_run_swarms_is_forbidden(
+        self,
+    ) -> None:
+        # The activator can run swarms; the person who started the run
+        # cannot, so the run cannot start a swarm for them.
+        run_id = await self._run(
+            {'swarm': 'bump', 'target': 'all_projects'},
+            origin={'kind': 'human', 'user': 'stranger@example.com'},
+        )
+        response = await self._step(run_id)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()['detail']['error'], 'forbidden')
 
     async def test_cancel_cancels_the_swarm_run(self) -> None:
         run_id = await self._run({'swarm': 'bump', 'target': 'all_projects'})

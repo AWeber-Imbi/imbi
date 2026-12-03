@@ -2638,6 +2638,15 @@ def _child_origin(
     return origin
 
 
+def _run_principals(run: workflows.Row) -> set[str]:
+    """Return the people a child step of ``run`` acts for: the
+    activator, and the person of the run's origin when it has one. A
+    person cannot start through a parent run what they cannot start
+    directly."""
+    origin: dict[str, typing.Any] = run['origin'] or {}
+    return {p for p in (run['activated_by'], origin.get('user')) if p}
+
+
 async def _start_child(
     db: graph.Graph,
     store: workflows.WorkflowStore,
@@ -2649,7 +2658,7 @@ async def _start_child(
     key: str,
 ) -> workflows.Row:
     """Start the child run of a ``run_workflow`` step, as the activator
-    of the parent run.
+    of the parent run and the person of its origin.
 
     The engine starts it, not a person, so a child run that repeats the
     target's dedupe key within the window is written ``skipped``, with
@@ -2671,16 +2680,17 @@ async def _start_child(
     wf_graph, settings = await _version_graph(
         store, org_id, slug, target['active_version']
     )
-    activator: str = run['activated_by']
     try:
         trigger = manual.manual_trigger(wf_graph, step_input.get('trigger'))
-        await manual.check_who(
-            db,
-            trigger,
-            target['owner_team_id'],
-            activator,
-            await manual.is_admin(db, activator),
-        )
+        if trigger.params.get('who') != 'anyone':
+            for principal in _run_principals(run):
+                await manual.check_who(
+                    db,
+                    trigger,
+                    target['owner_team_id'],
+                    principal,
+                    await manual.is_admin(db, principal),
+                )
         payload: dict[str, typing.Any] = manual.check_inputs(
             trigger, step_input.get('inputs') or {}, convert=True
         )
@@ -2762,14 +2772,17 @@ async def step_run_workflow(
     that overlaps that write gets its run, never a refusal.
 
     The target's ``who`` is checked against the activator of the
-    parent run. A string that a template rendered for a ``number`` or
-    ``boolean`` input is converted when it parses as one.
+    parent run, and against the person of the parent's origin
+    (``origin['user']``) when it has one. A string that a template
+    rendered for a ``number`` or ``boolean`` input is converted when it
+    parses as one.
 
     A refused child run has ``detail.error`` and ``detail.retry``
     (``False``).
 
     Raises:
-        403: ``forbidden``: the activator does not pass ``who``.
+        403: ``forbidden``: the activator or the person of the origin
+            does not pass ``who``.
         404: No such workflow, run, or step; ``workflow_not_found``.
         409: The step is not a ``run_workflow`` step;
             ``step_not_running``, ``workflow_not_active``,
@@ -2956,12 +2969,12 @@ async def _start_swarm_run(
         raise _child_refused(
             'swarm_not_active', f'Swarm {slug!r} has no active version'
         )
-    activator: str = run['activated_by']
-    if not await can_run_swarms(db, org_slug, activator):
-        raise _child_refused(
-            manual.Forbidden.code,
-            f'{activator} cannot run swarms in the organization',
-        )
+    for principal in _run_principals(run):
+        if not await can_run_swarms(db, org_slug, principal):
+            raise _child_refused(
+                manual.Forbidden.code,
+                f'{principal} cannot run swarms in the organization',
+            )
     # The key lets the sweeper find a swarm run of an earlier attempt.
     origin: dict[str, typing.Any] = {
         **_child_origin(workflow, run, step['node_id']),
@@ -2984,7 +2997,7 @@ async def _start_swarm_run(
         await swarms_api.pinned_plugins(
             runners, org_id, version['definition']
         ),
-        started_by=activator,
+        started_by=run['activated_by'],
         run_id=_swarm_run_id(org_id, key),
         origin=origin,
     )
@@ -3016,15 +3029,17 @@ async def step_swarm_run(
     ``<run_id>:<node_key>``, or ``<run_id>:<node_key>:r<n>`` after
     operator retry ``n``: a repeat returns that run with no other check.
 
-    The activator of the workflow run must hold ``swarm:run`` and
-    ``project:read``, as at activation. The swarm run counts as one
+    The activator of the workflow run, and the person of its origin
+    when it has one, must hold ``swarm:run`` and ``project:read``, as at
+    activation. The swarm run counts as one
     level of the depth of the run's lineage, and its tickets carry it.
 
     A refused run has ``detail.error``, and ``detail.retry`` (``False``)
     for the errors of the step.
 
     Raises:
-        403: ``forbidden``: the activator cannot run swarms.
+        403: ``forbidden``: the activator or the person of the origin
+            cannot run swarms.
         404: No such workflow, run, or step; ``swarm_not_found``.
         409: The step is not a ``run_swarm`` step; ``step_not_running``,
             ``swarm_not_active``, ``lineage_limit_reached``, or an error

@@ -229,21 +229,23 @@ class EngineRunWorkflowTestCase(WorkflowRunTestCase):
         return child
 
     async def _until_blocked_by(
-        self, holder: psycopg.AsyncConnection[typing.Any]
+        self, holder: psycopg.AsyncConnection[typing.Any], count: int = 1
     ) -> None:
-        """Return once a backend waits for an advisory lock of
+        """Return once ``count`` backends wait for an advisory lock of
         ``holder``."""
         pid = holder.info.backend_pid
         async with asyncio.timeout(10):
             while True:
                 async with self.pool.connection() as conn:
                     cur = await conn.execute(
-                        'SELECT 1 FROM pg_locks'
+                        'SELECT count(*) FROM pg_locks'
                         " WHERE locktype = 'advisory' AND NOT granted"
                         ' AND %s = ANY(pg_blocking_pids(pid))',
                         (pid,),
                     )
-                    if await cur.fetchone() is not None:
+                    row = await cur.fetchone()
+                    assert row is not None
+                    if row[0] >= count:
                         return
                 await asyncio.sleep(0.02)
 
@@ -561,6 +563,19 @@ class ChildRunRefusalTestCase(EngineRunWorkflowTestCase):
             await self.client.post(self.step_url), 403, 'forbidden'
         )
 
+    async def test_origin_person_outside_the_owner_team_is_forbidden(
+        self,
+    ) -> None:
+        # The activator passes ``who``; the person who started the parent
+        # does not, so the parent cannot start the target for them.
+        await self._parent_run(
+            origin={'kind': 'human', 'user': 'stranger@example.com'}
+        )
+        self._assert_refused(
+            await self.client.post(self.step_url), 403, 'forbidden'
+        )
+        self.assertIsNone(await self._child())
+
     async def test_admin_activator_passes_who(self) -> None:
         admin = f'admin-{uuid.uuid4().hex[:8]}@example.com'
         await self.graph.execute(
@@ -696,6 +711,27 @@ class ChildRunRefusalTestCase(EngineRunWorkflowTestCase):
             409,
             'lineage_limit_reached',
         )
+
+    async def test_concurrent_children_of_one_lineage_keep_the_cap(
+        self,
+    ) -> None:
+        # Two parent runs of lineage L have different child keys, so only
+        # the lineage lock keeps them from both passing the count.
+        await self._seed_lineage(
+            'workflow', ticket_trigger.MAX_LINEAGE_RUNS - 1
+        )
+        origin = {'kind': 'workflow', 'depth': 1, 'lineage': 'L'}
+        await self._parent_run(origin=origin)
+        first = self.step_url
+        await self._parent_run(origin=origin)
+        async with self.runs.lineage_lock(self.org, 'L') as holder:
+            requests = [
+                asyncio.create_task(self.client.post(url))
+                for url in (first, self.step_url)
+            ]
+            await self._until_blocked_by(holder, 2)
+        responses = await asyncio.gather(*requests)
+        self.assertEqual(sorted(r.status_code for r in responses), [200, 409])
 
     async def test_too_deep_is_lineage_limit_reached(self) -> None:
         await self._parent_run(
