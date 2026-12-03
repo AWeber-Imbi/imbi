@@ -112,7 +112,9 @@ def outcome(result: Body) -> tuple[tuple[str, str | None], Body]:
         output |= {'patch': patch, 'diff_stat': stat}
     match state:
         case 'succeeded' if kind == 'no_change':
-            return ('done_nothing_to_act_on', None), output
+            # imbi-api refuses an outcome other than done_acted with no
+            # reason: the ticket then stays open and runs again (#1262).
+            return ('done_nothing_to_act_on', 'no_change'), output
         case 'succeeded':
             return ('done_acted', None), output
         case 'skipped':
