@@ -468,14 +468,6 @@ class _Validator:
                     node_id=node.id,
                 )
             self.by_key.setdefault(node.key, node.id)
-            if node.key == TRIGGER_SCOPE:
-                self.issues.add(
-                    'error',
-                    'reserved_key',
-                    f'{node.title}: the key {node.key!r} is the name of '
-                    'the trigger payload',
-                    node_id=node.id,
-                )
             step = registry.get(node.type)
             if step is None:
                 self.issues.add(

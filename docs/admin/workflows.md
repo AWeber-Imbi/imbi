@@ -1791,7 +1791,6 @@ graph is too large.
 | Each step type exists | `unknown_type` |
 | Parameters are valid. A missing required parameter is a warning | `invalid_param`, `missing_param` (warning) |
 | Keys and ids are unique | `duplicate_key`, `duplicate_node_id`, `duplicate_edge` |
-| No step has the key `trigger`, the name of the trigger payload | `reserved_key` |
 | No connection into a trigger, and each port exists | `edge_into_trigger`, `port_out_of_range`, `unknown_node` |
 | No cycles | `cycle` |
 | Each step can be reached from a trigger | `unreachable` |
