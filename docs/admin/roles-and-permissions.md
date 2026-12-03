@@ -51,8 +51,8 @@ sets it only on the roles of the Imbi service accounts, for example
 administrator can set `platform` on a role.
 
 Imbi ignores a platform permission unless the role of the membership and
-the role that grants it both have `platform`. A role that inherits from
-a platform role does not get its platform permissions. A platform role
+the role that grants it both have `platform`. A role without `platform` that
+inherits from a platform role does not get its platform permissions. A platform role
 does not get a platform permission from a parent role without
 `platform`. The roles routes refuse (`422`) a platform permission or a
 platform parent role for a role without `platform`, and they refuse to
