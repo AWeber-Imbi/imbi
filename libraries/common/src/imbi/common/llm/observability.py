@@ -21,6 +21,20 @@ def client_class() -> type[anthropic.AsyncAnthropic]:
     return ph_anthropic.AsyncAnthropic
 
 
+def observed(client_class: type[anthropic.AsyncAnthropic]) -> bool:
+    """Whether ``client_class`` is the PostHog wrapper, which takes the
+    ``posthog_*`` arguments of :func:`tracking`."""
+    return client_class is not anthropic.AsyncAnthropic
+
+
+def tracking_if(
+    is_observed: bool, subject: str, trace_id: str, session_id: str | None
+) -> dict[str, typing.Any]:
+    """:func:`tracking` for the PostHog wrapper. Empty for the plain
+    client, which does not take the arguments."""
+    return tracking(subject, trace_id, session_id) if is_observed else {}
+
+
 def tracking(
     subject: str, trace_id: str, session_id: str | None
 ) -> dict[str, typing.Any]:

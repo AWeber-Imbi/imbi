@@ -128,16 +128,18 @@ async def anthropic_hook() -> abc.AsyncGenerator[AnthropicClient]:
     provider_ref = settings.get_ai_providers().api
     if provider_ref:
         anthropic_settings = AnthropicSettings()
+        client_class = observability.client_class()
         client = AnthropicClient(
             anthropic_settings,
             client=llm_tokens.bearer_client(
                 tokens.ProviderToken(
                     provider_ref, lambda: _graph, secret_broker.get_store
                 ),
-                observability.client_class(),
+                client_class,
                 timeout=anthropic_settings.timeout,
                 max_retries=anthropic_settings.max_retries,
             ),
+            observed=observability.observed(client_class),
         )
     else:
         client = AnthropicClient()

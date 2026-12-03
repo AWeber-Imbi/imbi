@@ -128,8 +128,10 @@ class ApplicationLifespanTestCase(unittest.TestCase):
             any('Anthropic client initialized' in line for line in cm.output)
         )
 
-    def test_anthropic_hook_uses_the_ai_provider_token(self) -> None:
-        """With IMBI_AI_PROVIDER_API, the client sends the WIF token."""
+    def _provider_hook_client(self) -> tuple[typing.Any, typing.Any]:
+        """Run ``anthropic_hook`` with ``IMBI_AI_PROVIDER_API`` set and
+        return its ``AnthropicClient`` and SDK client. The hook closes
+        them on exit."""
         loop = asyncio.new_event_loop()
         captured: list[typing.Any] = []
         try:
@@ -141,14 +143,18 @@ class ApplicationLifespanTestCase(unittest.TestCase):
 
                 async def _run() -> None:
                     async with lifespans.anthropic_hook() as client:
-                        # The hook closes the client on exit.
-                        captured.append(client._client)
+                        captured.append((client, client._client))
 
                 loop.run_until_complete(_run())
         finally:
             loop.close()
+        return captured[0]
 
-        self.assertIsInstance(captured[0]._client.auth, llm_tokens.BearerAuth)
+    def test_anthropic_hook_uses_the_ai_provider_token(self) -> None:
+        """With IMBI_AI_PROVIDER_API, the client sends the WIF token."""
+        client, sdk_client = self._provider_hook_client()
+        self.assertIsInstance(sdk_client._client.auth, llm_tokens.BearerAuth)
+        self.assertFalse(client._observed)
 
     @unittest.mock.patch('imbi.common.posthog.init', return_value=True)
     @unittest.mock.patch.dict(
@@ -160,26 +166,9 @@ class ApplicationLifespanTestCase(unittest.TestCase):
     ) -> None:
         """With AI observability on, the provider client is the PostHog
         wrapper (#1179)."""
-        loop = asyncio.new_event_loop()
-        captured: list[typing.Any] = []
-        try:
-            with unittest.mock.patch.object(
-                settings,
-                'get_ai_providers',
-                return_value=settings.AIProviders(api='prv-1'),
-            ):
-
-                async def _run() -> None:
-                    async with lifespans.anthropic_hook() as client:
-                        captured.append(client)
-                        captured.append(client._client)
-
-                loop.run_until_complete(_run())
-        finally:
-            loop.close()
-
-        self.assertIsInstance(captured[1], ph_anthropic.AsyncAnthropic)
-        self.assertTrue(captured[0]._observed)
+        client, sdk_client = self._provider_hook_client()
+        self.assertIsInstance(sdk_client, ph_anthropic.AsyncAnthropic)
+        self.assertTrue(client._observed)
 
     def test_openapi_refresh_blueprint_failure(self) -> None:
         failure = RuntimeError('blueprint refresh failed')

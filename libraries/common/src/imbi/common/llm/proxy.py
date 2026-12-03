@@ -10,6 +10,8 @@ name the user, the organization, and the AIModel of the call.
 import anthropic
 import httpx
 
+from imbi.common.llm import observability
+
 #: The email of the user of the call.
 USER_HEADER = 'X-Imbi-User'
 #: The slug of the organization of the call.
@@ -44,7 +46,7 @@ class ProxyClients:
     @property
     def observed(self) -> bool:
         """The clients are the PostHog wrapper."""
-        return self._client_class is not anthropic.AsyncAnthropic
+        return observability.observed(self._client_class)
 
     def client_for(
         self, user: str, org: str, ai_model_id: str | None

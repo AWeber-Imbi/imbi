@@ -29,6 +29,11 @@ import pydantic_settings
 
 from imbi.common import settings as common_settings
 
+try:
+    from imbi.common.llm import observability
+except ImportError:  # The ``llm`` extra (the anthropic SDK) is not installed.
+    observability = None  # type: ignore[assignment]
+
 if typing.TYPE_CHECKING:
     import anthropic
 
@@ -107,28 +112,18 @@ class AnthropicClient:
         settings: AnthropicSettings | None = None,
         *,
         client: anthropic.AsyncAnthropic | None = None,
+        observed: bool = False,
     ) -> None:
+        """``observed``: ``client`` is the PostHog wrapper
+        (:func:`observability.observed`)."""
         self._settings = settings or AnthropicSettings()
         self._client = client
+        self._observed = observed
         if self._client is None and self._settings.api_key:
             self._client = self._build_client()
-        #: The client is the PostHog wrapper, so a call takes the
-        #: ``posthog_*`` arguments.
-        self._observed = False
-        if self._client is not None:
-            import anthropic as _anthropic
-
-            from imbi.common.llm import observability
-
-            wrapper = observability.client_class()
-            self._observed = wrapper is not _anthropic.AsyncAnthropic and (
-                isinstance(self._client, wrapper)
-            )
 
     def _build_client(self) -> anthropic.AsyncAnthropic | None:
-        try:
-            from imbi.common.llm import observability
-        except ImportError:
+        if observability is None:
             LOGGER.warning(
                 'anthropic SDK not installed; AnthropicClient disabled '
                 "(install imbi-common's `llm` extra)"
@@ -141,7 +136,9 @@ class AnthropicClient:
         )
         if not api_key:
             return None
-        return observability.client_class()(
+        client_class = observability.client_class()
+        self._observed = observability.observed(client_class)
+        return client_class(
             api_key=api_key,
             timeout=self._settings.timeout,
             max_retries=self._settings.max_retries,
@@ -202,11 +199,11 @@ class AnthropicClient:
         }
         if system_blocks is not None:
             kwargs['system'] = system_blocks
-        if self._observed and subject:
-            from imbi.common.llm import observability
-
+        if subject and observability is not None:
             kwargs.update(
-                observability.tracking(subject, str(uuid.uuid4()), None)
+                observability.tracking_if(
+                    self._observed, subject, str(uuid.uuid4()), None
+                )
             )
         try:
             response = typing.cast(
