@@ -3,6 +3,7 @@
 These run against the live Postgres that ``root:services`` boots.
 """
 
+import asyncio
 import datetime
 import decimal
 import typing
@@ -13,8 +14,9 @@ from unittest import mock
 import pydantic
 from psycopg.types import json as pg_json
 
+from apps.api.tests import support
 from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore
-from imbi.api import workflows
+from imbi.api import swarms, workflows
 from imbi.api.workflows import runs as runs_module
 from imbi.api.workflows import ticket_trigger, tickets
 from imbi.common.workflows.registry import (
@@ -237,6 +239,8 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.org = f'wft-{suffix}'
         self.slug = f'wf-{suffix}'
         await workflows.initialize()
+        # The lineage count reads swarms.runs.
+        await swarms.initialize()
         self.pool = workflows.create_pool()
         await self.pool.open()
         self.addAsyncCleanup(self._cleanup)
@@ -877,10 +881,8 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run['origin']['depth'], 3)
         self.assertEqual(run['origin']['lineage'], 'first')
 
-    async def test_lineage_cap_counts_child_runs(self) -> None:
-        """The child runs of ``run_workflow`` steps count in the lineage
-        cap."""
-        await self._activate()
+    async def _seed_child_runs(self, count: int) -> None:
+        """Write ``count`` closed child runs in the lineage ``first``."""
         workflow = await self.definitions.get(self.org, self.slug)
         assert workflow is not None
         async with self.pool.connection() as conn:
@@ -895,9 +897,15 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
                     self.org,
                     workflow['id'],
                     pg_json.Jsonb({'kind': 'workflow', 'lineage': 'first'}),
-                    ticket_trigger.MAX_LINEAGE_RUNS,
+                    count,
                 ),
             )
+
+    async def test_lineage_cap_counts_child_runs(self) -> None:
+        """The child runs of ``run_workflow`` steps count in the lineage
+        cap."""
+        await self._activate()
+        await self._seed_child_runs(ticket_trigger.MAX_LINEAGE_RUNS)
         task = _task(
             organization_id=self.org,
             origin_kind='workflow',
@@ -908,6 +916,39 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [r['origin_kind'] for r in found],
             ['workflow'] * ticket_trigger.MAX_LINEAGE_RUNS,
+        )
+
+    async def test_concurrent_calls_of_one_lineage_keep_the_cap(
+        self,
+    ) -> None:
+        """Each run of a lineage is counted under its lock in the
+        transaction of its write, so tickets of one lineage that trigger
+        at the same time start no more runs than the cap allows."""
+        await self._activate()
+        await self._seed_child_runs(ticket_trigger.MAX_LINEAGE_RUNS - 2)
+        tasks = [
+            _task(
+                organization_id=self.org,
+                origin_kind='workflow',
+                origin={'kind': 'workflow', 'depth': 1, 'lineage': 'first'},
+            )
+            for _ in range(4)
+        ]
+        for task in tasks:
+            self.tasks.change(task)
+        calls: list[asyncio.Task[None]] = []
+        lock = workflows.RunStore(self.pool).lineage_lock(self.org, 'first')
+        try:
+            async with lock as holder:
+                calls = [
+                    asyncio.create_task(self.trigger(task)) for task in tasks
+                ]
+                await support.until_blocked_by(self.pool, holder, len(tasks))
+        finally:
+            await asyncio.gather(*calls)
+        found = await self._runs()
+        self.assertEqual(
+            [r['origin_kind'] for r in found].count(ticket_trigger.KIND), 2
         )
 
     async def _fields(
@@ -1178,7 +1219,8 @@ class TaskTriggerTestCase(unittest.IsolatedAsyncioTestCase):
         await self._activate(ticket_trigger.FIELDS_KIND)
         task = _task(organization_id=self.org)
         await self._fields(task)
-        count = await typing.cast(typing.Any, self.trigger)._runs.lineage_runs(
-            self.org, str(task['id'])
-        )
+        async with self.pool.connection() as conn:
+            count = await runs_module.lineage_runs(
+                conn, self.org, str(task['id'])
+            )
         self.assertEqual(count, 1)

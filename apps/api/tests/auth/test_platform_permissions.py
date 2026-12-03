@@ -3,8 +3,10 @@ role with ``platform = true`` has them."""
 
 import asyncio
 import datetime
+import typing
 import unittest
 import uuid
+from collections import abc
 from unittest import mock
 
 from fastapi import testclient
@@ -413,7 +415,8 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
 
 
 class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
-    """PATCH renames the role at the URL slug; against the live graph."""
+    """PATCH renames the role at the URL slug, and the role writes wait
+    for the lock of each role they check; against the live graph."""
 
     async def asyncSetUp(self) -> None:
         await graph.initialize()
@@ -630,3 +633,104 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
         )
         granted = graph.parse_agtype(grants[0]['n']) == 1
         self.assertEqual(role.platform, granted)
+
+    async def _blocked_by_role(
+        self,
+        slug: str,
+        call: abc.Callable[[], abc.Awaitable[object]],
+        change: str,
+    ) -> object:
+        """Hold the lock of role *slug*, start *call*, and once it waits
+        for the lock run the Cypher *change* in the transaction that
+        holds it. Return the result or the exception of *call*."""
+        from imbi.api.endpoints import roles
+
+        ready = asyncio.Event()
+        release = asyncio.Event()
+        held: dict[str, typing.Any] = {}
+
+        async def hold(execute: graph.CypherExecute, conn: typing.Any) -> None:
+            held.update(execute=execute, conn=conn)
+            ready.set()
+            await release.wait()
+
+        holder = asyncio.create_task(
+            self.db.locked_with_connection(roles._role_lock(slug), hold)
+        )
+        request: asyncio.Task[object] | None = None
+        try:
+            async with asyncio.timeout(10):
+                await ready.wait()
+            request = asyncio.ensure_future(call())
+            await support.until_blocked_by(self.db.pool, held['conn'])
+            await held['execute'](change, {'slug': slug}, ['ok'])
+        finally:
+            release.set()
+            await holder
+            outcome = (
+                None
+                if request is None
+                else (await asyncio.gather(request, return_exceptions=True))[0]
+            )
+        return outcome
+
+    async def test_patch_parent_waits_for_the_parent_lock(self) -> None:
+        import fastapi
+
+        from imbi.api.endpoints import roles
+        from imbi.common import patch as json_patch
+
+        await self.db.execute(
+            'CREATE (:Role {{slug: {slug}, name: {slug}, platform: false}})'
+            ' RETURN 1 AS ok',
+            {'slug': self.new},
+            ['ok'],
+        )
+        # The parent becomes a platform role while the PATCH waits, so
+        # the check must see it.
+        outcome = await self._blocked_by_role(
+            self.new,
+            lambda: roles.patch_role(
+                self.role,
+                [
+                    json_patch.PatchOperation(
+                        op='add',
+                        path='/parent_role',
+                        value={'slug': self.new, 'name': self.new},
+                    )
+                ],
+                self.request,
+                self.db,  # type: ignore[arg-type]
+                self.auth,
+            ),
+            'MATCH (r:Role {{slug: {slug}}}) SET r.platform = true'
+            ' RETURN 1 AS ok',
+        )
+        assert isinstance(outcome, fastapi.HTTPException), outcome
+        self.assertEqual(outcome.status_code, 422)
+        edges = await self.db.execute(
+            'MATCH (:Role {{slug: {slug}}})-[e:INHERITS_FROM]->()'
+            ' RETURN count(e) AS n',
+            {'slug': self.role},
+            ['n'],
+        )
+        self.assertEqual(graph.parse_agtype(edges[0]['n']), 0)
+
+    async def test_delete_waits_for_the_role_lock(self) -> None:
+        from imbi.api.endpoints import roles
+
+        # A write of the role that holds the lock finishes first.
+        outcome = await self._blocked_by_role(
+            self.role,
+            lambda: roles.delete_role(
+                self.role,
+                self.db,  # type: ignore[arg-type]
+                self.auth,
+            ),
+            'MATCH (r:Role {{slug: {slug}}}) SET r.description = {slug}'
+            ' RETURN 1 AS ok',
+        )
+        self.assertIsNone(outcome)
+        self.assertEqual(
+            await self.db.match(models.Role, {'slug': self.role}), []
+        )

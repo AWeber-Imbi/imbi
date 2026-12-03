@@ -2960,7 +2960,6 @@ async def can_run_swarms(db: graph.Graph, org_slug: str, email: str) -> bool:
 async def _start_swarm_run(
     db: graph.Graph,
     store: workflows.WorkflowStore,
-    runs: workflows.RunStore,
     swarm_store: swarms.SwarmStore,
     runners: harness.HarnessStore,
     tasks: ticket_store.TicketStore,
@@ -3004,27 +3003,35 @@ async def _start_swarm_run(
         **_child_origin(workflow, run, step['node_id']),
         'key': key,
     }
-    if (
-        origin['depth'] > ticket_trigger.MAX_DEPTH
-        or await runs.lineage_runs(org_id, origin['lineage'])
-        >= ticket_trigger.MAX_LINEAGE_RUNS
-    ):
+    if origin['depth'] > ticket_trigger.MAX_DEPTH:
         raise _lineage_limit_reached()
-    return await swarms_api.start_run(
-        db,
-        swarm_store,
-        tasks,
-        org_slug,
-        swarm,
-        version,
-        data,
-        await swarms_api.pinned_plugins(
-            runners, org_id, version['definition']
-        ),
-        started_by=run['activated_by'],
-        run_id=_swarm_run_id(org_id, key),
-        origin=origin,
-    )
+
+    async def check_lineage(conn: psycopg.AsyncConnection[typing.Any]) -> None:
+        # In the transaction of the insert, so that two writers of the
+        # lineage cannot both pass the count.
+        await workflows.runs.check_lineage(
+            conn, org_id, origin['lineage'], ticket_trigger.MAX_LINEAGE_RUNS
+        )
+
+    try:
+        return await swarms_api.start_run(
+            db,
+            swarm_store,
+            tasks,
+            org_slug,
+            swarm,
+            version,
+            data,
+            await swarms_api.pinned_plugins(
+                runners, org_id, version['definition']
+            ),
+            started_by=run['activated_by'],
+            run_id=_swarm_run_id(org_id, key),
+            origin=origin,
+            before_insert=check_lineage,
+        )
+    except workflows.runs.LineageLimitReached as error:
+        raise _lineage_limit_reached() from error
 
 
 @workflow_runs_router.post(
@@ -3089,7 +3096,6 @@ async def step_swarm_run(
             found = await _start_swarm_run(
                 db,
                 store,
-                runs,
                 swarm_store,
                 runners,
                 tasks,

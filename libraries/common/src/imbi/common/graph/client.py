@@ -1007,7 +1007,7 @@ class Graph:
 
     async def locked(
         self,
-        key: str,
+        key: str | collections.abc.Iterable[str],
         work: collections.abc.Callable[
             [CypherExecute], collections.abc.Awaitable[RunResultT]
         ],
@@ -1021,6 +1021,9 @@ class Graph:
         sees the commits of the calls before it. An exception in *work*
         rolls the transaction back and releases the lock.
 
+        *key* can be several keys. Each is locked, in sorted order, so
+        two calls that lock the same keys cannot deadlock.
+
         """
         return await self.locked_with_connection(
             key, lambda execute, _conn: work(execute)
@@ -1028,7 +1031,7 @@ class Graph:
 
     async def locked_with_connection(
         self,
-        key: str,
+        key: str | collections.abc.Iterable[str],
         work: collections.abc.Callable[
             [CypherExecute, psycopg.AsyncConnection[typing.Any]],
             collections.abc.Awaitable[RunResultT],
@@ -1042,13 +1045,16 @@ class Graph:
 
         """
         self._require_open()
+        keys = sorted({key} if isinstance(key, str) else set(key))
 
         async def run(conn: psycopg.AsyncConnection[typing.Any]) -> RunResultT:
             async with conn.transaction():
-                await conn.execute(
-                    'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
-                    (key,),
-                )
+                for one in keys:
+                    await conn.execute(
+                        'SELECT pg_advisory_xact_lock('
+                        'hashtextextended(%s, 0))',
+                        (one,),
+                    )
                 return await work(
                     functools.partial(self._execute_on, conn), conn
                 )

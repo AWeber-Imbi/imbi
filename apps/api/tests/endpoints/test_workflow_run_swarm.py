@@ -5,12 +5,14 @@ the fixtures of :class:`test_swarms.SwarmTestCase` and an active swarm
 ``bump``.
 """
 
+import asyncio
 import typing
 import uuid
 from unittest import mock
 
 from psycopg.types import json as pg_json
 
+from apps.api.tests import support
 from apps.api.tests.endpoints import test_swarms
 from apps.api.tests.endpoints.test_workflow_runs import HeldRunStore, _node
 from imbi.api import models, secret_broker, workflows
@@ -237,6 +239,73 @@ class RunSwarmStepTests(test_swarms.SwarmTestCase):
                 response = await self._step(run_id)
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(response.json()['detail']['error'], error)
+
+    async def _seed_lineage(self, count: int) -> None:
+        """Write ``count`` closed child runs in the lineage ``L``."""
+        assert self.workflow is not None
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                'INSERT INTO workflow_runtime.runs (id, organization_id,'
+                ' workflow_id, version, trigger_node_id, origin_kind,'
+                ' origin_id, origin, activated_by, status) SELECT'
+                " gen_random_uuid(), %s, %s, 1, 'start', 'workflow',"
+                " gen_random_uuid()::text, %s, %s, 'succeeded'"
+                ' FROM generate_series(1, %s)',
+                (
+                    self.org,
+                    self.workflow['id'],
+                    pg_json.Jsonb({'kind': 'workflow', 'lineage': 'L'}),
+                    self.email,
+                    count,
+                ),
+            )
+
+    async def _lineage_run(self) -> str:
+        return await self._run(
+            {'swarm': 'bump', 'target': 'all_projects'},
+            origin={'kind': 'workflow', 'depth': 1, 'lineage': 'L'},
+        )
+
+    async def test_swarm_runs_count_in_the_lineage(self) -> None:
+        await self._seed_lineage(ticket_trigger.MAX_LINEAGE_RUNS - 1)
+        response = await self._step(await self._lineage_run())
+        self.assertEqual(response.status_code, 200, response.text)
+        # The swarm run is the last run that the lineage can start.
+        response = await self._step(await self._lineage_run())
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'lineage_limit_reached'
+        )
+
+    async def test_concurrent_swarm_runs_of_one_lineage_keep_the_cap(
+        self,
+    ) -> None:
+        # The two steps have different swarm run keys, so only the lock
+        # of the lineage keeps them from both passing the count.
+        await self._seed_lineage(ticket_trigger.MAX_LINEAGE_RUNS - 1)
+        urls = [
+            f'/organizations/{self.org}/workflows/{self.slug}/runs/'
+            f'{await self._lineage_run()}/steps/go/swarm-run'
+            for _ in range(2)
+        ]
+        self.act_as(
+            models.ServiceAccount(
+                slug='imbi-workflows', display_name='Imbi Workflows'
+            )
+        )
+        requests: list[asyncio.Task[typing.Any]] = []
+        try:
+            async with self.runs.lineage_lock(self.org, 'L') as holder:
+                requests = [
+                    asyncio.create_task(self.client.post(url)) for url in urls
+                ]
+                await support.until_blocked_by(self.pool, holder, 2)
+        finally:
+            responses = await asyncio.gather(*requests, return_exceptions=True)
+            self.act_as_user()
+        self.assertEqual(
+            sorted(r.status_code for r in responses), [200, 409], responses
+        )
 
     async def test_origin_person_who_cannot_run_swarms_is_forbidden(
         self,
