@@ -15,14 +15,15 @@ from imbi.common import graph
 from imbi.common.auth import permissions as common_permissions
 
 _ADMIN_ROLE_GRANTS = set(seed.DEFAULT_ROLES[0][4])
-_SCHEDULER_MAINTENANCE = {
-    perm
-    for perm in next(
+_SCHEDULER_GRANTS = set(
+    next(
         role[4]
         for role in seed.DEFAULT_ROLES
         if role[0] == common_permissions.SCHEDULER_ACCOUNT
     )
-    if perm.startswith('admin:maintenance:')
+)
+_SCHEDULER_MAINTENANCE = {
+    perm for perm in _SCHEDULER_GRANTS if perm.startswith('admin:maintenance:')
 }
 
 
@@ -40,7 +41,6 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         self.db = graph.Graph()
         await self.db.open()
         self.addAsyncCleanup(self.db.close)
-        await seed.seed_permissions_and_roles(self.db)
         sfx = uuid.uuid4().hex[:10]
         self.org = f'plt-org-{sfx}'
         self.role = f'plt-role-{sfx}'
@@ -49,7 +49,36 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         self.user = f'plt-user-{sfx}@example.com'
         self.org_admin = f'plt-admin-{sfx}@example.com'
         self.sa = f'plt-sa-{sfx}'
+        # Copies of the seeded admin and scheduler roles. The seeded
+        # slugs stay out of the shared test graph: other tests expect
+        # that a 'developer' member has no permissions.
+        self.admin_role = f'plt-adm-{sfx}'
+        self.scheduler = f'plt-sch-{sfx}'
         self.addAsyncCleanup(self._cleanup)
+        await self.db.execute(
+            'UNWIND {names} AS name MERGE (:Permission {{name: name}})'
+            ' RETURN 1 AS ok',
+            {
+                'names': sorted(
+                    _ADMIN_ROLE_GRANTS
+                    | _SCHEDULER_GRANTS
+                    | {'user:update', 'project:read'}
+                )
+            },
+            ['ok'],
+        )
+        for slug, platform, grants in (
+            (self.admin_role, False, _ADMIN_ROLE_GRANTS),
+            (self.scheduler, True, _SCHEDULER_GRANTS),
+        ):
+            await self.db.execute(
+                'CREATE (r:Role {{slug: {slug}, name: {slug},'
+                ' platform: {platform}}}) WITH r'
+                ' MATCH (p:Permission) WHERE p.name IN {grants}'
+                ' CREATE (r)-[:GRANTS]->(p) RETURN count(p) AS n',
+                {'slug': slug, 'platform': platform, 'grants': sorted(grants)},
+                ['n'],
+            )
         await self.db.execute(
             """
             CREATE (o:Organization {{id: {org}, slug: {org}, name: {org}}})
@@ -57,7 +86,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             CREATE (:User {{email: {user}, is_active: true}})
                    -[:MEMBER_OF {{role: {role}}}]->(o)
             CREATE (:User {{email: {org_admin}, is_active: true}})
-                   -[:MEMBER_OF {{role: 'admin'}}]->(o)
+                   -[:MEMBER_OF {{role: {admin_role}}}]->(o)
             CREATE (:ServiceAccount {{slug: {sa}}})
                    -[:MEMBER_OF {{role: {scheduler}}}]->(o)
             CREATE (c:Role {{slug: {child}, name: {child}}})
@@ -73,7 +102,8 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 'user': self.user,
                 'org_admin': self.org_admin,
                 'sa': self.sa,
-                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+                'scheduler': self.scheduler,
+                'admin_role': self.admin_role,
             },
             ['ok'],
         )
@@ -84,7 +114,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             'CREATE (c)-[:INHERITS_FROM]->(s) RETURN 1 AS ok',
             {
                 'child': self.child,
-                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+                'scheduler': self.scheduler,
             },
             ['ok'],
         )
@@ -100,7 +130,8 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def _cleanup(self) -> None:
         await self.db.execute(
-            'MATCH (n) WHERE n.slug IN [{org}, {role}, {child}, {sa}] '
+            'MATCH (n) WHERE n.slug IN [{org}, {role}, {child}, {sa},'
+            ' {admin_role}, {scheduler}] '
             'OR n.email IN [{user}, {org_admin}, {heir}] DETACH DELETE n',
             {
                 'org': self.org,
@@ -110,6 +141,8 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
                 'user': self.user,
                 'org_admin': self.org_admin,
                 'heir': self.heir,
+                'admin_role': self.admin_role,
+                'scheduler': self.scheduler,
             },
         )
 
@@ -145,7 +178,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await load(self.db, self.role), {'project:read'})
         self.assertLessEqual(
             _SCHEDULER_MAINTENANCE,
-            await load(self.db, common_permissions.SCHEDULER_ACCOUNT),
+            await load(self.db, self.scheduler),
         )
 
     async def test_inherited_platform_grant_is_ignored(self) -> None:
@@ -188,7 +221,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         )
         load = common_permissions.load_role_permissions
         self.assertEqual(await load(self.db, prole), {'project:read'})
-        scheduler = await load(self.db, common_permissions.SCHEDULER_ACCOUNT)
+        scheduler = await load(self.db, self.scheduler)
         self.assertEqual(len(_SCHEDULER_MAINTENANCE), 8)
         self.assertLessEqual(_SCHEDULER_MAINTENANCE, scheduler)
 
@@ -200,7 +233,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
             'RETURN r.slug AS role, p.name AS perm',
             {
                 'role': self.role,
-                'scheduler': common_permissions.SCHEDULER_ACCOUNT,
+                'scheduler': self.scheduler,
             },
             ['role', 'perm'],
         )
@@ -213,7 +246,7 @@ class LoadPrincipalPermissionsTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn((self.role, 'admin:maintenance:org-purge'), grants)
         self.assertIn(
             (
-                common_permissions.SCHEDULER_ACCOUNT,
+                self.scheduler,
                 'admin:maintenance:org-purge',
             ),
             grants,
@@ -489,7 +522,11 @@ class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
             ' DETACH DELETE n',
             {'org': org, 'sa': sa, 'user': user},
         )
-        await seed.seed_permissions_and_roles(self.db)
+        await self.db.execute(
+            "MERGE (:Permission {{name: 'project:read'}}) RETURN 1 AS ok",
+            None,
+            ['ok'],
+        )
         await self.db.execute(
             'MATCH (r:Role {{slug: {role}}})'
             " MATCH (p:Permission {{name: 'project:read'}})"
