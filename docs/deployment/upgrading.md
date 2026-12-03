@@ -77,6 +77,15 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 
 ## Next release
 
+1. Tokens: at startup imbi-api schedules the pg_cron job
+   `imbi-token-metadata-cleanup` (daily at 04:17 UTC). It deletes the
+   `TokenMetadata` nodes that expired more than a day ago, and their
+   `ISSUED_TO` edges. The first run can delete many rows. To do it at a
+   time that you select, run the job command from the graph schemata
+   before you deploy. The database role of imbi-api must be able to run
+   `cron.schedule`. If it cannot, imbi-api logs a warning and does not
+   schedule the job. A job of the same name that you made by hand is
+   replaced.
 1. `POST /ai-providers/token` is removed (#1078). The assistant and the
    Slack bot call models through `POST /ai/v1/messages` since 2.66.0.
    Upgrade imbi-assistant and imbi-slackbot to 2.66.0 or later before

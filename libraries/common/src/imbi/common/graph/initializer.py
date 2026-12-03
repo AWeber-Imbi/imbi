@@ -64,6 +64,51 @@ async def initialize() -> None:
                 schemata,
             )
             await _create_functions(cursor, schemata)
+            await _schedule_cron_jobs(
+                cursor,
+                postgres.graph_name,
+                schemata,
+            )
+
+
+async def _schedule_cron_jobs(
+    cursor: psycopg.AsyncCursor[typing.Any],
+    graph_name: str,
+    schemata: dict[str, typing.Any],
+) -> None:
+    """Schedule the ``cron_jobs`` of the schemata with pg_cron.
+
+    ``cron.schedule`` with a job name replaces the job of that name, so
+    a restart, or a change of schedule or command, does not add a job.
+    ``{schema}`` in a command is the graph schema. A role that cannot
+    run ``cron.schedule`` gets a warning and no jobs.
+
+    """
+    jobs = schemata.get('cron_jobs', [])
+    if not jobs:
+        return
+    await cursor.execute(
+        'SELECT has_function_privilege('
+        "'cron.schedule(text, text, text)', 'EXECUTE')",
+    )
+    row = await cursor.fetchone()
+    if row is None or not row[0]:
+        LOGGER.warning(
+            'This role cannot run cron.schedule; pg_cron jobs %s are'
+            ' not scheduled',
+            ', '.join(job['name'] for job in jobs),
+        )
+        return
+    schema = sql.Identifier(graph_name).as_string(cursor)
+    for job in jobs:
+        await cursor.execute(
+            'SELECT cron.schedule(%s, %s, %s)',
+            (
+                job['name'],
+                job['schedule'],
+                job['command'].replace('{schema}', schema),
+            ),
+        )
 
 
 async def _create_extensions(

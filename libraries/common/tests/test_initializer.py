@@ -148,6 +148,43 @@ class CreateGinIndexesTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(set(schemata['vlabel_gin_indexes']), labels)
 
 
+CRON_SCHEMATA = {
+    'cron_jobs': [
+        {
+            'name': 'cleanup',
+            'schedule': '17 4 * * *',
+            'command': 'DELETE FROM {schema}."TokenMetadata"',
+        },
+    ],
+}
+
+
+class ScheduleCronJobsTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_jobs_are_scheduled_by_name(self) -> None:
+        cur = cursor(index_exists=True, duplicates=[])
+        with mock.patch.object(
+            initializer.sql.Identifier, 'as_string', return_value='"imbi"'
+        ):
+            await initializer._schedule_cron_jobs(cur, 'imbi', CRON_SCHEMATA)
+        call = cur.execute.await_args_list[-1]
+        self.assertEqual(call.args[0], 'SELECT cron.schedule(%s, %s, %s)')
+        self.assertEqual(
+            call.args[1],
+            ('cleanup', '17 4 * * *', 'DELETE FROM "imbi"."TokenMetadata"'),
+        )
+
+    async def test_role_without_privilege_schedules_nothing(self) -> None:
+        cur = cursor(index_exists=False, duplicates=[])
+        with self.assertLogs(initializer.LOGGER, 'WARNING'):
+            await initializer._schedule_cron_jobs(cur, 'imbi', CRON_SCHEMATA)
+        self.assertFalse(any('cron.schedule(%s' in q for q in executed(cur)))
+
+    async def test_no_jobs_runs_no_query(self) -> None:
+        cur = cursor(index_exists=True, duplicates=[])
+        await initializer._schedule_cron_jobs(cur, 'imbi', {})
+        cur.execute.assert_not_awaited()
+
+
 class InitializeLockTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_ddl_runs_under_an_advisory_lock(self) -> None:
         """Services that start together must not race on the DDL.
@@ -169,6 +206,7 @@ class InitializeLockTestCase(unittest.IsolatedAsyncioTestCase):
             '_create_vlabel_indexes',
             '_create_embeddings_table',
             '_create_functions',
+            '_schedule_cron_jobs',
         ]
         with (
             mock.patch.object(

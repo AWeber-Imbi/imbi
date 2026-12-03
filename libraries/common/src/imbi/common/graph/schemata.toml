@@ -39,6 +39,30 @@ name = "pg_cron"
 [[extensions]]
 name = "vector"
 
+# pg_cron jobs that imbi-api schedules at startup (initializer
+# `_schedule_cron_jobs`). `{schema}` is the graph schema.
+#
+# `imbi-token-metadata-cleanup` deletes the TokenMetadata nodes that
+# expired more than a day ago, and their ISSUED_TO edges. An expired JWT
+# fails verification before the revocation check reads its node, so the
+# node has no use after it expires. The day of grace covers clock skew.
+# Without this job the label only grows: in production on 2026-12-03,
+# 104k of its 191k nodes had expired.
+[[cron_jobs]]
+name = "imbi-token-metadata-cleanup"
+schedule = "17 4 * * *"
+command = """
+SET search_path = ag_catalog, public;
+WITH expired AS (
+  SELECT id FROM {schema}."TokenMetadata"
+   WHERE (properties::text::jsonb ->> 'expires_at')::timestamptz
+         < now() - interval '1 day'
+), edges AS (
+  DELETE FROM {schema}."ISSUED_TO" WHERE start_id IN (SELECT id FROM expired)
+)
+DELETE FROM {schema}."TokenMetadata" WHERE id IN (SELECT id FROM expired);
+"""
+
 [vlabels]
 name = [
   "AIModel",
