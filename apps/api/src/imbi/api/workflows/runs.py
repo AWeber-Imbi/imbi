@@ -47,14 +47,18 @@ _STUCK = (
 
 #: The runs of an organization made in the last ``days`` days, and its
 #: stuck runs of any age. Takes the organization id and ``days``.
+_ORG_RUNS_WHERE = (
+    'WHERE r.organization_id = %s'
+    ' AND (r.created_at > NOW() - make_interval(days => %s)'
+    f' OR {_STUCK})'
+)
 _ORG_RUNS = (
     'FROM workflow_runtime.runs AS r'
     ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
     ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
-    ' WHERE r.organization_id = %s'
-    ' AND (r.created_at > NOW() - make_interval(days => %s)'
-    f' OR {_STUCK})'
+    f' {_ORG_RUNS_WHERE}'
 )
+_FAILED = "r.status IN ('failed', 'timed_out')"
 
 #: The principal of the engine: the slug of its service account
 #: (``auth/internal_services.py``).
@@ -463,29 +467,37 @@ class RunStore:
     async def org_run_counts(
         self, organization_id: str, days: int
     ) -> list[store.Row]:
-        """Count the runs of :meth:`org_runs` that did not fail, with no
-        limit, by workflow, origin kind, status, and ``stuck``."""
-        return await self._all(
-            'SELECT w.slug AS workflow_slug, w.name AS workflow_name,'
-            f' r.origin_kind, r.status, COALESCE({_STUCK}, FALSE) AS stuck,'
-            ' COUNT(*) AS count, MAX(r.created_at) AS last'
-            f' {_ORG_RUNS}'
-            " AND r.status NOT IN ('failed', 'timed_out')"
-            ' GROUP BY 1, 2, 3, 4, 5',
-            (organization_id, days),
-        )
+        """Count the runs of :meth:`org_runs`, with no limit, by workflow,
+        origin kind, status, and ``stuck``.
 
-    async def org_failed_runs(
-        self, organization_id: str, days: int
-    ) -> list[store.Row]:
-        """Return the failed and timed-out runs of :meth:`org_runs`,
-        with no limit."""
-        # ponytail: every failed run in the window; page it if a
-        # failure storm makes this slow.
+        A failed or timed-out run is also counted by its run error and
+        by the failed step that finished last, as in
+        :meth:`failed_steps`: its ``title``, ``step_error``, and the
+        ``reason`` and ``outcome`` of an agent step. An archived failed
+        run has no step rows. It is a row of its own with its id in
+        ``archived_id``.
+        """
         return await self._all(
-            'SELECT r.*, w.slug AS workflow_slug, w.name AS workflow_name'
-            f' {_ORG_RUNS}'
-            " AND r.status IN ('failed', 'timed_out')",
+            'SELECT w.slug AS workflow_slug, w.name AS workflow_name,'  # noqa: S608
+            f' r.origin_kind, r.status, COALESCE({_STUCK}, FALSE) AS stuck,'
+            f' CASE WHEN {_FAILED} THEN r.error END AS error,'
+            f' CASE WHEN {_FAILED} AND r.log_archived_at IS NOT NULL'
+            ' THEN r.id END AS archived_id,'
+            ' s.title, s.error AS step_error,'
+            " CASE WHEN s.node_type = 'agent'"
+            " THEN s.output->>'reason' END AS reason,"
+            " CASE WHEN s.node_type = 'agent'"
+            " THEN s.output->>'outcome' END AS outcome,"
+            ' COUNT(*) AS count, MAX(r.created_at) AS last'
+            ' FROM workflow_runtime.runs AS r'
+            ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
+            ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
+            ' LEFT JOIN LATERAL (SELECT title, node_type, error, output'
+            ' FROM workflow_runtime.step_runs'
+            f" WHERE run_id = r.id AND status = 'failed' AND {_FAILED}"
+            ' ORDER BY finished_at DESC NULLS LAST LIMIT 1) AS s ON TRUE'
+            f' {_ORG_RUNS_WHERE}'
+            ' GROUP BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11',
             (organization_id, days),
         )
 

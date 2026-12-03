@@ -622,11 +622,17 @@ class OrgRunsTestCase(RunHistoryTestCase):
     async def test_counts_have_no_limit(self) -> None:
         """#769: the counts take every run, also past the list limit."""
         url = await self._workflow()
-        failed = [await self._start(url) for _ in range(2)]
-        ok = await self._start(url)
-        for run_id in failed:
-            await self._fail(run_id)
-        await self._close(ok, 'succeeded')
+        with support.sink_to_clickhouse():
+            archived, *failed, ok = [await self._start(url) for _ in range(4)]
+            await self._fail(archived, held=False)
+            with mock.patch.object(
+                sweeper, '_try_sweep_lock', return_value=True
+            ):
+                await sweeper.sweep_once(self.runs)
+                await sweeper.sweep_once(self.runs)
+            for run_id in failed:
+                await self._fail(run_id)
+            await self._close(ok, 'succeeded')
         listed = await self.client.get(
             f'/organizations/{self.org}/workflow-runs/', params={'limit': 1}
         )
@@ -646,11 +652,35 @@ class OrgRunsTestCase(RunHistoryTestCase):
                 for c in found
             ],
             [
-                # No task reason for this caller, and no errors.
-                ('failed', 2, 'failed', 'Review'),
+                # Live and archived runs alike. No task reason for this
+                # caller, and no errors.
+                ('failed', 3, 'failed', 'Review'),
                 ('succeeded', 1, None, None),
             ],
         )
+
+    async def test_counts_give_task_readers_the_reason(self) -> None:
+        url = await self._workflow()
+        await self._fail(await self._start(url))
+        overrides = self.test_app.dependency_overrides
+        user_auth = overrides[permissions.get_current_user]
+
+        async def reader() -> permissions.AuthContext:
+            auth = await user_auth()
+            auth.permissions.add('ticket:read')
+            return auth
+
+        overrides[permissions.get_current_user] = reader
+        self.addCleanup(
+            overrides.__setitem__, permissions.get_current_user, user_auth
+        )
+        response = await self.client.get(
+            f'/organizations/{self.org}/workflow-runs/counts'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        [count] = response.json()
+        self.assertEqual(count['reason'], 'logzio_api_unauthorized')
+        self.assertEqual(count['outcome'], 'failed_external')
 
     async def test_new_stuck_run_does_not_use_the_limit(self) -> None:
         url = await self._workflow()
