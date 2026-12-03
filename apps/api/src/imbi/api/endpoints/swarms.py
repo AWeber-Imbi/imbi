@@ -740,6 +740,13 @@ async def render_swarm_toml(data: SwarmToml, _: ReadAuth) -> Row:
 async def get_swarm(
     org_id: OrgId, slug: str, db: graph.Pool, store: swarms.Store, _: ReadAuth
 ) -> Row:
+    """Return the swarm with the slug ``slug``, with its owner team and
+    its active and draft version numbers.
+
+    Raises:
+        404: No such swarm.
+
+    """
     return await _response(db, org_id, await _swarm(store, org_id, slug))
 
 
@@ -1377,6 +1384,15 @@ async def get_swarm_run(
     store: swarms.Store,
     auth: ReadAuth,
 ) -> Row:
+    """Return run ``run_id`` of the swarm with the slug ``slug``: its
+    state, its project counts by state, and its cost. When the run has
+    a reason, admins and callers with the ``ticket:read`` permission
+    also get the newest warning notice of its planner ticket.
+
+    Raises:
+        404: No such swarm, or the run is not a run of the swarm.
+
+    """
     run = (await _swarm_run(store, org_id, slug, run_id))[1]
     response = (await _run_responses(store, [run]))[0]
     planner = run['planner_ticket_id']

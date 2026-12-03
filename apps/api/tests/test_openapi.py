@@ -10,8 +10,8 @@ import pydantic
 import imbi.common.blueprints
 import imbi.common.models
 from apps.api.tests import support
+from imbi.api import app, openapi
 from imbi.api import models as imbi_models
-from imbi.api import openapi
 from imbi.api.auth import permissions
 from imbi.common import graph
 
@@ -974,3 +974,36 @@ class StoplightsHtmlTestCase(unittest.IsolatedAsyncioTestCase):
             'apiDescriptionUrl="/imbi/openapi.json"',
             content,
         )
+
+
+class ApplicationDocumentTestCase(unittest.TestCase):
+    """The operations of the real application, as imbi-mcp lists them."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        document = app.create_app().openapi()
+        cls.operations = [
+            (f'{method.upper()} {path}', operation)
+            for path, item in document['paths'].items()
+            for method, operation in item.items()
+            if isinstance(operation, dict) and 'responses' in operation
+        ]
+
+    def test_every_operation_has_a_description(self) -> None:
+        # The description is the tool description an agent reads.
+        missing = [
+            key for key, op in self.operations if not op.get('description')
+        ]
+        self.assertEqual(missing, [])
+
+    def test_organizations_tag_is_only_on_organization_routes(self) -> None:
+        # A route of an organization's sub-resource keeps only its own
+        # tag, so listing the Organizations tag shows organization routes.
+        mixed = [
+            key
+            for key, op in self.operations
+            if 'Organizations' in op.get('tags', []) and len(op['tags']) > 1
+        ]
+        self.assertEqual(mixed, [])
+        untagged = [key for key, op in self.operations if not op.get('tags')]
+        self.assertEqual(untagged, [])

@@ -106,6 +106,7 @@ that service account. imbi-api also does these checks on each request:
 - An `org_slug` in the path, or an `org` query parameter, must be the
   organization of the token.
 - A `project_id` in the path must be a project of that organization.
+- `GET /organizations/` lists only the organization of the token. A user token with an `org_slug` claim gets the same list, even for an administrator.
 
 Only the runner holds this token. The model never sees it. See
 [Agent Runtime](agent-runtime.md).

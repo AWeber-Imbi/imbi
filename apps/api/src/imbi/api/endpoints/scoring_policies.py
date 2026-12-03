@@ -169,6 +169,9 @@ async def list_policies(
     enabled: bool | None = None,
     attribute_name: str | None = None,
 ) -> list[PolicyType]:
+    """Return the scoring policies, by priority and then slug, with the
+    project type slugs that each targets. Filter by ``category``,
+    ``enabled``, or ``attribute_name``."""
     parts: list[str] = []
     params: dict[str, typing.Any] = {}
     if category is not None:
@@ -215,6 +218,13 @@ async def get_policy(
         fastapi.Depends(permissions.require_permission('scoring_policy:read')),
     ],
 ) -> PolicyType:
+    """Return the scoring policy with the slug ``slug``, with the
+    project type slugs that it targets.
+
+    Raises:
+        404: No such scoring policy.
+
+    """
     policy = await load_policy(db, slug)
     if policy is None:
         raise fastapi.HTTPException(
@@ -236,6 +246,17 @@ async def create_policy(
         ),
     ],
 ) -> PolicyType:
+    """Create a scoring policy and return it. ``category`` defaults to
+    ``attribute``, and ``targets`` lists the project type slugs that it
+    applies to. Every project that the policy applies to is queued to
+    be scored again.
+
+    Raises:
+        400: The policy is not valid for its category, or a target is
+            not a project type.
+        409: The slug is in use.
+
+    """
     payload = {
         k: v
         for k, v in data.model_dump(exclude={'targets'}).items()
@@ -386,6 +407,13 @@ async def delete_policy(
         ),
     ],
 ) -> None:
+    """Delete the scoring policy with the slug ``slug``. Every project
+    that it applied to is queued to be scored again.
+
+    Raises:
+        404: No such scoring policy.
+
+    """
     existing = await load_policy(db, slug)
     if existing is None:
         raise fastapi.HTTPException(

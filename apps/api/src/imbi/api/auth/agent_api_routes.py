@@ -191,6 +191,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/workflows/{slug}/runs/{run_id}',
         'GET /organizations/{org_slug}/workflows/{slug}/versions',
         'GET /organizations/{org_slug}/workflows/{slug}/versions/{version}',
+        'GET /organizations/',
         'GET /organizations/{slug}',
         'GET /organizations/{slug}/members',
         'GET /plugins/{slug}/manifest',
@@ -456,7 +457,6 @@ REFUSED_ROUTES: frozenset[str] = frozenset(
         # Lists and records of every organization: an agent reaches its own organization's data only. Use the project route instead: GET /organizations/{org_slug}/projects/{project_id}/events/.
         'GET /events/',
         'GET /events/{event_id}',
-        'GET /organizations/',
         'GET /users/',
         'GET /users/by-identity',
         'GET /users/{email}',

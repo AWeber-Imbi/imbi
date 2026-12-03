@@ -63,6 +63,17 @@ async def get_score_history(
     ] = None,
     to: datetime.datetime | None = None,
 ) -> scoring_models.ScoreHistoryResponse:
+    """Return the score history of the project with the id
+    ``project_id``, oldest first, optionally limited to ``from`` and
+    ``to``. With ``granularity`` ``raw`` each point is one score change
+    with its previous score and reason; with ``hour`` or ``day`` each
+    point is the last score in the bucket.
+
+    Raises:
+        403: The caller is not a member of the organization.
+        404: No such organization, or the project is not in it.
+
+    """
     bucket = _GRANULARITY_EXPR[granularity]
     where: list[str] = ['project_id = {project_id:String}']
     params: dict[str, typing.Any] = {'project_id': project_id}
@@ -552,6 +563,21 @@ async def rescore(
     ],
     body: scoring_models.RescoreRequest | None = None,
 ) -> scoring_models.RescoreResponse:
+    """Enqueue a score recompute of many projects and return how many
+    were enqueued. The body selects one project (``project_id``), the
+    projects that a scoring policy applies to (``policy_slug``), the
+    projects of a blueprint's project types (``blueprint_slug``; every
+    project for a blueprint with no project type filter), or the
+    projects of one project type (``project_type_slug``); with none of
+    them, every project. A project that already has a recompute pending
+    is not counted.
+
+    Raises:
+        403: The caller is not an admin and does not have the
+            ``scoring_policy:rescore_all`` permission.
+        404: No such policy or blueprint.
+
+    """
     body = body or scoring_models.RescoreRequest()
     # Every form needs scoring_policy:rescore_all. A member rescores one
     # project with POST .../projects/{project_id}/score/rescore.

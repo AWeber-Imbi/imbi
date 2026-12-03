@@ -541,6 +541,9 @@ async def _config(
 
 @providers_router.get('/types', response_model=list[SecretProviderType])
 async def list_provider_types(_: ProviderRead) -> list[dict[str, typing.Any]]:
+    """Return the installed secret provider types, with the capabilities
+    and credential classes of each, and the JSON Schemas of its
+    configuration and of a binding locator."""
     return [
         {
             'type': plugin.type,
@@ -562,6 +565,9 @@ async def list_provider_types(_: ProviderRead) -> list[dict[str, typing.Any]]:
 async def list_providers(
     org_id: OrgId, secrets: secret_broker.Store, _: ProviderRead
 ) -> list[store.Row]:
+    """Return the secret providers of the organization, oldest first,
+    with their configuration and health. A configuration holds no
+    credentials."""
     return await secrets.list_all('providers', org_id)
 
 
@@ -611,6 +617,13 @@ async def get_provider(
     secrets: secret_broker.Store,
     _: ProviderRead,
 ) -> store.Row:
+    """Return the secret provider with the id ``provider_id``, with its
+    configuration and health.
+
+    Raises:
+        404: No such provider.
+
+    """
     return await fetch_or_404(
         secrets.get,
         'providers',
@@ -980,6 +993,9 @@ async def _check_consumers(
 async def list_bindings(
     org_id: OrgId, secrets: secret_broker.Store, _: BindingRead
 ) -> list[store.Row]:
+    """Return the secret bindings of the organization, by reference.
+    A binding maps a ``secret://`` reference to a location in a
+    provider, with the limits on its use."""
     return await secrets.list_all('bindings', org_id)
 
 
@@ -1043,6 +1059,13 @@ async def get_binding(
     secrets: secret_broker.Store,
     _: BindingRead,
 ) -> store.Row:
+    """Return the secret binding with the id ``binding_id``: its
+    reference, its provider and locator, and the limits on its use.
+
+    Raises:
+        404: No such binding.
+
+    """
     return await fetch_or_404(
         secrets.get,
         'bindings',
@@ -1362,6 +1385,9 @@ def _not_grantable(err: store.NotGrantable) -> fastapi.HTTPException:
 async def list_grants(
     org_id: OrgId, secrets: secret_broker.Store, _: GrantRead
 ) -> list[store.Row]:
+    """Return the secret grants of the organization, oldest first. A
+    grant allows agents or workflows to resolve bindings for the listed
+    purposes and delivery modes."""
     return await secrets.list_all('grants', org_id)
 
 
@@ -1456,6 +1482,14 @@ async def get_grant(
     secrets: secret_broker.Store,
     _: GrantRead,
 ) -> store.Row:
+    """Return the secret grant with the id ``grant_id``: the agents,
+    workflows, projects, and bindings that it names, and the purposes
+    and delivery modes that it allows.
+
+    Raises:
+        404: No such grant.
+
+    """
     return await fetch_or_404(
         secrets.get, 'grants', org_id, grant_id, detail='Grant not found'
     )
@@ -1656,6 +1690,14 @@ async def get_resolution(
     secrets: secret_broker.Store,
     _: ResolutionRead,
 ) -> dict[str, typing.Any]:
+    """Return the secret resolution with the id ``resolution_id``: the
+    reference, agent, and task that it was made for, its state, and its
+    provider lease. No secret value is returned.
+
+    Raises:
+        404: No such resolution.
+
+    """
     row = await fetch_or_404(
         secrets.resolution,
         org_id,
@@ -1752,6 +1794,8 @@ class WorkloadIdentity(WorkloadIdentityPut):
 async def list_identity_source_types(
     _: ProviderRead,
 ) -> list[dict[str, str]]:
+    """Return the installed workload identity source types, with the
+    type and label of each."""
     return [
         {'type': source.type, 'label': source.label}
         for source in identity.all_sources()
@@ -1778,6 +1822,13 @@ async def list_token_exchangers(_: ProviderRead) -> list[dict[str, str]]:
 async def get_workload_identity(
     org_id: OrgId, secrets: secret_broker.Store, _: ProviderRead
 ) -> store.Row:
+    """Return the workload identity source of the organization: its
+    type and configuration.
+
+    Raises:
+        404: Workload identity is not configured.
+
+    """
     row = await secrets.identity_source(org_id)
     if row is None:
         raise fastapi.HTTPException(
@@ -1821,6 +1872,12 @@ async def put_workload_identity(
 async def delete_workload_identity(
     org_id: OrgId, secrets: secret_broker.Store, auth: ProviderWrite
 ) -> None:
+    """Remove the workload identity source of the organization.
+
+    Raises:
+        404: Workload identity is not configured.
+
+    """
     deleted = await secrets.delete_identity_source(
         org_id, event=_event('workload_identity_deleted', auth)
     )

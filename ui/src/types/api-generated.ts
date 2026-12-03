@@ -5939,7 +5939,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Project Analysis */
+        /**
+         * Get Project Analysis
+         * @description Return the latest stored Project Doctor analysis report of the
+         *     project with the id ``project_id``: its overall status and its
+         *     findings, worst first, each with the fix it offers, if any.
+         *
+         *     Raises:
+         *         404: The project has no analysis report.
+         */
         get: operations["get_project_analysis_api_organizations__org_slug__projects__project_id__analysis__get"];
         put?: never;
         post?: never;
@@ -5958,7 +5966,21 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Project Analysis */
+        /**
+         * Run Project Analysis
+         * @description Run the Project Doctor analysis of the project with the id
+         *     ``project_id`` now and return the new report, which replaces the
+         *     stored one. When the score queue is reachable, the project is then
+         *     queued to be scored again.
+         *
+         *     The report holds the blueprint compliance findings and the findings
+         *     of every analysis plugin that applies to the project. A plugin that
+         *     fails adds a ``fail`` finding instead of failing the request.
+         *
+         *     Raises:
+         *         503: ``project_lookup_failed``: a project lookup that the plugins
+         *             need failed; try again later.
+         */
         post: operations["run_project_analysis_api_organizations__org_slug__projects__project_id__analysis_run_post"];
         delete?: never;
         options?: never;
@@ -6196,7 +6218,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Score History */
+        /**
+         * Get Score History
+         * @description Return the score history of the project with the id
+         *     ``project_id``, oldest first, optionally limited to ``from`` and
+         *     ``to``. With ``granularity`` ``raw`` each point is one score change
+         *     with its previous score and reason; with ``hour`` or ``day`` each
+         *     point is the last score in the bucket.
+         *
+         *     Raises:
+         *         403: The caller is not a member of the organization.
+         *         404: No such organization, or the project is not in it.
+         */
         get: operations["get_score_history_api_organizations__org_slug__projects__project_id__score_history_get"];
         put?: never;
         post?: never;
@@ -7069,13 +7102,13 @@ export interface paths {
          * List Comment Threads
          * @description List every comment thread on a document, comments oldest-first.
          */
-        get: operations["list_comment_threads_api_organizations__org_slug__documents__document_id__comments_get"];
+        get: operations["list_document_comment_threads_api_organizations__org_slug__documents__document_id__comments_get"];
         put?: never;
         /**
          * Create Comment Thread
          * @description Create a thread, its ``ON_DOCUMENT`` edge, and the root comment.
          */
-        post: operations["create_comment_thread_api_organizations__org_slug__documents__document_id__comments_post"];
+        post: operations["create_document_comment_thread_api_organizations__org_slug__documents__document_id__comments_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7095,7 +7128,7 @@ export interface paths {
          * Create Reply
          * @description Add a reply comment to an existing thread.
          */
-        post: operations["create_reply_api_organizations__org_slug__documents__document_id__comments__thread_id__comments_post"];
+        post: operations["create_document_reply_api_organizations__org_slug__documents__document_id__comments__thread_id__comments_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7119,7 +7152,7 @@ export interface paths {
          * Patch Comment Thread
          * @description Resolve or reopen a thread via JSON Patch (only ``/resolved``).
          */
-        patch: operations["patch_comment_thread_api_organizations__org_slug__documents__document_id__comments__thread_id__patch"];
+        patch: operations["patch_document_comment_thread_api_organizations__org_slug__documents__document_id__comments__thread_id__patch"];
         trace?: never;
     };
     "/api/organizations/{org_slug}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}": {
@@ -7137,7 +7170,7 @@ export interface paths {
          * @description Delete a comment. Author-only. Deletes the thread if it was the
          *     root and no other comments remain.
          */
-        delete: operations["delete_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__delete"];
+        delete: operations["delete_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__delete"];
         options?: never;
         head?: never;
         /**
@@ -7146,7 +7179,7 @@ export interface paths {
          *
          *     Author-only.
          */
-        patch: operations["patch_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__patch"];
+        patch: operations["patch_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__patch"];
         trace?: never;
     };
     "/api/organizations/{org_slug}/documents/{document_id}/comments/{thread_id}/comments/{comment_id}/acknowledge": {
@@ -7162,7 +7195,7 @@ export interface paths {
          * Acknowledge Comment
          * @description Toggle the principal in the comment's ``acknowledged_by`` array.
          */
-        post: operations["acknowledge_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post"];
+        post: operations["acknowledge_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8963,7 +8996,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Workflow */
+        /**
+         * Get Workflow
+         * @description Return the workflow with the slug ``slug``, with its latest
+         *     version, its owner team, its tags, and its trigger bindings.
+         *
+         *     Raises:
+         *         404: No such workflow.
+         */
         get: operations["get_workflow_api_organizations__org_slug__workflows__slug__get"];
         /**
          * Save Workflow
@@ -9045,7 +9085,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Workflow Version */
+        /**
+         * Get Workflow Version
+         * @description Return version ``version`` of the workflow with the slug
+         *     ``slug``: its graph, its settings, and its validation issues.
+         *
+         *     Raises:
+         *         404: No such workflow or version.
+         */
         get: operations["get_workflow_version_api_organizations__org_slug__workflows__slug__versions__version__get"];
         put?: never;
         post?: never;
@@ -10102,7 +10149,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Swarm */
+        /**
+         * Get Swarm
+         * @description Return the swarm with the slug ``slug``, with its owner team and
+         *     its active and draft version numbers.
+         *
+         *     Raises:
+         *         404: No such swarm.
+         */
         get: operations["get_swarm_api_organizations__org_slug__swarms__slug__get"];
         /**
          * Save Swarm
@@ -10347,7 +10401,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Swarm Run */
+        /**
+         * Get Swarm Run
+         * @description Return run ``run_id`` of the swarm with the slug ``slug``: its
+         *     state, its project counts by state, and its cost. When the run has
+         *     a reason, admins and callers with the ``ticket:read`` permission
+         *     also get the newest warning notice of its planner ticket.
+         *
+         *     Raises:
+         *         404: No such swarm, or the run is not a run of the swarm.
+         */
         get: operations["get_swarm_run_api_organizations__org_slug__swarms__slug__runs__run_id__get"];
         put?: never;
         post?: never;
@@ -10677,7 +10740,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Provider Types */
+        /**
+         * List Provider Types
+         * @description Return the installed secret provider types, with the capabilities
+         *     and credential classes of each, and the JSON Schemas of its
+         *     configuration and of a binding locator.
+         */
         get: operations["list_provider_types_api_organizations__org_slug__secret_providers_types_get"];
         put?: never;
         post?: never;
@@ -10694,7 +10762,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Providers */
+        /**
+         * List Providers
+         * @description Return the secret providers of the organization, oldest first,
+         *     with their configuration and health. A configuration holds no
+         *     credentials.
+         */
         get: operations["list_providers_api_organizations__org_slug__secret_providers__get"];
         put?: never;
         /**
@@ -10722,7 +10795,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Provider */
+        /**
+         * Get Provider
+         * @description Return the secret provider with the id ``provider_id``, with its
+         *     configuration and health.
+         *
+         *     Raises:
+         *         404: No such provider.
+         */
         get: operations["get_provider_api_organizations__org_slug__secret_providers__provider_id__get"];
         put?: never;
         post?: never;
@@ -10782,7 +10862,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Bindings */
+        /**
+         * List Bindings
+         * @description Return the secret bindings of the organization, by reference.
+         *     A binding maps a ``secret://`` reference to a location in a
+         *     provider, with the limits on its use.
+         */
         get: operations["list_bindings_api_organizations__org_slug__secret_bindings__get"];
         put?: never;
         /**
@@ -10807,7 +10892,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Binding */
+        /**
+         * Get Binding
+         * @description Return the secret binding with the id ``binding_id``: its
+         *     reference, its provider and locator, and the limits on its use.
+         *
+         *     Raises:
+         *         404: No such binding.
+         */
         get: operations["get_binding_api_organizations__org_slug__secret_bindings__binding_id__get"];
         put?: never;
         post?: never;
@@ -10890,7 +10982,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Grants */
+        /**
+         * List Grants
+         * @description Return the secret grants of the organization, oldest first. A
+         *     grant allows agents or workflows to resolve bindings for the listed
+         *     purposes and delivery modes.
+         */
         get: operations["list_grants_api_organizations__org_slug__secret_grants__get"];
         put?: never;
         /**
@@ -10943,7 +11040,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Grant */
+        /**
+         * Get Grant
+         * @description Return the secret grant with the id ``grant_id``: the agents,
+         *     workflows, projects, and bindings that it names, and the purposes
+         *     and delivery modes that it allows.
+         *
+         *     Raises:
+         *         404: No such grant.
+         */
         get: operations["get_grant_api_organizations__org_slug__secret_grants__grant_id__get"];
         put?: never;
         post?: never;
@@ -11065,7 +11170,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Resolution */
+        /**
+         * Get Resolution
+         * @description Return the secret resolution with the id ``resolution_id``: the
+         *     reference, agent, and task that it was made for, its state, and its
+         *     provider lease. No secret value is returned.
+         *
+         *     Raises:
+         *         404: No such resolution.
+         */
         get: operations["get_resolution_api_organizations__org_slug__secret_resolutions__resolution_id__get"];
         put?: never;
         post?: never;
@@ -11132,7 +11245,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Identity Source Types */
+        /**
+         * List Identity Source Types
+         * @description Return the installed workload identity source types, with the
+         *     type and label of each.
+         */
         get: operations["list_identity_source_types_api_organizations__org_slug__workload_identity_types_get"];
         put?: never;
         post?: never;
@@ -11170,7 +11287,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Workload Identity */
+        /**
+         * Get Workload Identity
+         * @description Return the workload identity source of the organization: its
+         *     type and configuration.
+         *
+         *     Raises:
+         *         404: Workload identity is not configured.
+         */
         get: operations["get_workload_identity_api_organizations__org_slug__workload_identity__get"];
         /**
          * Put Workload Identity
@@ -11181,7 +11305,13 @@ export interface paths {
          */
         put: operations["put_workload_identity_api_organizations__org_slug__workload_identity__put"];
         post?: never;
-        /** Delete Workload Identity */
+        /**
+         * Delete Workload Identity
+         * @description Remove the workload identity source of the organization.
+         *
+         *     Raises:
+         *         404: Workload identity is not configured.
+         */
         delete: operations["delete_workload_identity_api_organizations__org_slug__workload_identity__delete"];
         options?: never;
         head?: never;
@@ -12399,7 +12529,8 @@ export interface paths {
         /**
          * List Organizations
          * @description Retrieve the caller's organizations ordered by name. A platform
-         *     operator (``is_admin``) gets all organizations.
+         *     operator (``is_admin``) gets all organizations. A token of one
+         *     organization gets only that organization.
          *
          *     Returns:
          *         List of organizations with relationships.
@@ -13264,10 +13395,26 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Policies */
+        /**
+         * List Policies
+         * @description Return the scoring policies, by priority and then slug, with the
+         *     project type slugs that each targets. Filter by ``category``,
+         *     ``enabled``, or ``attribute_name``.
+         */
         get: operations["list_policies_api_scoring_policies__get"];
         put?: never;
-        /** Create Policy */
+        /**
+         * Create Policy
+         * @description Create a scoring policy and return it. ``category`` defaults to
+         *     ``attribute``, and ``targets`` lists the project type slugs that it
+         *     applies to. Every project that the policy applies to is queued to
+         *     be scored again.
+         *
+         *     Raises:
+         *         400: The policy is not valid for its category, or a target is
+         *             not a project type.
+         *         409: The slug is in use.
+         */
         post: operations["create_policy_api_scoring_policies__post"];
         delete?: never;
         options?: never;
@@ -13282,11 +13429,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Policy */
+        /**
+         * Get Policy
+         * @description Return the scoring policy with the slug ``slug``, with the
+         *     project type slugs that it targets.
+         *
+         *     Raises:
+         *         404: No such scoring policy.
+         */
         get: operations["get_policy_api_scoring_policies__slug__get"];
         put?: never;
         post?: never;
-        /** Delete Policy */
+        /**
+         * Delete Policy
+         * @description Delete the scoring policy with the slug ``slug``. Every project
+         *     that it applied to is queued to be scored again.
+         *
+         *     Raises:
+         *         404: No such scoring policy.
+         */
         delete: operations["delete_policy_api_scoring_policies__slug__delete"];
         options?: never;
         head?: never;
@@ -13310,7 +13471,22 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Rescore */
+        /**
+         * Rescore
+         * @description Enqueue a score recompute of many projects and return how many
+         *     were enqueued. The body selects one project (``project_id``), the
+         *     projects that a scoring policy applies to (``policy_slug``), the
+         *     projects of a blueprint's project types (``blueprint_slug``; every
+         *     project for a blueprint with no project type filter), or the
+         *     projects of one project type (``project_type_slug``); with none of
+         *     them, every project. A project that already has a recompute pending
+         *     is not counted.
+         *
+         *     Raises:
+         *         403: The caller is not an admin and does not have the
+         *             ``scoring_policy:rescore_all`` permission.
+         *         404: No such policy or blueprint.
+         */
         post: operations["rescore_api_scoring_rescore_post"];
         delete?: never;
         options?: never;
@@ -13458,7 +13634,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Status */
+        /**
+         * Get Status
+         * @description Return whether the API service is up. The status is ``ok``, or
+         *     ``error`` with a 503 response when the service has stopped working
+         *     and should be restarted.
+         */
         get: operations["get_status_api_status_get"];
         put?: never;
         post?: never;
@@ -41414,7 +41595,7 @@ export interface operations {
             };
         };
     };
-    list_comment_threads_api_organizations__org_slug__documents__document_id__comments_get: {
+    list_document_comment_threads_api_organizations__org_slug__documents__document_id__comments_get: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41448,7 +41629,7 @@ export interface operations {
             };
         };
     };
-    create_comment_thread_api_organizations__org_slug__documents__document_id__comments_post: {
+    create_document_comment_thread_api_organizations__org_slug__documents__document_id__comments_post: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41486,7 +41667,7 @@ export interface operations {
             };
         };
     };
-    create_reply_api_organizations__org_slug__documents__document_id__comments__thread_id__comments_post: {
+    create_document_reply_api_organizations__org_slug__documents__document_id__comments__thread_id__comments_post: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41525,7 +41706,7 @@ export interface operations {
             };
         };
     };
-    patch_comment_thread_api_organizations__org_slug__documents__document_id__comments__thread_id__patch: {
+    patch_document_comment_thread_api_organizations__org_slug__documents__document_id__comments__thread_id__patch: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41564,7 +41745,7 @@ export interface operations {
             };
         };
     };
-    delete_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__delete: {
+    delete_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__delete: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41598,7 +41779,7 @@ export interface operations {
             };
         };
     };
-    patch_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__patch: {
+    patch_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__patch: {
         parameters: {
             query?: {
                 project_id?: string | null;
@@ -41638,7 +41819,7 @@ export interface operations {
             };
         };
     };
-    acknowledge_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post: {
+    acknowledge_document_comment_api_organizations__org_slug__documents__document_id__comments__thread_id__comments__comment_id__acknowledge_post: {
         parameters: {
             query?: {
                 project_id?: string | null;
