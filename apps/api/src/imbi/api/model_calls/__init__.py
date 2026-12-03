@@ -24,7 +24,7 @@ import psycopg_pool
 from psycopg import rows
 from psycopg.types import json as pg_json
 
-from imbi.api.tickets import create_pool
+from imbi.api import tickets
 from imbi.common import lifespan, relational
 from imbi.common.workflows import runtime
 
@@ -219,16 +219,11 @@ async def store_lifespan() -> abc.AsyncGenerator[ModelCallStore]:
     """Initialize the schema and hold the store open."""
     global _store
     await initialize()
-    pool = create_pool()
+    _store = ModelCallStore(tickets.pool())
     try:
-        await pool.open()
-        _store = ModelCallStore(pool)
-        try:
-            yield _store
-        finally:
-            _store = None
+        yield _store
     finally:
-        await pool.close()
+        _store = None
 
 
 def get_store() -> ModelCallStore:
