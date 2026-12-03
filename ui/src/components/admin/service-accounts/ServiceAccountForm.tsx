@@ -68,6 +68,18 @@ interface RoleCardProps {
   rolesLoading: boolean
 }
 
+interface RoleSelectProps {
+  ariaLabel?: string
+  availableRoles: Role[]
+  disabled: boolean
+  id?: string
+  onChange: (roleSlug: string) => void
+  placeholder: string
+  rolesError: boolean
+  rolesLoading: boolean
+  value: string
+}
+
 interface ServiceAccountFormProps {
   account: null | ServiceAccount
   /** Slug being edited; set while the edit-mode account fetch is in flight. */
@@ -408,33 +420,19 @@ export function ServiceAccountForm({
             >
               Role <RequiredAsterisk />
             </Label>
-            {rolesLoading ? (
-              <p className="text-secondary text-sm">Loading roles...</p>
-            ) : rolesError ? (
-              <p className="text-danger text-sm">
-                Failed to load roles. Please refresh and try again.
-              </p>
-            ) : (
-              <Select
-                disabled={isLoading}
-                onValueChange={(v) => {
-                  setRoleSlug(v)
-                  handleFieldChange('role_slug')
-                }}
-                value={roleSlug}
-              >
-                <SelectTrigger id="service-account-role">
-                  <SelectValue placeholder="Select a role..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableRoles.map((role) => (
-                    <SelectItem key={role.slug} value={role.slug}>
-                      {role.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+            <RoleSelect
+              availableRoles={availableRoles}
+              disabled={isLoading}
+              id="service-account-role"
+              onChange={(v) => {
+                setRoleSlug(v)
+                handleFieldChange('role_slug')
+              }}
+              placeholder="Select a role..."
+              rolesError={rolesError}
+              rolesLoading={rolesLoading}
+              value={roleSlug}
+            />
             {touched.role_slug && validationErrors.role_slug && (
               <p className="mt-1 text-sm text-red-600">
                 {validationErrors.role_slug}
@@ -727,30 +725,55 @@ function RoleCard({
         <CardTitle>Role</CardTitle>
       </CardHeader>
       <CardContent>
-        {rolesLoading ? (
-          <p className="text-secondary text-sm">Loading roles...</p>
-        ) : rolesError ? (
-          <p className="text-danger text-sm">Roles unavailable</p>
-        ) : (
-          <Select
-            disabled={updateRoleMutation.isPending}
-            onValueChange={(roleSlug) => updateRoleMutation.mutate(roleSlug)}
-            value={membership?.role ?? ''}
-          >
-            <SelectTrigger aria-label="Role in the organization">
-              <SelectValue placeholder="No role" />
-            </SelectTrigger>
-            <SelectContent>
-              {availableRoles.map((role) => (
-                <SelectItem key={role.slug} value={role.slug}>
-                  {role.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <RoleSelect
+          ariaLabel="Role in the organization"
+          availableRoles={availableRoles}
+          disabled={updateRoleMutation.isPending}
+          onChange={(roleSlug) => updateRoleMutation.mutate(roleSlug)}
+          placeholder="No role"
+          rolesError={rolesError}
+          rolesLoading={rolesLoading}
+          value={membership?.role ?? ''}
+        />
       </CardContent>
     </Card>
+  )
+}
+
+function RoleSelect({
+  ariaLabel,
+  availableRoles,
+  disabled,
+  id,
+  onChange,
+  placeholder,
+  rolesError,
+  rolesLoading,
+  value,
+}: RoleSelectProps) {
+  if (rolesLoading) {
+    return <p className="text-secondary text-sm">Loading roles...</p>
+  }
+  if (rolesError) {
+    return (
+      <p className="text-danger text-sm">
+        Failed to load roles. Please refresh and try again.
+      </p>
+    )
+  }
+  return (
+    <Select disabled={disabled} onValueChange={onChange} value={value}>
+      <SelectTrigger aria-label={ariaLabel} id={id}>
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>
+        {availableRoles.map((role) => (
+          <SelectItem key={role.slug} value={role.slug}>
+            {role.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 

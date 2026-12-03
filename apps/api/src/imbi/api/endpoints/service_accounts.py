@@ -8,7 +8,7 @@ import fastapi
 import pydantic
 
 from imbi.api import harness, models
-from imbi.api.auth import internal_services, permissions
+from imbi.api.auth import internal_services, permissions, seed
 from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers
 from imbi.common import graph
@@ -30,20 +30,17 @@ org_service_accounts_router = fastapi.APIRouter(
     tags=['Service Accounts'],
 )
 
-#: The roles of the internal services. Only setup assigns them.
-_INTERNAL_ROLES = frozenset(
-    s.role_slug for s in internal_services.INTERNAL_SERVICES
+#: Mounted on ``org_service_accounts_router``: the routes of one
+#: account, which the organization must own.
+org_service_account_router = fastapi.APIRouter(
+    prefix='/{slug}',
+    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
 )
 
 _MEMBER_ROLE_QUERY: typing.LiteralString = """
 MATCH (:ServiceAccount {{slug: {slug}}})
       -[m:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
 RETURN m.role AS role
-"""
-
-_ROLE_PLATFORM_QUERY: typing.LiteralString = """
-MATCH (r:Role {{slug: {slug}}})
-RETURN r.platform AS platform
 """
 
 #: An account in more than one organization has no owner.
@@ -174,30 +171,30 @@ async def list_service_accounts(
     is_active: bool | None = None,
 ) -> list[models.ServiceAccountResponse]:
     """List all service accounts."""
-    parameters: dict[str, bool] = {}
+    return await _list_accounts(db, {}, is_active)
+
+
+async def _list_accounts(
+    db: graph.Graph, filters: dict[str, typing.Any], is_active: bool | None
+) -> list[models.ServiceAccountResponse]:
+    """The service accounts that match ``filters``, by slug."""
     if is_active is not None:
-        parameters['is_active'] = is_active
-
+        filters = {**filters, 'is_active': is_active}
     nodes = await db.match(
-        models.ServiceAccount,
-        parameters if parameters else None,
-        order_by='slug',
+        models.ServiceAccount, filters or None, order_by='slug'
     )
-
-    accounts: list[models.ServiceAccountResponse] = []
-    for sa in nodes:
-        accounts.append(
-            models.ServiceAccountResponse(
-                slug=sa.slug,
-                display_name=sa.display_name,
-                description=sa.description,
-                is_active=sa.is_active,
-                created_at=sa.created_at,
-                last_authenticated=sa.last_authenticated,
-                avatar_url=sa.avatar_url,
-            )
+    return [
+        models.ServiceAccountResponse(
+            slug=sa.slug,
+            display_name=sa.display_name,
+            description=sa.description,
+            is_active=sa.is_active,
+            created_at=sa.created_at,
+            last_authenticated=sa.last_authenticated,
+            avatar_url=sa.avatar_url,
         )
-    return accounts
+        for sa in nodes
+    ]
 
 
 @service_accounts_router.get(
@@ -538,17 +535,12 @@ async def _require_org_role(
         422: The role is a platform role or an internal service role.
 
     """
-    records = await db.execute(
-        _ROLE_PLATFORM_QUERY, {'slug': role_slug}, ['platform']
-    )
-    if not records:
+    roles = await db.match(models.Role, {'slug': role_slug})
+    if not roles:
         raise fastapi.HTTPException(
             status_code=404, detail=f'Role {role_slug!r} not found'
         )
-    if (
-        role_slug in _INTERNAL_ROLES
-        or graph.parse_agtype(records[0]['platform']) is True
-    ):
+    if role_slug in seed.PLATFORM_ROLES or roles[0].platform:
         raise fastapi.HTTPException(
             status_code=422,
             detail=f'An organization cannot assign the role {role_slug!r}',
@@ -616,9 +608,9 @@ async def require_manageable_service_account(
         await _require_held_role(db, str(role), auth)
 
 
-#: Route ``dependencies`` for a change to an account of the organization.
+#: Route ``dependencies`` for a change to an account of the
+#: organization (in addition to the ownership check of the router).
 _MANAGE_SERVICE_ACCOUNT = [
-    *org_auth.SERVICE_ACCOUNT_MEMBER,
     fastapi.Depends(require_manageable_service_account),
 ]
 
@@ -671,20 +663,11 @@ async def list_org_service_accounts(
     is_active: bool | None = None,
 ) -> list[models.ServiceAccountResponse]:
     """List the service accounts that the organization owns."""
-    parameters: dict[str, typing.Any] = {'org_id': org_id}
-    if is_active is not None:
-        parameters['is_active'] = is_active
-    nodes = await db.match(models.ServiceAccount, parameters, order_by='slug')
-    return [
-        models.ServiceAccountResponse.model_validate(sa, from_attributes=True)
-        for sa in nodes
-    ]
+    return await _list_accounts(db, {'org_id': org_id}, is_active)
 
 
-@org_service_accounts_router.get(
-    '/{slug}',
-    response_model=models.ServiceAccountResponse,
-    dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
+@org_service_account_router.get(
+    '', response_model=models.ServiceAccountResponse
 )
 async def get_org_service_account(
     slug: str,
@@ -700,8 +683,8 @@ async def get_org_service_account(
     return await get_service_account(slug, db, auth)
 
 
-@org_service_accounts_router.patch(
-    '/{slug}',
+@org_service_account_router.patch(
+    '',
     response_model=models.ServiceAccountResponse,
     dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
@@ -721,8 +704,8 @@ async def patch_org_service_account(
     return await patch_service_account(slug, operations, db, auth)
 
 
-@org_service_accounts_router.patch(
-    '/{slug}/role',
+@org_service_account_router.patch(
+    '/role',
     status_code=204,
     dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
@@ -760,8 +743,8 @@ async def update_org_service_account_role(
     )
 
 
-@org_service_accounts_router.delete(
-    '/{slug}',
+@org_service_account_router.delete(
+    '',
     status_code=204,
     dependencies=_MANAGE_SERVICE_ACCOUNT,
 )
@@ -779,6 +762,10 @@ async def delete_org_service_account(
     """Delete a service account that the organization owns, and its
     credentials."""
     await delete_service_account(slug, db, runners, auth)
+
+
+# After its routes: include_router copies the routes that exist then.
+org_service_accounts_router.include_router(org_service_account_router)
 
 
 async def org_service_account_manager(

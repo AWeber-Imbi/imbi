@@ -194,14 +194,7 @@ async def backfill_service_account_org_id(
     from imbi.common.auth import permissions
 
     internal = sql.SQL(', ').join(
-        sql.Literal(slug)
-        for slug in (
-            permissions.SCHEDULER_ACCOUNT,
-            permissions.GATEWAY_ACCOUNT,
-            permissions.WORKFLOWS_ACCOUNT,
-            permissions.ASSISTANT_ACCOUNT,
-            permissions.SLACKBOT_ACCOUNT,
-        )
+        sql.Literal(slug) for slug in sorted(permissions.INTERNAL_ACCOUNTS)
     )
     await cursor.execute(
         sql.SQL(

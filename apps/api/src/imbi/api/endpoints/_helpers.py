@@ -11,10 +11,11 @@ import urllib.parse
 import fastapi
 import psycopg
 
-from imbi.api.auth import internal_services, permissions
+from imbi.api.auth import permissions
 from imbi.common import graph
 from imbi.common import models as common_models
 from imbi.common import patch as json_patch
+from imbi.common.auth import permissions as common_permissions
 from imbi.common.plugins import errors as plugin_errors
 from imbi.common.plugins import registry as plugin_registry
 from imbi.common.plugins.base import (
@@ -28,9 +29,7 @@ LOGGER = logging.getLogger(__name__)
 T = typing.TypeVar('T')
 
 
-_INTERNAL_SLUGS = frozenset(
-    s.slug for s in internal_services.INTERNAL_SERVICES
-)
+_INTERNAL_SLUGS = common_permissions.INTERNAL_ACCOUNTS
 
 
 async def guard_internal_service_accounts(
