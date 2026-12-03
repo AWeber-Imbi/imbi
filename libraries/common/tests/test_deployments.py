@@ -1200,6 +1200,34 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             await deployments.sync_deployment_state(self.graph, PROJECT_ID)
         self.assertEqual(before, await self.stored())
 
+    async def test_failed_refresh_removes_the_stale_state(self) -> None:
+        await self.upsert(status='success', external_run_id='1', timestamp=NOW)
+        self.assertIsNotNone(await self.stored())
+        # The next write commits, but its refresh fails.
+        with (
+            mock.patch.object(
+                deployments,
+                'sync_deployment_state',
+                mock.AsyncMock(side_effect=RuntimeError('lock timeout')),
+            ),
+            self.assertLogs(deployments.LOGGER, 'ERROR'),
+        ):
+            await self.upsert(
+                status='success',
+                external_run_id='2',
+                timestamp=NOW + datetime.timedelta(hours=1),
+            )
+        self.assertIsNone(await self.stored())
+        # The reader falls back, so it shows the new deployment.
+        self.assertEqual(
+            await deployments.current_and_latest_by_project(
+                self.graph, [PROJECT_ID]
+            ),
+            await deployments.current_and_latest_from_state(
+                self.graph, [PROJECT_ID]
+            ),
+        )
+
 
 class StateReaderTests(DeploymentNodeTestCase):
     """``current_and_latest_from_state`` answers like the reader."""

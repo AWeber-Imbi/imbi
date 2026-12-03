@@ -818,6 +818,12 @@ SET p.deployment_state = {state}
 RETURN p.id AS id
 """
 
+_CLEAR_STATE_QUERY: typing.Final[typing.LiteralString] = """
+MATCH (p:Project) WHERE p.id = {project_id}
+REMOVE p.deployment_state
+RETURN p.id AS id
+"""
+
 
 async def sync_deployment_state(
     db: graph.Graph, project_id: str, *, dry_run: bool = False
@@ -884,7 +890,10 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
     Call it after each write that can change the reader's answer.  A
     failure is logged, not raised: the write that called this has
     already committed, and a stale state must not turn that write into
-    an error.
+    an error.  The stored state is then removed, so that
+    :func:`current_and_latest_from_state` reads the project through
+    :func:`current_and_latest_by_project` until a refresh succeeds,
+    instead of from ids that the write superseded.
     """
     try:
         await sync_deployment_state(db, project_id)
@@ -892,6 +901,15 @@ async def refresh_deployment_state(db: graph.Graph, project_id: str) -> None:
         LOGGER.exception(
             'Could not refresh the deployment state of project %s', project_id
         )
+        try:
+            await db.execute(
+                _CLEAR_STATE_QUERY, {'project_id': project_id}, ['id']
+            )
+        except Exception:
+            LOGGER.exception(
+                'Could not remove the stale deployment state of project %s',
+                project_id,
+            )
 
 
 _STATE_QUERY: typing.Final[typing.LiteralString] = """
