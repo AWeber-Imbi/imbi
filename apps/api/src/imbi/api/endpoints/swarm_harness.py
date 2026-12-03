@@ -19,6 +19,7 @@ the ticket's agent, in the chain of the token.
 
 import datetime
 import hashlib
+import logging
 import typing
 import uuid
 
@@ -40,6 +41,8 @@ from imbi.api.swarms import store as swarm_store
 from imbi.api.tickets import store as ticket_store
 from imbi.common import graph
 from imbi.swarm.models import results
+
+LOGGER = logging.getLogger(__name__)
 
 Row = swarms.Row
 
@@ -505,7 +508,14 @@ async def upload_swarm_workspace(
         )
     except Exception as error:
         if not await workspaces.delete(storage_client, [key]):
-            await store.orphan_archives(project_run['organization_id'], [key])
+            # A failed record must not replace the original error. The
+            # bucket lifecycle rule then deletes the archive.
+            try:
+                await store.orphan_archives(
+                    project_run['organization_id'], [key]
+                )
+            except Exception:
+                LOGGER.exception('Could not record orphaned archive %s', key)
         if isinstance(error, LookupError):
             raise conflict(
                 'attempt_superseded', 'A later attempt replaced this attempt'

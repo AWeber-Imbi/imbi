@@ -1390,6 +1390,32 @@ class WorkspaceTests(SwarmTestCase):
         await workspaces.purge(self.swarms, self.storage)
         self.assertEqual(self.storage.objects, {})
 
+    async def test_failed_cleanup_record_keeps_the_conflict(self) -> None:
+        """A failed orphan record does not replace the 409."""
+        _, (first, _) = await self.failed_run()
+        with (
+            mock.patch.object(
+                self.swarms, 'set_workspace', side_effect=LookupError('later')
+            ),
+            mock.patch.object(
+                self.storage, 'delete', side_effect=RuntimeError('storage')
+            ),
+            mock.patch.object(
+                self.swarms, 'orphan_archives', side_effect=RuntimeError('db')
+            ),
+            self.assertLogs(
+                'imbi.api.endpoints.swarm_harness', level='ERROR'
+            ) as logs,
+        ):
+            response = await self.upload(first['short_id'])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'attempt_superseded'
+        )
+        [key] = self.storage.objects
+        self.assertIn(key, logs.output[0])
+        self.assertEqual(await self.orphaned_archives(), [])
+
     async def orphaned_archives(self) -> list[str]:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
