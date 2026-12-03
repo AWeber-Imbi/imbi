@@ -4500,11 +4500,12 @@ class ReleaseIdentityTestCase(unittest.IsolatedAsyncioTestCase):
 _APPROVED_SHA = '3c1ea7b' + 'f' * 33
 #: The version-bump commit that the build tagged.
 _TAGGED_SHA = '27f2f81abcdef'
-#: A version-bump commit's only change.
-_BUMP_FILE = CompareFile(
-    path='pyproject.toml',
-    patch='@@ -1,3 +1,3 @@\n [project]\n name = "app"\n'
-    '-version = "2.45.2"\n+version = "2.45.3"',
+_PYPROJECT = '[project]\nname = "app"\nversion = "{}"\ndependencies = []\n'
+#: A version-bump commit's only change: (path, before, after).
+_BUMP = (
+    'pyproject.toml',
+    _PYPROJECT.format('2.45.2'),
+    _PYPROJECT.format('2.45.3'),
 )
 
 
@@ -4743,10 +4744,14 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
 
     def _compare(
         self,
-        *files: CompareFile,
+        *changes: tuple[str, str, str],
         ahead: int = 1,
     ) -> mock.AsyncMock:
-        """The SCM compare of the approved commit to the tagged one."""
+        """The SCM compare of the approved commit to the tagged one.
+
+        ``changes`` are (path, before, after); ``get_file`` serves them.
+        """
+        files = {path: (old, new) for path, old, new in changes}
         compare = mock.AsyncMock(
             return_value=CompareResult(
                 base_sha=_APPROVED_SHA,
@@ -4756,10 +4761,16 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
                 commits=[
                     Commit(sha=_TAGGED_SHA, short_sha='27f2f81', message='b')
                 ],
-                files=list(files),
+                files=[CompareFile(path=path) for path in files],
             )
         )
-        project_deployments._handler.return_value.compare = compare
+        handler = project_deployments._handler.return_value
+        handler.compare = compare
+        handler.get_file = mock.AsyncMock(
+            side_effect=lambda _ctx, _creds, path, ref: files[path][
+                1 if ref == _TAGGED_SHA else 0
+            ]
+        )
         return compare
 
     async def test_a_period_started_after_the_request_refuses(self) -> None:
@@ -4775,7 +4786,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """The build tags a bump commit; the approval names the request."""
         self._approve()
-        compare = self._compare(_BUMP_FILE)
+        compare = self._compare(_BUMP)
         await self._promote_to_production(_APPROVED_SHA)
         self._assert_shipped_the_tag()
         compare.assert_awaited_once_with(
@@ -4799,26 +4810,23 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_tag_more_than_one_commit_ahead_is_refused(
         self,
     ) -> None:
-        self._compare(_BUMP_FILE, ahead=2)
+        self._compare(_BUMP, ahead=2)
         await self._assert_the_bump_needs_its_own_approval()
 
     async def test_a_bump_that_changes_another_file_is_refused(
         self,
     ) -> None:
-        self._compare(
-            _BUMP_FILE,
-            CompareFile(path='src/app.py', patch='@@ -1 +1 @@\n-a\n+b'),
-        )
+        self._compare(_BUMP, ('src/app.py', 'a', 'b'))
         await self._assert_the_bump_needs_its_own_approval()
 
     async def test_a_bump_that_changes_more_than_the_version_is_refused(
         self,
     ) -> None:
         self._compare(
-            CompareFile(
-                path='pyproject.toml',
-                patch='@@ -1,2 +1,2 @@\n-version = "2.45.2"\n'
-                '+version = "2.45.3"\n+dependencies = ["evil"]',
+            (
+                'pyproject.toml',
+                _PYPROJECT.format('2.45.2'),
+                _PYPROJECT.format('2.45.3').replace('[]', '["evil"]'),
             )
         )
         await self._assert_the_bump_needs_its_own_approval()
@@ -4827,12 +4835,22 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """#1291: a ``version`` field of a dependency is not a bump."""
+        dep = '[tool.poetry.dependencies.requests]\nversion = "{}"\n'
         self._compare(
-            CompareFile(
-                path='pyproject.toml',
-                patch='@@ -10,2 +10,2 @@\n'
-                ' [tool.poetry.dependencies.requests]\n'
-                '-version = "2.31.0"\n+version = "2.32.0"',
+            ('pyproject.toml', dep.format('2.31.0'), dep.format('2.32.0'))
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_dependency_under_an_indented_header_is_refused(
+        self,
+    ) -> None:
+        """#1291: an indented TOML header still opens its own table."""
+        dep = '  [tool.poetry.dependencies.requests]\n  version = "{}"\n'
+        self._compare(
+            (
+                'pyproject.toml',
+                _PYPROJECT.format('2.45.2') + dep.format('2.31.0'),
+                _PYPROJECT.format('2.45.3') + dep.format('2.32.0'),
             )
         )
         await self._assert_the_bump_needs_its_own_approval()
@@ -4840,53 +4858,85 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_dependency_version_in_uv_lock_is_refused(
         self,
     ) -> None:
+        lock = (
+            '[[package]]\nname = "requests"\nversion = "{}"\n'
+            'source = {{ registry = "https://pypi.org/simple" }}\n'
+        )
         self._compare(
-            CompareFile(
-                path='uv.lock',
-                patch='@@ -10,4 +10,4 @@\n [[package]]\n name = "requests"\n'
-                '-version = "2.31.0"\n+version = "2.32.0"\n'
-                ' source = { registry = "https://pypi.org/simple" }',
-            )
+            ('uv.lock', lock.format('2.31.0'), lock.format('2.32.0'))
         )
         await self._assert_the_bump_needs_its_own_approval()
 
     async def test_a_dependency_version_in_package_lock_is_refused(
         self,
     ) -> None:
+        lock = (
+            '{{"version": "{}", "packages": '
+            '{{"node_modules/left-pad": {{"version": "{}"}}}}}}'
+        )
         self._compare(
-            CompareFile(
-                path='package-lock.json',
-                patch='@@ -10,2 +10,2 @@\n'
-                '     "node_modules/left-pad": {\n'
-                '-      "version": "1.3.0",\n+      "version": "1.3.1",',
+            (
+                'package-lock.json',
+                lock.format('2.45.2', '1.3.0'),
+                lock.format('2.45.3', '1.3.1'),
             )
         )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_nested_version_in_package_json_is_refused(
+        self,
+    ) -> None:
+        """#1291: only the root ``version`` is the project's."""
+        pkg = '{{"version": "{}", "config": {{"version": "{}"}}}}'
+        self._compare(
+            (
+                'package.json',
+                pkg.format('2.45.2', '1'),
+                pkg.format('2.45.3', '2'),
+            )
+        )
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_version_file_that_does_not_parse_is_refused(
+        self,
+    ) -> None:
+        self._compare(('package.json', '{"version": "2.45.2"}', '{'))
+        await self._assert_the_bump_needs_its_own_approval()
+
+    async def test_a_failed_file_read_is_refused(self) -> None:
+        self._compare(_BUMP)
+        handler = project_deployments._handler.return_value
+        handler.get_file.side_effect = httpx.ConnectError('x')
         await self._assert_the_bump_needs_its_own_approval()
 
     async def test_a_bump_of_every_version_file_ships(self) -> None:
         """The project's own version in each kind of version file."""
         self._approve()
+        uv_lock = (
+            '[[package]]\nname = "app"\nversion = "{0}"\n'
+            'source = {{ editable = "." }}\n\n'
+            '[[package]]\nname = "requests"\nversion = "2.31.0"\n'
+            'source = {{ registry = "https://pypi.org/simple" }}\n'
+        )
+        package = '{{"name": "app", "version": "{0}"}}'
+        package_lock = (
+            '{{"name": "app", "version": "{0}", "packages": {{'
+            '"": {{"name": "app", "version": "{0}"}}, '
+            '"node_modules/left-pad": {{"version": "1.3.0"}}}}}}'
+        )
+        setup_cfg = '[metadata]\nname = app\nversion = {0}\n'
         self._compare(
-            _BUMP_FILE,
-            CompareFile(
-                path='uv.lock',
-                patch='@@ -1,4 +1,4 @@\n [[package]]\n name = "app"\n'
-                '-version = "2.45.2"\n+version = "2.45.3"\n'
-                ' source = { editable = "." }',
+            _BUMP,
+            *(
+                (path, text.format('2.45.2'), text.format('2.45.3'))
+                for path, text in (
+                    ('uv.lock', uv_lock),
+                    ('ui/package.json', package),
+                    ('ui/package-lock.json', package_lock),
+                    ('setup.cfg', setup_cfg),
+                    ('VERSION', '{0}\n'),
+                )
             ),
-            CompareFile(
-                path='ui/package.json',
-                patch='@@ -1,3 +1,3 @@\n {\n   "name": "app",\n'
-                '-  "version": "2.45.2",\n+  "version": "2.45.3",',
-            ),
-            CompareFile(
-                path='ui/package-lock.json',
-                patch='@@ -1,3 +1,3 @@\n {\n   "name": "app",\n'
-                '-  "version": "2.45.2",\n+  "version": "2.45.3",\n'
-                '@@ -8,3 +8,3 @@\n     "": {\n       "name": "app",\n'
-                '-      "version": "2.45.2",\n+      "version": "2.45.3",',
-            ),
-            CompareFile(path='VERSION', patch='@@ -1 +1 @@\n-2.45.2\n+2.45.3'),
         )
         await self._promote_to_production(_APPROVED_SHA)
         self._assert_shipped_the_tag()
@@ -4895,7 +4945,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         """#1291: an approval of the tagged sha works for a clean bump."""
-        self._compare(_BUMP_FILE)
+        self._compare(_BUMP)
         self._approve(_TAGGED_SHA)
         await self._promote_to_production(_APPROVED_SHA)
         self._assert_shipped_the_tag()
@@ -4907,7 +4957,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_approved_tagged_commit_ships(self) -> None:
         """Without a clean bump, an approval of the tagged sha is enough."""
-        self._compare(CompareFile(path='src/app.py', patch='+b'))
+        self._compare(('src/app.py', 'a', 'b'))
         self._approve(_TAGGED_SHA)
         await self._promote_to_production(_APPROVED_SHA)
         self._assert_shipped_the_tag()
@@ -4917,7 +4967,7 @@ class PromotedCommittishHealingTestCase(unittest.IsolatedAsyncioTestCase):
     ) -> None:
         """A job queued before ``approved_sha`` existed still ships."""
         self._approve()
-        self._compare(_BUMP_FILE)
+        self._compare(_BUMP)
         await self._promote_to_production()
         self._assert_shipped_the_tag()
         self.resolve_sha.assert_awaited_once_with('p1', '3c1ea7b')

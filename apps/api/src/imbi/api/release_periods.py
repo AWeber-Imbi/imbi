@@ -10,10 +10,13 @@ endpoint read the same periods and approvals (:func:`load`,
 
 import asyncio
 import collections.abc
+import configparser
 import contextlib
 import dataclasses
 import datetime
+import json
 import re
+import tomllib
 import typing
 import zoneinfo
 
@@ -186,10 +189,9 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
     return {str(r['sha']) for r in rows if r.get('sha')}
 
 
-#: The files a version-bump commit may change, by file name. Each
-#: changed line must also set the project's own version
-#: (:func:`_sets_own_version`), so a dependency or script change in
-#: ``pyproject.toml`` or ``uv.lock`` is not a bump.
+#: The files a version-bump commit may change, by file name. Only the
+#: project's own version may change in them (:func:`_split_version`), so
+#: a dependency or script change in ``pyproject.toml`` is not a bump.
 VERSION_FILES = frozenset(
     {
         'package-lock.json',
@@ -201,93 +203,96 @@ VERSION_FILES = frozenset(
         'version.txt',
     }
 )
-#: The files that hold only a bare ``1.2.3``.
-_BARE_VERSION_FILES = frozenset({'VERSION', 'version.txt'})
 _BARE_VERSION = re.compile(r'\s*v?[0-9][0-9A-Za-z.+-]*\s*')
-#: ``version = "1.2.3"`` or ``"version": "1.2.3",``.
-_VERSION_FIELD = re.compile(
-    r'\s*"?version"?\s*[:=]\s*["\']?v?[0-9][0-9A-Za-z.+-]*["\']?,?\s*'
-)
-#: The TOML tables that hold the project's own version.
-_PROJECT_TABLES = frozenset({'[project]', '[tool.poetry]', '[metadata]'})
-#: A ``uv.lock`` package that is the project or a workspace member.
-_UV_OWN_SOURCE = re.compile(r'source\s*=\s*\{\s*(?:editable|virtual)\s*=')
 
 
-def _sets_own_version(
-    name: str, before: list[str], line: str, after: list[str]
-) -> bool:
-    """``True`` when ``line`` of the file ``name`` sets the project's own
-    version. ``before`` and ``after`` are the other lines of its hunk.
+def _split_version(name: str, text: str) -> tuple[object, list[str]]:
+    """Parse the version file ``name``. Return the document without the
+    project's own version, and that version.
 
-    A version field in a dependency table or a lock entry of a
-    dependency is not the project's version (#1291). When the hunk does
-    not show which table holds the field, the check fails closed.
+    A ``version`` of a dependency or of a nested object stays in the
+    document (#1291). Raises when ``text`` does not parse.
     """
-    if name in _BARE_VERSION_FILES:
-        return bool(_BARE_VERSION.fullmatch(line))
-    if not _VERSION_FIELD.fullmatch(line):
-        return False
-    if name in ('pyproject.toml', 'setup.cfg'):
-        table = next(
-            (s.strip() for s in reversed(before) if s.startswith('[')), None
-        )
-        return table in _PROJECT_TABLES
-    if name == 'uv.lock':
-        source = next((s for s in after if s.startswith(('source', '[['))), '')
-        return bool(_UV_OWN_SOURCE.match(source))
-    if name == 'package-lock.json':
-        # The root object or ``packages[""]``, not ``node_modules/...``.
-        opener = next(
-            (s.strip() for s in reversed(before) if s.rstrip().endswith('{')),
-            None,
-        )
-        return opener in ('{', '"": {')
-    # package.json: dependencies map names to ranges, with no
-    # ``version`` field, so a ``version`` field is the project's.
-    return name == 'package.json'
+    if name in ('VERSION', 'version.txt'):
+        if not _BARE_VERSION.fullmatch(text):
+            raise ValueError(f'{name} holds more than a version')
+        return None, [text.strip()]
+    doc: typing.Any
+    holders: list[dict[str, typing.Any] | None]
+    if name.endswith('.json'):
+        doc = json.loads(text)
+        holders = [doc]
+        if name == 'package-lock.json':
+            holders.append(doc.get('packages', {}).get(''))
+    elif name == 'setup.cfg':
+        parser = configparser.RawConfigParser()
+        parser.read_string(text)
+        doc = {s: dict(parser[s]) for s in parser.sections()}
+        holders = [doc.get('metadata')]
+    else:
+        doc = tomllib.loads(text)
+        if name == 'uv.lock':
+            # The project and its workspace members, not dependencies.
+            holders = [
+                p
+                for p in doc.get('package', [])
+                if isinstance(src := p.get('source'), dict)
+                and ('editable' in src or 'virtual' in src)
+            ]
+        else:
+            holders = [doc.get('project'), doc.get('tool', {}).get('poetry')]
+    versions: list[typing.Any] = [
+        h.pop('version')
+        for h in holders
+        if isinstance(h, dict) and 'version' in h
+    ]
+    if not all(isinstance(v, str) for v in versions):
+        raise ValueError(f'{name} has a version that is not a string')
+    return doc, versions
 
 
-def _patch_sets_only_own_version(name: str, patch: str) -> bool:
-    """``True`` when every changed line of ``patch`` sets the version."""
-    hunks = re.split(r'^@@[^\n]*\n?', patch, flags=re.MULTILINE)[1:]
-    if not hunks:
-        return False
-    for hunk in hunks:
-        lines = hunk.splitlines()
-        for i, line in enumerate(lines):
-            if line.startswith(('+', '-')) and not _sets_own_version(
-                name,
-                [s[1:] for s in lines[:i]],
-                line[1:],
-                [s[1:] for s in lines[i + 1 :]],
-            ):
-                return False
-    return True
+async def is_version_bump(
+    diff: plugin_base.CompareResult,
+    base: str,
+    head: str,
+    get_file: collections.abc.Callable[
+        [str, str], collections.abc.Awaitable[str | None]
+    ],
+) -> bool:
+    """``True`` when ``head`` is one commit on top of ``base`` and
+    changes only the project's version in :data:`VERSION_FILES`.
 
-
-def is_version_bump(diff: plugin_base.CompareResult, head: str) -> bool:
-    """``True`` when ``head`` is one commit on top of the compare base
-    and changes only the project's version in :data:`VERSION_FILES`.
-
-    ``diff`` is the SCM compare of the approved commit to ``head``. With
+    ``diff`` is the SCM compare of ``base`` to ``head``. With
     ``behind == 0`` and ``ahead == 1``, any other parent of ``head`` is
     already in the base, so ``diff.files`` is all that ``head`` adds.
+    ``get_file(path, ref)`` reads each file at both commits. A file that
+    does not read or parse is not a bump: the check fails closed.
     """
+    names = [f.path.rsplit('/', 1)[-1] for f in diff.files]
     if (
         diff.behind != 0
         or diff.ahead != 1
         or [c.sha.lower() for c in diff.commits] != [head.lower()]
         or diff.files_truncated
+        or not names
+        or not set(names) <= VERSION_FILES
+        or any(f.status != 'modified' for f in diff.files)
     ):
         return False
-    return all(
-        f.status == 'modified'
-        and f.path.rsplit('/', 1)[-1] in VERSION_FILES
-        and f.patch is not None
-        and _patch_sets_only_own_version(f.path.rsplit('/', 1)[-1], f.patch)
-        for f in diff.files
+    texts = await asyncio.gather(
+        *(get_file(f.path, ref) for f in diff.files for ref in (base, head))
     )
+    for name, old, new in zip(names, texts[::2], texts[1::2], strict=True):
+        if old is None or new is None:
+            return False
+        try:
+            old_doc, old_version = _split_version(name, old)
+            new_doc, new_version = _split_version(name, new)
+        except Exception:  # noqa: BLE001 -- fail closed
+            return False
+        if old_doc != new_doc or old_version == new_version:
+            return False
+    return True
 
 
 def covers(
@@ -344,16 +349,20 @@ async def assert_promote_can_ship(
         [str, str],
         collections.abc.Awaitable[plugin_base.CompareResult | None],
     ],
+    get_file: collections.abc.Callable[
+        [str, str], collections.abc.Awaitable[str | None]
+    ],
 ) -> None:
     """Gate a promote again when its build has tagged a commit.
 
     The build may tag a version-bump commit on top of ``approved``,
     which no approval can name before the build. That commit ships on
     the approval of ``approved`` only when ``compare(approved,
-    tagged_sha)`` shows a version bump and nothing else
-    (:func:`is_version_bump`, #1134). An approval of ``tagged_sha`` and
-    ``tag`` always lets it ship, also when ``compare`` returns ``None``
-    because it failed. A tag that resolves to no commit refuses.
+    tagged_sha)`` and the files that ``get_file(path, ref)`` reads show
+    a version bump and nothing else (:func:`is_version_bump`, #1134).
+    An approval of ``tagged_sha`` and ``tag`` always lets it ship, also
+    when ``compare`` returns ``None`` because it failed. A tag that
+    resolves to no commit refuses.
     """
     org = await load(db, org_slug)
     if not org.active(environment):
@@ -371,7 +380,9 @@ async def assert_promote_can_ship(
             },
         )
     diff = await compare(approved, tagged_sha)
-    if diff is not None and is_version_bump(diff, tagged_sha):
+    if diff is not None and await is_version_bump(
+        diff, approved, tagged_sha, get_file
+    ):
         # The parent approval is an additional route, not the only one.
         with contextlib.suppress(fastapi.HTTPException):
             await _assert_approved(

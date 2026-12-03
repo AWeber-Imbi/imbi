@@ -283,12 +283,16 @@ approved commit. The approval of the promoted commit also covers that tag
 only when all of these are true:
 
 - The tagged commit is one commit after the approved commit.
-- It changes only the version files below, and every changed line sets the
-  version of the project itself (for example `version = "2.4.1"` in
-  `[project]`, or `"version": "2.4.1",`). A version of a dependency, for
-  example in `[tool.poetry.dependencies.requests]` or a lock entry, does
-  not count. The diff must show the table or entry that holds the field.
-- The plugin can show the diff.
+- It changes only the version files below, and in each file it changes
+  only the version of the project itself. Imbi reads each file at both
+  commits and compares them without that version. The version of the
+  project is `project.version` or `tool.poetry.version` in
+  `pyproject.toml`, `metadata.version` in `setup.cfg`, the top-level
+  `version` in `package.json`, the top-level `version` and
+  `packages[""].version` in `package-lock.json`, and the version of the
+  editable or virtual packages in `uv.lock`. A version of a dependency or
+  of a nested object does not count.
+- The plugin can show the diff and read the files, and the files parse.
 
 An approval of the tagged commit itself always lets the tag ship.
 
