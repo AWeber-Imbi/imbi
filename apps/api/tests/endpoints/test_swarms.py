@@ -25,6 +25,7 @@ from imbi.api.endpoints import harness as harness_api
 from imbi.api.storage import dependencies as storage_dependencies
 from imbi.api.swarms import service, workspaces
 from imbi.api.swarms import validation as swarm_validation
+from imbi.api.tickets import log as ticket_log
 from imbi.api.tickets import store as ticket_store
 from imbi.common import models
 
@@ -784,6 +785,66 @@ class RunTests(SwarmTestCase):
         self.assertEqual(
             (run['state'], run['reason']), ('failed', 'too_many_projects')
         )
+
+    async def test_run_page_shows_the_ticket_notices(self) -> None:
+        """The run page shows the last notice of the planner ticket next
+        to the reason, and each project run the last notice of its
+        ticket, from one read for all the tickets."""
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        ticket = await self.store.get(self.org, 'T-3')
+        assert ticket is not None
+        notices = {
+            run['planner_ticket_id']: 'The selection failed: 405',
+            str(ticket['id']): 'FileNotFoundError: workflow/Analyze',
+        }
+        reader = mock.AsyncMock(side_effect=lambda _org, ids: notices)
+        with mock.patch.object(ticket_log, 'last_notices', reader):
+            # No reason: the run page does not read the notices.
+            self.assertIsNone(
+                (await self.run_row(run['id']))['planner_notice']
+            )
+            reader.assert_not_awaited()
+            project_runs = await self.project_runs(run['id'])
+            reader.assert_awaited_once()
+            self.assertEqual(reader.await_args.args[0], self.org)
+            self.assertEqual(len(reader.await_args.args[1]), 2)
+            self.assertEqual(
+                {p['short_id']: p['last_notice'] for p in project_runs},
+                {'T-3': 'FileNotFoundError: workflow/Analyze', 'T-4': None},
+            )
+            async with self.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE swarms.runs SET state = 'failed',"
+                    " reason = 'planner_failed_external' WHERE id = %s",
+                    (run['id'],),
+                )
+            row = await self.run_row(run['id'])
+        self.assertEqual(row['planner_notice'], 'The selection failed: 405')
+        self.assertIsNone(row['planner_outcome_reason'])
+
+    async def test_notices_need_ticket_read(self) -> None:
+        """A caller with swarm:read but not ticket:read gets no notices,
+        and the notices are not read."""
+        await self.active_swarm()
+        run = (await self.start(options={'concurrency': 2})).json()
+        await self.selected('T-2')
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE swarms.runs SET state = 'failed',"
+                " reason = 'planner_failed_external' WHERE id = %s",
+                (run['id'],),
+            )
+        self.permissions -= {'ticket:read'}
+        reader = mock.AsyncMock(return_value={'x': 'secret'})
+        with mock.patch.object(ticket_log, 'last_notices', reader):
+            row = await self.run_row(run['id'])
+            project_runs = await self.project_runs(run['id'])
+        reader.assert_not_awaited()
+        self.assertIsNone(row['planner_notice'])
+        self.assertEqual(len(project_runs), 2)
+        self.assertTrue(all(p['last_notice'] is None for p in project_runs))
 
     async def test_cost_limit_above_org_limit(self) -> None:
         await self.graph.execute(
