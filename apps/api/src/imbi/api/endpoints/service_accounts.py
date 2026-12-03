@@ -52,6 +52,15 @@ REMOVE s.org_id
 RETURN s.slug AS slug
 """
 
+#: Removal from the owning organization ends its ownership.
+_CLEAR_REMOVED_OWNER_QUERY: typing.LiteralString = """
+MATCH (s:ServiceAccount {{slug: {slug}}})
+      -[:MEMBER_OF]->(o:Organization {{slug: {org_slug}}})
+WHERE s.org_id = o.id
+REMOVE s.org_id
+RETURN s.slug AS slug
+"""
+
 
 @service_accounts_router.post(
     '',
@@ -500,7 +509,17 @@ async def remove_from_organization(
         ),
     ],
 ) -> None:
-    """Remove a service account from an organization."""
+    """Remove a service account from an organization.
+
+    When the organization owns the account (``org_id``), the removal
+    also ends that ownership. Otherwise the former organization could
+    still manage the account through its organization routes.
+    """
+    await db.execute(
+        _CLEAR_REMOVED_OWNER_QUERY,
+        {'slug': slug, 'org_slug': org_slug},
+        ['slug'],
+    )
     query: typing.LiteralString = """
     MATCH (s:ServiceAccount {{slug: {slug}}})
           -[m:MEMBER_OF]->(o:Organization {{slug: {org_slug}}})
