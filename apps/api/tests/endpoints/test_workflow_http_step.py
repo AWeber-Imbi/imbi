@@ -22,6 +22,7 @@ from apps.api.tests.endpoints.test_workflow_runs import (
 from apps.api.tests.test_workflow_http_calls import streamed
 from imbi.api import models, secret_broker, workflows
 from imbi.api.auth import organizations, permissions
+from imbi.api.endpoints import workflow_runs
 from imbi.api.secret_broker import broker as secrets_broker
 from imbi.api.workflows import http_calls
 from imbi.common.llm import drivers
@@ -324,6 +325,19 @@ class HttpStepTestCase(WorkflowRunTestCase):
             retry=True,
         )
         self.assertEqual(self.sent, [])
+
+    async def test_preparation_counts_in_the_budget(self) -> None:
+        await self._start_with_secret()
+        pinned_params = workflow_runs._pinned_params
+
+        async def slow(*args: typing.Any) -> dict[str, typing.Any]:
+            await asyncio.sleep(0.3)
+            return await pinned_params(*args)
+
+        with mock.patch.object(workflow_runs, '_pinned_params', slow):
+            response = await self._call(time_limit_seconds=0.2)
+        self._assert_error(response, 504, 'http_timeout', retry=True)
+        self.assertEqual((self.broker.calls, self.sent), ([], []))
 
     async def test_revocation_does_not_count_in_the_budget(self) -> None:
         await self._start_with_secret()

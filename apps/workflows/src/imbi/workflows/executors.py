@@ -1032,8 +1032,9 @@ class Executors:
 
         After an error whose outcome is unknown, the key of that attempt
         goes again (``key_attempt``), so imbi-api gives its response.
-        The engine limit includes the time to get the organization slug,
-        so the request's budget is what is left of it after that.
+        The engine limit includes the time to get the organization slug
+        and the token, so the request's budget is what is left of it
+        after that.
         """
         params = _params(http.Params, call)
         attempt = call.state.get('key_attempt', call.attempt)
@@ -1052,6 +1053,7 @@ class Executors:
                     call.node.id,
                     'http',
                 )
+                await self.api.bearer()
         except TimeoutError:
             return resume
         wait_seconds = (

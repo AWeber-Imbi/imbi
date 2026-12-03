@@ -5330,6 +5330,25 @@ class HttpStepTestCase(EngineTestCase):
         self.assertLess(body['time_limit_seconds'], 0.4)
         self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
 
+    async def test_budget_counts_the_time_to_get_the_token(self) -> None:
+        self.config.lease_seconds = 31
+        self.answers = [self._response()]
+        bearer = executors.Api.bearer
+        waits: list[bool] = []
+
+        async def slow(self_: executors.Api) -> str:
+            if not waits:
+                waits.append(True)
+                await asyncio.sleep(0.5)
+            return await bearer(self_)
+
+        with mock.patch.object(executors.Api, 'bearer', slow):
+            run = await self._drive(await self._fetch())
+        self.assertEqual(run['status'], 'succeeded', run)
+        body = json.loads(self.calls[0].content)
+        self.assertLess(body['time_limit_seconds'], 0.4)
+        self.assertLess(self.calls[0].extensions['timeout']['read'], 0.5)
+
     async def test_slow_org_slug_lookup_sends_nothing(self) -> None:
         # A lookup slower than the budget resumes the step with the
         # same attempt instead of sending with no time left.

@@ -3325,6 +3325,9 @@ async def run_step_http(
         504: No response in time (``http_timeout``).
 
     """
+    deadline = asyncio.get_running_loop().time() + min(
+        HTTP_CALL_TIMEOUT, data.time_limit_seconds or HTTP_CALL_TIMEOUT
+    )
     workflow = await _workflow(store, org_id, slug)
     run = await _run(runs, workflow, run_id)
     if run['status'] != 'running':
@@ -3399,9 +3402,7 @@ async def run_step_http(
             ),
             url,
             secret,
-            min(
-                HTTP_CALL_TIMEOUT, data.time_limit_seconds or HTTP_CALL_TIMEOUT
-            ),
+            deadline,
         )
     except (http_calls.CallError, secret_providers.BrokerError) as error:
         await calls.finish(row['id'], error=error.code)
@@ -3423,19 +3424,22 @@ async def _send_http(
     request: http_calls.Request,
     url: httpx.URL,
     secret: http_step.Secret | None,
-    budget: float,
+    deadline: float,
 ) -> dict[str, typing.Any]:
-    """Send ``request``, with ``secret`` when the step has one, within
-    ``budget`` seconds in all: the time to resolve the secret counts,
-    and the request also ends with the secret's TTL. The revocation of
-    the secret's lease comes after, and has its own limit."""
+    """Send ``request``, with ``secret`` when the step has one, by
+    ``deadline`` on the event loop's clock: the time to resolve the
+    secret counts, and the request also ends with the secret's TTL. The
+    revocation of the secret's lease comes after, and has its own
+    limit."""
     allow_private = api_settings.get_workflow_http().allow_private_addresses
+    loop = asyncio.get_running_loop()
+    budget = deadline - loop.time()
+    if budget <= 0:
+        raise http_calls.CallError('http_timeout', retry=True)
     if secret is None:
         return await http_calls.send(
             request, url, timeout=budget, allow_private=allow_private
         )
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + budget
     async with contextlib.AsyncExitStack() as stack:
         try:
             async with asyncio.timeout_at(deadline):
