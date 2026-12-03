@@ -585,11 +585,25 @@ class StepFieldValidationTestCase(unittest.TestCase):
             '{{ ticket.items() }}',
             "{{ ticket.get('nope') }}",
             '{% for ticket in [1] %}{{ ticket.nope }}{% endfor %}',
+            '{{ ticket.labels }}'
+            '{% for ticket in [{"result": 1}] %}{{ ticket.result }}'
+            '{% endfor %}',
+            '{% with ticket = {} %}{{ ticket.nope }}{% endwith %}',
+            '{% macro m(ticket) %}{{ ticket.nope }}{% endmacro %}',
+            '{% set ticket = {} %}{{ ticket.nope }}',
             '{{ trigger.anything }}',
             '{{ start.anything }}',
         ):
             with self.subTest(text):
                 self.assertEqual(self._ticket(text), [])
+
+    def test_name_outside_its_loop_is_checked(self) -> None:
+        issues = self._ticket(
+            '{% for ticket in [1] %}{{ ticket.result }}{% endfor %}'
+            '{{ ticket.nope }}'
+        )
+        self.assertEqual([i.code for i in issues], ['unknown_output_field'])
+        self.assertIn('{{ ticket.nope }}', issues[0].message)
 
     def test_later_step_is_only_an_unknown_reference(self) -> None:
         issues = _check(
