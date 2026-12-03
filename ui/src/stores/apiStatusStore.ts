@@ -6,7 +6,7 @@ interface ApiDown {
 }
 
 // Gateway answers a proxy gives when imbi-api is down or restarting.
-const UNAVAILABLE_STATUSES = new Set([502, 503, 504])
+export const UNAVAILABLE_STATUSES = new Set([502, 503, 504])
 
 let lastOkAt: null | number = null
 

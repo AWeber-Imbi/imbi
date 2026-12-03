@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import { ApiError } from '@/api/client'
 import { startSwarmRun } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { ProjectPicker } from '@/components/agents/ProjectPicker'
@@ -113,6 +114,8 @@ export function StartSwarmRunDialog({
     // Send the version the dialog checked, so that the server runs that
     // version or rejects it, and does not use a newer active version.
     ...(version !== null ? { version } : {}),
+    // The revision the dialog showed: the API refuses a draft saved later.
+    ...(detail.data ? { updated_at: detail.data.updated_at } : {}),
   }
   const ready =
     version !== null &&
@@ -133,8 +136,20 @@ export function StartSwarmRunDialog({
 
   const start = useMutation({
     mutationFn: () => startSwarmRun(orgSlug, swarm.slug, body),
-    onError: (error) =>
-      toast.error(`Failed to start the run: ${extractApiErrorDetail(error)}`),
+    onError: (error) => {
+      if (
+        error instanceof ApiError &&
+        (error.data as undefined | { detail?: { error?: string } })?.detail
+          ?.error === 'draft_changed'
+      ) {
+        toast.error('The draft changed. Review it again.')
+        void queryClient.invalidateQueries({
+          queryKey: queryKeys.swarms(orgSlug, swarm.slug),
+        })
+        return
+      }
+      toast.error(`Failed to start the run: ${extractApiErrorDetail(error)}`)
+    },
     onSuccess: (run) => {
       void queryClient.invalidateQueries({
         queryKey: queryKeys.swarms(orgSlug, swarm.slug, 'runs'),
