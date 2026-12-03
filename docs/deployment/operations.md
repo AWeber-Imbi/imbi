@@ -36,7 +36,8 @@ Iggy applies the expiry to whole segments, not to single messages:
   new messages fill it to the segment size (default 1 GiB). The Iggy
   0.10 server has no age-based rollover. Thus, the events in a topic that
   gets few or no new messages can stay on disk for much longer than the
-  expiry.
+  expiry. [#1317](https://github.com/AWeber-Imbi/imbi/issues/1317)
+  tracks an age-based rollover (`segment_max_age`).
 - A stored consumer offset can delay the deletion of a segment.
 - The segment cleaner must be on (`[data_maintenance.messages]
   cleaner_enabled = true`, the default).
