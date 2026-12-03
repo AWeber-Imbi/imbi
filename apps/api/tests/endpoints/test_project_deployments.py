@@ -5045,6 +5045,7 @@ class DeploymentFieldsRouteTestCase(ProjectDeploymentsTestCase):
 
     def test_get_applies_defaults(self) -> None:
         with testclient.TestClient(self.test_app) as client:
+            self.context.clear()
             response = client.get(self._URL)
         self.assertEqual(response.status_code, 200, response.text)
         data = response.json()
