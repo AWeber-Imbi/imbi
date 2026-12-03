@@ -166,7 +166,7 @@ class ContributionsTests(_Base):
         self.assertEqual(resp.status_code, 404)
 
     def test_aggregates_all_legs(self) -> None:
-        # _ensure_user_exists, _resolve_user_subjects, then 4 graph legs
+        # _ensure_user_exists, resolve_user_subjects, then 4 graph legs
         self._execute_returns(
             [
                 [{'id': 'u1'}],

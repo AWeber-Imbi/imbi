@@ -343,12 +343,39 @@ class OrgMembersTestCase(support.SharedAppAsyncTestCase):
         self.assertIn(self.a, kwargs['subject'])
 
     async def test_invite_existing_user_with_no_password(self) -> None:
-        """An account with no password (its setup email failed) gets
-        the link to set a password again."""
+        """An account with no password and no SSO identity (its setup
+        email failed) gets the link to set a password again."""
         sent = await self._invite_with_mail(self.stranger)
         sent['reset'].assert_awaited_once()
         self.assertEqual(sent['reset'].await_args.kwargs['display_name'], 'X')
         sent['notice'].assert_not_awaited()
+
+    async def test_invite_existing_sso_user_gets_no_password_link(
+        self,
+    ) -> None:
+        """An account with an SSO identity and no password gets only
+        the member notice: a local password would bypass its identity
+        provider."""
+        subject = f'sso-{self.stranger}'
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}})'
+            ' CREATE (u)-[:HAS_IDENTITY]->'
+            '(:IdentityConnection {{subject: {subject}}})'
+            ' RETURN 1 AS ok',
+            {'email': self.stranger, 'subject': subject},
+            ['ok'],
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (c:IdentityConnection {{subject: {subject}}})'
+            ' DETACH DELETE c RETURN 1 AS ok',
+            {'subject': subject},
+            ['ok'],
+        )
+        sent = await self._invite_with_mail(self.stranger)
+        sent['reset'].assert_not_awaited()
+        sent['welcome'].assert_not_awaited()
+        sent['notice'].assert_awaited_once()
 
     async def test_invite_survives_mail_failure(self) -> None:
         await self._invite_with_mail(

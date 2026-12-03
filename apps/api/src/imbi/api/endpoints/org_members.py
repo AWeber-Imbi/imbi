@@ -27,7 +27,7 @@ from imbi.api import email as mailer
 from imbi.api import models, settings
 from imbi.api.auth import local_auth, permissions
 from imbi.api.auth import organizations as org_auth
-from imbi.api.endpoints import _helpers, users
+from imbi.api.endpoints import _helpers, user_activity, users
 from imbi.common import graph
 from imbi.common import patch as json_patch
 
@@ -70,8 +70,9 @@ async def invite_member(
     link to set a password (``/reset-password``) when local login is
     enabled, else a welcome email with the login link for SSO; to an
     existing user, a notice that they are a member now, or the link to
-    set a password when the user has no password and local login is
-    enabled. The response is the same in all cases.
+    set a password when the user has no password, no linked SSO
+    identity, and local login is enabled. The response is the same in
+    all cases.
 
     Raises:
         403: The role is a platform role or a service account role, or
@@ -104,10 +105,18 @@ async def invite_member(
     ui_url = settings.get_server_config().ui_url
     if ui_url:
         try:
-            # An account with no password (a new one, or one whose
-            # first setup email failed) gets a link to set one.
+            # A new account, or one with no password and no SSO identity
+            # (its first setup email failed), gets a link to set a
+            # password. An SSO-only account does not: a local password
+            # would bypass its identity provider.
             set_password = (
-                not existing or not existing[0].password_hash
+                not existing
+                or (
+                    not existing[0].password_hash
+                    and not await user_activity.resolve_user_subjects(
+                        db, address
+                    )
+                )
             ) and (await local_auth.get_config(db)).enabled
             if set_password:
                 await mailer.send_password_reset(

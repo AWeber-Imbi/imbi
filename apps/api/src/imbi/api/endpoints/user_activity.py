@@ -164,7 +164,7 @@ async def _ensure_user_exists(db: graph.Graph, email: str) -> None:
         )
 
 
-async def _resolve_user_subjects(db: graph.Graph, email: str) -> list[str]:
+async def resolve_user_subjects(db: graph.Graph, email: str) -> list[str]:
     """Return the user's external identity subjects.
 
     Includes both legacy ``OAuthIdentity`` provider_user_ids and current
@@ -382,7 +382,7 @@ async def get_user_contributions(
     start, end = _resolve_window(since, until)
 
     subjects, org_ids = await asyncio.gather(
-        _resolve_user_subjects(db, email), caller_org_ids(db, auth)
+        resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
     legs = await asyncio.gather(
         _opslog_buckets(
@@ -574,7 +574,7 @@ async def get_user_stats(
     await _ensure_user_exists(db, email)
     start, end = _resolve_window(since, until)
     subjects, org_ids = await asyncio.gather(
-        _resolve_user_subjects(db, email), caller_org_ids(db, auth)
+        resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
 
     deploy_totals_sql = (
@@ -1070,7 +1070,7 @@ async def get_user_activity(
         before, cursor_id = decoded
 
     subjects, org_ids = await asyncio.gather(
-        _resolve_user_subjects(db, email), caller_org_ids(db, auth)
+        resolve_user_subjects(db, email), caller_org_ids(db, auth)
     )
     per_source = limit + 1
     legs = await asyncio.gather(
