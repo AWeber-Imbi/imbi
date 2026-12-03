@@ -31,9 +31,9 @@ policies. The [permission table](#permission-table) shows the full grants.
 ## Platform permissions
 
 Some permissions change the platform for all organizations. Only a
-platform administrator (`is_admin`) has them. No role that you give in an
-organization can grant them, also not `admin`. These are the platform
-permissions:
+platform administrator (`is_admin`) or a role with `platform = true` has
+them. No role without `platform = true` can grant them, also not
+`admin`. These are the platform permissions:
 
 | Group | Permissions |
 |---|---|
@@ -50,10 +50,14 @@ sets it only on the roles of the Imbi service accounts, for example
 `imbi-scheduler`, which runs the maintenance operations. Only a platform
 administrator can set `platform` on a role.
 
-Imbi ignores a platform permission unless the role of the membership has
-`platform`. A role that inherits from a platform role does not get its
-platform permissions. The roles routes refuse (`422`) a platform
-permission or a platform parent role for a role without `platform`.
+Imbi ignores a platform permission unless the role of the membership and
+the role that grants it both have `platform`. A role that inherits from
+a platform role does not get its platform permissions. A platform role
+does not get a platform permission from a parent role without
+`platform`. The roles routes refuse (`422`) a platform permission or a
+platform parent role for a role without `platform`, and they refuse to
+remove `platform` from a role that still has them. Only a platform
+administrator can grant a platform permission.
 `imbi-api setup-permissions` removes the old grants.
 
 These global routes use permission names that also apply in an

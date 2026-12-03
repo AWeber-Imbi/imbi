@@ -43,6 +43,36 @@ async def _check_platform_edges(db: graph.Graph, role: models.Role) -> None:
             )
 
 
+async def _check_demotion(db: graph.Graph, slug: str) -> None:
+    """A role cannot lose ``platform`` while it still has stored platform
+    grants or a platform parent role (422). Otherwise the edges stay and
+    take effect again when the role becomes a platform role again."""
+    query: typing.LiteralString = (
+        'MATCH (r:Role {{slug: {slug}}})'
+        ' OPTIONAL MATCH (r)-[:GRANTS]->(p:Permission)'
+        ' WITH r, collect(DISTINCT p.name) AS perms'
+        ' OPTIONAL MATCH (r)-[:INHERITS_FROM]->(parent:Role)'
+        ' WHERE parent.platform = true'
+        ' RETURN perms, collect(DISTINCT parent.slug) AS parents'
+    )
+    records = await db.execute(
+        query, {'slug': slug}, columns=['perms', 'parents']
+    )
+    if not records:
+        return
+    perms: list[str] = graph.parse_agtype(records[0].get('perms')) or []
+    parents: list[str] = graph.parse_agtype(records[0].get('parents')) or []
+    blocking = sorted(
+        p for p in perms if permissions.is_platform_permission(p)
+    ) + [f'parent role {p}' for p in parents]
+    if blocking:
+        raise fastapi.HTTPException(
+            status_code=422,
+            detail=f'Role {slug!r} still has platform grants or a platform'
+            f' parent role; remove them first: {", ".join(blocking)}',
+        )
+
+
 def _build_relationships(
     request: fastapi.Request,
     slug: str,
@@ -360,8 +390,11 @@ async def patch_role(
 
     Raises:
         400: Invalid patch, read-only path, or validation error.
+        403: ``platform`` changes and the caller is not a platform
+            operator.
         404: Role not found.
-        422: Patch test failed.
+        422: Patch test failed, or the role loses ``platform`` while it
+            still has platform grants or a platform parent role.
 
     """
     results = await db.match(models.Role, {'slug': slug})
@@ -396,6 +429,8 @@ async def patch_role(
 
     if role.platform != existing.platform:
         await permissions.require_platform_operator(auth)
+    if existing.platform and not role.platform:
+        await _check_demotion(db, slug)
     await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
@@ -497,6 +532,8 @@ async def grant_permission(
         permission_name: Permission name to grant.
 
     Raises:
+        403: The permission is a platform permission and the caller is
+            not a platform operator.
         404: If the role or the permission does not exist.
         422: If the permission is a platform permission and the role
             is not a platform role.
@@ -530,6 +567,8 @@ async def grant_permission(
             detail=f'Permission {permission_name!r} is a platform'
             f' permission; role {slug!r} is not a platform role',
         )
+    if permissions.is_platform_permission(permission_name):
+        await permissions.require_platform_operator(auth)
 
     # Create GRANTS relationship
     query: typing.LiteralString = (

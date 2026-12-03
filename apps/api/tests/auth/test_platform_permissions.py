@@ -304,6 +304,44 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
                 )
                 self.assertEqual(response.status_code, status)
 
+    def test_grant_platform_permission_needs_operator(self) -> None:
+        # A holder of role:update cannot widen a platform role.
+        self.auth.permissions = {'role:update'}
+        self.mock_db.match.side_effect = [
+            [models.Role(slug='r', name='R', platform=True)],
+            [
+                models.Permission(
+                    name='user:update', resource_type='user', action='update'
+                )
+            ],
+        ]
+        response = self.client.post(
+            '/roles/r/permissions', json={'permission_name': 'user:update'}
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_demote_role_with_platform_edges(self) -> None:
+        self.auth.user.is_admin = True  # type: ignore[union-attr]
+        self.mock_db.match.return_value = [
+            models.Role(slug='r', name='R', platform=True)
+        ]
+        cases = (
+            ({'perms': '["user:update"]', 'parents': '[]'}, 422),
+            ({'perms': '[]', 'parents': '["imbi-scheduler"]'}, 422),
+            ({'perms': '["project:read"]', 'parents': '[]'}, 200),
+        )
+        for record, status in cases:
+            with self.subTest(record=record):
+                counts = {'user_count': '0', 'permission_count': '1'}
+                self.mock_db.execute.side_effect = [[record], [counts]]
+                response = self.client.patch(
+                    '/roles/r',
+                    json=[
+                        {'op': 'replace', 'path': '/platform', 'value': False}
+                    ],
+                )
+                self.assertEqual(response.status_code, status)
+
     def test_create_role_with_platform_edges(self) -> None:
         # A role without platform cannot get a platform permission or a
         # platform parent role from the body either.
