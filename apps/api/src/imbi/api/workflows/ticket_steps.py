@@ -38,8 +38,7 @@ from imbi.common.workflows.registry import update_ticket as update_step
 
 LOGGER = logging.getLogger(__name__)
 
-#: The custom field that holds the delivery stage of a ticket.
-STAGE_FIELD = 'stage'
+STAGE_FIELD = update_step.STAGE_FIELD
 
 #: The most pull requests that :func:`pull_requests` returns.
 MAX_PULL_REQUESTS = 50
@@ -373,15 +372,18 @@ async def _plan(
             raise _unprocessable(
                 'invalid_due_date', f'{params.due_date!r} is not a date'
             ) from e
+    values: dict[str, typing.Any] = dict(params.custom_fields)
     current = stage_of(task) or ''
     if params.stage is not None and (
         not params.stage_from or current in params.stage_from
     ):
+        values[STAGE_FIELD] = params.stage
+    if values:
         matches = await custom_fields.matched(
             db, task['type'], task['priority'], labels
         )
         changes['custom_fields'] = blueprint_values.validate(
-            matches, {STAGE_FIELD: params.stage}, partial=True
+            matches, values, partial=True
         )
     return _Plan(changes, roles_read, roles)
 
@@ -549,21 +551,24 @@ def _stale_check(
     """Return the check of the locked row for :meth:`set_fields`.
 
     ``task`` is the row that the plan read, also after a reopen: the
-    labels that the plan read are still there. A stage move also needs
-    the type and the priority, which select the blueprints that checked
-    it, and a stage that ``stage_from`` allows."""
+    labels that the plan read are still there. A custom-field change
+    also needs the type and the priority, which select the blueprints
+    that checked it, and a stage move a stage that ``stage_from``
+    allows."""
     labels = list(task['labels'] or [])
-    staged = 'custom_fields' in plan.changes
+    fields: dict[str, typing.Any] = plan.changes.get('custom_fields') or {}
+    staged = STAGE_FIELD in fields
 
     def check(row: dict[str, typing.Any]) -> bool:
-        if ('labels' in plan.changes or staged) and list(
+        if ('labels' in plan.changes or fields) and list(
             row['labels'] or []
         ) != labels:
             return False
-        return not staged or (
-            (not stage_from or (stage_of(row) or '') in stage_from)
-            and (row['type'], row['priority'])
-            == (task['type'], task['priority'])
+        if staged and stage_from and (stage_of(row) or '') not in stage_from:
+            return False
+        return not fields or (row['type'], row['priority']) == (
+            task['type'],
+            task['priority'],
         )
 
     return check
@@ -758,6 +763,7 @@ def _output(
     return update_step.Output(
         task_id=task['short_id'],
         stage=stage_of(task),
+        custom_fields=task.get('custom_fields') or {},
         assignee=task['assignee'],
         assignee_kind=task['assignee_kind'],
         roles=task['roles'] or {},

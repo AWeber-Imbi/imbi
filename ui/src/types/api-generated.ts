@@ -26334,6 +26334,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -28856,6 +28858,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id?: string | null;
             /** Status */
@@ -28905,6 +28909,8 @@ export interface components {
             custom_fields?: {
                 [key: string]: unknown;
             } | null;
+            /** Project Types */
+            project_types?: string[] | null;
             /** Task Id */
             task_id: string;
             /** Status */
@@ -28950,6 +28956,10 @@ export interface components {
             task_id: string;
             /** Stage */
             stage?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
             /** Assignee */
             assignee?: string | null;
             /** Assignee Kind */

@@ -3617,6 +3617,7 @@ class AgentStepTestCase(EngineTestCase):
                 'roles': {},
                 'team': None,
                 'custom_fields': {},
+                'project_types': [],
             },
         )
         self.assertEqual(
