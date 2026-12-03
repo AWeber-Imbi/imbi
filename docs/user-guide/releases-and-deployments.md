@@ -272,6 +272,30 @@ for example **Deploy anyway**. Select it to continue. Imbi records the
 override, and the release shows **CI overridden**. A service account that
 acts with no person cannot acknowledge a CI failure.
 
+## Release periods
+
+During a release period, a deploy or a promote into a blocked environment
+needs an admin approval of the commit that it ships.
+
+A promote that uses a release workflow is checked again just before Imbi
+deploys the tag. The workflow often tags a version-bump commit on top of the
+approved commit. The approval of the promoted commit also covers that tag
+only when all of these are true:
+
+- The tagged commit is one commit after the approved commit.
+- It changes only the version files below, and every changed line sets a
+  version (for example `version = "2.4.1"` or `"version": "2.4.1",`).
+- The plugin can show the diff.
+
+The version files are `pyproject.toml`, `setup.cfg`, `package.json`,
+`package-lock.json`, `uv.lock`, `VERSION`, and `version.txt`, in any
+directory. The list is `VERSION_FILES` in
+`apps/api/src/imbi/api/release_periods.py`.
+
+In all other cases, for example when the workflow also changes a changelog,
+Imbi refuses the deployment and the promote fails. The tag stays. An admin
+approves the tagged commit, and then you deploy the tag.
+
 ## Environment settings
 
 An administrator sets these on each environment. See

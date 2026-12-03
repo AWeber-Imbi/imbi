@@ -19,6 +19,7 @@ import zoneinfo
 import fastapi
 
 from imbi.common import clickhouse, graph, models
+from imbi.common.plugins import base as plugin_base
 
 #: The ``detail.error`` of the 409 that the gate raises.
 BLOCKED_ERROR = 'release_period_blocked'
@@ -184,6 +185,54 @@ async def _shas(query: str, project_id: str, ref: str) -> set[str]:
     return {str(r['sha']) for r in rows if r.get('sha')}
 
 
+#: The files a version-bump commit may change, by file name. Each
+#: changed line must also set a version (:data:`_VERSION_LINE`), so a
+#: dependency or script change in ``pyproject.toml`` is not a bump.
+VERSION_FILES = frozenset(
+    {
+        'package-lock.json',
+        'package.json',
+        'pyproject.toml',
+        'setup.cfg',
+        'uv.lock',
+        'VERSION',
+        'version.txt',
+    }
+)
+#: ``version = "1.2.3"``, ``"version": "1.2.3",`` or a bare ``1.2.3``.
+_VERSION_LINE = re.compile(
+    r'\s*(?:"?version"?\s*[:=]\s*)?["\']?v?[0-9][0-9A-Za-z.+-]*["\']?,?\s*'
+)
+
+
+def is_version_bump(diff: plugin_base.CompareResult, head: str) -> bool:
+    """``True`` when ``head`` is one commit on top of the compare base
+    and changes only version lines in :data:`VERSION_FILES`.
+
+    ``diff`` is the SCM compare of the approved commit to ``head``. With
+    ``behind == 0`` and ``ahead == 1``, any other parent of ``head`` is
+    already in the base, so ``diff.files`` is all that ``head`` adds.
+    """
+    if (
+        diff.behind != 0
+        or diff.ahead != 1
+        or [c.sha.lower() for c in diff.commits] != [head.lower()]
+        or diff.files_truncated
+    ):
+        return False
+    return all(
+        f.status == 'modified'
+        and f.path.rsplit('/', 1)[-1] in VERSION_FILES
+        and f.patch is not None
+        and all(
+            _VERSION_LINE.fullmatch(line[1:])
+            for line in f.patch.splitlines()
+            if line.startswith(('+', '-'))
+        )
+        for f in diff.files
+    )
+
+
 def covers(
     found: collections.abc.Iterable[models.ReleaseApproval],
     environment: str,
@@ -208,6 +257,7 @@ async def assert_not_in_release_period(
     refs: collections.abc.Sequence[str],
     *,
     new_tag: str | None = None,
+    org: OrgPeriods | None = None,
 ) -> None:
     """Raise 409 ``release_period_blocked`` for an unapproved change.
 
@@ -219,8 +269,11 @@ async def assert_not_in_release_period(
     ``new_tag`` is a tag a promote may cut: it must agree with ``refs``
     only when it already exists, since a tag not cut yet resolves to
     nothing.
+
+    ``org`` is the caller's :func:`load` of ``org_slug``, so that one
+    snapshot of the periods decides.
     """
-    org = await load(db, org_slug)
+    org = org or await load(db, org_slug)
     periods = org.active(environment)
     if not periods:
         return

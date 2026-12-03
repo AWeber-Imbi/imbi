@@ -5861,19 +5861,18 @@ async def complete_promote_build(
         )
         return in_flight
 
-    # A period may have started since the request-time gate.  Gate the
-    # requested commit again, not the tag: the build may tag a version
-    # bump commit, which no approval can name before the build.
-    # ponytail: does not check that the bump commit adds only the bump
-    # (#1134).
-    await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, to_environment, [approved]
-    )
-    # During a period, a tag that does not resolve ships an unknown
-    # commit: refuse it (fail closed).
-    if tagged is None:
-        periods = await release_periods.load(db, org_slug)
-        if periods.active(to_environment):
+    # A period may have started since the request-time gate, so gate
+    # again.  The build may tag a version-bump commit on top of the
+    # approved one, which no approval can name before the build.  That
+    # commit ships on the approval of its parent only when the SCM shows
+    # that it adds a version bump and nothing else (#1134).  Otherwise
+    # the tagged commit itself needs an approval.
+    refs = [approved]
+    periods = await release_periods.load(db, org_slug)
+    if periods.active(to_environment):
+        # A tag that does not resolve ships an unknown commit: refuse it
+        # (fail closed).
+        if tagged is None:
             raise fastapi.HTTPException(
                 status_code=409,
                 detail={
@@ -5885,6 +5884,18 @@ async def complete_promote_build(
                     ),
                 },
             )
+        # A compare that fails also falls back to the tagged commit.
+        diff = await _best_effort(
+            handler.compare(ctx, creds, base=approved, head=tagged.sha),
+            f'compare {approved}...{tagged.sha} for project {project_id}',
+        )
+        if diff is None or not release_periods.is_version_bump(
+            diff, tagged.sha
+        ):
+            refs = [tagged.sha, tag]
+    await release_periods.assert_not_in_release_period(
+        db, org_slug, project_id, to_environment, refs, org=periods
+    )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.
