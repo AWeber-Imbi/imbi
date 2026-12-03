@@ -360,6 +360,17 @@ class WebhookUpdateModelTestCase(unittest.TestCase):
                 }
             )
 
+    def test_empty_secret_rejected(self) -> None:
+        with self.assertRaises(pydantic.ValidationError):
+            domain_models.WebhookUpdate.model_validate(
+                {
+                    'name': 'Test',
+                    'slug': 'test',
+                    'notification_path': '/test',
+                    'secret': '',
+                }
+            )
+
 
 class WebhookRuleCreateModelTestCase(unittest.TestCase):
     """Test cases for WebhookRuleCreate validation."""
