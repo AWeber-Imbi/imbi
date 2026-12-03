@@ -1247,6 +1247,13 @@ async def get_workflow(
     store: workflows.Store,
     _: ReadAuth,
 ) -> dict[str, typing.Any]:
+    """Return the workflow with the slug ``slug``, with its latest
+    version, its owner team, its tags, and its trigger bindings.
+
+    Raises:
+        404: No such workflow.
+
+    """
     return await _get(store, db, org_id, slug)
 
 
@@ -1457,6 +1464,13 @@ async def get_workflow_version(
     store: workflows.Store,
     _: ReadAuth,
 ) -> dict[str, typing.Any]:
+    """Return version ``version`` of the workflow with the slug
+    ``slug``: its graph, its settings, and its validation issues.
+
+    Raises:
+        404: No such workflow or version.
+
+    """
     row = await store.version(org_id, slug, version)
     if row is None:
         raise fastapi.HTTPException(

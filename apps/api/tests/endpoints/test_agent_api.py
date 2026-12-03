@@ -198,6 +198,14 @@ class RouteTests(AgentApiTestCase):
             await self.call('GET', f'/organizations/{self.other_org}')
         )
 
+    async def test_organization_list_has_only_its_organization(
+        self,
+    ) -> None:
+        await self.grant('organization:read')
+        response = await self.call('GET', '/organizations/')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([o['slug'] for o in response.json()], [self.org])
+
     async def other_project(self) -> str:
         """A project of another organization."""
         project = f'proj-other-{self.org}'
@@ -332,7 +340,6 @@ class RouteTests(AgentApiTestCase):
             'workflow runs': ('POST', f'{org}/workflows/x/runs'),
             'prompts': ('POST', '/prompts/'),
             'global lists': ('GET', '/users/'),
-            'organizations': ('GET', '/organizations/'),
             'events by id': ('GET', '/events/e1'),
             'operations log edits': ('PATCH', f'{org}/operations-log/x'),
             'blueprint writes': ('POST', '/blueprints/'),
@@ -498,9 +505,33 @@ class OrganizationTokenTests(AgentApiTestCase):
         self.assert_refused(await self.call('GET', '/prompts/a/b'))
 
     async def test_routes_without_an_organization(self) -> None:
-        for path in ('/users/', '/organizations/', '/events/e1'):
+        for path in ('/users/', '/events/e1'):
             with self.subTest(path=path):
                 self.assert_refused(await self.call('GET', path))
+
+    async def test_organization_list_has_only_the_token_organization(
+        self,
+    ) -> None:
+        response = await self.call('GET', '/organizations/')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([o['slug'] for o in response.json()], [self.org])
+
+    async def test_admin_organization_list_has_only_the_token_organization(
+        self,
+    ) -> None:
+        await self.set_admin(True)
+        self.addAsyncCleanup(self.set_admin, False)
+        response = await self.call('GET', '/organizations/')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([o['slug'] for o in response.json()], [self.org])
+
+    async def set_admin(self, value: bool) -> None:
+        await self.graph.execute(
+            'MATCH (u:User {{email: {email}}})'
+            ' SET u.is_admin = {value} RETURN 1 AS ok',
+            {'email': self.email, 'value': value},
+            ['ok'],
+        )
 
     async def test_project_of_another_organization(self) -> None:
         other = await self.other_project()
@@ -508,6 +539,7 @@ class OrganizationTokenTests(AgentApiTestCase):
             'GET', f'/organizations/{self.org}/projects/{other}/events/'
         )
         self.assertEqual(response.status_code, 404, response.text)
+        self.assertIn('not its slug', response.text)
 
     async def test_operations_log_entry_of_another_project(self) -> None:
         await self.grant('operations_log:create', role=self.user_role)

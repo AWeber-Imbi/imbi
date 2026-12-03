@@ -535,6 +535,14 @@ async def get_project_analysis(
         fastapi.Depends(permissions.require_permission('project:read')),
     ],
 ) -> AnalysisReport:
+    """Return the latest stored Project Doctor analysis report of the
+    project with the id ``project_id``: its overall status and its
+    findings, worst first, each with the fix it offers, if any.
+
+    Raises:
+        404: The project has no analysis report.
+
+    """
     del org_slug
     report = await _fetch_report(db, project_id)
     if report is None:
@@ -622,6 +630,20 @@ async def run_project_analysis(
         fastapi.Depends(permissions.require_permission('project:write')),
     ],
 ) -> AnalysisReport:
+    """Run the Project Doctor analysis of the project with the id
+    ``project_id`` now and return the new report, which replaces the
+    stored one. When the score queue is reachable, the project is then
+    queued to be scored again.
+
+    The report holds the blueprint compliance findings and the findings
+    of every analysis plugin that applies to the project. A plugin that
+    fails adds a ``fail`` finding instead of failing the request.
+
+    Raises:
+        503: ``project_lookup_failed``: a project lookup that the plugins
+            need failed; try again later.
+
+    """
     return await run_and_persist(db, org_slug, project_id, auth)
 
 

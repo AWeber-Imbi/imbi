@@ -29,7 +29,11 @@ from .ai_model_defaults import ai_model_defaults_router
 from .ai_models import ai_models_router, ai_provider_imports_router
 from .ai_providers import ai_providers_router
 from .client_credentials import client_credentials_router
-from .comments import attention_router, comments_router
+from .comments import (
+    attention_router,
+    comments_router,
+    document_comment_operation_id,
+)
 from .components import (
     component_releases_router,
     component_reports_router,
@@ -131,9 +135,7 @@ class OrganizationMember(pydantic.BaseModel):
     is_active: bool
 
 
-organizations_router = fastapi.APIRouter(
-    prefix='/organizations', tags=['Organizations']
-)
+organizations_router = fastapi.APIRouter(prefix='/organizations')
 
 
 # Every route under /organizations/{org_slug} checks that the caller is a
@@ -336,6 +338,7 @@ org_router.include_router(
 org_router.include_router(
     comments_router,
     prefix='/documents/{document_id}/comments',
+    generate_unique_id_function=document_comment_operation_id,
 )
 org_router.include_router(
     attention_router,
@@ -506,7 +509,7 @@ def _check_slack_team_id(
         )
 
 
-@organizations_router.post('/', status_code=201)
+@organizations_router.post('/', status_code=201, tags=['Organizations'])
 async def create_organization(
     org: models.Organization,
     request: fastapi.Request,
@@ -562,7 +565,7 @@ async def create_organization(
     return result
 
 
-@organizations_router.get('/')
+@organizations_router.get('/', tags=['Organizations'])
 async def list_organizations(
     request: fastapi.Request,
     db: graph.Pool,
@@ -574,16 +577,25 @@ async def list_organizations(
     ],
 ) -> list[dict[str, typing.Any]]:
     """Retrieve the caller's organizations ordered by name. A platform
-    operator (``is_admin``) gets all organizations.
+    operator (``is_admin``) gets all organizations. A token of one
+    organization gets only that organization.
 
     Returns:
         List of organizations with relationships.
 
     """
+    token_org: str | None = getattr(request.state, 'token_org_slug', None)
+    list_all = auth.is_admin and token_org is None
     mine = (
         []
-        if auth.is_admin
-        else list((await permissions.member_organizations(db, auth)).values())
+        if list_all
+        else list(
+            (
+                await permissions.member_organizations(
+                    db, auth, org_slug=token_org
+                )
+            ).values()
+        )
     )
     query: typing.LiteralString = (
         'MATCH (o:Organization)'
@@ -602,7 +614,7 @@ async def list_organizations(
     organizations: list[dict[str, typing.Any]] = []
     records = await db.execute(
         query,
-        {'all': auth.is_admin, 'org_ids': mine},
+        {'all': list_all, 'org_ids': mine},
         columns=['o', 'team_count', 'member_count', 'project_count'],
     )
     for record in records:
@@ -623,7 +635,9 @@ async def list_organizations(
     return organizations
 
 
-@organizations_router.get('/{slug}', name='get_organization')
+@organizations_router.get(
+    '/{slug}', name='get_organization', tags=['Organizations']
+)
 async def get_organization(
     slug: str,
     request: fastapi.Request,
@@ -924,7 +938,7 @@ async def _persist_organization(
     return org_dict
 
 
-@organizations_router.patch('/{slug}')
+@organizations_router.patch('/{slug}', tags=['Organizations'])
 async def patch_organization(
     slug: str,
     operations: list[json_patch.PatchOperation],
@@ -1014,7 +1028,9 @@ async def patch_organization(
     )
 
 
-@organizations_router.get('/{slug}/members', name='list_organization_members')
+@organizations_router.get(
+    '/{slug}/members', name='list_organization_members', tags=['Organizations']
+)
 async def list_organization_members(
     slug: str,
     db: graph.Pool,
@@ -1105,7 +1121,9 @@ _ORG_OWNED_TABLES: tuple[tuple[str, str], ...] = (
 )
 
 
-@organizations_router.delete('/{slug}', status_code=204)
+@organizations_router.delete(
+    '/{slug}', status_code=204, tags=['Organizations']
+)
 async def delete_organization(
     slug: str,
     db: graph.Pool,

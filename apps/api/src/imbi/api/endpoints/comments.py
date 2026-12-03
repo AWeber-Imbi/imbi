@@ -22,6 +22,7 @@ import typing
 import fastapi
 import nanoid
 import pydantic
+from fastapi import utils as fastapi_utils
 
 from imbi.api.auth import permissions
 from imbi.api.endpoints import _document_scope, _search_index
@@ -31,6 +32,18 @@ from imbi.common import patch as json_patch
 LOGGER = logging.getLogger(__name__)
 
 comments_router = fastapi.APIRouter(tags=['Comments'])
+
+
+def document_comment_operation_id(route: fastapi.routing.APIRoute) -> str:
+    """Return the operation id of a route mounted under ``/documents``:
+    the default id, with ``document`` after the verb of the function
+    name, so it does not collide with the same route mounted under a
+    project's documents, which keeps the default.
+    """
+    verb, _, rest = route.name.partition('_')
+    name = f'{verb}_document_{rest}'
+    return name + fastapi_utils.generate_unique_id(route)[len(route.name) :]
+
 
 # Event type written to the ClickHouse ``events`` table so comment activity
 # surfaces in the project + user activity feeds.

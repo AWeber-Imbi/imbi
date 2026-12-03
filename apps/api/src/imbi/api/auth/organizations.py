@@ -34,7 +34,12 @@ import typing
 import fastapi
 import pydantic
 
-from imbi.api.auth import autonomous, internal_services, permissions
+from imbi.api.auth import (
+    agent_api,
+    autonomous,
+    internal_services,
+    permissions,
+)
 from imbi.common import graph, valkey
 from imbi.common.auth import permissions as common_permissions
 
@@ -344,7 +349,10 @@ async def member_project_org_id(
     ):
         raise fastapi.HTTPException(
             status_code=404,
-            detail=f'Project {project_id!r} not found in {org_slug!r}',
+            detail=(
+                f'Project {project_id!r} not found in {org_slug!r}. '
+                f'{agent_api.PROJECT_ID_HINT}'
+            ),
         )
     return org_id
 

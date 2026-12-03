@@ -1,6 +1,7 @@
 """Tests for the agent tool catalog."""
 
 import json
+import re
 import typing
 import unittest
 from unittest import mock
@@ -115,6 +116,46 @@ class CatalogTestCase(unittest.IsolatedAsyncioTestCase):
                 # A name collision gives the second tool a suffix.
                 self.assertNotIn(f'{key}_2', tools)
         self.assertEqual({k for k, t in tools.items() if t.default}, defaults)
+
+    async def test_tool_names_are_unique(self) -> None:
+        # fastmcp gives a colliding name a numeric suffix, which tells an
+        # agent nothing about which route the tool calls.
+        catalog = await agent_tools.build_catalog(app.create_app().openapi())
+        keys = {tool.key for tool in catalog.tools}
+        suffixed = sorted(
+            key
+            for key in keys
+            if (match := re.fullmatch(r'(.+)_\d+', key)) and match[1] in keys
+        )
+        self.assertEqual(suffixed, [])
+
+    def test_project_comment_tools_keep_their_names(self) -> None:
+        # Agents store these keys, so they must keep calling the routes
+        # under a project's documents.
+        paths = app.create_app().openapi()['paths']
+        prefix = (
+            '/organizations/{org_slug}/projects/{project_id}'
+            '/documents/{document_id}/comments'
+        )
+        names = {
+            op['operationId'].split('_organizations__')[0]
+            for path, item in paths.items()
+            if path.startswith(prefix)
+            for op in item.values()
+            if isinstance(op, dict) and 'operationId' in op
+        }
+        self.assertEqual(
+            names,
+            {
+                'acknowledge_comment',
+                'create_comment_thread',
+                'create_reply',
+                'delete_comment',
+                'list_comment_threads',
+                'patch_comment',
+                'patch_comment_thread',
+            },
+        )
 
     def test_with_default_tools(self) -> None:
         app.create_app()

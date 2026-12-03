@@ -86,6 +86,10 @@ READ_ONLY_MODULES = frozenset(
 )
 _READS = frozenset({'GET', 'HEAD', 'OPTIONS'})
 
+#: Appended to the 404 for an unknown project_id in a path, since a
+#: caller that passes a slug gets no other clue.
+PROJECT_ID_HINT = 'project_id is the id of a project, not its slug.'
+
 #: The allowed routes with no organization in the path, and why each
 #: gives no data of another organization.
 GLOBAL_SAFE: dict[str, str] = {
@@ -93,6 +97,7 @@ GLOBAL_SAFE: dict[str, str] = {
     'GET /blueprints/{type}': 'global schema configuration',
     'GET /blueprints/{type}/{slug}': 'global schema configuration',
     'GET /cves/{cve_id}': 'a public CVE List record: no organization data',
+    'GET /organizations/': 'lists only the token organization',
     'GET /scoring/policies/': 'global scoring configuration',
     'GET /scoring/policies/{slug}': 'global scoring configuration',
     'GET /plugins/{slug}/manifest': 'a plugin manifest: no organization data',
@@ -190,7 +195,7 @@ async def _project_in(
         )
     if not await db.execute(query, args, ['id']):
         raise fastapi.HTTPException(
-            status_code=404, detail='Project not found'
+            status_code=404, detail=f'Project not found. {PROJECT_ID_HINT}'
         )
 
 
@@ -271,6 +276,7 @@ async def guard(
         org_slug = _user_token_org(token)
         if org_slug is None:
             return
+    request.state.token_org_slug = org_slug
     # The tests keep every allowed agent route that has no organization
     # in GLOBAL_SAFE, so this refuses only user tokens.
     if not _org_scoped(key) and key not in GLOBAL_SAFE:
