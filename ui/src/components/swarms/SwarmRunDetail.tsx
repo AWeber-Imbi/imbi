@@ -178,7 +178,7 @@ export function SwarmRunDetail({
             <span className="flex items-center gap-1.5">
               Started by <UserIdentity email={r.started_by} size="small" />
             </span>
-            <RelativeTime value={r.created_at} />
+            <RelativeTime focusable value={r.created_at} />
             <span>Target: {targetLabel(r.target)}</span>
             {r.planner_ticket_short_id && (
               <Link
