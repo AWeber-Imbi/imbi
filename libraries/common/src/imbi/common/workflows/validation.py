@@ -8,6 +8,7 @@ have steps that are not configured yet; every other issue is an error.
 import itertools
 import re
 import typing
+from collections import abc
 
 import jinja2
 import jinja2.meta
@@ -116,20 +117,84 @@ def _attribute_path(node: jinja2.nodes.Node) -> list[str] | None:
     return [current.name, *path]
 
 
+def _names(nodes: abc.Iterable[jinja2.nodes.Node]) -> set[str]:
+    """Return the names that ``nodes`` bind, such as loop targets."""
+    found: set[str] = set()
+    for node in nodes:
+        if isinstance(node, jinja2.nodes.Name):
+            found.add(node.name)
+        found |= {n.name for n in node.find_all(jinja2.nodes.Name)}
+    return found
+
+
+#: The names that Jinja binds in the body of a macro or call block.
+_CALL_NAMES = frozenset({'caller', 'varargs', 'kwargs'})
+
+
+def _scoped_children(
+    node: jinja2.nodes.Node, bound: set[str]
+) -> list[tuple[jinja2.nodes.Node, set[str]]]:
+    """Return the children of ``node``, each with the names bound in it.
+
+    A ``for``, ``with``, macro, or call block binds its names in its
+    own body only, so the same name outside it is still a reference.
+    """
+    if isinstance(node, jinja2.nodes.For):
+        inner = bound | _names([node.target]) | {'loop'}
+        found = [(node.iter, bound), *((n, bound) for n in node.else_)]
+        if node.test is not None:
+            found.append((node.test, inner))
+        return found + [(n, inner) for n in node.body]
+    if isinstance(node, jinja2.nodes.With):
+        inner = bound | _names(node.targets)
+        return [(n, bound) for n in node.values] + [
+            (n, inner) for n in node.body
+        ]
+    if isinstance(node, (jinja2.nodes.Macro, jinja2.nodes.CallBlock)):
+        # Jinja evaluates argument defaults in the frame of the macro.
+        inner = bound | _names(node.args) | _CALL_NAMES
+        found = [(n, inner) for n in [*node.defaults, *node.body]]
+        if isinstance(node, jinja2.nodes.CallBlock):
+            found.append((node.call, bound))
+        return found
+    return [(n, bound) for n in node.iter_child_nodes()]
+
+
+def _scoped_paths(
+    node: jinja2.nodes.Node, bound: set[str], found: list[list[str]]
+) -> None:
+    """Add each dotted name under ``node`` whose root is not ``bound``."""
+    if isinstance(node, (jinja2.nodes.Getattr, jinja2.nodes.Getitem)):
+        path = _attribute_path(node)
+        if path and path[0] not in bound:
+            found.append(path)
+    for child, names in _scoped_children(node, bound):
+        _scoped_paths(child, names, found)
+
+
 def _attribute_paths(value: typing.Any) -> list[list[str]]:
     """Return each dotted name in the templates of ``value``.
 
-    A subscript with a string literal counts as a dot.
+    A subscript with a string literal counts as a dot. A name that the
+    template binds is left out where it is bound: a loop variable in
+    its loop, and a ``set`` or macro name everywhere.
     Call it after :func:`_references`, which reports a template that
     does not parse.
     """
     if isinstance(value, str):
         if '{{' not in value and '{%' not in value:
             return []
-        found = _JINJA.parse(value).find_all(
-            (jinja2.nodes.Getattr, jinja2.nodes.Getitem)
+        parsed = _JINJA.parse(value)
+        assigned = _names(
+            typing.cast('jinja2.nodes.Assign', n).target
+            for n in parsed.find_all(
+                (jinja2.nodes.Assign, jinja2.nodes.AssignBlock)
+            )
         )
-        return [p for p in map(_attribute_path, found) if p]
+        macros = {m.name for m in parsed.find_all(jinja2.nodes.Macro)}
+        found: list[list[str]] = []
+        _scoped_paths(parsed, assigned | macros, found)
+        return found
     if isinstance(value, list):
         items: list[typing.Any] = value
         return [p for v in items for p in _attribute_paths(v)]
@@ -143,6 +208,23 @@ def _output_fields(node: graph.Node) -> list[agent_step.OutputField] | None:
     """Return the output fields of a node with structured output."""
     step = registry.get(node.type)
     return agent_step.structured_fields(step, node.params) if step else None
+
+
+def _top_fields(node: graph.Node) -> list[str] | None:
+    """Return the top-level output fields of ``node``.
+
+    ``None`` when they are open-ended: an unknown type, or an output
+    model that allows extra fields.
+    """
+    step = registry.get(node.type)
+    if step is None or step.output.model_config.get('extra') == 'allow':
+        return None
+    found: list[str] = []
+    for name, info in step.output.model_fields.items():
+        found.append(name)
+        if isinstance(info.alias, str):
+            found.append(info.alias)
+    return found
 
 
 def _renderable(node: graph.Node) -> dict[str, typing.Any]:
@@ -660,8 +742,41 @@ class _Validator:
                         'this one',
                         node_id=node_id,
                     )
+            self._check_step_fields(node, ancestors, scope)
             self._check_result_fields(node)
             self._check_condition_types(node)
+
+    def _check_step_fields(
+        self, node: graph.Node, ancestors: set[str], scope: set[str]
+    ) -> None:
+        """Report a reference to a field that a step's output lacks.
+
+        Only the first name after the step key is checked: what is
+        under it can be open-ended, such as the ``result`` of an agent.
+        """
+        reported: set[str] = set()
+        for path in _attribute_paths(_renderable(node)):
+            source_id = self.by_key.get(path[0])
+            if (
+                path[0] in scope
+                or source_id not in ancestors
+                or path[1] in agent_step.RESERVED_NAMES
+            ):
+                continue
+            source = self.nodes[source_id]
+            fields = _top_fields(source)
+            reference = '.'.join(path[:2])
+            if fields is None or path[1] in fields or reference in reported:
+                continue
+            reported.add(reference)
+            self.issues.add(
+                'error',
+                'unknown_output_field',
+                f'{node.title}: {{{{ {reference} }}}} names no output of '
+                f'{source.title} ({source.type}). Its outputs are '
+                f'{", ".join(sorted(set(fields)))}',
+                node_id=node.id,
+            )
 
     def _check_result_fields(self, node: graph.Node) -> None:
         """Report a reference to a result field that a step lacks."""

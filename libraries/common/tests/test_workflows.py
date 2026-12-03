@@ -548,6 +548,100 @@ class ForEachValidationTestCase(unittest.TestCase):
         self.assertEqual(_codes(issues), {'invalid_param'})
 
 
+class StepFieldValidationTestCase(unittest.TestCase):
+    """A reference names a top-level field of the step's output."""
+
+    def _ticket(self, text: str) -> list[graph.ValidationIssue]:
+        return _check(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'get_ticket', {'ticket': 'T-1'}),
+                _node(
+                    'tell', 'slack', {'channel': 'C0123456789', 'text': text}
+                ),
+            ],
+            [('start', 0, 'ticket'), ('ticket', 0, 'tell')],
+        )
+
+    def test_flat_output_under_result(self) -> None:
+        issues = self._ticket('{{ ticket.result.labels }}')
+        self.assertEqual(_codes(issues), {'unknown_output_field'})
+        self.assertEqual(issues[0].node_id, 'tell')
+        self.assertIn('{{ ticket.result }}', issues[0].message)
+        self.assertIn('get_ticket', issues[0].message)
+        self.assertIn('labels', issues[0].message)
+
+    def test_unknown_field_reported_once(self) -> None:
+        issues = self._ticket('{{ ticket.nope }} {{ ticket["nope"] }}')
+        self.assertEqual([i.code for i in issues], ['unknown_output_field'])
+
+    def test_known_fields(self) -> None:
+        for text in (
+            '{{ ticket.labels }}',
+            "{{ ticket['status'] }}",
+            "{{ ticket.labels | join(', ') }}",
+            '{{ ticket.pull_requests[0].url }}',
+            '{{ ticket.custom_fields.anything }}',
+            '{{ ticket.items() }}',
+            "{{ ticket.get('nope') }}",
+            '{% for ticket in [1] %}{{ ticket.nope }}{% endfor %}',
+            '{{ ticket.labels }}'
+            '{% for ticket in [{"result": 1}] %}{{ ticket.result }}'
+            '{% endfor %}',
+            '{% with ticket = {} %}{{ ticket.nope }}{% endwith %}',
+            '{% macro m(ticket) %}{{ ticket.nope }}{% endmacro %}',
+            '{% set ticket = {} %}{{ ticket.nope }}',
+            '{% macro m(ticket, value=ticket.nope) %}{{ value }}'
+            '{% endmacro %}',
+            '{% macro ticket() %}ok{% endmacro %}{{ ticket.name }}',
+            '{{ trigger.anything }}',
+            '{{ start.anything }}',
+        ):
+            with self.subTest(text):
+                self.assertEqual(self._ticket(text), [])
+
+    def test_name_outside_its_loop_is_checked(self) -> None:
+        issues = self._ticket(
+            '{% for ticket in [1] %}{{ ticket.result }}{% endfor %}'
+            '{{ ticket.nope }}'
+        )
+        self.assertEqual([i.code for i in issues], ['unknown_output_field'])
+        self.assertIn('{{ ticket.nope }}', issues[0].message)
+
+    def test_macro_default_of_a_step_is_checked(self) -> None:
+        issues = self._ticket(
+            '{% macro m(value=ticket.nope) %}{{ value }}{% endmacro %}'
+        )
+        self.assertEqual([i.code for i in issues], ['unknown_output_field'])
+
+    def test_later_step_is_only_an_unknown_reference(self) -> None:
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('ship', 'deploy', {**DEPLOY, 'version': '{{ a.nope }}'}),
+                _node('a', 'wait', {'duration': '1m'}),
+            ],
+            [('start', 0, 'ship'), ('ship', 0, 'a')],
+        )
+        self.assertEqual(_codes(issues), {'unknown_reference'})
+
+    def test_body_item_is_not_checked(self) -> None:
+        issues = _check(
+            [
+                _node('start', 'manual'),
+                _node('ticket', 'get_ticket', {'ticket': 'T-1'}),
+                _node('each', 'for_each', {'items': '{{ ticket.labels }}'}),
+                _node('tell', 'slack', SLACK),
+            ],
+            [
+                ('start', 0, 'ticket'),
+                ('ticket', 0, 'each'),
+                ('each', 0, 'tell'),
+            ],
+        )
+        self.assertEqual(issues, [])
+
+
 class RegistryTestCase(unittest.TestCase):
     def test_webhook_delivery_id_selector_is_a_json_pointer(self) -> None:
         params = registry.STEP_TYPES['webhook'].params

@@ -1633,6 +1633,11 @@ Rules:
 
 - A reference can name only a step that comes before this step on a path
   from a trigger. Otherwise validation shows `unknown_reference`.
+- The field after the key must be an output of that step type. Agent,
+  script, and LLM call steps put their output fields under `result`.
+  Ticket steps do not: a get ticket step has `{{ ticket.labels }}`, not
+  `{{ ticket.result.labels }}`. Otherwise validation shows
+  `unknown_output_field` with the outputs that the step has.
 - When the whole value is one reference, the step gets the typed value.
   Otherwise the step gets text.
 - A reference to a skipped step is empty.
@@ -1796,7 +1801,7 @@ graph is too large.
 | No connection into a trigger, and each port exists | `edge_into_trigger`, `port_out_of_range`, `unknown_node` |
 | No cycles | `cycle` |
 | Each step can be reached from a trigger | `unreachable` |
-| Templates are valid, and references name earlier steps | `invalid_template`, `unknown_reference` |
+| Templates are valid, and references name earlier steps and fields that their output has | `invalid_template`, `unknown_reference`, `unknown_output_field` |
 | Ids are literal where required, and exist in the organization | `invalid_reference`, `resource_not_in_organization` |
 | The model of a **Model decision** step is an enabled decision model of the organization | `model_not_found`, `model_disabled`, `model_not_decision` |
 | Concurrency key rules | `missing_concurrency_key` (warning), `invalid_concurrency_key`, `concurrency_key_with_schedule`, `concurrency_key_input_missing` |
