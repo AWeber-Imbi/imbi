@@ -491,6 +491,10 @@ export function LogsExplorer({
         signal,
       ),
     queryKey: logsKey,
+    // A refetch reads every loaded page again, one after another. Refresh
+    // starts a new search instead.
+    refetchOnMount: false,
+    refetchOnReconnect: false,
     // A 400 for a native query is a mistake in the query: a retry
     // gives the same 400.
     retry: (count, err) =>

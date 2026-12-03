@@ -6,7 +6,7 @@ interface ApiDown {
 }
 
 // Gateway answers a proxy gives when imbi-api is down or restarting.
-export const UNAVAILABLE_STATUSES = new Set([502, 503, 504])
+const UNAVAILABLE_STATUSES = new Set([502, 503, 504])
 
 let lastOkAt: null | number = null
 
@@ -28,11 +28,12 @@ export function markApiUp(): void {
   useApiStatusStore.setState({ down: null })
 }
 
-/** Record whether a response means the API is reachable. */
-export function trackApiResponse(response: Response): void {
+/** Record whether a response means the API is reachable; true when down. */
+export function trackApiResponse(response: Response): boolean {
   if (UNAVAILABLE_STATUSES.has(response.status)) {
     markApiDown(response)
-  } else {
-    lastOkAt = Date.now()
+    return true
   }
+  lastOkAt = Date.now()
+  return false
 }

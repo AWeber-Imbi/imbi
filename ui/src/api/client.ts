@@ -1,9 +1,5 @@
 import { session } from '@/lib/storage'
-import {
-  markApiDown,
-  trackApiResponse,
-  UNAVAILABLE_STATUSES,
-} from '@/stores/apiStatusStore'
+import { markApiDown, trackApiResponse } from '@/stores/apiStatusStore'
 import { useAuthStore } from '@/stores/authStore'
 import type { TokenResponse } from '@/types'
 
@@ -126,20 +122,15 @@ async function requestRefresh(): Promise<string> {
   try {
     // The refresh token rides along as an HttpOnly cookie (C2), sent
     // automatically via credentials:'include'; no request body needed.
-    const response = await trackedFetch(
-      () =>
-        fetch(`${API_BASE_URL}/auth/token/refresh`, {
-          credentials: 'include',
-          method: 'POST',
-        }),
-      null,
-    ).catch(() => {
+    const response = await fetch(`${API_BASE_URL}/auth/token/refresh`, {
+      credentials: 'include',
+      method: 'POST',
+    }).catch(() => {
+      markApiDown()
       throw new ApiUnavailableError()
     })
 
-    if (UNAVAILABLE_STATUSES.has(response.status)) {
-      throw new ApiUnavailableError()
-    }
+    if (trackApiResponse(response)) throw new ApiUnavailableError()
     if (!response.ok) {
       throw new ApiError(response.status, response.statusText)
     }

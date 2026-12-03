@@ -5,7 +5,6 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { ApiError } from '@/api/client'
 import { startSwarmRun } from '@/api/endpoints'
 import { agentsPath } from '@/components/agents/agentsNav'
 import { ProjectPicker } from '@/components/agents/ProjectPicker'
@@ -28,7 +27,7 @@ import {
 } from '@/components/ui/segmented-control'
 import { useOrganization } from '@/contexts/OrganizationContext'
 import { useProjectTypes } from '@/hooks/useOrgResources'
-import { extractApiErrorDetail } from '@/lib/apiError'
+import { apiErrorCode, extractApiErrorDetail } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 
 import { SELECT } from './parts'
@@ -137,11 +136,7 @@ export function StartSwarmRunDialog({
   const start = useMutation({
     mutationFn: () => startSwarmRun(orgSlug, swarm.slug, body),
     onError: (error) => {
-      if (
-        error instanceof ApiError &&
-        (error.data as undefined | { detail?: { error?: string } })?.detail
-          ?.error === 'draft_changed'
-      ) {
+      if (apiErrorCode(error) === 'draft_changed') {
         toast.error('The draft changed. Review it again.')
         void queryClient.invalidateQueries({
           queryKey: queryKeys.swarms(orgSlug, swarm.slug),
