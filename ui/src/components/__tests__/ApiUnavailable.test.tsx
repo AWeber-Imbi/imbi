@@ -62,6 +62,7 @@ describe('ApiUnavailable', () => {
     fireEvent.click(screen.getByRole('button', { name: /Retry now/ }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalled())
     act(() => markApiUp())
+    expect(fetchMock.mock.calls[0][1].signal?.aborted).toBe(true)
     await act(async () => {})
     expect(useApiStatusStore.getState().down).toBeNull()
   })
