@@ -13305,6 +13305,10 @@ export interface paths {
         /**
          * Remove From Organization
          * @description Remove a service account from an organization.
+         *
+         *     When the organization owns the account (``org_id``), the removal
+         *     also ends that ownership. Otherwise the former organization could
+         *     still manage the account through its organization routes.
          */
         delete: operations["remove_from_organization_api_service_accounts__slug__organizations__org_slug__delete"];
         options?: never;
