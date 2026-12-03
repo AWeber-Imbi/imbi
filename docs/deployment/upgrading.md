@@ -84,8 +84,12 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    time that you select, run the job command from the graph schemata
    before you deploy. The database role of imbi-api must be able to run
    `cron.schedule`. If it cannot, imbi-api logs a warning and does not
-   schedule the job. A job of the same name that you made by hand is
-   replaced.
+   schedule the job. imbi-api replaces a job of the same name only when
+   that job belongs to the database role of imbi-api. The replace
+   changes only the schedule, the command and the database. It keeps the
+   jobid and the active flag. If a different role owns a job of that
+   name, remove that job with `cron.unschedule` before you deploy.
+   Otherwise imbi-api adds a second job.
 1. `POST /ai-providers/token` is removed (#1078). The assistant and the
    Slack bot call models through `POST /ai/v1/messages` since 2.66.0.
    Upgrade imbi-assistant and imbi-slackbot to 2.66.0 or later before

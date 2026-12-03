@@ -78,8 +78,11 @@ async def _schedule_cron_jobs(
 ) -> None:
     """Schedule the ``cron_jobs`` of the schemata with pg_cron.
 
-    ``cron.schedule`` with a job name replaces the job of that name, so
-    a restart, or a change of schedule or command, does not add a job.
+    ``cron.schedule`` with a job name replaces the job of that name of
+    this role, so a restart, or a change of schedule or command, does
+    not add a job. The replace updates the schedule, command and
+    database only, and keeps the jobid and the active flag (pg_cron 1.6
+    ScheduleCronJob).
     ``{schema}`` in a command is the graph schema. A role that cannot
     run ``cron.schedule``, or a database without pg_cron, gets a
     warning and no jobs.
