@@ -45,6 +45,17 @@ _STUCK = (
     "          OR (r.status = 'queued' AND r.concurrency_key IS NULL))))"
 )
 
+#: The runs of an organization made in the last ``days`` days, and its
+#: stuck runs of any age. Takes the organization id and ``days``.
+_ORG_RUNS = (
+    'FROM workflow_runtime.runs AS r'
+    ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
+    ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
+    ' WHERE r.organization_id = %s'
+    ' AND (r.created_at > NOW() - make_interval(days => %s)'
+    f' OR {_STUCK})'
+)
+
 #: The principal of the engine: the slug of its service account
 #: (``auth/internal_services.py``).
 ENGINE_PRINCIPAL = permissions.WORKFLOWS_ACCOUNT
@@ -443,15 +454,39 @@ class RunStore:
             f' COALESCE({_STUCK}, FALSE) AS stuck,'
             f' ROW_NUMBER() OVER (PARTITION BY COALESCE({_STUCK}, FALSE)'
             ' ORDER BY r.created_at DESC, r.id) AS n'
-            ' FROM workflow_runtime.runs AS r'
-            ' JOIN workflows.workflows AS w ON w.id = r.workflow_id'
-            ' LEFT JOIN workflow_runtime.leases AS l ON l.run_id = r.id'
-            ' WHERE r.organization_id = %s'
-            ' AND (r.created_at > NOW() - make_interval(days => %s)'
-            f' OR {_STUCK})'
+            f' {_ORG_RUNS}'
             ') AS x WHERE x.stuck OR x.n <= %s'
             ' ORDER BY x.created_at DESC, x.id',
             (organization_id, days, limit),
+        )
+
+    async def org_run_counts(
+        self, organization_id: str, days: int
+    ) -> list[store.Row]:
+        """Count the runs of :meth:`org_runs` that did not fail, with no
+        limit, by workflow, origin kind, status, and ``stuck``."""
+        return await self._all(
+            'SELECT w.slug AS workflow_slug, w.name AS workflow_name,'
+            f' r.origin_kind, r.status, COALESCE({_STUCK}, FALSE) AS stuck,'
+            ' COUNT(*) AS count, MAX(r.created_at) AS last'
+            f' {_ORG_RUNS}'
+            " AND r.status NOT IN ('failed', 'timed_out')"
+            ' GROUP BY 1, 2, 3, 4, 5',
+            (organization_id, days),
+        )
+
+    async def org_failed_runs(
+        self, organization_id: str, days: int
+    ) -> list[store.Row]:
+        """Return the failed and timed-out runs of :meth:`org_runs`,
+        with no limit."""
+        # ponytail: every failed run in the window; page it if a
+        # failure storm makes this slow.
+        return await self._all(
+            'SELECT r.*, w.slug AS workflow_slug, w.name AS workflow_name'
+            f' {_ORG_RUNS}'
+            " AND r.status IN ('failed', 'timed_out')",
+            (organization_id, days),
         )
 
     async def failed_steps(

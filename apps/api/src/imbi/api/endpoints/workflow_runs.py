@@ -245,6 +245,34 @@ class OrgRun(Run):
     )
 
 
+class OrgRunCount(pydantic.BaseModel):
+    """How many runs of a workflow have one origin kind and status and,
+    for a failed or timed-out run, one failure."""
+
+    workflow_slug: str
+    workflow_name: str
+    origin_kind: str
+    status: RunStatus
+    stuck: bool
+    reason: str | None = pydantic.Field(
+        default=None,
+        description='For a failed or timed-out run: the reason of the '
+        'agent task of the failed step, else the error of the step, the '
+        'error of the run, or the status. ``None`` for other runs.',
+    )
+    outcome: str | None = pydantic.Field(
+        default=None,
+        description='The agent task outcome of the failed step.',
+    )
+    title: str | None = pydantic.Field(
+        default=None, description='The title of the failed step.'
+    )
+    count: int
+    last: datetime.datetime = pydantic.Field(
+        description='When the newest of the runs was made.'
+    )
+
+
 class StaleSideEffect(pydantic.BaseModel):
     """A side effect of a run that started and did not finish."""
 
@@ -1468,6 +1496,56 @@ async def list_org_runs(
     return await _with_failures(
         org_id, runs, auth, await runs.org_runs(org_id, days, limit)
     )
+
+
+@workflow_attention_router.get('/counts', response_model=list[OrgRunCount])
+async def count_org_runs(
+    org_id: OrgId,
+    runs: workflows.Runs,
+    auth: ReadAuth,
+    days: typing.Annotated[int, fastapi.Query(ge=1, le=90)] = 7,
+) -> list[dict[str, typing.Any]]:
+    """Count the runs of ``GET /`` with no limit: by workflow, origin
+    kind, status, ``stuck``, and the failure of a failed run.
+
+    The ``reason`` of a failed run is the one that a client takes from
+    the run in ``GET /``.
+    """
+    counts, failed = await asyncio.gather(
+        runs.org_run_counts(org_id, days),
+        runs.org_failed_runs(org_id, days),
+    )
+    groups: dict[tuple[typing.Any, ...], dict[str, typing.Any]] = {}
+    for run in await _with_failures(org_id, runs, auth, failed):
+        failure: dict[str, typing.Any] = run['failure'] or {}
+        # As ``failureReason`` in ui/src/components/workflows/runs.ts.
+        reason = next(
+            value
+            for value in (
+                failure.get('reason'),
+                failure.get('error'),
+                run['error'],
+                run['status'],
+            )
+            if value is not None
+        )
+        group = {
+            'workflow_slug': run['workflow_slug'],
+            'workflow_name': run['workflow_name'],
+            'origin_kind': run['origin_kind'],
+            'status': run['status'],
+            'stuck': False,
+            'reason': reason,
+            'outcome': failure.get('outcome'),
+            'title': failure.get('title'),
+        }
+        mine = groups.setdefault(
+            tuple(group.values()),
+            {**group, 'count': 0, 'last': run['created_at']},
+        )
+        mine['count'] += 1
+        mine['last'] = max(mine['last'], run['created_at'])
+    return [*counts, *groups.values()]
 
 
 async def _with_failures(

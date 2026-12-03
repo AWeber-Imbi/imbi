@@ -26,14 +26,14 @@ import {
   isOpen,
   originLabel,
 } from './runs'
-import type { OrgRun, WorkflowSummary } from './types'
-import { useOrgRuns } from './workflowQueries'
+import type { OrgRun, OrgRunCount, WorkflowSummary } from './types'
+import { useOrgRunCounts, useOrgRuns } from './workflowQueries'
 
 type Segment = 'all' | 'failed' | 'open' | 'stuck' | 'succeeded'
 
 const SEGMENTS: {
   label: string
-  match: (r: OrgRun) => boolean
+  match: (r: Pick<OrgRun, 'status' | 'stuck'>) => boolean
   value: Segment
 }[] = [
   { label: 'All', match: () => true, value: 'all' },
@@ -78,9 +78,10 @@ export function RunsTab({
   const [segment, setSegment] = useState<Segment>('failed')
   const [picked, setCause] = useState<null | string>(null)
   const runs = useOrgRuns(orgSlug, days)
+  const totals = useOrgRunCounts(orgSlug, days)
+  const q = search.trim().toLowerCase()
 
   const base = useMemo(() => {
-    const q = search.trim().toLowerCase()
     return (runs.data ?? []).filter(
       (r) =>
         (!workflow || r.workflow_slug === workflow) &&
@@ -98,19 +99,32 @@ export function RunsTab({
             .toLowerCase()
             .includes(q)),
     )
-  }, [runs.data, search, trigger, workflow])
-  const causes = useMemo(() => failureCauses(base), [base])
+  }, [q, runs.data, trigger, workflow])
+  // The counts take every run (#769). A search finds runs by fields
+  // that the counts do not have, so it counts the listed runs.
+  const groups = useMemo(
+    () =>
+      q || !totals.data
+        ? base.map(asCount)
+        : totals.data.filter(
+            (g) =>
+              (!workflow || g.workflow_slug === workflow) &&
+              (!trigger || g.origin_kind === trigger),
+          ),
+    [base, q, totals.data, trigger, workflow],
+  )
+  const causes = useMemo(() => failureCauses(groups), [groups])
   // A picked cause that the other filters left out filters nothing.
   const cause = causes.some((c) => c.reason === picked) ? picked : null
   const counts = useMemo(() => {
     const found: Partial<Record<Segment, number>> = {}
-    for (const r of base) {
+    for (const g of groups) {
       for (const s of SEGMENTS) {
-        if (s.match(r)) found[s.value] = (found[s.value] ?? 0) + 1
+        if (s.match(g)) found[s.value] = (found[s.value] ?? 0) + g.count
       }
     }
     return found
-  }, [base])
+  }, [groups])
   const shown = useMemo(() => {
     const match = SEGMENTS.find((s) => s.value === segment)!.match
     return base.filter(
@@ -449,3 +463,19 @@ function Why({ run }: { run: OrgRun }) {
 }
 
 const windowLabel = (days: number) => (days === 1 ? '24 hours' : `${days} days`)
+
+/** A listed run as a count of one. */
+function asCount(run: OrgRun): OrgRunCount {
+  return {
+    count: 1,
+    last: run.created_at,
+    origin_kind: run.origin_kind,
+    outcome: run.failure?.outcome ?? null,
+    reason: failureReason(run),
+    status: run.status,
+    stuck: run.stuck,
+    title: run.failure?.title ?? null,
+    workflow_name: run.workflow_name,
+    workflow_slug: run.workflow_slug,
+  }
+}

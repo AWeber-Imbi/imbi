@@ -183,6 +183,7 @@ ALLOWED_ROUTES: frozenset[str] = frozenset(
         'GET /organizations/{org_slug}/webhooks/{webhook}',
         'GET /organizations/{org_slug}/workflow-runs/',
         'GET /organizations/{org_slug}/workflow-runs/attention',
+        'GET /organizations/{org_slug}/workflow-runs/counts',
         'GET /organizations/{org_slug}/workflow-runs/side-effects',
         'GET /organizations/{org_slug}/workflow-step-types/',
         'GET /organizations/{org_slug}/workflows/',

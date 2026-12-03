@@ -9985,6 +9985,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organizations/{org_slug}/workflow-runs/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Org Runs
+         * @description Count the runs of ``GET /`` with no limit: by workflow, origin
+         *     kind, status, ``stuck``, and the failure of a failed run.
+         *
+         *     The ``reason`` of a failed run is the one that a client takes from
+         *     the run in ``GET /``.
+         */
+        get: operations["count_org_runs_api_organizations__org_slug__workflow_runs_counts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organizations/{org_slug}/workflow-runs/side-effects": {
         parameters: {
             query?: never;
@@ -21578,6 +21602,49 @@ export interface components {
             stuck: boolean;
             /** @description ``None`` when the run did not fail, when no step failed (a timeout), or when the archived step records are not available. */
             failure: components["schemas"]["RunFailure"] | null;
+        };
+        /**
+         * OrgRunCount
+         * @description How many runs of a workflow have one origin kind and status and,
+         *     for a failed or timed-out run, one failure.
+         */
+        OrgRunCount: {
+            /** Workflow Slug */
+            workflow_slug: string;
+            /** Workflow Name */
+            workflow_name: string;
+            /** Origin Kind */
+            origin_kind: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
+            /** Stuck */
+            stuck: boolean;
+            /**
+             * Reason
+             * @description For a failed or timed-out run: the reason of the agent task of the failed step, else the error of the step, the error of the run, or the status. ``None`` for other runs.
+             */
+            reason?: string | null;
+            /**
+             * Outcome
+             * @description The agent task outcome of the failed step.
+             */
+            outcome?: string | null;
+            /**
+             * Title
+             * @description The title of the failed step.
+             */
+            title?: string | null;
+            /** Count */
+            count: number;
+            /**
+             * Last
+             * Format: date-time
+             * @description When the newest of the runs was made.
+             */
+            last: string;
         };
         /**
          * OrgServiceAccountCreate
@@ -45633,6 +45700,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrgRun"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"] | components["schemas"]["HTTPError"];
+                };
+            };
+        };
+    };
+    count_org_runs_api_organizations__org_slug__workflow_runs_counts_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                org_slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgRunCount"][];
                 };
             };
             /** @description Validation Error */

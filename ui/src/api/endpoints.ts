@@ -33,6 +33,7 @@ import type {
   Choice,
   ChoicesRequest,
   OrgRun,
+  OrgRunCount,
   ScriptPreviewRequest,
   ScriptPreviewResult,
   SideEffectResolve,
@@ -4744,6 +4745,20 @@ export const listWorkflowOrgRuns = async (
 ): Promise<OrgRun[]> => {
   const response = await apiClient.get<OrgRun[]>(
     `/organizations/${encodeURIComponent(orgSlug)}/workflow-runs/`,
+    { days },
+    signal,
+  )
+  return Array.isArray(response) ? response : []
+}
+
+/** How many runs `listWorkflowOrgRuns` finds, with no limit (#769). */
+export const countWorkflowOrgRuns = async (
+  orgSlug: string,
+  days: number,
+  signal?: AbortSignal,
+): Promise<OrgRunCount[]> => {
+  const response = await apiClient.get<OrgRunCount[]>(
+    `/organizations/${encodeURIComponent(orgSlug)}/workflow-runs/counts`,
     { days },
     signal,
   )

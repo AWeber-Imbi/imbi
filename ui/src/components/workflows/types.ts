@@ -31,6 +31,7 @@ export interface JsonSchema {
   'x-imbi-source'?: string
 }
 export type OrgRun = Schemas['OrgRun']
+export type OrgRunCount = Schemas['OrgRunCount']
 export type RunStatus = WorkflowRun['status']
 
 export type ScriptPreviewRequest = Schemas['ScriptPreview']

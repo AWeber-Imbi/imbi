@@ -619,6 +619,39 @@ class OrgRunsTestCase(RunHistoryTestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual([r['id'] for r in response.json()], [fresh, stuck])
 
+    async def test_counts_have_no_limit(self) -> None:
+        """#769: the counts take every run, also past the list limit."""
+        url = await self._workflow()
+        failed = [await self._start(url) for _ in range(2)]
+        ok = await self._start(url)
+        for run_id in failed:
+            await self._fail(run_id)
+        await self._close(ok, 'succeeded')
+        listed = await self.client.get(
+            f'/organizations/{self.org}/workflow-runs/', params={'limit': 1}
+        )
+        self.assertEqual(len(listed.json()), 1)
+
+        response = await self.client.get(
+            f'/organizations/{self.org}/workflow-runs/counts'
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        found = sorted(response.json(), key=lambda c: c['status'])
+        for count in found:
+            self.assertEqual(count['workflow_slug'], 'deploy-guard')
+            self.assertFalse(count['stuck'])
+        self.assertEqual(
+            [
+                (c['status'], c['count'], c['reason'], c['title'])
+                for c in found
+            ],
+            [
+                # No task reason for this caller, and no errors.
+                ('failed', 2, 'failed', 'Review'),
+                ('succeeded', 1, None, None),
+            ],
+        )
+
     async def test_new_stuck_run_does_not_use_the_limit(self) -> None:
         url = await self._workflow()
         failed, stuck = [await self._start(url) for _ in range(2)]
