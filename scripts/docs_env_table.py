@@ -484,7 +484,6 @@ DESCRIPTIONS: dict[str, str] = {
     'IMBI_SCHEDULER_SCHEMA': 'Postgres schema of the task tables',
     'IMBI_SCHEDULER_API_PREFIX': 'Route prefix of the task and run routes',
     'IMBI_SCHEDULER_GATEWAY_URL': 'imbi-gateway URL for gateway targets',
-    'IMBI_SCHEDULER_SA_SLUG': 'Slug of the scheduler service account',
     'IMBI_SCHEDULER_SA_CLIENT_ID': 'Client ID of the scheduler service '
     'account',
     'IMBI_SCHEDULER_SA_CLIENT_SECRET': 'Its client secret',

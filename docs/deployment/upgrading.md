@@ -85,11 +85,21 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
 1. Scheduler: imbi-api now reads the `X-Imbi-Scheduled-Task-Accountable`
    header only from the `imbi-scheduler` service account (#1316). Before,
    any service account could send it and act as the user that it named.
-   If you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, set it back
-   to `imbi-scheduler` before you deploy imbi-api. Otherwise imbi-api
-   ignores the header, and scheduled tasks run with all the permissions
-   of the scheduler's service account, not those of their accountable
-   person.
+1. Scheduler: the `IMBI_SCHEDULER_SA_SLUG` setting is removed (#1318).
+   imbi-scheduler always uses the `imbi-scheduler` service account. If
+   you set `IMBI_SCHEDULER_SA_SLUG` to a different slug, do these steps
+   before you deploy:
+    1. Remove `IMBI_SCHEDULER_SA_SLUG` from the imbi-scheduler
+       environment.
+    2. Set `IMBI_SCHEDULER_SA_CLIENT_ID` and
+       `IMBI_SCHEDULER_SA_CLIENT_SECRET` to a client credential of the
+       `imbi-scheduler` service account. Otherwise imbi-api ignores the
+       accountable header, and scheduled tasks run with all the
+       permissions of the scheduler's service account, not those of
+       their accountable person.
+    3. Change each task whose identity names the old slug to
+       `imbi-scheduler`. A task with another service account fails each
+       time that it fires.
 1. Run `imbi-api setup-permissions` so `imbi-scheduler` gets
    `admin:maintenance:deployment-state-backfill`. Then restart
    imbi-scheduler: at its next start it creates the hourly

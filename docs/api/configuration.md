@@ -336,7 +336,6 @@ unset.
 | `IMBI_SCHEDULER_SCHEMA` | str | `scheduler` | Postgres schema of the task tables |
 | `IMBI_SCHEDULER_API_PREFIX` | str | `/api` | Route prefix of the task and run routes |
 | `IMBI_SCHEDULER_GATEWAY_URL` | str | `http://localhost:8003` | imbi-gateway URL for gateway targets |
-| `IMBI_SCHEDULER_SA_SLUG` | str | `imbi-scheduler` | Slug of the scheduler service account |
 | `IMBI_SCHEDULER_SA_CLIENT_ID` | str | none | Client ID of the scheduler service account |
 | `IMBI_SCHEDULER_SA_CLIENT_SECRET` | SecretStr | none | Its client secret |
 | `IMBI_SCHEDULER_MAX_CONCURRENT_RUNS` | int | `20` | Active runs per process |

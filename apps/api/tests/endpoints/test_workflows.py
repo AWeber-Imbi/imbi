@@ -14,12 +14,14 @@ import httpx
 import orjson
 
 from apps.api.tests import secret_support, support
+from apps.api.tests.endpoints import test_agent_tasks
 from imbi.api import models, secret_broker, swarms, workflows
 from imbi.api.auth import permissions
 from imbi.api.endpoints import prompts
 from imbi.api.endpoints import workflows as workflows_endpoints
 from imbi.api.llm import prompted
 from imbi.common import graph
+from imbi.common.auth import permissions as common_permissions
 from imbi.common.llm import AnthropicClient, CompletionResult
 from imbi.common.prompts import system as system_prompts
 from imbi.common.workflows import graph as wf
@@ -601,6 +603,49 @@ class WorkflowTestCase(support.SharedAppAsyncTestCase):
         response = await self.client.post(f'{self.base}/deploy-guard/activate')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['status'], 'active')
+
+    async def test_scheduled_activation_records_the_accountable(
+        self,
+    ) -> None:
+        """A scheduled task activates as its accountable principal, not
+        as the scheduler; a task that only the scheduler is accountable
+        for cannot activate (#1303)."""
+        await self._create(graph=DEPLOY_GRAPH)
+        activate = f'{self.base}/deploy-guard/activate'
+        await test_agent_tasks.AgentTaskTestCase.act_as_internal_service(
+            self,  # type: ignore[arg-type]
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+        )
+        response = await self.client.post(activate)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(
+            response.json()['detail']['error'], 'internal_accountable'
+        )
+        # The accountable principal must be a member with a role.
+        role = f'wf-{self.org}'
+        await test_agent_tasks.AgentTaskTestCase.grant_role(
+            self,  # type: ignore[arg-type]
+            role,
+            'workflow:write',
+            '(:User {{email: {email}}})',
+            email=self.email,
+        )
+        self.addAsyncCleanup(
+            self.graph.execute,
+            'MATCH (r:Role {{slug: {role}}}) DETACH DELETE r RETURN 1 AS ok',
+            {'role': role},
+            ['ok'],
+        )
+        await test_agent_tasks.AgentTaskTestCase.act_as_internal_service(
+            self,  # type: ignore[arg-type]
+            common_permissions.SCHEDULER_ACCOUNT,
+            self.permissions,
+            self.email,
+        )
+        response = await self.client.post(activate)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['activated_by'], self.email)
 
     async def test_activate_needs_step_permissions(self) -> None:
         await self._create(graph=DEPLOY_GRAPH)

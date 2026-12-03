@@ -7,7 +7,6 @@ Shared settings (Postgres, ClickHouse, auth) come from
 import pydantic
 
 from imbi.common import settings as common_settings
-from imbi.common.auth import permissions
 
 
 class Scheduler(common_settings.InternalApi):
@@ -36,10 +35,6 @@ class Scheduler(common_settings.InternalApi):
     gateway_url: str = pydantic.Field(
         default='http://localhost:8003',
         description='imbi-gateway base URL for gateway targets',
-    )
-    sa_slug: str = pydantic.Field(
-        default=permissions.SCHEDULER_ACCOUNT,
-        description="The scheduler's own service account slug",
     )
     sa_client_id: str | None = pydantic.Field(
         default=None, description='Service account client credential id'
