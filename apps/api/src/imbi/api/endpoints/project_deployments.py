@@ -5705,30 +5705,25 @@ async def complete_promote_build(
         )
         return in_flight
 
-    # A period may have started since the request-time gate.  Gate the
-    # requested commit again, not the tag: the build may tag a version
-    # bump commit, which no approval can name before the build.
-    # ponytail: does not check that the bump commit adds only the bump
-    # (#1134).
-    await release_periods.assert_not_in_release_period(
-        db, org_slug, project_id, to_environment, [approved]
+    # A period may have started since the request-time gate, so gate
+    # again, on what the tag ships.
+    await release_periods.assert_promote_can_ship(
+        db,
+        org_slug,
+        project_id,
+        to_environment,
+        approved=approved,
+        tag=tag,
+        tagged_sha=tagged.sha if tagged is not None else None,
+        compare=lambda base, head: _best_effort(
+            handler.compare(ctx, creds, base=base, head=head),
+            f'compare {base}...{head} for project {project_id}',
+        ),
+        get_file=lambda path, ref: _best_effort(
+            handler.get_file(ctx, creds, path, ref),
+            f'read {path} at {ref} for project {project_id}',
+        ),
     )
-    # During a period, a tag that does not resolve ships an unknown
-    # commit: refuse it (fail closed).
-    if tagged is None:
-        periods = await release_periods.load(db, org_slug)
-        if periods.active(to_environment):
-            raise fastapi.HTTPException(
-                status_code=409,
-                detail={
-                    'error': release_periods.BLOCKED_ERROR,
-                    'message': (
-                        f'Environment {to_environment!r} is in a sensitive '
-                        f'release period, and Imbi cannot confirm which '
-                        f'commit tag {tag!r} ships.'
-                    ),
-                },
-            )
 
     # Look up before the dispatch: a failed lookup must stop the promote
     # before a deployment starts, not orphan a run with no audit row.
