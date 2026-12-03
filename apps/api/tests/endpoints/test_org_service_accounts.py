@@ -166,7 +166,7 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
             json=[{'op': 'replace', 'path': '/role_slug', 'value': 'x'}],
         )
         self.assertEqual(role.status_code, 404, role.text)
-        for value, status in ((self.platform, 422), (self.role, 204)):
+        for value, status in ((self.platform, 403), (self.role, 204)):
             role = await self.client.patch(
                 f'{url}/role',
                 json=[{'op': 'replace', 'path': '/role_slug', 'value': value}],
@@ -238,7 +238,7 @@ class OrgServiceAccountsTestCase(support.SharedAppAsyncTestCase):
                 'MERGE (:Role {{slug: {role}}}) RETURN 1 AS ok', role=role
             )
             created = await self._create(role)
-            self.assertEqual(created.status_code, 422, created.text)
+            self.assertEqual(created.status_code, 403, created.text)
         self.assertEqual(
             await self._run(
                 'MATCH (s:ServiceAccount {{slug: {slug}}}) RETURN 1 AS ok',

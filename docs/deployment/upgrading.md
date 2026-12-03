@@ -185,7 +185,7 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
       account to a second organization and removes its owner. Only a
       platform operator then manages it.
     - The organization routes refuse a role with `platform = true` and
-      the roles of the internal services (`422`).
+      the roles of the internal services (`403`).
     - The UI no longer manages the memberships of a service account in
       other organizations. Use the `/service-accounts/*` API for an
       account with no owner.

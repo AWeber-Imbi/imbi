@@ -8,7 +8,7 @@ import fastapi
 import pydantic
 
 from imbi.api import harness, models
-from imbi.api.auth import internal_services, permissions, seed
+from imbi.api.auth import internal_services, permissions
 from imbi.api.auth import organizations as org_auth
 from imbi.api.endpoints import _helpers
 from imbi.common import graph
@@ -36,12 +36,6 @@ org_service_account_router = fastapi.APIRouter(
     prefix='/{slug}',
     dependencies=org_auth.SERVICE_ACCOUNT_MEMBER,
 )
-
-_MEMBER_ROLE_QUERY: typing.LiteralString = """
-MATCH (:ServiceAccount {{slug: {slug}}})
-      -[m:MEMBER_OF]->(:Organization {{slug: {org_slug}}})
-RETURN m.role AS role
-"""
 
 #: An account in more than one organization has no owner.
 _CLEAR_SHARED_OWNER_QUERY: typing.LiteralString = """
@@ -539,66 +533,6 @@ async def remove_from_organization(
     await db.locked(f'service-account-membership:{slug}', work)
 
 
-async def _require_org_role(
-    db: graph.Graph, role_slug: str, auth: permissions.AuthContext
-) -> None:
-    """Refuse a role that an organization cannot give.
-
-    A role with ``platform = true`` can grant platform permissions, and
-    only setup gives the roles of the internal services. A caller can
-    give only a role whose permissions they hold in the organization,
-    so that a service account cannot get more access than its creator.
-
-    Raises:
-        403: The role grants a permission that the caller does not
-            hold.
-        404: No such role.
-        422: The role is a platform role or an internal service role.
-
-    """
-    roles = await db.match(models.Role, {'slug': role_slug})
-    if not roles:
-        raise fastapi.HTTPException(
-            status_code=404, detail=f'Role {role_slug!r} not found'
-        )
-    if role_slug in seed.PLATFORM_ROLES or roles[0].platform:
-        raise fastapi.HTTPException(
-            status_code=422,
-            detail=f'An organization cannot assign the role {role_slug!r}',
-        )
-    await _require_held_role(db, role_slug, auth)
-
-
-async def _require_held_role(
-    db: graph.Graph, role_slug: str, auth: permissions.AuthContext
-) -> None:
-    """Refuse when the role grants a permission that the caller does
-    not hold. A platform operator holds all of them.
-
-    Raises:
-        403: The role grants a permission that the caller does not
-            hold.
-
-    """
-    if auth.is_admin:
-        return
-    missing = sorted(
-        name
-        for name in await common_permissions.load_role_permissions(
-            db, role_slug
-        )
-        if not common_permissions.holds(name, auth.permissions)
-    )
-    if missing:
-        raise fastapi.HTTPException(
-            status_code=403,
-            detail=(
-                f'The role {role_slug!r} grants permissions that you do not'
-                f' hold: {", ".join(missing)}'
-            ),
-        )
-
-
 async def require_manageable_service_account(
     org_slug: str,
     slug: str,
@@ -621,12 +555,13 @@ async def require_manageable_service_account(
             caller does not hold.
 
     """
-    records = await db.execute(
-        _MEMBER_ROLE_QUERY, {'slug': slug, 'org_slug': org_slug}, ['role']
+    org_auth.check_held(
+        auth,
+        await common_permissions.load_principal_permissions(
+            db, 'ServiceAccount', 'slug', slug, org_slug=org_slug
+        ),
+        f'The role of {slug!r}',
     )
-    role = graph.parse_agtype(records[0]['role']) if records else None
-    if role:
-        await _require_held_role(db, str(role), auth)
 
 
 #: Route ``dependencies`` for a change to an account of the
@@ -654,13 +589,18 @@ async def create_org_service_account(
 ) -> models.ServiceAccountResponse:
     """Create a service account that the organization owns.
 
+    A platform operator (``is_admin``) can give a role that grants
+    permissions that the operator does not hold.
+
     Raises:
+        403: The role is a platform role or an internal service role,
+            or it grants a permission that the caller does not hold
+            and the caller is not a platform operator.
         404: No such role.
         409: The slug is in use.
-        422: The role is a platform role or an internal service role.
 
     """
-    await _require_org_role(db, sa_create.role_slug, auth)
+    await org_auth.check_assignable_role(db, auth, sa_create.role_slug)
     return await _create_service_account(
         db,
         models.ServiceAccountCreate(
@@ -744,16 +684,20 @@ async def update_org_service_account_role(
 ) -> None:
     """Change the role of the service account in the organization.
 
-    The body is one ``replace`` operation on ``/role_slug``.
+    The body is one ``replace`` operation on ``/role_slug``. A platform
+    operator (``is_admin``) can give a role that grants permissions that
+    the operator does not hold.
 
     Raises:
         400: The patch is not valid.
+        403: The role is a platform role or an internal service role,
+            or it grants a permission that the caller does not hold
+            and the caller is not a platform operator.
         404: No such role.
-        422: The role is a platform role or an internal service role.
 
     """
     role_slug = _helpers.extract_role_slug(operations)
-    await _require_org_role(db, role_slug, auth)
+    await org_auth.check_assignable_role(db, auth, role_slug)
     await _helpers.update_membership_role(
         db,
         principal_label='ServiceAccount',
