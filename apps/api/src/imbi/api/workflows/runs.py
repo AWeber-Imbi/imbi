@@ -298,8 +298,8 @@ class RunStore:
 
         The key's child run is returned even when it is of another
         workflow. The lookup, the lineage count, and the write use the
-        one connection that holds :meth:`key_lock` until the write
-        commits.
+        one connection that holds :meth:`key_lock` and a lock on the
+        lineage until the write commits.
 
         Raises:
             LineageLimitReached: The lineage of ``run`` holds
@@ -315,13 +315,17 @@ class RunStore:
             )
             if found is not None:
                 return found, False
+            lineage = run.origin['lineage']
+            # Child runs of one lineage have different keys: lock the
+            # lineage too, so two of them cannot both pass the count.
+            await _xact_lock(
+                conn, 'workflow-lineage', run.organization_id, lineage
+            )
             if (
-                await _lineage_runs(
-                    conn, run.organization_id, run.origin['lineage']
-                )
+                await _lineage_runs(conn, run.organization_id, lineage)
                 >= max_lineage_runs
             ):
-                raise LineageLimitReached(run.origin['lineage'])
+                raise LineageLimitReached(lineage)
             created, new = await self._write(conn, run)
         if new:
             await history.publish_since(self._pool, created['id'], 0)
@@ -352,9 +356,18 @@ class RunStore:
         connection that a caller waiting for the lock holds.
         """
         async with self._pool.connection() as conn, conn.transaction():
-            await conn.execute(
-                'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
-                (json.dumps(['workflow-run-key', organization_id, key]),),
+            await _xact_lock(conn, 'workflow-run-key', organization_id, key)
+            yield conn
+
+    @contextlib.asynccontextmanager
+    async def lineage_lock(
+        self, organization_id: str, lineage: str
+    ) -> abc.AsyncGenerator[psycopg.AsyncConnection[typing.Any]]:
+        """Hold the lock on ``lineage`` that :meth:`start_child` takes
+        until exit, as :meth:`key_lock` does for a key."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await _xact_lock(
+                conn, 'workflow-lineage', organization_id, lineage
             )
             yield conn
 
@@ -806,6 +819,16 @@ class RunStore:
             return False
         await history.publish_since(self._pool, run_id, seq)
         return True
+
+
+async def _xact_lock(
+    conn: psycopg.AsyncConnection[typing.Any], *parts: str
+) -> None:
+    """Take a transaction-scoped advisory lock on ``parts``."""
+    await conn.execute(
+        'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+        (json.dumps(list(parts)),),
+    )
 
 
 class LineageLimitReached(Exception):
