@@ -18,10 +18,12 @@ import logging
 import uuid
 from collections import abc
 
+import psycopg
 from psycopg import sql
 
+from imbi.common import settings as common_settings
 from imbi.scheduler import executor as executor_module
-from imbi.scheduler import models, runs, settings, store
+from imbi.scheduler import models, runs, settings
 from imbi.scheduler.store import tasks as tasks_repo
 
 LOGGER = logging.getLogger(__name__)
@@ -459,18 +461,18 @@ class Engine:
         self._wake.set()
 
     @contextlib.asynccontextmanager
-    async def listening(self, pool: store.Pool) -> 'abc.AsyncGenerator[None]':
+    async def listening(self) -> 'abc.AsyncGenerator[None]':
         """Listen for task changes and cancel requests within the block.
 
         A connection each rather than two ``LISTEN``s on one: cancels carry a
         payload and mean "stop this run", so they must not queue behind the
-        task channel's backlog. It costs two of the pool's connections for the
-        process's life.
+        task channel's backlog. Each is a direct connection (``session_url``),
+        not one from the pool: ``LISTEN`` does not work through PgBouncer in
+        transaction mode.
         """
         watchers = [
             asyncio.create_task(
                 self._subscribe(
-                    pool,
                     tasks_repo.NOTIFY_CHANNEL,
                     lambda _: self.notify(),
                     # Losing this one degrades latency, not correctness: the
@@ -480,7 +482,6 @@ class Engine:
             ),
             asyncio.create_task(
                 self._subscribe(
-                    pool,
                     tasks_repo.CANCEL_CHANNEL,
                     self._cancel_local,
                     # Losing this one costs correctness: a cancel would be
@@ -501,7 +502,6 @@ class Engine:
 
     async def _subscribe(
         self,
-        pool: store.Pool,
         channel: str,
         handler: 'abc.Callable[[str], None]',
         failure_message: str,
@@ -520,11 +520,13 @@ class Engine:
         `CancelledError` still propagates untouched so shutdown stays prompt
         rather than waiting out a sleep.
         """
+        url = common_settings.Postgres().session_url
         delay = LISTEN_RETRY_MIN_DELAY
         while True:
             try:
-                async with pool.connection() as conn:
-                    await conn.set_autocommit(True)
+                async with await psycopg.AsyncConnection.connect(
+                    url, autocommit=True
+                ) as conn:
                     await conn.execute(
                         sql.SQL('LISTEN {channel}').format(
                             channel=sql.Identifier(channel)

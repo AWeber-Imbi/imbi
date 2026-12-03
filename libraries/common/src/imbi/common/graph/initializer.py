@@ -21,7 +21,7 @@ async def initialize() -> None:
     schemata = tomllib.loads(path.read_text())
 
     async with await psycopg.AsyncConnection.connect(
-        str(postgres.url),
+        postgres.session_url,
         autocommit=True,
     ) as conn:
         await conn.execute(

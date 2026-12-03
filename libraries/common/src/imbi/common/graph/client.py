@@ -898,7 +898,7 @@ class Graph:
 
         """
         conn = await psycopg.AsyncConnection.connect(
-            str(self.settings.url),
+            self.settings.session_url,
         )
         try:
             await self._configure_connection(conn)

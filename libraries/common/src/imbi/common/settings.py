@@ -371,9 +371,19 @@ class Postgres(ConfigFileSettings):
             'postgresql://postgres:secret@localhost:5432/imbi'
         )
     )
+    #: A connection to the server itself, not through PgBouncer. Set it
+    #: when ``url`` names a PgBouncer in transaction mode: ``LISTEN``,
+    #: session advisory locks, and new backends need a connection that
+    #: is the same server session from start to end.
+    direct_url: pydantic.PostgresDsn | None = None
     graph_name: str = 'imbi'
     min_pool_size: int = 2
     max_pool_size: int = 10
+
+    @property
+    def session_url(self) -> str:
+        """Return ``direct_url``, or ``url`` when it is not set."""
+        return str(self.direct_url or self.url)
 
 
 class Releases(ConfigFileSettings):

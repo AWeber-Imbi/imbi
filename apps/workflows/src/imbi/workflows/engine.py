@@ -17,10 +17,12 @@ import typing
 import uuid
 from collections import abc
 
+import psycopg
 from psycopg import sql
 from psycopg.types import json as pg_json
 
 from imbi.common import graph, models
+from imbi.common import settings as common_settings
 from imbi.common.auth import permissions as auth_permissions
 from imbi.common.prompts import pool as render_pool
 from imbi.common.prompts import rendering
@@ -117,10 +119,12 @@ class Engine:
 
         ``bindings`` is called for a notice on the trigger bindings.
         """
+        url = common_settings.Postgres().session_url
         while True:
             try:
-                async with self.store.pool.connection() as conn:
-                    await conn.set_autocommit(True)
+                async with await psycopg.AsyncConnection.connect(
+                    url, autocommit=True
+                ) as conn:
                     for channel in (
                         runtime.NOTIFY_CHANNEL,
                         runtime.BINDINGS_CHANNEL,
