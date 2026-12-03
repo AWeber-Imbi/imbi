@@ -307,6 +307,11 @@ In all other cases, for example when the workflow also changes a changelog,
 Imbi refuses the deployment and the promote fails. The tag stays. An admin
 approves the tagged commit, and then you deploy the tag.
 
+Imbi reads the tag after the build. Just before it deploys the tag, Imbi
+reads the tag again. If the tag now points at a different commit, or Imbi
+cannot read it, Imbi does not deploy and the promote fails. This applies
+also outside a release period.
+
 ## Environment settings
 
 An administrator sets these on each environment. See
