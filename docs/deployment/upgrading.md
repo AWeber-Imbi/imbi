@@ -82,7 +82,9 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    for the server default. The services set the expiry only on the topics
    that they create. After you deploy, make sure that the ClickHouse sink
    consumers have no lag, then run `imbi-api setup-iggy` to set the
-   expiry on the existing topics. Iggy then deletes the older messages,
+   expiry on the existing topics. `imbi-api setup` also sets this
+   expiry, so do the same lag check before you run it. Iggy then
+   deletes the older messages,
    so a message that the sink did not read before its expiry can be lost.
    Iggy deletes whole segments, so a message can stay longer than the
    expiry (see [Apache Iggy](operations.md#apache-iggy)).
