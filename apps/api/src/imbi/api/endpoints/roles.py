@@ -393,6 +393,7 @@ async def patch_role(
         403: ``platform`` changes and the caller is not a platform
             operator.
         404: Role not found.
+        409: The patch changes ``slug`` to the slug of another role.
         422: Patch test failed, or the role loses ``platform`` while it
             still has platform grants or a platform parent role.
 
@@ -434,6 +435,28 @@ async def patch_role(
     await _check_platform_edges(db, role)
     role.created_at = existing.created_at
     role.updated_at = datetime.datetime.now(datetime.UTC)
+    if role.slug != slug:
+        # Rename the node at the URL slug first, so the merge below
+        # writes the node that the checks above examined. The unique
+        # slug index refuses a rename onto an existing role (409).
+        rename_query: typing.LiteralString = (
+            'MATCH (r:Role {{slug: {slug}}})'
+            ' SET r.slug = {new_slug}'
+            ' RETURN r.slug AS slug'
+        )
+        with conflict_on_unique_violation(
+            f'Role with slug {role.slug!r} already exists',
+        ):
+            renamed = await db.execute(
+                rename_query,
+                {'slug': slug, 'new_slug': role.slug},
+                columns=['slug'],
+            )
+        if not renamed:
+            raise fastapi.HTTPException(
+                status_code=404,
+                detail=f'Role with slug {slug!r} not found',
+            )
     await db.merge(role, match_on=['slug'])
 
     count_query: typing.LiteralString = (

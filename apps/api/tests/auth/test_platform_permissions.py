@@ -376,3 +376,76 @@ class PlatformRoutesTestCase(support.SharedAppTestCase):
             '/roles/', json={'name': 'X', 'slug': 'x', 'platform': True}
         )
         self.assertEqual(response.status_code, 403)
+
+
+class PatchRoleRenameTestCase(unittest.IsolatedAsyncioTestCase):
+    """PATCH renames the role at the URL slug; against the live graph."""
+
+    async def asyncSetUp(self) -> None:
+        await graph.initialize()
+        self.db = graph.Graph()
+        await self.db.open()
+        self.addAsyncCleanup(self.db.close)
+        sfx = uuid.uuid4().hex[:10]
+        self.role = f'ren-role-{sfx}'
+        self.other = f'ren-other-{sfx}'
+        self.new = f'ren-new-{sfx}'
+        self.addAsyncCleanup(self._cleanup)
+        await self.db.execute(
+            'CREATE (:Role {{slug: {role}, name: {role}, platform: false}})'
+            ' CREATE (:Role {{slug: {other}, name: {other},'
+            ' platform: true}}) RETURN 1 AS ok',
+            {'role': self.role, 'other': self.other},
+            ['ok'],
+        )
+        self.auth = permissions.AuthContext(
+            user=None, session_id='s', auth_method='jwt'
+        )
+        self.request = mock.Mock()
+        self.request.app.url_path_for.return_value = '/roles/x'
+
+    async def _cleanup(self) -> None:
+        await self.db.execute(
+            'MATCH (n:Role) WHERE n.slug IN [{a}, {b}, {c}] DETACH DELETE n',
+            {'a': self.role, 'b': self.other, 'c': self.new},
+        )
+
+    async def _rename(self, new_slug: str) -> dict[str, object]:
+        from imbi.api.endpoints import roles
+        from imbi.common import patch as json_patch
+
+        return await roles.patch_role(
+            self.role,
+            [
+                json_patch.PatchOperation(
+                    op='replace', path='/slug', value=new_slug
+                )
+            ],
+            self.request,
+            self.db,  # type: ignore[arg-type]
+            self.auth,
+        )
+
+    async def test_rename_onto_existing_role_conflicts(self) -> None:
+        import fastapi
+
+        with self.assertRaises(fastapi.HTTPException) as ctx:
+            await self._rename(self.other)
+        self.assertEqual(ctx.exception.status_code, 409)
+        other = await self.db.match(models.Role, {'slug': self.other})
+        self.assertEqual(len(other), 1)
+        self.assertEqual(other[0].name, self.other)
+        self.assertTrue(other[0].platform)
+        self.assertEqual(
+            len(await self.db.match(models.Role, {'slug': self.role})), 1
+        )
+
+    async def test_rename(self) -> None:
+        result = await self._rename(self.new)
+        self.assertEqual(result['slug'], self.new)
+        self.assertEqual(
+            await self.db.match(models.Role, {'slug': self.role}), []
+        )
+        renamed = await self.db.match(models.Role, {'slug': self.new})
+        self.assertEqual(len(renamed), 1)
+        self.assertEqual(renamed[0].name, self.role)

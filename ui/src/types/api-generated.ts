@@ -12433,6 +12433,7 @@ export interface paths {
          *         403: ``platform`` changes and the caller is not a platform
          *             operator.
          *         404: Role not found.
+         *         409: The patch changes ``slug`` to the slug of another role.
          *         422: Patch test failed, or the role loses ``platform`` while it
          *             still has platform grants or a platform parent role.
          */
