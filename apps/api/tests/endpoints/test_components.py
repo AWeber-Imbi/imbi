@@ -8,7 +8,7 @@ import fastapi.testclient
 
 from apps.api.tests import support
 from imbi.api import models
-from imbi.common import graph
+from imbi.common import deployments, graph
 
 ORG = 'engineering'
 ORG_ID = 'org-engineering-id'
@@ -53,6 +53,24 @@ def _synthetic_release_id(row: dict[str, typing.Any]) -> str:
     project_id = row['project_id']
     component_release_id = row['component_release_id']
     return f'rel-{project_id}-{component_release_id}'
+
+
+def _serving(
+    row: dict[str, typing.Any],
+) -> deployments.EnvironmentReleaseState:
+    """The stored deployment state that names *row*'s release."""
+    node = deployments.ProjectDeployment(
+        project_id=row['project_id'],
+        environment={'slug': row['environment_slug']},
+        release={'id': row['release_id']},
+        event=models.DeploymentEvent(
+            timestamp=datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC),
+            status='success',
+        ),
+    )
+    return deployments.EnvironmentReleaseState(
+        row['project_id'], node.environment, node, node
+    )
 
 
 def _version_row(**overrides: typing.Any) -> dict[str, typing.Any]:
@@ -152,6 +170,21 @@ class _ComponentsTestBase(support.SharedAppTestCase):
         # A bare probe answers "yes, in the org": most tests here are
         # about what the endpoint does once that check has passed, and
         # the ones that are about the check queue their own results.
+        # The graph rows name the project and environment of each
+        # deployment; the stored deployment state names the release.
+        # Both come from the pointer rows that a test queues.
+        self.pointer_rows: list[dict[str, typing.Any]] = []
+        state_patcher = mock.patch.object(
+            deployments,
+            'current_and_latest_from_state',
+            mock.AsyncMock(
+                side_effect=lambda _db, _ids: [
+                    _serving(row) for row in self.pointer_rows
+                ]
+            ),
+        )
+        state_patcher.start()
+        self.addCleanup(state_patcher.stop)
         self.mock_ch = mock.AsyncMock(return_value=[{'hit': 1}])
         ch_patcher = mock.patch('imbi.common.clickhouse.query', self.mock_ch)
         ch_patcher.start()
@@ -471,6 +504,7 @@ class ComponentUsageTestCase(_ComponentsTestBase):
         pointers = usage_rows if usage_rows is not None else [_usage_row()]
         for row in pointers:
             row.setdefault('release_id', _synthetic_release_id(row))
+        self.pointer_rows = pointers
         self.mock_db.execute.side_effect = [
             self._projects('proj-1'),
             [
@@ -1147,6 +1181,7 @@ class ProblemPackagesTestCase(_ComponentsTestBase):
                 'component_release_id': row['component_release_id'],
                 'version': row['version'],
             }
+        self.pointer_rows = pointers
         # The three governed anchors (component marks, version marks,
         # advisory edges) run before the pointer read; the first one
         # returns every governed row here.
@@ -1203,7 +1238,14 @@ class ProblemPackagesTestCase(_ComponentsTestBase):
         """
         self._queue(
             _problem_row(component_release_id='cr-9', version='4.9.0'),
-            _problem_row(component_release_id='cr-23', version='4.23.0'),
+            # One environment runs one release, so the second version
+            # runs elsewhere.
+            _problem_row(
+                component_release_id='cr-23',
+                version='4.23.0',
+                environment_name='Staging',
+                environment_slug='staging',
+            ),
         )
         body = self.client.get(self._url()).json()
         self.assertEqual(

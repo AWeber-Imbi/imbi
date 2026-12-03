@@ -370,11 +370,11 @@ async def execute_deployment_resync(
 ) -> ExecuteOutcome:
     """Backfill recent remote deployments via the deployment plugin.
 
-    Also reconciles the ``current_release`` pointer against the
-    deployment the provider reports as active, when the plugin can
-    report one. This is the only caller that reconciles: repairing a
-    pointer is a background correction, and the webhook-lapse queue and
-    the operator-triggered resync both stay observation-only.
+    Also imports the deployment the provider reports as active when
+    Imbi never recorded it, when the plugin can report one. This is the
+    only caller that reconciles: the import is a background correction,
+    and the webhook-lapse queue and the operator-triggered resync both
+    stay observation-only.
     """
     from imbi.api.endpoints import project_deployments
 

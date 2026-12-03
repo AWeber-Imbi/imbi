@@ -6,6 +6,7 @@ import { Toaster } from 'sonner'
 
 import { session } from '@/lib/storage'
 
+import { ApiUnavailable } from './components/ApiUnavailable'
 import { BootstrapGate } from './components/BootstrapGate'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Sk } from './components/ui/skeleton'
@@ -103,6 +104,7 @@ function App() {
   return (
     <ThemeProvider>
       <Toaster position="top-right" richColors />
+      <ApiUnavailable />
       <OrganizationProvider>
         <ErrorBoundary>
           <Suspense fallback={<PageFallback />}>

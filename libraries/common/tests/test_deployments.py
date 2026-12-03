@@ -1263,6 +1263,25 @@ class DeploymentStateTests(DeploymentNodeTestCase):
             ),
         )
 
+    async def linked(self) -> int:
+        rows = await self.graph.execute(
+            """
+            MATCH (:Project {{id: {project_id}}})
+                  -[l:DEPLOYED_IN]->(:Environment {{slug: {env}}})
+            RETURN count(l) AS n
+            """,
+            {'project_id': PROJECT_ID, 'env': ENV},
+            ['n'],
+        )
+        return int(graph.parse_agtype(rows[0]['n']))
+
+    async def test_success_links_environment_in_the_upsert(self) -> None:
+        await self.upsert(status='failed', external_run_id='1')
+        self.assertEqual(0, await self.linked())
+        await self.upsert(status='success', external_run_id='1')
+        await self.upsert(status='success', external_run_id=None)
+        self.assertEqual(1, await self.linked())
+
 
 class StateReaderTests(DeploymentNodeTestCase):
     """``current_and_latest_from_state`` answers like the reader."""

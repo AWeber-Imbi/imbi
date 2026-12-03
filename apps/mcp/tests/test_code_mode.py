@@ -42,8 +42,20 @@ def _spec() -> dict[str, typing.Any]:
                 'get': {
                     'operationId': 'list_projects',
                     'summary': 'List projects',
+                    'description': (
+                        'List projects\nin the organization.\n\n'
+                        'Archived projects are left out.'
+                    ),
                     'tags': ['Projects'],
                     'x-imbi-permission': ['project:read'],
+                    'parameters': [
+                        {
+                            'name': 'filter',
+                            'in': 'query',
+                            'schema': {'type': 'string'},
+                            'description': 'As field:op[:value].',
+                        }
+                    ],
                     'responses': ok,
                 },
             },
@@ -277,9 +289,69 @@ class CodeModeServerTestCase(_TestCase):
                 result = await self.run_code('exec_write', code)
                 self.assertTrue(result.is_error, _text(result))
 
-    async def test_syntax_error(self) -> None:
-        result = await self.run_code('exec_read', 'def (:\n  pass')
+    async def test_syntax_error_names_the_line(self) -> None:
+        result = await self.run_code('exec_read', 'x = 1\ndef (:\n  pass')
         self.assertTrue(result.is_error)
+        self.assertIn('line 2, column 5: def (:', _text(result))
+
+    async def test_asyncio_needs_no_import(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            'a, b = await asyncio.gather(\n'
+            "    call_tool('list_projects', {}),\n"
+            "    call_tool('list_projects', {}),\n"
+            ')\n'
+            "return a['path']",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual('/projects/', _text(result))
+
+    async def test_no_return_value_says_so(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            "done = await call_tool('archive_project', {'project_id': 'p'})",
+        )
+        self.assertFalse(result.is_error, _text(result))
+        self.assertEqual(code_mode.NO_RESULT, _text(result))
+        self.assertEqual(['POST /projects/p/archive'], self.api.calls)
+        with self.subTest('a falsy result is still a result'):
+            result = await self.run_code('exec_read', 'return 0')
+            self.assertFalse(result.is_error, _text(result))
+            self.assertEqual('0', _text(result))
+
+    async def test_result_with_tuple_keys_is_returned(self) -> None:
+        result = await self.run_code('exec_read', 'return {(1, 2): 3}')
+        self.assertFalse(result.is_error, _text(result))
+
+    async def test_unknown_parameter_is_refused(self) -> None:
+        result = await self.run_code(
+            'exec_read',
+            "return await call_tool('list_projects', {'filtr': 'x'})",
+        )
+        self.assertTrue(result.is_error)
+        self.assertIn('unknown parameter(s): filtr', _text(result))
+        self.assertIn('Valid parameters for list_projects', _text(result))
+        self.assertEqual([], self.api.calls)
+
+    async def test_get_schema_shows_parameter_descriptions(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            result = await client.call_tool(
+                'get_schema', {'tools': ['list_projects', 'nope']}
+            )
+        self.assertIn('`filter`: As field:op[:value].', _text(result))
+        self.assertIn('Archived projects are left out.', _text(result))
+        self.assertIn('Tools not found: nope', _text(result))
+
+    async def test_listings_show_only_the_first_paragraph(self) -> None:
+        async with fastmcp.Client(self.mcp) as client:
+            found = await client.call_tool('search', {'query': 'projects'})
+            tags = await client.call_tool('tags', {'detail': 'full'})
+        for result in (found, tags):
+            self.assertIn(
+                '- list_projects: List projects in the organization.',
+                _text(result),
+            )
+            self.assertNotIn('Archived', _text(result))
 
     async def test_direct_call_of_an_operation_still_works(self) -> None:
         """Code mode lists only the meta tools; a client that knows an
@@ -293,6 +365,7 @@ class CodeModeServerTestCase(_TestCase):
 class LimitsTestCase(_TestCase):
     def setUp(self) -> None:
         patches = [
+            mock.patch.object(code_mode, 'MAX_RESULT_BYTES', 1000),
             mock.patch.object(code_mode, 'MAX_TOOL_CALLS', 3),
             mock.patch.object(code_mode, 'WALL_CLOCK_SECONDS', 0.5),
         ]
@@ -314,6 +387,19 @@ class LimitsTestCase(_TestCase):
                 self.assertTrue(result.is_error)
                 self.assertIn('limit', _text(result))
                 self.assertEqual(3, len(self.api.calls))
+
+    async def test_large_result_is_refused_after_the_writes(self) -> None:
+        result = await self.run_code(
+            'exec_write',
+            "await call_tool('archive_project', {'project_id': 'p'})\n"
+            "return 'x' * 2000",
+        )
+        self.assertTrue(result.is_error)
+        self.assertRegex(
+            _text(result), r'is 2,\d{3} bytes, over the 1,000-byte limit'
+        )
+        self.assertIn('changes it made stand', _text(result))
+        self.assertEqual(['POST /projects/p/archive'], self.api.calls)
 
     async def test_limit_is_per_run(self) -> None:
         code = (

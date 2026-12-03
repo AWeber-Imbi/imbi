@@ -597,8 +597,8 @@ class ExecuteDeploymentResyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             'maintenance', resync.await_args.kwargs['auth'].principal_name
         )
-        # The maintenance sweep is the caller that repairs the
-        # current_release pointer; every other one observes only.
+        # The maintenance sweep is the caller that imports a missing
+        # active deployment; every other one observes only.
         self.assertTrue(resync.await_args.kwargs['reconcile'])
 
     async def test_no_capability_is_skipped(self) -> None:

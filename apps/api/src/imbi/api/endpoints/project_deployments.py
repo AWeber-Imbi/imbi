@@ -46,7 +46,6 @@ from imbi.api.endpoints.releases import (
     AppendOutcome,
     ReleaseEnvironmentEdgeResponse,
     append_deployment_event,
-    reconcile_current_release,
     release_lock_key,
 )
 from imbi.api.identity import attribution
@@ -1927,11 +1926,11 @@ async def resync_for_project(
 
     When the plugin can report which deployment is *active*
     (``get_environment_state``) the run finishes with a comparison of
-    the stored pointer, the event-derived candidate, and the remote's
-    answer -- see :func:`_reconcile_active_state`.  ``reconcile`` decides
-    whether that stage also repairs the pointer; with it unset the stage
-    only logs, which is what every caller but the maintenance sweep
-    wants while reconciliation is being proven out.
+    the event-derived candidate and the remote's answer -- see
+    :func:`_reconcile_active_state`.  ``reconcile`` decides whether that
+    stage also imports an active deployment that Imbi never recorded;
+    with it unset the stage only logs, which is what every caller but
+    the maintenance sweep wants.
     """
     summary = ResyncSummary(projects=1)
     resolved, ctx, credentials = await _resolve_and_context(
@@ -2042,7 +2041,6 @@ async def resync_for_project(
         await _apply(observed)
     await _reconcile_active_state(
         db,
-        org_slug=org_slug,
         project_id=project_id,
         handler=handler,
         ctx=ctx,
@@ -2210,16 +2208,13 @@ async def _apply_remote_deployment(
 # ---------------------------------------------------------------------------
 
 
-#: What one environment's three answers -- the stored
-#: ``DEPLOYED_IN.current_release`` pointer, the newest successful
-#: ``Deployment`` attempt, and the provider's active deployment -- add up
-#: to.  ``pointer_matches_remote`` is the healthy case; every other value
+#: What one environment's two answers -- the newest successful
+#: ``Deployment`` attempt and the provider's active deployment -- add up
+#: to.  ``derived_matches_remote`` is the healthy case; every other value
 #: names one specific disagreement so a production run can be counted by
 #: category instead of read line by line.
 _ActiveStateCategory = typing.Literal[
-    'pointer_matches_remote',
-    'pointer_missing',
-    'pointer_stale',
+    'derived_matches_remote',
     'derived_disagrees_with_remote',
     'remote_unknown',
     'remote_none',
@@ -2240,7 +2235,6 @@ class _DerivedDeployment(typing.NamedTuple):
 async def _reconcile_active_state(
     db: graph.Graph,
     *,
-    org_slug: str,
     project_id: str,
     handler: DeploymentCapability,
     ctx: PluginContext,
@@ -2257,32 +2251,26 @@ async def _reconcile_active_state(
 ) -> None:
     """Compare what the remote says is active with what Imbi stores.
 
-    Logs one line per environment naming the stored pointer, the
-    event-derived candidate (the newest ``Deployment`` attempt whose
-    latest status is ``success``), the provider's active deployment, and
-    the resulting difference category -- which is how often, and in
-    which direction, the three disagree.
+    Logs one line per environment naming the event-derived candidate
+    (the newest ``Deployment`` attempt whose latest status is
+    ``success``), the provider's active deployment, and the resulting
+    difference category -- which is how often, and in which direction,
+    the two disagree.
 
-    With *reconcile* set the stage also repairs the pointer: the active
-    deployment gets imported first when it fell outside the recent-event
-    window (``apply`` persists it exactly as an observation would, which
-    is the original bug -- the deployment actually serving the
-    environment was never recorded at all), and then each environment's
-    pointer is set, cleared, or retained once, after every event write,
-    per :func:`_reconcile_pointer`.  With it unset nothing is written
-    and the stage is the phase-2 observation on its own.
+    With *reconcile* set the stage also imports the active deployment
+    when it fell outside the recent-event window (``apply`` persists it
+    exactly as an observation would -- the deployment actually serving
+    the environment was otherwise never recorded at all), and a provider
+    that could not report the active deployment lands on
+    ``summary.errors``.  With it unset nothing is written and the stage
+    is an observation on its own.
 
     Every failure of the comparison itself degrades to a warning: it is
     diagnostic, so a provider outage or a bad comparison must leave the
     resync outcome exactly as it was.  A plugin that does not implement
     ``get_environment_state`` is not a failure at all -- the hook is
-    optional and the resync keeps its attempt-list-only behavior.  A
-    failed pointer write is different: it is a write the operator asked
-    for, so it lands on ``summary.errors``.
+    optional and the resync keeps its attempt-list-only behavior.
     """
-    # Taken before the remote is asked so the compare-and-set guard can
-    # never claim to know more than it did at this instant.
-    observed_at = datetime.datetime.now(datetime.UTC)
 
     async def _observe(c: PluginContext) -> list[EnvironmentDeploymentState]:
         # Wrapped like every other capability call on this path: a GitHub
@@ -2314,10 +2302,9 @@ async def _reconcile_active_state(
                 and state.active.external_run_id not in applied_run_ids
             ):
                 await apply(state.active)
-    # The three local reads are per-project, so losing them leaves
-    # nothing to compare against and the whole stage degrades.
+    # The local reads are per-project, so losing them leaves nothing to
+    # compare against and the whole stage degrades.
     try:
-        pointers = await _current_release_pointers(db, project_id=project_id)
         derived = await _derived_success_deployments(db, project_id=project_id)
         known_run_ids = await _known_deployment_run_ids(
             db,
@@ -2344,7 +2331,6 @@ async def _reconcile_active_state(
         # environment is an independent comparison, so one bad row
         # degrades itself alone.
         try:
-            pointer = pointers.get(state.environment)
             candidate = derived.get(state.environment)
             tag: str | None = None
             committish: str | None = None
@@ -2363,7 +2349,6 @@ async def _reconcile_active_state(
                 )
             category = _classify_active_state(
                 resolution=state.active_resolution,
-                pointer=pointer,
                 derived_release_id=(
                     candidate.release_id if candidate else None
                 ),
@@ -2378,14 +2363,13 @@ async def _reconcile_active_state(
             counts[category] = counts.get(category, 0) + 1
             LOGGER.info(
                 'Active-state shadow project=%s env=%s category=%s '
-                'resolution=%s pointer=%s derived_release=%s derived_run=%s '
+                'resolution=%s derived_release=%s derived_run=%s '
                 'remote_release=%s remote_tag=%s remote_committish=%s '
                 'remote_run=%s',
                 project_id,
                 state.environment,
                 category,
                 state.active_resolution,
-                pointer,
                 candidate.release_id if candidate else None,
                 candidate.external_run_id if candidate else None,
                 remote_release_id,
@@ -2393,15 +2377,17 @@ async def _reconcile_active_state(
                 committish,
                 state.active.external_run_id if state.active else None,
             )
-            if reconcile:
-                await _reconcile_pointer(
-                    db,
-                    org_slug=org_slug,
-                    project_id=project_id,
-                    state=state,
-                    release_id=remote_release_id,
-                    observed_at=observed_at,
-                    summary=summary,
+            if reconcile and state.active_resolution == 'error':
+                # A provider outage during a reconciliation run must be
+                # visible, not read as a clean pass.
+                summary.errors.append(
+                    ResyncProjectError(
+                        project_id=project_id,
+                        environment=state.environment,
+                        detail=(
+                            'Provider could not report the active deployment.'
+                        ),
+                    )
                 )
         except Exception:  # noqa: BLE001
             LOGGER.warning(
@@ -2414,115 +2400,9 @@ async def _reconcile_active_state(
     summary.active_state = counts
 
 
-async def _reconcile_pointer(
-    db: graph.Graph,
-    *,
-    org_slug: str,
-    project_id: str,
-    state: EnvironmentDeploymentState,
-    release_id: str | None,
-    observed_at: datetime.datetime,
-    summary: ResyncSummary,
-) -> None:
-    """Set, clear, or retain one environment's pointer.
-
-    The resolution decides which: ``found`` sets the pointer at the
-    active deployment's ``Release``, ``none`` clears it because the
-    provider exhausted its result set without an active deployment, and
-    ``unknown`` / ``error`` retain it -- a scan that stopped at its cap
-    and a provider that failed both know nothing about what is active,
-    and treating either as "nothing active" would clear a healthy
-    pointer.  ``error`` additionally lands on ``summary.errors`` so a
-    provider outage during a reconciliation run is visible rather than
-    read as a clean pass.
-
-    A ``found`` that resolves to no local ``Release`` also retains: the
-    import step above should have created one, so this is the
-    missing-data case the phase-2 categories name, and there is nothing
-    to point at.  The write itself is guarded --
-    :func:`reconcile_current_release` refuses when the edge already
-    carries newer information -- so a rejected write is logged, not an
-    error.
-    """
-    resolution = state.active_resolution
-    if resolution in ('unknown', 'error'):
-        LOGGER.info(
-            'Active-state reconcile retained project=%s env=%s resolution=%s',
-            project_id,
-            state.environment,
-            resolution,
-        )
-        if resolution == 'error':
-            summary.errors.append(
-                ResyncProjectError(
-                    project_id=project_id,
-                    environment=state.environment,
-                    detail=(
-                        'Provider could not report the active deployment; '
-                        'the current release pointer was left as it was.'
-                    ),
-                )
-            )
-        return
-    # ``none`` is the only resolution that clears.  A ``found`` missing
-    # either its active deployment (a broken contract invariant) or a
-    # local ``Release`` to point at has nothing to write, and must not
-    # be read as "nothing active".
-    active = None if resolution == 'none' else state.active
-    if resolution != 'none' and (active is None or release_id is None):
-        LOGGER.info(
-            'Active-state reconcile retained project=%s env=%s '
-            'resolution=%s reason=%s',
-            project_id,
-            state.environment,
-            resolution,
-            'no-active-deployment' if active is None else 'no-local-release',
-        )
-        return
-    try:
-        applied = await reconcile_current_release(
-            db,
-            org_slug=org_slug,
-            project_id=project_id,
-            env_slug=state.environment,
-            release_id=release_id if active is not None else None,
-            external_deployment_id=(
-                active.external_run_id if active is not None else None
-            ),
-            release_at=active.created_at if active is not None else None,
-            observed_at=observed_at,
-        )
-    except Exception as exc:
-        LOGGER.exception(
-            'Active-state reconcile failed for project=%s env=%s',
-            project_id,
-            state.environment,
-        )
-        summary.errors.append(
-            ResyncProjectError(
-                project_id=project_id,
-                environment=state.environment,
-                detail=(
-                    f'Current release reconcile failed '
-                    f'({type(exc).__name__}); see server logs.'
-                ),
-            )
-        )
-        return
-    LOGGER.info(
-        'Active-state reconcile %s project=%s env=%s action=%s release=%s',
-        'applied' if applied else 'rejected',
-        project_id,
-        state.environment,
-        'set' if active is not None else 'clear',
-        release_id if active is not None else None,
-    )
-
-
 def _classify_active_state(
     *,
     resolution: typing.Literal['found', 'none', 'unknown', 'error'],
-    pointer: str | None,
     derived_release_id: str | None,
     remote_release_id: str | None,
     remote_run_id: str | None,
@@ -2540,10 +2420,8 @@ def _classify_active_state(
 
     Then the local record: a remote active deployment Imbi never
     recorded, or one whose version resolves to no ``Release``, is a
-    missing-data problem rather than a wrong pointer, and reporting it
-    as ``pointer_stale`` would point the repair at the wrong thing.
-    Only once both exist do the pointer and the event-derived candidate
-    get compared.
+    missing-data problem rather than a wrong current release.  Only once
+    both exist does the event-derived candidate get compared.
     """
     if resolution == 'error':
         return 'remote_error'
@@ -2557,41 +2435,9 @@ def _classify_active_state(
         return 'deployment_missing_locally'
     if remote_release_id is None:
         return 'release_missing_locally'
-    if pointer is None:
-        return 'pointer_missing'
-    if pointer != remote_release_id:
-        return 'pointer_stale'
     if derived_release_id != remote_release_id:
         return 'derived_disagrees_with_remote'
-    return 'pointer_matches_remote'
-
-
-async def _current_release_pointers(
-    db: graph.Graph,
-    *,
-    project_id: str,
-) -> dict[str, str]:
-    """Read ``DEPLOYED_IN.current_release`` per environment slug.
-
-    Environments whose pointer was never set are absent rather than
-    ``None``-valued, so the caller's ``.get`` says "missing" once.
-    """
-    query: typing.LiteralString = """
-    MATCH (:Project {{id: {project_id}}})-[d:DEPLOYED_IN]->(e:Environment)
-    RETURN e.slug AS slug, d.current_release AS current_release
-    """
-    rows = await db.execute(
-        query,
-        {'project_id': project_id},
-        ['slug', 'current_release'],
-    )
-    pointers: dict[str, str] = {}
-    for row in rows:
-        slug = graph.parse_agtype(row.get('slug'))
-        release_id = graph.parse_agtype(row.get('current_release'))
-        if isinstance(slug, str) and isinstance(release_id, str):
-            pointers[slug] = release_id
-    return pointers
+    return 'derived_matches_remote'
 
 
 async def _derived_success_deployments(
@@ -2601,10 +2447,8 @@ async def _derived_success_deployments(
 ) -> dict[str, _DerivedDeployment]:
     """Newest ``success`` ``Deployment`` per environment for the project.
 
-    The derivation the plan proposes for phase 4, computed here purely
-    to compare against: filtering on the node's latest status is what
-    keeps a failed or superseded newest attempt from claiming to be
-    current.  No existing reader changes.
+    Filtering on the node's latest status is what keeps a failed or
+    superseded newest attempt from claiming to be current.
 
     ``ORDER BY`` inside ``WITH`` does not survive AGE's aggregation, so
     the newest timestamp is taken with ``max()`` and matched back; ties
