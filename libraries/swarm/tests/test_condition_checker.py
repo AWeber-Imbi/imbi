@@ -672,6 +672,32 @@ class ConditionCheckerTestCase(base.AsyncTestCase):
             )
         )
 
+    def test_check_any_unevaluated_local_condition_fails(self) -> None:
+        """A local condition with no result does not pass the local check."""
+        conditions = [
+            models.WorkflowCondition(file_exists=''),
+            models.WorkflowCondition(remote_file_exists='x.txt'),
+        ]
+
+        self.assertFalse(
+            self.checker.check(
+                self.context, models.WorkflowConditionType.any, conditions
+            )
+        )
+
+    def test_check_all_empty_local_condition_is_false(self) -> None:
+        """An empty local condition is false, not skipped."""
+        conditions = [
+            models.WorkflowCondition(file_exists=''),
+            models.WorkflowCondition(file_exists='repository://package.json'),
+        ]
+
+        self.assertFalse(
+            self.checker.check(
+                self.context, models.WorkflowConditionType.all, conditions
+            )
+        )
+
     def test_check_empty_when_is_false(self) -> None:
         """An explicitly empty 'when' template evaluates as false."""
         conditions = [models.WorkflowCondition(when='')]

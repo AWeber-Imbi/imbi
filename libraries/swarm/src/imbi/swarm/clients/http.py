@@ -122,6 +122,11 @@ class HTTPClient:
         self.http_client.headers.update({key: value})
 
     @classmethod
+    def reset(cls) -> None:
+        """Drop all instances without closing them (for tests)."""
+        HTTPClient._instances.clear()
+
+    @classmethod
     async def aclose(cls) -> None:
         """Close the HTTPX client of each instance and drop all instances.
 
