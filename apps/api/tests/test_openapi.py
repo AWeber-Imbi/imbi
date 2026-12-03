@@ -9,6 +9,7 @@ import pydantic
 
 import imbi.common.blueprints
 import imbi.common.models
+from apps.api.tests import support
 from imbi.api import models as imbi_models
 from imbi.api import openapi
 from imbi.api.auth import permissions
@@ -868,6 +869,30 @@ class HoistDefsToComponentsTestCase(unittest.TestCase):
         )
         self.assertIn('RelationshipLink', schemas)
         self.assertIn('Organization', schemas)
+
+
+class ResponseContentTypeTestCase(support.SharedAppTestCase):
+    """imbi-cli generates its client from this document with
+    openapi-python-client, which reads only these response types."""
+
+    def test_every_response_type_is_readable(self) -> None:
+        unreadable = [
+            f'{method.upper()} {path} {status}: {content_type}'
+            for path, operations in self.test_app.openapi()['paths'].items()
+            for method, operation in operations.items()
+            for status, response in operation['responses'].items()
+            for content_type in response.get('content', {})
+            if not _readable(content_type)
+        ]
+        self.assertEqual(unreadable, [])
+
+
+def _readable(content_type: str) -> bool:
+    return (
+        content_type in {'application/json', 'application/octet-stream'}
+        or content_type.endswith('+json')
+        or content_type.startswith('text/')
+    )
 
 
 class ClearSchemaCacheTestCase(unittest.TestCase):

@@ -18,7 +18,6 @@ from unittest import mock
 import httpx
 import orjson
 
-from apps.api.tests import support
 from apps.api.tests.endpoints import test_agent_task_harness, test_agent_tasks
 from imbi.api import swarms
 from imbi.api.endpoints import harness as harness_api
@@ -1980,19 +1979,6 @@ class GraphTests(SwarmTestCase):
         self.assertEqual(slug, self.org)
         self.assertEqual(settings.max_concurrent_project_runs, 5)
         self.assertFalse(settings.ai_commits)
-
-
-class ExportOpenAPITests(support.SharedAppTestCase):
-    def test_export_is_octet_stream(self) -> None:
-        # imbi-cli generates its client from this document, and
-        # openapi-python-client does not support application/gzip.
-        path = (
-            '/organizations/{org_slug}/swarms/{slug}/versions/{version}/export'
-        )
-        content = self.test_app.openapi()['paths'][path]['get']['responses'][
-            '200'
-        ]['content']
-        self.assertEqual(list(content), ['application/octet-stream'])
 
 
 class ClaimPluginTests(unittest.TestCase):
