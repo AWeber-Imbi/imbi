@@ -151,11 +151,12 @@ def _scoped_children(
             (n, inner) for n in node.body
         ]
     if isinstance(node, (jinja2.nodes.Macro, jinja2.nodes.CallBlock)):
+        # Jinja evaluates argument defaults in the frame of the macro.
         inner = bound | _names(node.args) | _CALL_NAMES
-        outer: list[jinja2.nodes.Node] = list(node.defaults)
+        found = [(n, inner) for n in [*node.defaults, *node.body]]
         if isinstance(node, jinja2.nodes.CallBlock):
-            outer.append(node.call)
-        return [(n, bound) for n in outer] + [(n, inner) for n in node.body]
+            found.append((node.call, bound))
+        return found
     return [(n, bound) for n in node.iter_child_nodes()]
 
 
@@ -176,7 +177,7 @@ def _attribute_paths(value: typing.Any) -> list[list[str]]:
 
     A subscript with a string literal counts as a dot. A name that the
     template binds is left out where it is bound: a loop variable in
-    its loop, and a ``set`` name everywhere.
+    its loop, and a ``set`` or macro name everywhere.
     Call it after :func:`_references`, which reports a template that
     does not parse.
     """
@@ -190,8 +191,9 @@ def _attribute_paths(value: typing.Any) -> list[list[str]]:
                 (jinja2.nodes.Assign, jinja2.nodes.AssignBlock)
             )
         )
+        macros = {m.name for m in parsed.find_all(jinja2.nodes.Macro)}
         found: list[list[str]] = []
-        _scoped_paths(parsed, assigned, found)
+        _scoped_paths(parsed, assigned | macros, found)
         return found
     if isinstance(value, list):
         items: list[typing.Any] = value

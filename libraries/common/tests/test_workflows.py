@@ -591,6 +591,9 @@ class StepFieldValidationTestCase(unittest.TestCase):
             '{% with ticket = {} %}{{ ticket.nope }}{% endwith %}',
             '{% macro m(ticket) %}{{ ticket.nope }}{% endmacro %}',
             '{% set ticket = {} %}{{ ticket.nope }}',
+            '{% macro m(ticket, value=ticket.nope) %}{{ value }}'
+            '{% endmacro %}',
+            '{% macro ticket() %}ok{% endmacro %}{{ ticket.name }}',
             '{{ trigger.anything }}',
             '{{ start.anything }}',
         ):
@@ -604,6 +607,12 @@ class StepFieldValidationTestCase(unittest.TestCase):
         )
         self.assertEqual([i.code for i in issues], ['unknown_output_field'])
         self.assertIn('{{ ticket.nope }}', issues[0].message)
+
+    def test_macro_default_of_a_step_is_checked(self) -> None:
+        issues = self._ticket(
+            '{% macro m(value=ticket.nope) %}{{ value }}{% endmacro %}'
+        )
+        self.assertEqual([i.code for i in issues], ['unknown_output_field'])
 
     def test_later_step_is_only_an_unknown_reference(self) -> None:
         issues = _check(
