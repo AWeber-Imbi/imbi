@@ -16,6 +16,7 @@ import contextlib
 import dataclasses
 import decimal
 import hashlib
+import logging
 import typing
 import uuid
 from collections import abc
@@ -33,6 +34,8 @@ type Pool = psycopg_pool.AsyncConnectionPool[
 ]
 type Row = dict[str, typing.Any]
 type Conn = psycopg.AsyncConnection[typing.Any]
+
+LOGGER = logging.getLogger(__name__)
 
 SCHEMA = 'swarms'
 
@@ -243,7 +246,12 @@ class SwarmStore:
         keys = await self._delete_rows(organization_id, checked)
         if isinstance(keys, str):
             return keys
-        await self.clear_workspaces(await delete_archives(keys))
+        deleted = await delete_archives(keys)
+        try:
+            await self.clear_workspaces(deleted)
+        except Exception:  # noqa: BLE001
+            # The swarm is deleted. The purge clears the records.
+            LOGGER.warning('Clear of deleted archives failed', exc_info=True)
         return 'deleted'
 
     async def _delete_rows(

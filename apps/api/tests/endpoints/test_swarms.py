@@ -1357,6 +1357,22 @@ class WorkspaceTests(SwarmTestCase):
         # The current archive keeps its manifest.
         self.assertIsNotNone(await self.manifest(first['id']))
 
+    async def test_delete_ignores_a_failed_record_clear(self) -> None:
+        """The swarm is deleted; the purge clears the records."""
+        _, (first, second) = await self.failed_run()
+        await self.upload(first['short_id'])
+        await self.close(first['short_id'], outcome='failed_external')
+        await self.close(second['short_id'], outcome='failed_external')
+        with mock.patch.object(
+            self.swarms, 'clear_workspaces', side_effect=RuntimeError('db')
+        ):
+            response = await self.client.delete(f'{self.base}/bump')
+        self.assertEqual(response.status_code, 204, response.text)
+        self.assertEqual(self.storage.objects, {})
+        self.assertEqual(len(await self.orphaned_archives()), 1)
+        await workspaces.purge(self.swarms, self.storage)
+        self.assertEqual(await self.orphaned_archives(), [])
+
     async def test_failed_upload_cleanup_is_recorded(self) -> None:
         _, (first, _) = await self.failed_run()
         with (

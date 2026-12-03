@@ -83,11 +83,11 @@ These releases need only the new image: 2.39.1, 2.37.0, 2.35.1, 2.34.0,
    same transaction that removes the manifest. The hourly purge deletes
    these archives and tries a failed delete again. A replaced archive
    now stays until the next purge (up to about one hour). imbi-api adds
-   the table at startup. The bucket lifecycle rule on
-   `swarms/*/workspaces/` from 2.73.0 is no longer necessary. You can
-   keep it (8 days or more) as a second safeguard. An object that a
-   failed delete left before this release has no record: only the
-   lifecycle rule removes it.
+   the table at startup. Keep the bucket lifecycle rule on
+   `swarms/*/workspaces/` from 2.73.0 (8 days or more) as a second
+   safeguard: an object that a failed delete left before this release
+   has no record, and an upload whose manifest write and cleanup both
+   fail while the database is not available cannot be recorded.
 
 ## 2.73.0
 
